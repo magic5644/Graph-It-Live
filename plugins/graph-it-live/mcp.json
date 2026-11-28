@@ -6,7 +6,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@magic5644/graph-it-live@1.26.2",
+        "@magic5644/graph-it-live@1.26.3",
         "serve",
         "--no-skills"
       ]
