@@ -179,7 +179,7 @@ describe("renderArchitectureDelta", () => {
         const [x, y] = [num(label, "x"), num(label, "y")];
         return [{ path, box: [x, y - EDGE_LABEL_HEIGHT + 3, x + textWidth(label.textContent!, SIZES.meta), y + 3] as Box }];
       });
-      expect(labels.length).toBe(paths.length);
+      expect(labels).toHaveLength(paths.length);
       const units = [...group.querySelectorAll('rect[data-role="bounds"]')].map((rect) => [num(rect, "x"), num(rect, "y"), num(rect, "x") + num(rect, "width"), num(rect, "y") + num(rect, "height")] as Box);
       const segments = (path: Element) => [...path.getAttribute("d")!.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
         .flatMap((point, index, points) => (index === 0 ? [] : [[Math.min(point[0], points[index - 1][0]), Math.min(point[1], points[index - 1][1]), Math.max(point[0], points[index - 1][0]), Math.max(point[1], points[index - 1][1])] as Box]));
