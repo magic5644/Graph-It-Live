@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.26.3
+
+Patch release that fixes the edge numbers of the architecture delta diagram (`graph-it diagram --delta`, `graph-it review-pr --deltaSvg`).
+
+[![graph-it diagram --delta on the legacy-shop demo after a refactor commit: Before and After on the same grid; every file-pair count sits beside its own edge, clear of the other counts, units and edges](https://github.com/magic5644/Graph-It-Live/raw/HEAD/media/architecture-delta.png)](https://github.com/magic5644/Graph-It-Live/raw/HEAD/media/architecture-delta.png)
+
+*`graph-it diagram --delta --base HEAD~1` on the legacy-shop demo after one refactor commit: each count has its own space next to its edge.*
+
+### Fixed
+
+- **Edge counts no longer overlap in the architecture delta** (#848, PR #855). The number of file pairs on a unit edge was drawn at the middle of the edge's route, with no space kept for it. On a dense delta, two numbers touched (on cal.com, `285` and `9` read `2859`), or a number sat on a unit or on another edge. The layout now keeps a space for each number beside its own edge. Before and After draw it at the same place, sized for the wider of the two counts. `review-pr --deltaSvg` and `diagram --delta` still write the same bytes for the same input, and run as fast as before. On a dense delta, the panels are larger: on cal.com, 2740×3116 px became 3472×3676 px.
+
+### Changed
+
+- **Dependencies** (PR #856): `@types/node` 25.9.12. `npm audit` reports 0 vulnerabilities.
+
 ## v1.26.2
 
 Patch release on architecture reviews: `graph-it review-pr` now compares the structure of the head with the base, and `graph-it diagram --delta` draws that comparison as a Before/After SVG. The MCP server also serves the five agent skills.
