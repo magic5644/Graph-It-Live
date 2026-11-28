@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { DELTA } from "@/analyzer/diagram/diagramStyle";
+import { DELTA, SIZES } from "@/analyzer/diagram/diagramStyle";
 import { deltaChanged, deltaUnchangedLine, renderArchitectureDelta, renderDeltaSvg } from "@/analyzer/diagram/deltaSvg";
-import { buildDeltaModel, layoutDelta } from "@/analyzer/diagram/architectureDelta";
+import { buildDeltaModel, EDGE_LABEL_HEIGHT, layoutDelta } from "@/analyzer/diagram/architectureDelta";
+import { textWidth } from "@/analyzer/diagram/architectureDiagram";
 import { deltaSource, edge, item, rule } from "./deltaFixtures";
 
 const SOURCE = () => deltaSource({
@@ -154,6 +155,40 @@ describe("renderArchitectureDelta", () => {
     expect(doc.querySelectorAll('g[data-snapshot="after"] g[data-kind="unit"]').length).toBeLessThanOrEqual(40);
     expect(cut.some((line) => line.includes("graph-it review-pr --base main --head feature --format json"))).toBe(true);
     expect(doc.querySelectorAll("text[data-target]").length).toBeLessThanOrEqual(60);
+  });
+
+  it("places every file-pair count clear of other counts, units and foreign edges on a dense delta (#848)", async () => {
+    const units = Array.from({ length: 14 }, (_, index) => `unit-${String(index).padStart(2, "0")}`);
+    const items = [item("CHANGED", "web"), item("CHANGED", "features"), ...units.map((key) => item("CHANGED", key))];
+    // A hub with wide counts both ways plus a chain: the shape where counts used to land on each other (285 and 9 read 2859).
+    const edges = [
+      ...units.map((key, index) => edge("CHANGED", "web", key, { pairs: { before: 285 - index, after: 9 + index } })),
+      ...units.map((key) => edge("ADDED", key, "features", { pairs: { after: 109 } })),
+      ...units.slice(1).map((key, index) => edge("REMOVED", units[index], key, { pairs: { before: 30 } })),
+    ];
+    const doc = parse(renderDeltaSvg(await layoutDelta(buildDeltaModel(deltaSource({ items, edges })))));
+    type Box = [number, number, number, number];
+    const hit = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    const num = (el: Element, name: string) => Number(el.getAttribute(name));
+    for (const snapshot of ["before", "after"]) {
+      const group = panel(doc, snapshot);
+      const paths = [...group.querySelectorAll('path[data-kind="edge"]')];
+      const labels = paths.flatMap((path) => {
+        const label = path.nextElementSibling;
+        if (label?.getAttribute("class") !== "edge-label") return [];
+        const [x, y] = [num(label, "x"), num(label, "y")];
+        return [{ path, box: [x, y - EDGE_LABEL_HEIGHT + 3, x + textWidth(label.textContent!, SIZES.meta), y + 3] as Box }];
+      });
+      expect(labels.length).toBe(paths.length);
+      const units = [...group.querySelectorAll('rect[data-role="bounds"]')].map((rect) => [num(rect, "x"), num(rect, "y"), num(rect, "x") + num(rect, "width"), num(rect, "y") + num(rect, "height")] as Box);
+      const segments = (path: Element) => [...path.getAttribute("d")!.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
+        .flatMap((point, index, points) => (index === 0 ? [] : [[Math.min(point[0], points[index - 1][0]), Math.min(point[1], points[index - 1][1]), Math.max(point[0], points[index - 1][0]), Math.max(point[1], points[index - 1][1])] as Box]));
+      labels.forEach((label, index) => {
+        expect(labels.slice(index + 1).filter((other) => hit(label.box, other.box))).toEqual([]);
+        expect(units.filter((unit) => hit(label.box, unit))).toEqual([]);
+        expect(paths.filter((path) => path !== label.path && segments(path).some((segment) => hit(label.box, segment)))).toEqual([]);
+      });
+    }
   });
 
   // Without --head the review reads the working tree, which the analyzer names "HEAD" (#849).

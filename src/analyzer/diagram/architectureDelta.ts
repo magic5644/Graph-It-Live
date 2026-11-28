@@ -559,8 +559,12 @@ export interface DeltaLayout {
   width: number;
   height: number;
   nodes: DeltaPlacedNode[];
-  edges: (DeltaEdge & { points: Point[] })[];
+  /** `label`: top-left corner of the box ELK reserved for the file-pair count, when a side has one. */
+  edges: (DeltaEdge & { points: Point[]; label?: Point })[];
 }
+
+/** Height of the file-pair count box: the meta font size plus room for its descenders. */
+export const EDGE_LABEL_HEIGHT = SIZES.meta + 3;
 
 // No compounds here, so the components are packed into a wide-screen block instead of one row of units no edge links.
 const ELK_OPTIONS = {
@@ -585,17 +589,30 @@ export async function layoutDelta(model: DeltaModel): Promise<DeltaLayout> {
   });
   const elkOf = new Map(sized.map((node) => [node.id, node.elk]));
   const linked = model.edges.filter((edge) => edge.from !== edge.to);
-  const elkEdges: ElkExtendedEdge[] = linked.map((edge, index) => ({ id: `e${index}`, sources: [elkOf.get(edge.from)!], targets: [elkOf.get(edge.to)!] }));
+  // ELK places each count as a label, so it gets its own room: no count lands on another one, a unit or a foreign edge (#848).
+  // The box fits the wider of the two counts, since both panels draw at the same place.
+  const labelText = (edge: DeltaEdge) => [edge.pairs.before, edge.pairs.after].filter((count) => count !== undefined).map(String).toSorted((a, b) => b.length - a.length)[0];
+  const elkEdges: ElkExtendedEdge[] = linked.map((edge, index) => {
+    const text = labelText(edge);
+    // ELK leaves a label without `text` unplaced at (0, 0).
+    const labels = text === undefined ? [] : [{ id: `l${index}`, text, width: textWidth(text, SIZES.meta), height: EDGE_LABEL_HEIGHT }];
+    return { id: `e${index}`, sources: [elkOf.get(edge.from)!], targets: [elkOf.get(edge.to)!], labels };
+  });
   const graph: ElkNode = { id: "root", layoutOptions: ELK_OPTIONS, children: sized.map((node) => ({ id: node.elk, width: node.width, height: node.height })), edges: elkEdges };
   const result = await new ELK().layout(graph);
   const placed = new Map((result.children ?? []).map((node) => [node.id, node]));
   const routes = new Map((result.edges ?? []).map((edge) => [edge.id, edge.sections ?? []]));
-  const point = (p: Point) => ({ x: round(p.x), y: round(p.y) });
+  const labelAt = new Map((result.edges ?? []).flatMap((edge) => (edge.labels ?? []).map((label) => [edge.id, label] as const)));
+  const point = (p: { x?: number; y?: number }) => ({ x: round(p.x), y: round(p.y) });
   return {
     model,
     width: snap(result.width ?? 0),
     height: snap(result.height ?? 0),
     nodes: sized.map(({ elk, ...node }) => ({ ...node, x: round(placed.get(elk)?.x), y: round(placed.get(elk)?.y) })),
-    edges: linked.map((edge, index) => ({ ...edge, points: (routes.get(`e${index}`) ?? []).flatMap((section) => [section.startPoint, ...(section.bendPoints ?? []), section.endPoint]).map(point) })),
+    edges: linked.map((edge, index) => {
+      const label = labelAt.get(`e${index}`);
+      const points = (routes.get(`e${index}`) ?? []).flatMap((section) => [section.startPoint, ...(section.bendPoints ?? []), section.endPoint]).map(point);
+      return { ...edge, points, ...(label === undefined ? {} : { label: point(label) }) };
+    }),
   };
 }
