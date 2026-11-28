@@ -9,7 +9,7 @@
 
 import type { ArchitectureDeltaSource } from "../ReviewGateAnalyzer";
 import { fitLabel, sanitizeText, textWidth } from "./architectureDiagram";
-import { buildDeltaModel, headLabel, LEDGER_CELLS, layoutDelta, type DeltaEdge, type DeltaLayout, type DeltaPlacedNode, type DeltaStatus } from "./architectureDelta";
+import { buildDeltaModel, EDGE_LABEL_HEIGHT, headLabel, LEDGER_CELLS, layoutDelta, type DeltaLayout, type DeltaPlacedNode, type DeltaStatus } from "./architectureDelta";
 import { CLASSES, escapeXml, markers, text, variables } from "./diagramSvg";
 import { DELTA, PALETTES, SIZES, snap, type DiagramTheme } from "./diagramStyle";
 
@@ -49,14 +49,7 @@ function nodeMarkup(node: DeltaPlacedNode, snapshot: "before" | "after"): string
     `${text(node.x + pad, node.y + 18, "label", node.text)}${text(node.x + pad, node.y + 34, "meta", node.meta)}</g>`;
 }
 
-/** The point halfway along the route, for the file-pair count. */
-function middle(points: readonly { x: number; y: number }[]): { x: number; y: number } {
-  const index = Math.floor((points.length - 1) / 2);
-  const [a, b] = [points[index], points[Math.min(index + 1, points.length - 1)]];
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 4 };
-}
-
-function edgeMarkup(edge: DeltaEdge & { points: { x: number; y: number }[] }, snapshot: "before" | "after"): string {
+function edgeMarkup(edge: DeltaLayout["edges"][number], snapshot: "before" | "after"): string {
   // A violation is red on the side where it exists: a resolved one in Before, a new or accepted one in After.
   const broken = snapshot === "before" ? edge.violation === "resolved" : edge.violation === "new" || edge.violation === "accepted";
   const context = edge.status === "UNCHANGED" ? "down" : "upward";
@@ -66,7 +59,8 @@ function edgeMarkup(edge: DeltaEdge & { points: { x: number; y: number }[] }, sn
   const rules = edge.rules.length > 0 ? "; " + edge.rules.join(", ") : "";
   const title = `${edge.status} ${edge.from} -> ${edge.to}${rules}`;
   const objectId = escapeXml(edge.from + "->" + edge.to);
-  const label = count === undefined || edge.points.length === 0 ? "" : text(middle(edge.points).x, middle(edge.points).y, "edge-label", String(count));
+  // The box ELK reserved for the count; the text baseline sits at its bottom, above the descenders.
+  const label = count === undefined || edge.label === undefined ? "" : text(edge.label.x, edge.label.y + EDGE_LABEL_HEIGHT - 3, "edge-label", String(count));
   return `<path data-object-id="${objectId}" data-kind="edge" data-from="${escapeXml(edge.from)}" data-to="${escapeXml(edge.to)}" data-status="${edge.status}" class="edge s-${kind}" d="${path}" ` +
     `stroke-width="${DELTA[edge.status].width}"${dashAttr(edge.status)} marker-end="url(#arrow-${kind})"><title>${escapeXml(title)}</title></path>${label}`;
 }
