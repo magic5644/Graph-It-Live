@@ -4,8 +4,9 @@
       "command": "npx",
       "args": [
         "-y",
-        "@magic5644/graph-it-live@1.26.1",
-        "serve"
+        "@magic5644/graph-it-live@1.26.2",
+        "serve",
+        "--no-skills"
       ]
     }
   }
