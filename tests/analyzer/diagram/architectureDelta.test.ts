@@ -226,6 +226,20 @@ describe("layoutDelta", () => {
     expect(layout.nodes[0].text).toBe("web (was ui)");
     expect(layout.edges).toEqual([]);
   });
+
+  it("reserves a count box sized to the wider side, and none for an edge without a count (#848)", async () => {
+    const layout = await layoutDelta(buildDeltaModel(deltaSource({
+      items: [item("CHANGED", "a"), item("CHANGED", "b"), item("CHANGED", "c")],
+      edges: [edge("CHANGED", "a", "b", { pairs: { before: 285, after: 9 } }), edge("CHANGED", "b", "c", { pairs: {} })],
+    })));
+    const [counted, bare] = ["b", "c"].map((to) => layout.edges.find((one) => one.to === to)!);
+    expect(counted.label).toBeDefined();
+    expect(bare.label).toBeUndefined();
+    expect(bare.points.length).toBeGreaterThan(1);
+    // The label sits between the two units it joins, past the source box: ELK gave it room of its own.
+    const source = layout.nodes.find((node) => node.id === "a")!;
+    expect(counted.label!.x).toBeGreaterThanOrEqual(source.x + source.width);
+  });
 });
 
 const siblings = (status: "ADDED" | "REMOVED" | "CHANGED" | "RENAMED", parent: string, count: number) =>
