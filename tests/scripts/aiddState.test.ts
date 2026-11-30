@@ -66,9 +66,26 @@ describe('step order', () => {
     expect(cli('status', '42').nextIsHumanGate).toBe(true);
     expect(errorOf(() => cli('done', '42', 'GATE-6')).message).toContain('human gate');
     cli('gate', '42', 'GATE-6', 'approve');
-    cli('done', '42', 'merge');
-    expect(cli('close', '42').closed).toBe(true);
+    expect(cli('done', '42', 'merge').closed).toBe(true);
     expect(cli('status')).toEqual([]);
+    expect(cli('close', '42').closed).toBe(true);
+  });
+
+  it('closes on a final gate, not on a skip mid-flow', () => {
+    cli('start', 'adr1', 'adr');
+    advanceTo('adr1', 'GATE-ADR');
+    expect(cli('status')).toHaveLength(1);
+    expect(cli('gate', 'adr1', 'GATE-ADR', 'approve').closed).toBe(true);
+    cli('start', 'e1', 'epic');
+    advanceTo('e1', 'security');
+    expect(cli('skip', 'e1', 'security', '--reason', 'no new input').closed).toBe(false);
+    expect(cli('status').map((item: { id: string }) => item.id)).toEqual(['e1']);
+  });
+
+  it('stays open after a rejected final gate', () => {
+    cli('start', 'adr2', 'adr');
+    advanceTo('adr2', 'GATE-ADR');
+    expect(cli('gate', 'adr2', 'GATE-ADR', 'reject').closed).toBe(false);
   });
 
   it('skips only optional steps, with a reason', () => {
