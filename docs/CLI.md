@@ -129,8 +129,8 @@ These options are available for every command:
 | `--format <format>` | `-f` | `text` (`markdown` for `wiki`, `html` for `diagram` and `export`) | Output format the command writes, listed per command in [Output Formats](#output-formats). Any other format exits with code `4` and names the supported ones |
 | `--help` | `-h` | — | Show help for the current command |
 | `--version` | `-v` | — | Print the installed version |
-| `--reindex` | — | — | Discard the cached index and rebuild it from scratch |
-| `--no-cache` | — | — | Neither read nor write the index cache for this run |
+| `--reindex` | — | — | Discard the cached index and reviews, and rebuild the index from scratch |
+| `--no-cache` | — | — | Neither read nor write the index or review cache for this run |
 
 **Workspace auto-detection:** If `--workspace` is omitted, `graph-it` uses the nearest directory, from the current one upward, that holds a project marker of a supported language: `package.json`, `tsconfig.json`, `jsconfig.json`, `deno.json`, `deno.jsonc`, `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt`, `Pipfile`, `Cargo.toml`, `go.mod`, `go.work`, `pom.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`, `*.csproj`, `*.sln`, `*.slnx` or `Directory.Build.props`. When no directory up to the filesystem root holds one (a home directory, `/`, a downloads folder), the command stops with exit code `3` before reading any file, instead of indexing everything below the current directory. The nearest marker wins: in a TypeScript repository, a sub-folder holding its own `requirements.txt` or `go.mod` is analyzed as its own project from inside it (pass `--workspace` to analyze the whole repository). A directory `graph-it` cannot read counts as holding no marker. An explicit `--workspace` is used exactly as given, marker or not, and must be an existing directory (exit code `3` otherwise). The MCP server (`graph-it serve`, the plugins) picks its root from its working directory with the same markers when `WORKSPACE_ROOT` is unset. Outside any project it still starts, indexes nothing, and its tools answer with a hint to call `graphitlive_set_workspace` (or to set `WORKSPACE_ROOT`). The index and cache (`.graph-it/`) are created in the chosen root.
 
@@ -165,6 +165,7 @@ three:
 | `reverse-index.json` | File-level dependency / reverse-dependency index |
 | `callgraph.db` | SQLite call graph (written by `context`, `query`, `wiki`, the MCP server and the extension) |
 | `index.lock` | Held while a process indexes; the others wait, then load its result |
+| `review/` | `review-pr` results (see [Review cache](#review-cache)) |
 
 A process that finds `index.lock` held waits for it (the CLI prints
 `Waiting for the index being built by process N...`). A lock whose process is
@@ -217,6 +218,45 @@ The VS Code extension also stores its local Branch
 Watch base/head selection in `.graph-it/branch-watch.json`. `.graph-it/` writes
 its own `.gitignore`, so none of it shows up in `git status`. It is disposable;
 delete it at any time.
+
+### Review cache
+
+`review-pr`, the MCP `review_pr` tool and the VS Code `review_pr` LM tool keep
+each review in `.graph-it/cache/review/`. When nothing changed, the next review
+is read from that cache and printed byte for byte as a fresh one would be, without
+indexing the workspace again. On cal.com (7,700 files) a review that takes 28 s
+cold answers in 0.6 s from the cache. On a terminal, `review-pr` then prints
+`Review read from cache` on stderr.
+
+A review is reused only when all its inputs are the same:
+
+- the commits of `--base`, `--head` and `HEAD`;
+- the working tree: `git diff HEAD` (staged and unstaged edits, deleted files)
+  and the content of every untracked file git does not ignore;
+- `graphit.architecture.json`, `graphit.architecture.baseline.json` and
+  `.graphitignore`, read even when git ignores them;
+- the options (`--base`, `--head`, `--depth`, `--maxFiles`), the
+  `excludeNodeModules` setting and the Graph-It-Live version.
+
+The MCP server and the VS Code extension keep a review only once their index
+has caught up with the working tree. Their file watcher reports an edit shortly
+after the save, and a review computed before that is returned but not kept.
+
+Limitation: the cache cannot see these inputs:
+
+- a file that git ignores but the index still reads, such as a file ignored by
+  a nested `.gitignore`, a file re-included by a `!` line of `.graphitignore`,
+  or a `tsconfig.json` inherited from `node_modules`;
+- a `tsconfig.json` given to the MCP server outside the workspace;
+- the content of a nested Git repository or submodule.
+
+After changing one of them, run with `--no-cache`, or with `--reindex` to drop
+every cached review. The MCP `rebuild_index` tool also drops them.
+
+Each entry starts with the SHA-256 of its content. A truncated or edited entry
+fails that check: the review runs again and the entry is rewritten. The cache
+keeps the 16 most recently used reviews. A review over 8 MiB is not kept, so the
+cache stays under 128 MiB. Typical reviews take tens of kilobytes.
 
 ### Environment variables
 

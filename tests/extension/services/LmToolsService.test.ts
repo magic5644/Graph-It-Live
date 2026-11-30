@@ -85,8 +85,8 @@ vi.mock('@/analyzer/ReviewGateAnalyzer', () => ({
     constructor(...args: unknown[]) {
       reviewGateCtor(...args);
     }
-    analyze(params: unknown) {
-      return reviewAnalyze(params);
+    async analyzeWithDelta(params: unknown) {
+      return { result: await reviewAnalyze(params) };
     }
   },
 }));

@@ -28,8 +28,8 @@
  *   --format, -f      Output format: text|json|toon|markdown|mermaid (default: text)
  *   --help, -h        Show this help message
  *   --version, -v     Show version
- *   --reindex         Discard the cached index and rebuild it from scratch
- *   --no-cache        Neither read nor write the index cache (also GRAPH_IT_NO_CACHE=1)
+ *   --reindex         Discard the cached index and reviews, rebuild the index
+ *   --no-cache        Neither read nor write the index and review cache (also GRAPH_IT_NO_CACHE=1)
  *
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  * NO import * as vscode from 'vscode' allowed!
@@ -154,8 +154,8 @@ Options:
                     Any other format exits 4.
   --help, -h        Show this help
   --version, -v     Show version
-  --reindex         Discard the cached index and rebuild it from scratch
-  --no-cache        Neither read nor write the index cache (also GRAPH_IT_NO_CACHE=1)
+  --reindex         Discard the cached index and reviews, rebuild the index
+  --no-cache        Neither read nor write the index and review cache (also GRAPH_IT_NO_CACHE=1)
 
 Unknown options exit 1 with the closest option.
 
@@ -514,9 +514,11 @@ async function main(): Promise<void> {
   // Commands that don't need a workspace (skip runtime init to avoid side-effects)
   // serve: the MCP child builds its own index; outside a project it starts without a workspace.
   const WORKSPACE_FREE = new Set(["install", "update", "stats", "serve"]);
+  // Start the runtime themselves, only when their result cache misses (#840).
+  const LAZY_INIT = new Set(["review-pr"]);
 
   try {
-    if (!WORKSPACE_FREE.has(command)) {
+    if (!WORKSPACE_FREE.has(command) && !LAZY_INIT.has(command)) {
       runtime.enableErrorCollection();
       await runtime.init();
       runtime.disableErrorCollection(); // Discard init errors (parse/analysis)

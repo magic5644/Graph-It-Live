@@ -639,8 +639,8 @@ const INDEX_FREE = new Set(["install", "update", "stats", "serve"]);
 
 const INDEX_OPTIONS = `
 Index cache:
-  --reindex         Discard the cached index and rebuild it from scratch
-  --no-cache        Neither read nor write the index cache (also GRAPH_IT_NO_CACHE=1)
+  --reindex         Discard the cached index and reviews, rebuild the index
+  --no-cache        Neither read nor write the index and review cache (also GRAPH_IT_NO_CACHE=1)
 `;
 
 export function getCommandHelp(command: string): string {

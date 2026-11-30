@@ -42,6 +42,8 @@ const META_FILE = "meta.json";
 const REVERSE_INDEX_FILE = "reverse-index.json";
 const CALLGRAPH_FILE = "callgraph.db";
 const LOCK_FILE = "index.lock";
+/** Sub-directory of the cached review-pr results (#840): `--reindex` clears it with the index. */
+export const REVIEW_CACHE_DIR = "review";
 
 /** Spider options that change the reverse index content. The call graph ignores them. */
 export interface ReverseIndexOptions {
@@ -83,7 +85,7 @@ const NO_LOCK: ReleaseLock = () => undefined;
  * Write a file atomically: temp file in the same directory, then rename.
  * The pid suffix keeps concurrent processes from colliding on the temp name.
  */
-function writeFileAtomic(filePath: string, data: string | Uint8Array): void {
+export function writeFileAtomic(filePath: string, data: string | Uint8Array): void {
   const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.tmp`);
   fs.writeFileSync(tmpPath, data);
   fs.renameSync(tmpPath, filePath);
@@ -229,6 +231,7 @@ export class IndexCache {
     for (const file of [META_FILE, REVERSE_INDEX_FILE, CALLGRAPH_FILE, SYMBOLS_FILE]) {
       fs.rmSync(path.join(this.dir, file), { force: true });
     }
+    fs.rmSync(path.join(this.dir, REVIEW_CACHE_DIR), { recursive: true, force: true });
     try {
       fs.rmdirSync(this.dir);
     } catch {

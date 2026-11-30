@@ -12,6 +12,7 @@
 import { IndexCache } from '@/analyzer/cache/IndexCache';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
 import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
+import { ReviewCache } from '@/analyzer/cache/ReviewCache';
 import { reportOutOfRootImports } from '@/analyzer/utils/workspaceBoundary';
 import { unresolvedImportsField } from '@/analyzer/utils/unresolvedImports';
 import { confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles } from '@/analyzer/deadcode/DeadCodeScanner';
@@ -1737,7 +1738,10 @@ export class LmToolsService {
           try {
             const params = ReviewPrParamsSchema.parse(withoutResponseFormat(options.input));
             const { createSpiderDependentsProvider } = await import('../../mcp/tools/impact.js');
-            const result = await new ReviewGateAnalyzer(rootDir, createSpiderDependentsProvider(spider, rootDir, this.extensionPath)).analyze(params);
+            const analyzer = new ReviewGateAnalyzer(rootDir, createSpiderDependentsProvider(spider, rootDir, this.extensionPath));
+            // Same .graph-it/cache/review/ as the CLI and the MCP server (#840).
+            const excludeNodeModules = vscode.workspace.getConfiguration('graph-it-live').get<boolean>('excludeNodeModules', true);
+            const { result } = await new ReviewCache(rootDir, { excludeNodeModules }).getOrCompute(params, () => analyzer.analyzeWithDelta(params), spider);
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(JSON.stringify(result)),
             ]);

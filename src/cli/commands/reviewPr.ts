@@ -1,4 +1,5 @@
 import { ARCHITECTURE_CONFIG_FILE } from "../../analyzer/architecture/architectureRules";
+import { ReviewCache, type CachedReview } from "../../analyzer/cache/ReviewCache";
 import { ReviewGateAnalyzer, renderReviewMarkdown, type ReviewGateResult } from "../../analyzer/ReviewGateAnalyzer";
 import { headLabel } from "../../analyzer/diagram/architectureDelta";
 import { deltaChanged, deltaUnchangedLine, renderArchitectureDelta } from "../../analyzer/diagram/deltaSvg";
@@ -54,12 +55,19 @@ export async function run(args: string[], runtime: CliRuntime, format: CliOutput
   // --max-files: the 1.25.4 spelling, still passed by the review gate action.
   const maxFiles = readIntegerOption(args, "--maxFiles", { min: 1 }) ?? readIntegerOption(args, "--max-files", { min: 1 });
   const deltaSvg = readDeltaSvg(args, runtime.workspaceRoot);
-  // Silent off the progress TTY: a CI gate log keeps only the review.
-  await runtime.ensureIndexed({ silent: !runtime.progress.enabled });
-  const analyzer = createReviewAnalyzer(runtime);
+  runtime.assertProjectRoot();
   const options = { baseRef, headRef, maxDepth, maxFiles };
-  const { result, headUnitEdges } = await runtime.progress.phase("Reviewing the diff", async (): Promise<Awaited<ReturnType<typeof analyzer.analyzeWithDelta>>> =>
-    deltaSvg === undefined ? { result: await analyzer.analyze(options) } : analyzer.analyzeWithDelta(options));
+  // The runtime starts only on a cache miss: a warm run with nothing changed reads one file (#840).
+  const compute = async (): Promise<CachedReview> => {
+    await runtime.init();
+    // Silent off the progress TTY: a CI gate log keeps only the review.
+    await runtime.ensureIndexed({ silent: !runtime.progress.enabled });
+    const analyzer = createReviewAnalyzer(runtime);
+    return runtime.progress.phase("Reviewing the diff", () => analyzer.analyzeWithDelta(options));
+  };
+  const cache = runtime.cacheEnabled ? new ReviewCache(runtime.workspaceRoot, { excludeNodeModules: true }) : null;
+  const { result, headUnitEdges, fromCache } = cache ? await cache.getOrCompute(options, compute) : { ...await compute(), fromCache: false };
+  if (fromCache && runtime.progress.enabled) runtime.progress.line("  Review read from cache: nothing changed since the last run (--no-cache reviews again)");
   if (deltaSvg !== undefined) await writeDeltaSvg(runtime, deltaSvg, result, headUnitEdges);
   if (format === "sarif") return reviewSarif(result);
   return format === "markdown" ? renderReviewMarkdown(result) : formatOutput(result, format, "review-pr");

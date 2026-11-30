@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { IndexCache } from "../../analyzer/cache/IndexCache";
+import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { closestPathsHint } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { reportOutOfRootImports } from "../../analyzer/utils/workspaceBoundary";
@@ -127,8 +128,9 @@ export async function executeRebuildIndex(
   const spider = workerState.getSpider();
   const startTime = Date.now();
 
-  // Clear all cached data
+  // Clear all cached data, cached reviews included: they were computed from the index being rebuilt.
   spider.clearCache();
+  ReviewCache.clear(workerState.getConfig().rootDir);
 
   // Re-index by building full index again
   // This will scan the workspace and rebuild the reverse index

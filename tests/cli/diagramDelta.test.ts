@@ -27,7 +27,7 @@ const { run: runReview } = await import("@/cli/commands/reviewPr");
 
 let root = "";
 let stderr: string[] = [];
-const runtime = () => ({ workspaceRoot: root, progress: new CliProgress(false), ensureIndexed: vi.fn(async () => undefined) }) as unknown as CliRuntime;
+const runtime = () => ({ workspaceRoot: root, progress: new CliProgress(false), init: vi.fn(async () => undefined), assertProjectRoot: vi.fn(), ensureIndexed: vi.fn(async () => undefined) }) as unknown as CliRuntime;
 const changed = () => deltaSource({ items: [item("ADDED", "billing")] });
 const review = (source: ArchitectureDeltaSource): ReviewGateResult => ({ ...source, changedFiles: [], symbols: [], cycles: [], score: 0, risk: "low", isPartial: false });
 
