@@ -405,6 +405,19 @@ function render(name: DescribedToolName, surface: "mcp" | "lm"): string {
   return `${summary}\n\n${body.join("\n")}`;
 }
 
+/**
+ * Task routing sent in the MCP initialize result (#845), so agents without
+ * AGENTS.md or the skills know when the graph helps. Same routes as AGENTS.md
+ * Working Method; every session pays for it, so a test caps it at 150 tokens.
+ */
+export const MCP_SERVER_INSTRUCTIONS = [
+  "Route each code task before calling a tool:",
+  "- File or symbol already known, to read or describe: bounded direct read of its line range; no graph call.",
+  "- Editing an exported symbol: one callers or impact query first (graphitlive_query_call_graph, graphitlive_get_impact_analysis).",
+  "- Location unknown, callers, impact, architecture: Graph-It first (graphitlive_graph_context), then read only the files and ranges it names. Text search locates; it does not prove callers or impact.",
+  "- Graph-It fails or cannot answer: say so, then fall back to text search or direct reads.",
+].join("\n");
+
 /** One-sentence summary, as printed by `graph-it tool --list`. */
 export function toolSummary(name: DescribedToolName): string {
   return TOOL_DESCRIPTIONS[name].summary;

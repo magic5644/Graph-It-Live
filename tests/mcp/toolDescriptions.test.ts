@@ -14,11 +14,13 @@ import { describe, expect, it } from 'vitest';
 import {
   type DescribedToolName,
   lmToolDescription,
+  MCP_SERVER_INSTRUCTIONS,
   mcpToolDescription,
   toolSummary,
 } from '../../src/mcp/toolDescriptions';
 import { toolSchemas } from '../../src/mcp/types';
 import { schemaParameters } from '../../src/mcp/paramIssues';
+import { estimateTokens } from '../../src/shared/toon';
 
 interface LmToolContribution {
   name: string;
@@ -89,5 +91,34 @@ describe('tool descriptions registry', () => {
     expect(mcpToolDescription('query_call_graph')).toContain('graphitlive_find_referencing_files');
     expect(lmToolDescription('query_call_graph')).toContain('graph-it-live_find_referencing_files');
     expect(toolSummary('get_symbol_graph')).toBe(mcpToolDescription('get_symbol_graph').split('\n')[0]);
+  });
+});
+
+describe('MCP server instructions (#845)', () => {
+  it('stays within 150 cl100k_base tokens', () => {
+    expect(estimateTokens(MCP_SERVER_INSTRUCTIONS)).toBeGreaterThan(0);
+    expect(estimateTokens(MCP_SERVER_INSTRUCTIONS)).toBeLessThanOrEqual(150);
+  });
+
+  it('states every route of AGENTS.md Working Method', () => {
+    const agents = fs.readFileSync(path.join(__dirname, '..', '..', 'AGENTS.md'), 'utf8');
+    for (const route of [
+      'File or symbol already known, to read or describe: bounded direct read of its line range; no graph call.',
+      'Editing an exported symbol: one',
+      'Location unknown, callers, impact, architecture: Graph-It first',
+      'Text search locates; it does not prove callers or impact.',
+      'Graph-It fails or cannot answer: say so, then fall back to',
+    ]) {
+      expect(MCP_SERVER_INSTRUCTIONS).toContain(route);
+      expect(agents).toContain(route);
+    }
+  });
+
+  it('names only tools the server registers', () => {
+    const named = MCP_SERVER_INSTRUCTIONS.match(/graphitlive_\w+/g) ?? [];
+    expect(named.length).toBeGreaterThan(0);
+    for (const name of named) {
+      expect(Object.keys(toolSchemas)).toContain(name.replace('graphitlive_', ''));
+    }
   });
 });

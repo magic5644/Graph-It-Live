@@ -108,7 +108,7 @@ import * as z from "zod/v4";
 import { McpWorkerHost } from "./McpWorkerHost";
 import { formatToolResponse, type ResponseFormat } from "./responseFormatter";
 import { nextWorkspaceConfig } from "./shared/helpers";
-import { mcpToolDescription, RESPONSE_FORMAT_DESCRIPTION, RESPONSE_FORMATS } from "./toolDescriptions";
+import { MCP_SERVER_INSTRUCTIONS, mcpToolDescription, RESPONSE_FORMAT_DESCRIPTION, RESPONSE_FORMATS } from "./toolDescriptions";
 import { schemaParameters, toolInputSchema } from "./paramIssues";
 import {
   AnalyzeBreakingChangesParamsSchema,
@@ -569,10 +569,10 @@ function checkRateLimit(tool: string): string | null {
  * the one it discards (#837).
  */
 function createServer(skills: SkillCatalog | undefined): McpServer {
-  const server = new McpServer({
-    name: "graph-it-live",
-    version: MCP_SERVER_VERSION,
-  });
+  const server = new McpServer(
+    { name: "graph-it-live", version: MCP_SERVER_VERSION },
+    { instructions: MCP_SERVER_INSTRUCTIONS },
+  );
 
   // Tool: graphitlive_set_workspace
   const SetWorkspaceInputSchema = SetWorkspaceParamsSchema.safeExtend({ response_format: ResponseFormatSchema });
