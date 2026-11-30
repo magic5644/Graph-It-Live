@@ -36,8 +36,8 @@ index.ts
 - `--format, -f` — Output format: `text|json|toon|markdown|mermaid` (default: `text`)
 - `--help, -h` — Show help
 - `--version, -v` — Show version
-- `--reindex` — Discard the cached index and rebuild it
-- `--no-cache` — Neither read nor write the index cache (also `GRAPH_IT_NO_CACHE=1`)
+- `--reindex` — Discard the cached index and reviews, and rebuild the index
+- `--no-cache` — Neither read nor write the index or review cache (also `GRAPH_IT_NO_CACHE=1`)
 
 ### CliRuntime
 

@@ -98,7 +98,8 @@ function findTsConfig(rootDir: string): string | undefined {
 export class CliRuntime {
   readonly workspaceRoot: string;
   private readonly stateDir: string;
-  private readonly cacheEnabled: boolean;
+  /** False with --no-cache or GRAPH_IT_NO_CACHE: no cache under .graph-it/cache/ is read or written. */
+  readonly cacheEnabled: boolean;
   private readonly requireProject: boolean;
   private _initialized = false;
   private _indexReady = false;

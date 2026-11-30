@@ -298,6 +298,29 @@ describe("workspace tools", () => {
       expect(result.reverseIndexStats.totalReferences).toBe(5);
     });
 
+    it("drops the cached reviews computed from the index it rebuilds (#840)", async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "rebuild-review-cache-"));
+      const reviewDir = path.join(root, ".graph-it", "cache", "review");
+      fs.mkdirSync(reviewDir, { recursive: true });
+      fs.writeFileSync(path.join(reviewDir, "entry.review"), "x");
+      try {
+        setupWorkerState({
+          clearCache: vi.fn(),
+          buildFullIndex: vi.fn(async () => ({ indexedFiles: 0, duration: 1, cancelled: false })),
+          getOutOfRootImports: () => ({ count: 0, examples: [] }),
+          getUnresolvedImports: async () => null,
+          getCacheStatsAsync: async () => ({ dependencyCache: { size: 0 }, reverseIndexStats: { indexedFiles: 0, targetFiles: 0, totalReferences: 0 } }),
+        });
+        workerState.config = { ...workerState.getConfig(), rootDir: root };
+
+        await executeRebuildIndex(vi.fn());
+
+        expect(fs.existsSync(reviewDir)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it("should clear cache, rebuild index, and report progress", async () => {
       const postMessage = vi.fn();
       const buildFullIndex = vi.fn(async (cb: any) => {

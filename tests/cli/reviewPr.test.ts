@@ -9,7 +9,7 @@ vi.mock("@/analyzer/ReviewGateAnalyzer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/analyzer/ReviewGateAnalyzer")>()),
   // A function, not an arrow: the command calls it with `new`.
   ReviewGateAnalyzer: vi.fn().mockImplementation(function () {
-    return { analyze };
+    return { analyzeWithDelta: async (options: unknown) => ({ result: await analyze(options as never) }) };
   }),
 }));
 vi.mock("@/mcp/tools/impact", () => ({ createSpiderDependentsProvider: vi.fn(() => ({})) }));
@@ -17,7 +17,7 @@ vi.mock("@/mcp/shared/state", () => ({ workerState: { getSpider: vi.fn(), getCon
 
 const { run } = await import("@/cli/commands/reviewPr");
 
-const runtime = { workspaceRoot: "/workspace", progress: new CliProgress(false), ensureIndexed: vi.fn(async () => undefined) } as unknown as CliRuntime;
+const runtime = { workspaceRoot: "/workspace", progress: new CliProgress(false), init: vi.fn(async () => undefined), assertProjectRoot: vi.fn(), ensureIndexed: vi.fn(async () => undefined) } as unknown as CliRuntime;
 const base: ReviewGateResult = {
   baseRef: "main", headRef: "HEAD", changedFiles: ["frontend/app.ts"], symbols: [], cycles: [],
   score: 50, risk: "high", isPartial: false, limitations: [],

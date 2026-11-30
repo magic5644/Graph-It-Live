@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import type { AnalyzeFile } from "../../analyzer/architecture/ArchitectureGraphBuilder";
 import { readReviewTrees, reviewArchitecture, type ReviewTrees } from "../../analyzer/architecture/architectureReview";
 import { addedFileCycles, BranchWatchAnalyzer } from "../../analyzer/BranchWatchAnalyzer";
+import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { ReviewGateAnalyzer, type SymbolDependentsProvider } from "../../analyzer/ReviewGateAnalyzer";
 import type { Spider } from "../../analyzer/Spider";
 import type { SymbolDependency } from "../../analyzer/types";
@@ -81,8 +82,12 @@ function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, extension
 /** Run a deterministic local Git-diff review using the warmed reverse symbol index. */
 export async function executeReviewPr(params: ReviewPrParams): Promise<ReviewPrResult> {
   const config = workerState.getConfig();
-  const analyzer = new ReviewGateAnalyzer(config.rootDir, createSpiderDependentsProvider(workerState.getSpider(), config.rootDir, config.extensionPath));
-  return analyzer.analyze(params);
+  const spider = workerState.getSpider();
+  const analyzer = new ReviewGateAnalyzer(config.rootDir, createSpiderDependentsProvider(spider, config.rootDir, config.extensionPath));
+  // Same cache as the CLI (#840), off when the process runs without the shared .graph-it/cache/.
+  if (!workerState.indexCache) return analyzer.analyze(params);
+  const cache = new ReviewCache(config.rootDir, { excludeNodeModules: config.excludeNodeModules });
+  return (await cache.getOrCompute(params, () => analyzer.analyzeWithDelta(params), spider)).result;
 }
 
 /**

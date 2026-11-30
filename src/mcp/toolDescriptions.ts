@@ -258,6 +258,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
         mcp: "LIMITS: maxFiles caps changed files (default 200, no upper bound); time and memory grow with it, the call stops after 10 minutes and other tool calls wait until it ends.",
         lm: "LIMITS: runs git in the first workspace folder; impact counts are incomplete while background indexing runs; maxFiles caps changed files (default 200, no upper bound), time and memory grow with it.",
       },
+      "CACHE: a call whose refs, working tree, rules files and parameters did not change returns the stored review (.graph-it/cache/review/, shared with graph-it review-pr); rebuild_index drops it.",
     ],
   },
   get_impact_analysis: {
