@@ -548,6 +548,19 @@ describe("ReviewGateAnalyzer - test candidate discovery", () => {
     expect(result.symbols[0].scoreFactors.missingTestCandidate).toBe(10);
   });
 
+  it("lists test dependents in path order, whatever order their lookups finish in (#840)", async () => {
+    const workspace = await createGitWorkspace();
+    const tests = ["z", "m", "a"].map((name) => path.join(workspace, "tests", `${name}.test.ts`));
+    const analyzer = new ReviewGateAnalyzer(workspace, {
+      getSymbolDependents: async (_file, symbol) => (symbol === "greet" ? tests.map((file) => ({ sourceSymbolId: `${file}:check` })) : []),
+    });
+
+    const { testCandidates } = (await analyzer.analyze({ baseRef: "main" })).symbols[0];
+
+    expect(testCandidates).toHaveLength(3);
+    expect(testCandidates).toEqual([...testCandidates].sort((left, right) => left.localeCompare(right)));
+  });
+
   it("finds a test colocated next to the source file", async () => {
     const workspace = await createGitWorkspace();
     await fs.writeFile(path.join(workspace, "src", "api.test.ts"), "// colocated\n");
