@@ -81,7 +81,10 @@ describe.skipIf(!distExists)("bundled skills over graph-it serve (E2E)", { timeo
     const { child, request, waitFor } = rawSession(tmpDir);
     try {
       const discover = await request("server/discover", { _meta: MODERN_META });
-      expect(discover.result).toMatchObject({ capabilities: { extensions: { [SKILLS_EXTENSION]: {} } } });
+      expect(discover.result).toMatchObject({
+        capabilities: { extensions: { [SKILLS_EXTENSION]: {} } },
+        instructions: expect.stringContaining("Route each code task"),
+      });
       void request("subscriptions/listen", { _meta: MODERN_META, notifications: { toolsListChanged: true } });
       await waitFor((message) => message.method === "notifications/subscriptions/acknowledged");
       const list = await request("skills/list", { _meta: MODERN_META });
