@@ -79,6 +79,17 @@ async function gitDigest(cwd: string, args: string[]): Promise<string> {
   return sha256(stdout);
 }
 
+/**
+ * Promise.all that settles every promise before it rejects: a git process left running after the key failed would
+ * keep the workspace folder in use (Windows refuses to delete a process's working directory).
+ */
+async function settleAll<T extends readonly unknown[]>(promises: { [K in keyof T]: Promise<T[K]> }): Promise<T> {
+  const settled = await Promise.allSettled(promises);
+  const failure = settled.find((outcome) => outcome.status === "rejected");
+  if (failure) throw failure.reason;
+  return settled.map((outcome) => (outcome as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
+
 /** SHA-256 of a file, streamed: a large untracked file is never held in memory. */
 function fileSha256(file: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -159,12 +170,12 @@ export class ReviewCache {
     // Same refusal as the review: a ref starting with "-" would be read as a git option.
     if ([options.baseRef, headRef].some((ref) => ref.length === 0 || ref.startsWith("-"))) return null;
     try {
-      const [commits, workingTree, untracked, files] = await Promise.all([
+      const [commits, workingTree, untracked, files] = await settleAll([
         gitDigest(this.workspaceRoot, ["rev-parse", `${options.baseRef}^{commit}`, `${headRef}^{commit}`, "HEAD^{commit}"]),
         gitDigest(this.workspaceRoot, ["diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv", "--no-color", "--"]),
         this.untrackedFiles(),
         Promise.all(KEY_FILES.map((file) => this.fileDigest(file, true))),
-      ]);
+      ] as const);
       const key = sha256(JSON.stringify({
         schema: REVIEW_CACHE_SCHEMA,
         version: ANALYZER_VERSION,
