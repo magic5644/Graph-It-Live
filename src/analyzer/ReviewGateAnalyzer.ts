@@ -1328,12 +1328,14 @@ export class ReviewGateAnalyzer {
       references: [], level: 0, direct: new Set<string>(),
     };
     const frontier = await this.walkDependentLevel([{ filePath, symbolName }], maxDepth, state);
+    // Sorted: the walk fills the sets in lookup completion order, which made the report differ between runs (#840).
+    const byPath = (left: string, right: string): number => left.localeCompare(right);
 
     return {
       count: state.seen.size,
       partial: frontier.length > 0,
-      testDependents: [...state.testDependents],
-      consumerFiles: [...state.consumerFiles],
+      testDependents: [...state.testDependents].sort(byPath),
+      consumerFiles: [...state.consumerFiles].sort(byPath),
       coveredFiles: [...state.consumerFiles].filter((file) => this.reachesTestFile(file, state.edges)),
       references: state.references,
       directFiles: [...state.direct],
