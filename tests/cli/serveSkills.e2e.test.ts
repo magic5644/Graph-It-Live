@@ -60,6 +60,7 @@ describe.skipIf(!distExists)("bundled skills over graph-it serve (E2E)", { timeo
     try {
       const capabilities = (initialize.result as { capabilities: { extensions?: Record<string, unknown> } }).capabilities;
       expect(capabilities.extensions).toHaveProperty([SKILLS_EXTENSION]);
+      expect((initialize.result as { instructions?: string }).instructions).toContain("Route each code task");
       const { skills } = (await request("skills/list", {})).result as { skills: { frontmatter: { name: string } }[] };
       expect(skills.map((skill) => skill.frontmatter.name)).toEqual([
         "dead-code-hunter",

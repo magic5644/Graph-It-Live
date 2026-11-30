@@ -2233,6 +2233,7 @@ graph-it serve [options]
 
 Launches the full 25-tool MCP server process on `stdio`. The server:
 - Accepts MCP JSON-RPC messages from stdin (MCP revisions `2025-11-25` and earlier, and `2026-07-28`)
+- Sends task routing in the `instructions` field of its initialize result; see [Task routing for MCP clients](ai-integrations.md#task-routing-for-mcp-clients)
 - Serves the five bundled agent skills through the MCP Skills extension (`skills/list`, `skills/get`, `resources/read` on `skill://` URIs), unless `--no-skills` is set; see [Skills over MCP](ai-integrations.md#skills-over-mcp). If the skill files are missing from the install, it logs one warning on stderr and serves the tools only
 - Performs dependency analysis on the workspace
 - Returns results on stdout

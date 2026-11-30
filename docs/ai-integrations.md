@@ -59,6 +59,14 @@ For Codex CLI:
 codex mcp add graph-it-live --env WORKSPACE_ROOT=/path/to/project -- graph-it serve
 ```
 
+## Task routing for MCP clients
+
+The MCP server sends a short task routing in the `instructions` field of its initialize result (about 130 tokens),
+so an agent in a repository without `AGENTS.md` or the skills still knows when the graph helps: a known file or
+symbol gets a bounded direct read, an exported symbol gets one callers or impact query before an edit, and an
+unknown location, callers, impact or architecture go through Graph-It first. Clients that support `instructions`
+add it to the agent's context.
+
 ## Skills over MCP
 
 The MCP server also serves the five agent skills of the [Agent Plugin](#portable-agent-plugin) through the MCP
