@@ -89,6 +89,7 @@ export function complete(state, step, artifacts = {}) {
   Object.assign(state.artifacts, artifacts);
   state.running = null;
   log(state, 'done', step);
+  closeWhenFinished(state);
 }
 
 export function skip(state, step, reason) {
@@ -98,6 +99,7 @@ export function skip(state, step, reason) {
   state.done.push(step);
   state.skipped[step] = reason;
   log(state, 'skip', `${step}: ${reason}`);
+  closeWhenFinished(state);
 }
 
 export function gate(state, step, decision) {
@@ -107,6 +109,7 @@ export function gate(state, step, decision) {
     state.done.push(step);
     state.gates[step] = { decision, at: now() };
     log(state, 'gate', `${step} approved`);
+    closeWhenFinished(state);
     return;
   }
   if (decision !== 'reject') throw new AiddError('Gate decision must be "approve" or "reject".');
@@ -167,7 +170,13 @@ export function recordHandoff(state, agent, text) {
   log(state, 'handoff', agent);
 }
 
+// Completing the last step (merge, report or a final gate) closes the item, so a finished item never stays listed as open.
+function closeWhenFinished(state) {
+  if (!nextStep(state)) close(state);
+}
+
 export function close(state) {
+  if (state.closed) return;
   const next = nextStep(state);
   if (next) throw new AiddError(`${state.id} still has step "${next}" to do.`);
   state.closed = true;
@@ -254,7 +263,7 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   retier <id> <tier>                    change tier once
   override <id>                         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
-  close <id>                            all steps done`;
+  close <id>                            all steps done (the last done, skip or gate approve closes it already)`;
 
 export function run(argv, readText = (file) => readFileSync(file, 'utf8')) {
   const [command, id, ...rest] = argv;
