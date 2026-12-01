@@ -55,6 +55,20 @@ describe("pathSecurity", () => {
     );
   });
 
+  it("reads the first segment: a name starting with two dots stays inside", () => {
+    const root = path.resolve("/project");
+    expect(toWorkspaceRelativePath(path.join(root, "..a.ts"), root)).toBe("..a.ts");
+    expect(toWorkspaceRelativePath(path.join(root, "src", "..b", "c.ts"), root)).toBe("src/..b/c.ts");
+    expect(toWorkspaceRelativePath(path.resolve(root, "..", "x.ts"), root)).toBe("[external:x.ts]");
+    expect(toWorkspaceRelativePath(path.dirname(root), root)).toMatch(/^\[external:/);
+  });
+
+  it("keeps paths relative under a filesystem root (C:\\ on Windows)", () => {
+    const root = path.parse(process.cwd()).root;
+    expect(toWorkspaceRelativePath(path.join(root, "src", "a.ts"), root)).toBe("src/a.ts");
+    expect(toWorkspaceRelativePath(path.join(root, "..a.ts"), root)).toBe("..a.ts");
+  });
+
   it("accepts an existing file and rejects a missing path or a directory", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-root-"));
     temporaryPaths.push(root);

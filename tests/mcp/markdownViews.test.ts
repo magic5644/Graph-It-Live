@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARKDOWN_VIEW_TOOLS, renderToolMarkdown } from "../../src/mcp/markdownViews";
+import { MARKDOWN_VIEW_TOOLS, code, renderToolMarkdown } from "../../src/mcp/markdownViews";
 import { toolSchemas } from "../../src/mcp/types";
 
 describe("markdown views (#769)", () => {
@@ -90,5 +90,15 @@ describe("markdown views (#769)", () => {
     expect(text).toContain("## Rules (1)");
     expect(renderToolMarkdown("graphitlive_explore_architecture", { unitsFrom: "manifests", units: [] })).toContain("- Units from: detected projects");
     expect(renderToolMarkdown("graphitlive_explore_architecture", { units: [] })).not.toContain("Units from");
+  });
+});
+
+describe("code()", () => {
+  it("wraps a value in one inline code span that a table cell cannot split", () => {
+    expect(code("a`b")).toBe("`a'b`");
+    expect(code("a|b")).toBe("`a\\|b`");
+    expect(code("a\nb")).toBe("`a b`");
+    expect(code({ k: 1 })).toBe('`{"k":1}`');
+    expect(code(undefined)).toBe("``");
   });
 });
