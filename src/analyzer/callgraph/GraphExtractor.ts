@@ -41,7 +41,7 @@ import type { CallGraphEdge, CallGraphNode } from "./CallGraphIndexer";
 import { AutoImports, type AutoImport } from "./autoImports";
 import { importLocalNames, resolveDecoratorIdentities, resolveImportBindings, resolveNamedImportCalls } from "./importBindings";
 import { extractDecoratorApplications, NOT_EXTRACTED } from "./decoratorApplications";
-import type { FileDecorators } from "./decoratorTypes";
+import { DECORATOR_FILE, type FileDecorators } from "./decoratorTypes";
 import { isComponentFactory, type DeclarationReads } from "@/analyzer/utils/declarations";
 import { LOCAL_ONLY, resolvePythonImportCalls } from "./pythonImportBindings";
 import { fileReturns, type FileReturns } from "./returnedTypes";
@@ -398,8 +398,6 @@ function addEdge(seen: Map<string, CallGraphEdge>, edges: CallGraphEdge[], edge:
 }
 
 const VUE_FILE = /\.vue$/i;
-/** Files whose decorators are listed (#414): every TS/JS extension; SFC scripts are out of scope. */
-const DECORATOR_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 
 /** A Vue SFC's template uses, and the `@@import:` stubs of the import bindings they name. */
 interface TemplateGraph {

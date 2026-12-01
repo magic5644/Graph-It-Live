@@ -10,6 +10,9 @@ export type IdentityKind = "local" | "imported" | "global" | "unresolved";
 export const DECORATOR_TARGETS: readonly DecoratorTarget[] = ["class", "method", "property", "accessor", "parameter", "other"];
 export const IDENTITY_KINDS: readonly IdentityKind[] = ["local", "imported", "global", "unresolved"];
 
+/** Files whose decorators are listed: every TS/JS extension; Vue/Svelte SFC scripts are out of scope. */
+export const DECORATOR_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+
 /** Arguments: pure data built from tree nodes, never evaluated (ADR-414 section 4). */
 export type DecoratorValue =
   | { status: "resolved"; value: string | number | boolean | null | { identifier: string } }

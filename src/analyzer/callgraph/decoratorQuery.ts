@@ -1,0 +1,557 @@
+/**
+ * Decorator inventory over the call graph index (#414, ADR-414 section 5): one computation for the CLI,
+ * the MCP tool and the VS Code language model tool. Reads SQLite only; never reads a source file.
+ * Stored rows are read as untrusted (a cache may come from elsewhere): JSON parsed in try/catch, enums checked,
+ * rows outside the workspace skipped, every source-derived string escaped at render time.
+ */
+import path from "node:path";
+import type { Database, SqlValue } from "sql.js";
+import { compileFileScope, type CompiledFileScope } from "@/analyzer/graph-context/FileScopeMatcher";
+import { closestNames } from "@/analyzer/utils/SymbolLookup";
+import { normalizePath } from "@/shared/path";
+import { toWorkspaceRelativePath, validateWorkspacePath } from "@/shared/pathSecurity";
+import {
+  DECORATOR_FILE,
+  DECORATOR_TARGETS,
+  IDENTITY_KINDS,
+  type DecoratorArgument,
+  type DecoratorIdentity,
+  type DecoratorTarget,
+  type DecoratorValue,
+  type IdentityKind,
+} from "./decoratorTypes";
+
+export interface DecoratorQuery {
+  decorator?: string;
+  module?: string;
+  scope?: string;
+  target?: "class" | "method";
+  limit?: number;
+  offset?: number;
+}
+
+/** How a surface names an option (`--x` or `x`), the command a "Next:" step runs, and how to rebuild the index. */
+export interface QueryStyle {
+  option(name: string): string;
+  next(args: string): string;
+  reindex: string;
+}
+
+/** Count and first 20 entries, workspace-relative POSIX. */
+export interface FileList {
+  count: number;
+  first: { path: string; reason: string }[];
+}
+
+export interface DecoratorApplicationView {
+  file: string;
+  decorator: string;
+  call: boolean;
+  target: DecoratorTarget;
+  declaration: string | null;
+  className: string | null;
+  static: boolean;
+  visibility: string | null;
+  identity: Omit<DecoratorIdentity, "moduleIsPackage"> & { spelledAs: string; module: string | null };
+  arguments: DecoratorArgument[];
+  argumentsTruncated?: true;
+  argumentCount?: number;
+  capped?: true;
+  decoratorLocation: { line: number; column: number };
+  declarationLocation: { line: number; column: number } | null;
+}
+
+export interface FindDecoratorsResult {
+  applications: DecoratorApplicationView[];
+  total: number;
+  returned: number;
+  truncated: boolean;
+  nextOffset: number | null;
+  unsupported: { property: number; accessor: number; parameter: number; other: number };
+  identities: { name: string; module: string | null; kind: IdentityKind; count: number }[];
+  incompleteFiles: FileList;
+  notIndexedFiles: FileList;
+  skippedFiles: { count: number; byExtension: { extension: string; count: number }[] };
+}
+
+export const DEFAULT_DECORATOR_LIMIT = 100;
+/** Canonical JSON bytes of one page; rows past it move to the next page (at least one row per page). */
+const PAGE_BYTE_BUDGET = 256 * 1024;
+const LISTED_FILES = 20;
+/** Invisible and control characters shown as `\u{XXXX}` in every output (bidi, zero-width, tags, separators). */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu;
+/** Values that may appear in a hint (`Closest`, `Did you mean`): plain names and paths only. */
+const HINT_NAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/;
+const HINT_PATH = /^[\w@./+*-]+$/;
+const GLOB_CHARACTER = /[*?[]/;
+
+/** Escapes invisible and control characters as `\u{XXXX}`; a backslash is never touched. */
+export function escapeInvisible(value: string): string {
+  return value.replaceAll(INVISIBLE, (character) => String.raw`\u{${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}}`);
+}
+
+// ---------------------------------------------------------------------------
+// Rows
+// ---------------------------------------------------------------------------
+
+interface StoredRow {
+  path: string;
+  target: DecoratorTarget;
+  declaration: string | null;
+  className: string | null;
+  isStatic: boolean;
+  visibility: string | null;
+  spelled: string;
+  isCall: boolean;
+  kind: IdentityKind;
+  name: string | null;
+  module: string | null;
+  moduleIsPackage: boolean;
+  importedFrom: string | null;
+  specifier: string | null;
+  via: string | null;
+  reason: string | null;
+  arguments: string;
+  argumentCount: number | null;
+  capped: boolean;
+  decoratorLine: number;
+  decoratorCol: number;
+  declarationLine: number | null;
+  declarationCol: number | null;
+}
+
+const ROW_COLUMNS = `path, target, declaration, class_name, is_static, visibility, spelled, is_call, identity_kind,
+  identity_name, identity_module, module_is_package, imported_from, specifier, via, identity_reason, arguments,
+  argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col`;
+
+const text = (value: SqlValue): string | null => (typeof value === "string" ? value : null);
+const integer = (value: SqlValue): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
+
+/** A stored row, or null when it does not hold what this schema writes (rows from a foreign cache). */
+function toStoredRow(values: SqlValue[]): StoredRow | null {
+  const [filePath, target, declaration, className, isStatic, visibility, spelled, isCall, kind] = values;
+  const [name, module, moduleIsPackage, importedFrom, specifier, via, reason, args, argumentCount, capped] = values.slice(9);
+  const [decoratorLine, decoratorCol, declarationLine, declarationCol] = values.slice(19);
+  if (typeof filePath !== "string" || typeof spelled !== "string") return null;
+  if (!DECORATOR_TARGETS.includes(target as DecoratorTarget) || !IDENTITY_KINDS.includes(kind as IdentityKind)) return null;
+  const line = integer(decoratorLine);
+  const column = integer(decoratorCol);
+  if (line === null || column === null) return null;
+  return {
+    path: filePath, target: target as DecoratorTarget, declaration: text(declaration), className: text(className),
+    isStatic: isStatic === 1, visibility: text(visibility), spelled, isCall: isCall === 1, kind: kind as IdentityKind,
+    name: text(name), module: text(module), moduleIsPackage: moduleIsPackage === 1, importedFrom: text(importedFrom),
+    specifier: text(specifier), via: text(via), reason: text(reason), arguments: text(args) ?? "[]",
+    argumentCount: integer(argumentCount), capped: capped === 1, decoratorLine: line, decoratorCol: column,
+    declarationLine: integer(declarationLine), declarationCol: integer(declarationCol),
+  };
+}
+
+interface IndexedFile {
+  path: string;
+  parseError: string | null;
+  indexError: string | null;
+}
+
+interface ScopeData {
+  rows: StoredRow[];
+  files: IndexedFile[];
+}
+
+/** Rows and indexed files in scope: SQL GLOB is a superset, each distinct path is confirmed by `matches()`. */
+function readScope(db: Database, scope: CompiledFileScope, style: QueryStyle): ScopeData {
+  try {
+    const fileValues = db.exec("SELECT path, parse_error, index_error FROM file_index WHERE path GLOB ?", [scope.sqlGlob])[0]?.values ?? [];
+    const confirmed = new Map<string, boolean>();
+    const inScope = (filePath: string) => {
+      let known = confirmed.get(filePath);
+      if (known === undefined) {
+        known = scope.matches(filePath);
+        confirmed.set(filePath, known);
+      }
+      return known;
+    };
+    const files = fileValues
+      .filter(([filePath]) => typeof filePath === "string" && inScope(filePath))
+      .map(([filePath, parseError, indexError]) => ({ path: String(filePath), parseError: text(parseError), indexError: text(indexError) }));
+    const rowValues = db.exec(
+      `SELECT ${ROW_COLUMNS} FROM decorator_applications WHERE path GLOB ? ORDER BY path, decorator_line, decorator_col`,
+      [scope.sqlGlob],
+    )[0]?.values ?? [];
+    const rows = rowValues.map(toStoredRow).filter((row): row is StoredRow => row !== null && inScope(row.path));
+    return { rows, files };
+  } catch {
+    throw new Error(`The decorator index cannot be read; rebuild it with ${style.reindex}.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Query validation and scope
+// ---------------------------------------------------------------------------
+
+function isRelativeSpecifier(module: string): boolean {
+  return module === "." || module === ".." || module.startsWith("./") || module.startsWith("../");
+}
+
+function validateQuery(query: DecoratorQuery, style: QueryStyle): void {
+  if (query.module !== undefined && query.decorator === undefined) {
+    throw new Error(`${style.option("module")} needs ${style.option("decorator")}; pass ${style.option("decorator")} <name>.`);
+  }
+  if (query.module !== undefined && isRelativeSpecifier(query.module)) {
+    throw new Error(`Module "${escapeInvisible(query.module)}" is a relative specifier; pass the workspace-relative path (e.g. src/auth.ts).`);
+  }
+}
+
+interface ResolvedScope {
+  /** As the user wrote it, for messages. */
+  label: string;
+  pattern: string;
+  compiled: CompiledFileScope;
+}
+
+function outsideWorkspace(input: string, error: unknown): Error {
+  const viaLink = error instanceof Error && error.message.includes("symbolic link");
+  return new Error(viaLink
+    ? `Scope "${escapeInvisible(input)}" escapes workspace through a symbolic link; use a path inside the workspace.`
+    : `Scope "${escapeInvisible(input)}" is outside workspace; use a path inside the workspace.`);
+}
+
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end -= 1;
+  return value.slice(0, end);
+}
+
+/** The folder part of a pattern before its first wildcard: what must stay inside the workspace on disk. */
+function staticPrefix(pattern: string): string {
+  const wildcard = pattern.search(GLOB_CHARACTER);
+  if (wildcard < 0) return pattern;
+  const slash = pattern.lastIndexOf("/", wildcard);
+  return slash < 0 ? "." : pattern.slice(0, slash) || "/";
+}
+
+/**
+ * A file, a directory (`dir` reads as `dir/**`) or a glob, workspace-relative or absolute inside the workspace.
+ * A file is one the index holds; anything else without a wildcard is a directory.
+ */
+function resolveScope(db: Database, workspaceRoot: string, input: string | undefined): ResolvedScope {
+  if (input === undefined) return { label: "the workspace", pattern: "**", compiled: compileFileScope(workspaceRoot, "**") };
+  const normalized = input.replaceAll("\\", "/");
+  // Only path checks become "outside workspace": the words classifyError maps to exit 5.
+  const inWorkspace = <T>(check: () => T): T => {
+    try {
+      return check();
+    } catch (error) {
+      throw outsideWorkspace(input, error);
+    }
+  };
+  inWorkspace(() => validateWorkspacePath(staticPrefix(normalized), workspaceRoot));
+  let pattern = trimTrailingSlashes(normalized);
+  if (!GLOB_CHARACTER.test(pattern)) {
+    // `workspaceRoot` is normalized (forward slashes): a posix join keeps a drive root intact on every OS.
+    const absolute = normalizePath(path.posix.isAbsolute(pattern) || /^[a-z]:\//i.test(pattern) ? pattern : path.posix.join(workspaceRoot, pattern));
+    const isFile = indexHolds(db, absolute);
+    if (!isFile) pattern = pattern === "" || pattern === "." ? "**" : `${pattern}/**`;
+  }
+  return { label: `"${escapeInvisible(normalized)}"`, pattern, compiled: inWorkspace(() => compileFileScope(workspaceRoot, pattern)) };
+}
+
+/** Whether the index holds `filePath`; an unreadable index answers no and fails at the next read. */
+function indexHolds(db: Database, filePath: string): boolean {
+  try {
+    return db.exec("SELECT 1 FROM file_index WHERE path = ?", [filePath])[0] !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Directories and files of the index close to a scope that matched nothing. */
+function closestScopes(files: IndexedFile[], workspaceRoot: string, scope: ResolvedScope): string[] {
+  const candidates = new Set<string>();
+  for (const { path: filePath } of files) {
+    const relative = relativePath(filePath, workspaceRoot);
+    if (!relative) continue;
+    candidates.add(relative);
+    for (let folder = path.posix.dirname(relative); folder !== "."; folder = path.posix.dirname(folder)) candidates.add(`${folder}/**`);
+  }
+  return closestNames([...candidates], scope.pattern).filter((candidate) => HINT_PATH.test(candidate) && !candidate.startsWith("-"));
+}
+
+// ---------------------------------------------------------------------------
+// Filters and summary
+// ---------------------------------------------------------------------------
+
+function relativePath(filePath: string, workspaceRoot: string): string | null {
+  const relative = toWorkspaceRelativePath(filePath, workspaceRoot);
+  return relative.startsWith("[external:") ? null : relative;
+}
+
+/** A stored module as shown: workspace-relative for a file, the specifier for a package. */
+function shownModule(value: string | null, isPackage: boolean, workspaceRoot: string): string | null {
+  if (value === null || isPackage || !path.isAbsolute(value)) return value;
+  return toWorkspaceRelativePath(value, workspaceRoot);
+}
+
+function matchesName(row: StoredRow, decorator: string): boolean {
+  if (row.name === decorator) return true;
+  return (row.kind === "global" || row.kind === "unresolved") && row.spelled === decorator;
+}
+
+function matchesModule(row: StoredRow, module: string, workspaceRoot: string): boolean {
+  return shownModule(row.module, row.moduleIsPackage, workspaceRoot) === module
+    || shownModule(row.importedFrom, row.moduleIsPackage, workspaceRoot) === module;
+}
+
+interface Filters {
+  decorator?: string;
+  module?: string;
+  target?: "class" | "method";
+}
+
+function isListed(row: StoredRow): boolean {
+  return row.target === "class" || row.target === "method";
+}
+
+function applyFilters(rows: StoredRow[], filters: Filters, workspaceRoot: string): StoredRow[] {
+  return rows.filter((row) =>
+    (filters.decorator === undefined || matchesName(row, filters.decorator))
+    && (filters.module === undefined || matchesModule(row, filters.module, workspaceRoot))
+    && (filters.target === undefined || !isListed(row) || row.target === filters.target));
+}
+
+function unsupportedCounts(rows: StoredRow[]): FindDecoratorsResult["unsupported"] {
+  const counts = { property: 0, accessor: 0, parameter: 0, other: 0 };
+  for (const row of rows) if (!isListed(row)) counts[row.target as keyof typeof counts] += 1;
+  return counts;
+}
+
+function identitiesOf(rows: StoredRow[], workspaceRoot: string): FindDecoratorsResult["identities"] {
+  const groups = new Map<string, FindDecoratorsResult["identities"][number]>();
+  for (const row of rows) {
+    const name = escapeInvisible(row.name ?? row.spelled);
+    const module = escapeOptional(shownModule(row.module, row.moduleIsPackage, workspaceRoot));
+    const key = JSON.stringify([name, module, row.kind]);
+    const group = groups.get(key) ?? { name, module, kind: row.kind, count: 0 };
+    group.count += 1;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || compareText(a.name, b.name) || compareText(a.module ?? "", b.module ?? ""));
+}
+
+function compareText(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+function fileList(entries: { path: string; reason: string }[], workspaceRoot: string): FileList {
+  const shown = entries.flatMap((entry) => {
+    const relative = relativePath(entry.path, workspaceRoot);
+    return relative === null ? [] : [{ path: escapeInvisible(relative), reason: escapeInvisible(entry.reason) }];
+  });
+  return { count: shown.length, first: shown.slice(0, LISTED_FILES) };
+}
+
+function skippedFiles(files: IndexedFile[]): FindDecoratorsResult["skippedFiles"] {
+  const byExtension = new Map<string, number>();
+  for (const { path: filePath } of files) {
+    if (DECORATOR_FILE.test(filePath)) continue;
+    const extension = path.posix.extname(filePath).toLowerCase() || "(none)";
+    byExtension.set(extension, (byExtension.get(extension) ?? 0) + 1);
+  }
+  const list = [...byExtension].map(([extension, count]) => ({ extension, count })).sort((a, b) => b.count - a.count || compareText(a.extension, b.extension));
+  return { count: list.reduce((sum, entry) => sum + entry.count, 0), byExtension: list };
+}
+
+// ---------------------------------------------------------------------------
+// Views (render-time escape, workspace-relative paths)
+// ---------------------------------------------------------------------------
+
+function escapeOptional(value: string | null): string | null {
+  return value === null ? null : escapeInvisible(value);
+}
+
+function escapeValue(value: DecoratorValue): DecoratorValue {
+  if (value.status === "unresolved") return { ...value, text: escapeInvisible(value.text) };
+  const inner = value.value;
+  if (Array.isArray(inner)) return { status: value.status, value: inner.map(escapeValue) };
+  if (typeof inner === "string") return { status: "resolved", value: escapeInvisible(inner) };
+  if (inner !== null && typeof inner === "object" && "identifier" in inner && typeof inner.identifier === "string") {
+    return { status: "resolved", value: { identifier: escapeInvisible(inner.identifier) } };
+  }
+  if (inner !== null && typeof inner === "object") {
+    const entries = Object.entries(inner as Record<string, DecoratorValue>).map(([key, item]) => [escapeInvisible(key), escapeValue(item)] as const);
+    return { status: value.status, value: Object.fromEntries(entries) };
+  }
+  return value;
+}
+
+function escapeArgument(argument: DecoratorArgument): DecoratorArgument {
+  const textFields = { text: escapeInvisible(argument.text), ...(argument.textTruncated ? { textTruncated: true as const } : {}) };
+  if ("valueTruncated" in argument) return { status: "partial", valueTruncated: true, ...textFields };
+  return { ...escapeValue(argument as DecoratorValue), ...textFields };
+}
+
+/** Stored arguments, or one unreadable entry when the cache holds no valid list. */
+function parseArguments(stored: string): DecoratorArgument[] {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === "object" && entry !== null && typeof (entry as { text?: unknown }).text === "string")) {
+      return (parsed as DecoratorArgument[]).map(escapeArgument);
+    }
+  } catch {
+    // Not JSON: shown as unreadable below.
+  }
+  return [{ status: "unresolved", text: "(unreadable)" }];
+}
+
+function parseVia(stored: string | null, workspaceRoot: string): string[] {
+  if (stored === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    return Array.isArray(parsed)
+      ? parsed.filter((entry): entry is string => typeof entry === "string").slice(0, 10).map((entry) => escapeInvisible(toWorkspaceRelativePath(entry, workspaceRoot)))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function toView(row: StoredRow, workspaceRoot: string): DecoratorApplicationView {
+  return {
+    file: escapeInvisible(toWorkspaceRelativePath(row.path, workspaceRoot)),
+    decorator: escapeInvisible(row.name ?? row.spelled),
+    call: row.isCall,
+    target: row.target,
+    declaration: escapeOptional(row.declaration),
+    className: escapeOptional(row.className),
+    static: row.isStatic,
+    visibility: escapeOptional(row.visibility),
+    identity: {
+      kind: row.kind,
+      name: escapeOptional(row.name),
+      spelledAs: escapeInvisible(row.spelled),
+      module: escapeOptional(shownModule(row.module, row.moduleIsPackage, workspaceRoot)),
+      importedFrom: escapeOptional(shownModule(row.importedFrom, row.moduleIsPackage, workspaceRoot)),
+      specifier: escapeOptional(row.specifier),
+      via: parseVia(row.via, workspaceRoot),
+      reason: escapeOptional(row.reason),
+    },
+    arguments: parseArguments(row.arguments),
+    ...(row.argumentCount === null ? {} : { argumentsTruncated: true as const, argumentCount: row.argumentCount }),
+    ...(row.capped ? { capped: true as const } : {}),
+    decoratorLocation: { line: row.decoratorLine, column: row.decoratorCol },
+    declarationLocation: row.declarationLine === null || row.declarationCol === null ? null : { line: row.declarationLine, column: row.declarationCol },
+  };
+}
+
+/** The rows of one page that fit the byte budget, at least one. */
+function pageOf(rows: StoredRow[], offset: number, limit: number, workspaceRoot: string): DecoratorApplicationView[] {
+  const views: DecoratorApplicationView[] = [];
+  let bytes = 0;
+  for (const row of rows.slice(offset, offset + limit)) {
+    const view = toView(row, workspaceRoot);
+    bytes += Buffer.byteLength(JSON.stringify(view), "utf8");
+    if (views.length > 0 && bytes > PAGE_BYTE_BUDGET) break;
+    views.push(view);
+  }
+  return views;
+}
+
+// ---------------------------------------------------------------------------
+// Empty results
+// ---------------------------------------------------------------------------
+
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+}
+
+function unsupportedNote(unsupported: FindDecoratorsResult["unsupported"]): string {
+  const parts = ([["property", "properties"], ["accessor", "accessors"], ["parameter", "parameters"], ["other", "other targets"]] as const)
+    .filter(([key]) => unsupported[key] > 0)
+    .map(([key, label]) => `${unsupported[key]} on ${label}`);
+  return parts.length > 0 ? ` ${parts.join(", ")} not listed.` : "";
+}
+
+/** Names of the scope with their counts, closest to `decorator` first; only plain names enter a hint. */
+function closestDecorators(rows: StoredRow[], decorator: string): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const name = row.name ?? row.spelled;
+    if (HINT_NAME.test(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const close = closestNames([...counts.keys()], decorator);
+  if (close.length === 0) return " No close name found.";
+  const listed = close.map((name) => name + " (" + String(counts.get(name) ?? 0) + ")");
+  return ` Closest names found: ${listed.join(", ")}.`;
+}
+
+function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: ResolvedScope, style: QueryStyle, workspaceRoot: string): Error {
+  const indexed = data.files.filter((file) => file.indexError === null && DECORATOR_FILE.test(file.path)).length;
+  const inScope = `in ${scope.label}`;
+  if (query.decorator === undefined) {
+    const withoutTarget = query.target === undefined ? 0 : applyFilters(data.rows, {}, workspaceRoot).filter(isListed).length;
+    const parseErrors = data.files.filter((file) => file.parseError !== null).length;
+    const targetNote = withoutTarget > 0 ? ` ${plural(withoutTarget, "application")} without ${style.option("target")}.` : "";
+    return new Error(`No decorator application found ${inScope} (${plural(indexed, "file")} indexed, ${parseErrors} with parse errors).${targetNote}${unsupportedNote(unsupportedCounts(data.rows))}`);
+  }
+  const decorator = escapeInvisible(query.decorator);
+  const byName = applyFilters(data.rows, { decorator: query.decorator }, workspaceRoot).filter(isListed);
+  if (byName.length > 0) {
+    const filters = [
+      query.module === undefined ? "" : ` from module "${escapeInvisible(query.module)}"`,
+      query.target === undefined ? "" : ` with target ${query.target}`,
+    ].join("");
+    const without = [
+      query.module === undefined ? null : [applyFilters(data.rows, { ...query, module: undefined }, workspaceRoot).filter(isListed).length, "module"] as const,
+      query.target === undefined ? null : [applyFilters(data.rows, { ...query, target: undefined }, workspaceRoot).filter(isListed).length, "target"] as const,
+    ].flatMap((entry) => (entry ? [`${plural(entry[0], "application")} without ${style.option(entry[1])}`] : []));
+    return new Error(`No application of decorator "${decorator}"${filters} ${inScope}; ${without.join(", ")}.`);
+  }
+  const unsupported = unsupportedNote(unsupportedCounts(applyFilters(data.rows, { decorator: query.decorator }, workspaceRoot)));
+  const closest = closestDecorators(data.rows.filter(isListed), query.decorator);
+  const next = style.next(`without ${style.option("decorator")}`);
+  return new Error(`No application of decorator "${decorator}" ${inScope} (${plural(indexed, "file")} indexed).${unsupported}${closest} Next: run ${next} to list all.`);
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/**
+ * Applications of class and method decorators matching `query`, ordered by file, line and column, with a
+ * summary over the whole filtered scope. Throws a one-line error for an invalid query, a scope outside the
+ * workspace or matching no file, an empty result, an offset past the end, or an unreadable index.
+ */
+export function findDecoratorsInDb(db: Database, workspaceRoot: string, query: DecoratorQuery, style: QueryStyle): FindDecoratorsResult {
+  validateQuery(query, style);
+  const root = normalizePath(workspaceRoot);
+  const scope = resolveScope(db, root, query.scope);
+  const data = readScope(db, scope.compiled, style);
+  if (query.scope !== undefined && data.files.length === 0) {
+    const all = readScope(db, compileFileScope(root, "**"), style);
+    const closest = closestScopes(all.files, root, scope);
+    const hint = closest.length > 0 ? ` Closest: ${closest.join(", ")}.` : "";
+    throw new Error(`Scope ${scope.label} matches no indexed file.${hint} Next: check the path.`);
+  }
+  const filtered = applyFilters(data.rows, query, root);
+  const listed = filtered.filter(isListed);
+  if (listed.length === 0) throw emptyResultError(data, query, scope, style, root);
+  const offset = query.offset ?? 0;
+  if (offset >= listed.length) {
+    throw new Error(`Offset ${offset} is beyond the ${plural(listed.length, "application")}; use ${style.option("offset")} 0 to ${listed.length - 1}.`);
+  }
+  const applications = pageOf(listed, offset, query.limit ?? DEFAULT_DECORATOR_LIMIT, root);
+  const end = offset + applications.length;
+  return {
+    applications,
+    total: listed.length,
+    returned: applications.length,
+    truncated: end < listed.length,
+    nextOffset: end < listed.length ? end : null,
+    unsupported: unsupportedCounts(filtered),
+    identities: identitiesOf(listed, root),
+    incompleteFiles: fileList(data.files.flatMap((file) => (file.parseError === null ? [] : [{ path: file.path, reason: file.parseError }])), root),
+    notIndexedFiles: fileList(data.files.flatMap((file) => (file.indexError === null ? [] : [{ path: file.path, reason: file.indexError }])), root),
+    skippedFiles: skippedFiles(data.files),
+  };
+}
