@@ -139,7 +139,9 @@ describe.skipIf(!distExists)("graph-it decorators (E2E)", { timeout: 120_000 }, 
     [["--offset", "7"], 1, "Error: Offset 7 is beyond the 7 applications; use --offset 0 to 6.\n"],
     [["--decorator"], 1, "Error: --decorator needs a value. Run graph-it decorators --help for its options.\n"],
     [["--format", "xml"], 4, "Error: graph-it decorators does not write --format xml: use text, json, toon, markdown.\n"],
-  ])("fails on %j with exit %i and one line, nothing on stdout (A5.5-A5.11, A6.4, A7.2)", (args, status, stderr) => {
+    [["--target", "module"], 1, 'Error: "--target" must be one of class, method; got "module".\n'],
+    [["--decorator", "A", "--decorator", "B"], 1, "Error: --decorator is given twice; pass it once.\n"],
+  ])("fails on %j with exit %i and one line, nothing on stdout (A5.5-A5.11 incl. A5.10, A6.4, A7.2)", (args, status, stderr) => {
     const result = cli(...args);
 
     expect(result.status).toBe(status);

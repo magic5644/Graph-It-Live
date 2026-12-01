@@ -34,6 +34,9 @@ function readParams(args: string[]): Record<string, unknown> {
   const params: Record<string, unknown> = {};
   const value = (name: string) => {
     const index = args.indexOf(`--${name}`);
+    if (index >= 0 && args.includes(`--${name}`, index + 1)) {
+      throw new CliError(`--${name} is given twice; pass it once.`, ExitCode.GENERAL_ERROR);
+    }
     return index < 0 ? undefined : args[index + 1];
   };
   for (const name of STRING_OPTIONS) {
@@ -49,9 +52,14 @@ function readParams(args: string[]): Record<string, unknown> {
 
 export async function run(args: string[], runtime: CliRuntime, format: CliOutputFormat): Promise<string> {
   const parsed = parseToolParams(FindDecoratorsParamsSchema, readParams(args));
-  if (!parsed.success) throw new CliError(parsed.error.replaceAll(/\b(decorator|module|scope|target|limit|offset)\b/g, "--$1"), ExitCode.GENERAL_ERROR);
+  // The schema names its parameters as quoted keys (`"limit" must be …`): only those become CLI options.
+  if (!parsed.success) throw new CliError(parsed.error.replaceAll(/"(decorator|module|scope|target|limit|offset)"(?= must| is)/g, '"--$1"'), ExitCode.GENERAL_ERROR);
   const result = await executeFindDecorators(parsed.data, CLI_DECORATOR_STYLE);
   if (format === "text") return renderDecoratorsText(result);
-  if (format === "markdown") return renderToolMarkdown("find_decorators", result) ?? "";
+  if (format === "markdown") {
+    const markdown = renderToolMarkdown("find_decorators", result);
+    if (markdown === undefined) throw new CliError("graph-it decorators has no markdown view.", ExitCode.UNSUPPORTED_FORMAT);
+    return markdown;
+  }
   return formatOutput(result, format, "decorators", runtime.workspaceRoot);
 }

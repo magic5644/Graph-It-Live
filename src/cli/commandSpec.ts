@@ -151,7 +151,7 @@ function readOption(command: string, spec: CommandSpec, token: string, next: str
     return { tokens: [name, token.slice(equals + 1)], used: 1 };
   }
   // A negative number (`--offset -1`) is a value to refuse with its range, never an option name.
-  const hasValue = next !== undefined && (!next.startsWith("-") || next === "-" || /^-\d/.test(next));
+  const hasValue = next !== undefined && (!next.startsWith("-") || next === "-" || /^-\d+(\.\d+)?$/.test(next));
   if (kind === "value" && !hasValue) throw new CliError(`${name} needs a value. ${helpHint(command)}`, ExitCode.GENERAL_ERROR);
   return kind !== "flag" && hasValue ? { tokens: [name, next], used: 2 } : { tokens: [name], used: 1 };
 }

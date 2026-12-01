@@ -1288,13 +1288,12 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   }
 
   /**
-   * A TS/JS file that could not be indexed keeps a marker row with a fixed reason; the log line holds that
-   * reason and the workspace-relative path only, never the error message. Other languages keep the plain skip.
+   * A TS/JS file that could not be indexed keeps a marker row with a fixed reason (listed by notIndexedFiles);
+   * the always-on output channel gets that reason only, never a path or the error message. Other languages
+   * keep the plain skip.
    */
   private recordNotIndexed(indexer: CallGraphIndexer, job: IndexJob, reason: IndexErrorReason): void {
-    const root = this.getWorkspaceRoot();
-    const shown = root ? normalizePath(path.relative(root, job.filePath)) : path.basename(job.filePath);
-    this.log(`[CallGraph] Not indexed (${reason}): ${shown}`);
+    this.log(`[CallGraph] A file was not indexed (${reason})`);
     if (!recordsIndexFailures(job.lang)) return;
     try {
       indexer.markNotIndexed(job.filePath, job.lang, reason);

@@ -64,7 +64,7 @@ describe.runIf(HAS_WASM)("call graph pass: failures recorded and decorator depen
     expect(identityOf(indexer, "src/late.ts")).toEqual([["unresolved", null, 'module "./late-deco" not found']]);
   });
 
-  it("reads and parses no source file on a warm run with nothing changed (A9.5, A9.7)", async () => {
+  it("reads and parses no source file on a warm run with nothing changed (A9.5, A9.6, A9.7)", async () => {
     await indexOnce();
     const extractFile = vi.spyOn(GraphExtractor.prototype, "extractFile");
     const extractSource = vi.spyOn(GraphExtractor.prototype, "extractSource");
@@ -76,7 +76,7 @@ describe.runIf(HAS_WASM)("call graph pass: failures recorded and decorator depen
     expect(identityOf(indexer, "src/service.ts")).toEqual([["imported", abs("src/auth.ts"), null]]);
   });
 
-  it("records a failed extraction with a fixed word and retries it on the next pass", async () => {
+  it("records a failed extraction with a fixed word and retries it on the next pass (F-06)", async () => {
     const real = GraphExtractor.prototype.extractFile;
     const failing = vi.spyOn(GraphExtractor.prototype, "extractFile").mockImplementation(function (this: GraphExtractor, filePath, ...rest) {
       if (filePath === abs("src/service.ts")) return Promise.reject(new Error(`cannot parse ${filePath}: secret source text`));

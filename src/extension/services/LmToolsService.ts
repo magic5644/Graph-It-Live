@@ -1595,7 +1595,8 @@ export class LmToolsService {
         ): Promise<vscode.LanguageModelToolResult> => {
           const callGraphService = this.provider.getCallGraphViewServiceForLmTools();
           const rootDir = this.getWorkspaceRoot();
-          if (!callGraphService || !rootDir) return this.errorResult('No workspace open.');
+          if (!rootDir) return this.errorResult('No workspace open.');
+          if (!callGraphService) return this.errorResult(CALL_GRAPH_UNAVAILABLE);
           try {
             // Same schema, query and messages as the MCP tool; the index is built or refreshed first.
             const params = FindDecoratorsParamsSchema.parse(withoutResponseFormat(options.input));

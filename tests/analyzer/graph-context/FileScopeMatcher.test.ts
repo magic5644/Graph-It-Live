@@ -96,7 +96,7 @@ describe('compileFileScope', () => {
     expect(scope.matches(longPath.slice(0, 1024))).toBe(true);
   });
 
-  it('answers a pattern with many star runs on a path that does not match', () => {
+  it('answers a pattern with many star runs on a path that does not match (F-02)', () => {
     const pattern = `src/${'*a'.repeat(200)}b.ts`;
     const scope = compileFileScope('/workspace', pattern);
 

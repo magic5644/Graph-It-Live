@@ -1,7 +1,7 @@
 /**
  * Decorator inventory over the call graph index (#414, ADR-414 section 5): one computation for the CLI,
  * the MCP tool and the VS Code language model tool. Reads SQLite only; never reads a source file.
- * Stored rows are read as untrusted (a cache may come from elsewhere): JSON parsed in try/catch, enums checked,
+ * Stored rows are checked before use (a cache may come from elsewhere): JSON and value shapes, enums,
  * rows outside the workspace skipped, every source-derived string escaped at render time.
  */
 import path from "node:path";
@@ -265,6 +265,16 @@ function indexHolds(db: Database, filePath: string): boolean {
   }
 }
 
+/** Every path of the index, for a hint only (no decorator row is read). */
+function indexedFiles(db: Database, style: QueryStyle): IndexedFile[] {
+  try {
+    const values = db.exec("SELECT path FROM file_index")[0]?.values ?? [];
+    return values.flatMap(([file]) => (typeof file === "string" ? [{ path: file, parseError: null, indexError: null }] : []));
+  } catch {
+    throw new Error(`The decorator index cannot be read; rebuild it with ${style.reindex}.`);
+  }
+}
+
 /** Directories and files of the index close to a scope that matched nothing. */
 function closestScopes(files: IndexedFile[], workspaceRoot: string, scope: ResolvedScope): string[] {
   const candidates = new Set<string>();
@@ -370,36 +380,51 @@ function escapeOptional(value: string | null): string | null {
   return value === null ? null : escapeInvisible(value);
 }
 
-function escapeValue(value: DecoratorValue): DecoratorValue {
-  if (value.status === "unresolved") return { ...value, text: escapeInvisible(value.text) };
-  const inner = value.value;
-  if (Array.isArray(inner)) return { status: value.status, value: inner.map(escapeValue) };
+/** Nesting a stored value may have; deeper (only a foreign cache) reads as unreadable. */
+const MAX_STORED_DEPTH = 16;
+const VALUE_STATUSES = new Set(["resolved", "partial", "unresolved"]);
+
+class UnreadableValue extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A stored value with invisible characters escaped; throws UnreadableValue on any shape this schema never writes. */
+function escapeValue(stored: unknown, depth = 0): DecoratorValue {
+  if (!isRecord(stored) || !VALUE_STATUSES.has(stored.status as string) || depth > MAX_STORED_DEPTH) throw new UnreadableValue();
+  if (stored.status === "unresolved") {
+    if (typeof stored.text !== "string") throw new UnreadableValue();
+    return { status: "unresolved", text: escapeInvisible(stored.text), ...(stored.textTruncated === true ? { textTruncated: true as const } : {}) };
+  }
+  const status = stored.status as "resolved" | "partial";
+  const inner = stored.value;
+  if (Array.isArray(inner)) return { status, value: inner.map((item) => escapeValue(item, depth + 1)) };
   if (typeof inner === "string") return { status: "resolved", value: escapeInvisible(inner) };
-  if (inner !== null && typeof inner === "object" && "identifier" in inner && typeof inner.identifier === "string") {
+  if (inner === null || typeof inner === "number" || typeof inner === "boolean") return { status: "resolved", value: inner };
+  if (!isRecord(inner)) throw new UnreadableValue();
+  if (typeof inner.identifier === "string" && Object.keys(inner).length === 1) {
     return { status: "resolved", value: { identifier: escapeInvisible(inner.identifier) } };
   }
-  if (inner !== null && typeof inner === "object") {
-    const entries = Object.entries(inner as Record<string, DecoratorValue>).map(([key, item]) => [escapeInvisible(key), escapeValue(item)] as const);
-    return { status: value.status, value: Object.fromEntries(entries) };
-  }
-  return value;
+  const entries = Object.entries(inner).map(([key, item]) => [escapeInvisible(key), escapeValue(item, depth + 1)] as const);
+  return { status, value: Object.fromEntries(entries) };
 }
 
-function escapeArgument(argument: DecoratorArgument): DecoratorArgument {
-  const textFields = { text: escapeInvisible(argument.text), ...(argument.textTruncated ? { textTruncated: true as const } : {}) };
-  if ("valueTruncated" in argument) return { status: "partial", valueTruncated: true, ...textFields };
-  return { ...escapeValue(argument as DecoratorValue), ...textFields };
+function escapeArgument(stored: unknown): DecoratorArgument {
+  if (!isRecord(stored) || typeof stored.text !== "string") throw new UnreadableValue();
+  const textFields = { text: escapeInvisible(stored.text), ...(stored.textTruncated === true ? { textTruncated: true as const } : {}) };
+  if (stored.valueTruncated === true) return { status: "partial", valueTruncated: true, ...textFields };
+  // A top-level unresolved argument's text is the argument text itself.
+  return { ...escapeValue(stored), ...textFields };
 }
 
-/** Stored arguments, or one unreadable entry when the cache holds no valid list. */
+/** Stored arguments, or one unreadable entry when the cache holds anything this schema does not write. */
 function parseArguments(stored: string): DecoratorArgument[] {
   try {
     const parsed: unknown = JSON.parse(stored);
-    if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === "object" && entry !== null && typeof (entry as { text?: unknown }).text === "string")) {
-      return (parsed as DecoratorArgument[]).map(escapeArgument);
-    }
+    if (Array.isArray(parsed)) return parsed.map(escapeArgument);
   } catch {
-    // Not JSON: shown as unreadable below.
+    // Not JSON, or a value of another shape: shown as unreadable below.
   }
   return [{ status: "unresolved", text: "(unreadable)" }];
 }
@@ -528,8 +553,7 @@ export function findDecoratorsInDb(db: Database, workspaceRoot: string, query: D
   const scope = resolveScope(db, root, query.scope);
   const data = readScope(db, scope.compiled, style);
   if (query.scope !== undefined && data.files.length === 0) {
-    const all = readScope(db, compileFileScope(root, "**"), style);
-    const closest = closestScopes(all.files, root, scope);
+    const closest = closestScopes(indexedFiles(db, style), root, scope);
     const hint = closest.length > 0 ? ` Closest: ${closest.join(", ")}.` : "";
     throw new Error(`Scope ${scope.label} matches no indexed file.${hint} Next: check the path.`);
   }
