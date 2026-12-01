@@ -32,29 +32,65 @@ export interface ToonOptions {
   escapeValues?: boolean;
 }
 
+/** Characters written with a backslash: delimiters, the backslash itself, and control characters. */
+const ESCAPED_CHARACTERS = /[\\,[\]|\p{Cc}]/gu;
+/** Characters after a backslash that stand for themselves: backslash, comma, brackets, pipe. */
+const ESCAPED_DELIMITERS = String.raw`\,[]|`;
+const ESCAPED_CODE_POINT = /^\{([0-9a-fA-F]{1,6})\}/;
+
 /**
- * Escape special characters in TOON values
- * Escapes: commas, brackets, pipes
+ * Escape special characters in TOON values: `\`, `,`, `[`, `]`, `|` get a backslash,
+ * newline and carriage return become `\n` and `\r`, other control characters `\u{XXXX}`,
+ * so a value always stays on its own line.
  */
 function escapeValue(value: string): string {
-  return value
-    .replaceAll('\\', String.raw`\\`)   // Escape backslashes first
-    .replaceAll(',', String.raw`\,`)     // Escape commas
-    .replaceAll('[', String.raw`\[`)    // Escape left bracket
-    .replaceAll(']', String.raw`\]`)    // Escape right bracket
-    .replaceAll('|', String.raw`\|`);   // Escape pipe
+  return value.replaceAll(ESCAPED_CHARACTERS, (character) => {
+    if (character === '\n') return String.raw`\n`;
+    if (character === '\r') return String.raw`\r`;
+    if (/\p{Cc}/u.test(character)) {
+      const hex = (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
+      return String.raw`\u{${hex}}`;
+    }
+    return `\\${character}`;
+  });
+}
+
+/** Character a `\u{XXXX}` sequence at `value[index]` (the `u`) stands for, with the sequence length. */
+function readCodePointEscape(value: string, index: number): { text: string; length: number } | null {
+  const match = ESCAPED_CODE_POINT.exec(value.slice(index + 1, index + 10));
+  if (!match) return null;
+  const codePoint = Number.parseInt(match[1], 16);
+  return codePoint <= 0x10ffff ? { text: String.fromCodePoint(codePoint), length: 1 + match[0].length } : null;
 }
 
 /**
- * Unescape special characters in TOON values
+ * Unescape special characters in TOON values, in one left-to-right pass.
+ * An unknown escape such as `\a` is kept as written.
  */
 function unescapeValue(value: string): string {
-  return value
-    .replaceAll(String.raw`\|`, '|')    // Unescape pipe
-    .replaceAll(String.raw`\]`, ']')    // Unescape right bracket
-    .replaceAll(String.raw`\[`, '[')    // Unescape left bracket
-    .replaceAll(String.raw`\,`, ',')     // Unescape commas
-    .replaceAll(String.raw`\\`, '\\');  // Unescape backslashes last
+  let result = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    const next = value[index + 1];
+    if (character !== '\\' || next === undefined) {
+      result += character;
+      continue;
+    }
+    const codePoint = next === 'u' ? readCodePointEscape(value, index + 1) : null;
+    if (codePoint) {
+      result += codePoint.text;
+      index += codePoint.length;
+    } else if (next === 'n' || next === 'r') {
+      result += next === 'n' ? '\n' : '\r';
+      index += 1;
+    } else if (ESCAPED_DELIMITERS.includes(next)) {
+      result += next;
+      index += 1;
+    } else {
+      result += character;
+    }
+  }
+  return result;
 }
 
 /**

@@ -391,3 +391,41 @@ describe('TOON Format', () => {
     });
   });
 });
+
+describe('TOON value escaping (line breaks and control characters)', () => {
+  const roundTrip = (value: string) => toonToJson(jsonToToon([{ value }], { objectName: 'rows' }), { objectName: 'rows' });
+
+  it.each([
+    ['newline', 'a\nb'],
+    ['carriage return', 'a\r\nb'],
+    ['literal backslash-n', String.raw`a\nb`],
+    ['literal backslash-u sequence', String.raw`\u{0041}`],
+    ['pipe', 'a|b'],
+    ['comma', 'a,b'],
+    ['brackets', '[a]'],
+    ['escape character', 'a\u001Bb'],
+    ['C1 control', 'a\u009Bb'],
+    ['tab', 'a\tb'],
+    ['trailing backslash', 'a\\'],
+    ['every delimiter together', '\\,[]|\n'],
+  ])('round-trips a value with a %s', (_label, value) => {
+    expect(roundTrip(value)).toEqual([{ value }]);
+  });
+
+  it('keeps every row on one line', () => {
+    const toon = jsonToToon([{ value: 'first\nsecond\rthird\u2028' }], { objectName: 'rows' });
+
+    expect(toon.split('\n')).toHaveLength(2);
+    expect(toon).toContain(String.raw`first\nsecond\rthird`);
+  });
+
+  it('writes other control characters as code points', () => {
+    expect(jsonToToon([{ value: 'a\u001Bb\u009B' }], { objectName: 'rows' })).toContain(String.raw`a\u{001B}b\u{009B}`);
+  });
+
+  it('keeps an unknown or incomplete escape as written', () => {
+    const toon = 'rows(value)\n[a\\qb\\u{zz}\\u{110000}]';
+
+    expect(toonToJson(toon, { objectName: 'rows' })).toEqual([{ value: String.raw`a\qb\u{zz}\u{110000}` }]);
+  });
+});
