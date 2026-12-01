@@ -144,3 +144,9 @@
 (arguments
   (member_expression
     property: (property_identifier) @ref))
+
+; --------------------------------------------------------------------------
+; DECORATORS (#414): read by decoratorApplications.ts, ignored by processCaptures
+; --------------------------------------------------------------------------
+
+(decorator) @decorator
