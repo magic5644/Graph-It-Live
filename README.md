@@ -99,6 +99,8 @@ File graph, Symbol View and Live Call Graph answer who imports a file, which fun
 <img src="media/architecture-rules-violations.gif" alt="Architecture view Rules panel: clicking a rule lists its violating file pairs, clicking a file opens it at the import" width="800"/>
 </div>
 
+**Decorators.** `graph-it decorators --decorator Injectable` lists the TS/JS decorators on classes and methods, with the declaring module behind aliases and barrels, and their arguments. [More](docs/decorators.md)
+
 **Unused dependencies and impact analysis.** Hide or dim unused imports, detect unused exports, trace execution, and find the callers a signature change affects. [More](docs/features.md#unused-dependencies-and-impact-analysis)
 
 <div align="center">
@@ -123,7 +125,7 @@ In Claude Code v2.1.331 or later, the MCP server also serves the five skills ([S
 
 MCP tools and the native Copilot tools answer in compact TOON by default; `graph-it stats` shows the tokens used against the same answers in JSON.
 
-Full setup, the 25 MCP tools, the native Copilot tools, and ready-to-copy configurations: [AI integrations](docs/ai-integrations.md).
+Full setup, the 26 MCP tools, the native Copilot tools, and ready-to-copy configurations: [AI integrations](docs/ai-integrations.md).
 
 ## Supported languages
 
@@ -155,6 +157,7 @@ Settings live under `graph-it-live.*` (performance profile, MCP server, traversa
 - [CLI reference](docs/CLI.md) — commands, REPL, output formats, and MCP tools
 - [Architecture guide](docs/architecture.md) — Architecture view, `graphit.architecture.json` rules, and `check-architecture`
 - [Architecture view tour](docs/architecture-view.md) — screenshots, diagram export, flow and sequence diagrams
+- [Decorators](docs/decorators.md) — decorator inventory on the CLI, MCP and VS Code
 - [Views and supported languages](docs/features.md) — file graph, Symbol View, Live Call Graph, Vue and React support
 - [AI integrations](docs/ai-integrations.md) — per-client setup, MCP server, native Copilot tools, agent skill
 - [Configuration](docs/configuration.md) — settings, Branch Watch, indexing exclusions

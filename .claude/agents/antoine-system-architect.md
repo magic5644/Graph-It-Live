@@ -16,7 +16,7 @@ You design and validate the architecture of the analyzer, extension host, CLI an
 - Analyzer: `Spider`, `SymbolAnalyzer` (ts-morph), `LspCallHierarchyAnalyzer`, `PathResolver`
 - Call graph: `GraphExtractor` (Tree-sitter), `CallGraphIndexer` (sql.js), `CallGraphQuery` (BFS), `cycleUtils`
 - Extension services: `BackgroundIndexingManager`, `GraphViewService`, `SymbolViewService`, `WebviewMessageRouter`
-- MCP: stdio transport, 25 tools, payload limits in `docs/architecture/MCP_PAYLOAD_LIMITS.md`
+- MCP: stdio transport, 26 tools, payload limits in `docs/architecture/MCP_PAYLOAD_LIMITS.md`
 - Shared protocol: `src/shared/types.ts`
 
 ## Rules

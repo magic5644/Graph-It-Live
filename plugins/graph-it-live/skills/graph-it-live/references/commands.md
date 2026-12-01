@@ -68,7 +68,15 @@ graph-it path-in src/index.ts --format toon     # who imports this file
 graph-it check-dependencies src/index.ts --format toon   # incoming and outgoing dependencies
 graph-it cycles src/index.ts --format toon      # confirmed dependency cycles for a file; cycleKinds tags each runtime or type-only (typeOnlyCycleCount)
 graph-it check src/api.ts --format toon         # unused exports of one file
+graph-it decorators --decorator Injectable --format toon   # TS/JS decorators on classes and methods (--module, --scope, --target)
 ```
+
+`graph-it decorators` (CLI 1.27.0 or later) reads the call graph index: each application has its
+identity (`local`, `imported` with the declaring module after aliases and barrels, `global`,
+`unresolved` with a reason), its arguments as written and, when static, as values, and 1-based
+locations (the `@`, the declaration name). Property, accessor and parameter decorators are counted
+in `unsupported`, not listed. `--module` takes a workspace path or a package specifier and needs
+`--decorator`; a filter that matches nothing exits 1 with the closest names.
 
 ## `graph-it tool <name>`
 
@@ -81,7 +89,8 @@ relative paths are also resolved. Inventory checked with `graph-it tool --list`:
 `verify_dependency_usage`, `resolve_module_path`, `get_index_status`, `invalidate_files`,
 `rebuild_index`, `get_symbol_graph`, `find_unused_symbols`, `trace_function_execution`,
 `analyze_breaking_changes`, `get_impact_analysis`, `generate_codemap`, `query_call_graph`,
-`scan_dead_code`, `explore_architecture`, `check_architecture`, `export_architecture_diagram`.
+`scan_dead_code`, `explore_architecture`, `check_architecture`, `find_decorators`,
+`export_architecture_diagram`.
 
 ```bash
 graph-it tool analyze_dependencies --filePath=/abs/src/a.ts --format toon

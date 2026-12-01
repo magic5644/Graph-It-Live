@@ -376,7 +376,7 @@ type ExtensionMessage =
 
 ```typescript
 // MCP Server ↔ MCP Client (AI/LLM)
-// MCP registers 25 tools (prefixed graphitlive_): 24 below plus get_session_stats.
+// MCP registers 26 tools (prefixed graphitlive_): 25 below plus get_session_stats.
 type McpToolName =
   | "set_workspace"          // Set workspace directory (rate-limited: 5 calls/10s)
   | "graph_context"          // Token-bounded subgraph answering a question
@@ -401,6 +401,7 @@ type McpToolName =
   | "generate_wiki"          // Navigable Markdown wiki from the call graph index
   | "explore_architecture"  // Grouped architecture summary, group boundary, edge evidence
   | "check_architecture"   // Declared architecture rules checked against the imports
+  | "find_decorators"      // TS/JS decorator applications from the call graph index
   | "export_architecture_diagram"; // Static architecture, flow or sequence diagram (SVG, HTML, spec, Mermaid)
 
 interface McpToolRequest {
