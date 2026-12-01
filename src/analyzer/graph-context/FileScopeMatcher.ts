@@ -72,6 +72,70 @@ export function globToRegexSource(pattern: string): string {
   return source;
 }
 
+/** Longest candidate path `matches()` compares; longer paths never match. */
+const MAX_SCOPE_PATH_LENGTH = 1024;
+
+type GlobToken =
+  | { kind: 'literal'; value: string }
+  | { kind: 'segmentRun' | 'oneCharacter' | 'anyRun' | 'directoryRun' };
+
+/** Same reading as `globToRegexSource`, as tokens for `matchGlobTokens`. */
+function tokenizeGlob(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
+  for (let index = 0; index < pattern.length; index += 1) {
+    const character = pattern[index];
+    if (character === '*' && pattern[index + 1] === '*') {
+      const beforeSlash = pattern[index + 2] === '/';
+      tokens.push({ kind: beforeSlash ? 'directoryRun' : 'anyRun' });
+      index += beforeSlash ? 2 : 1;
+    } else if (character === '*') {
+      tokens.push({ kind: 'segmentRun' });
+    } else if (character === '?') {
+      tokens.push({ kind: 'oneCharacter' });
+    } else {
+      tokens.push({ kind: 'literal', value: character });
+    }
+  }
+  return tokens;
+}
+
+type TokenStep = (token: GlobToken, before: Uint8Array, after: Uint8Array, text: string, end: number, reachedEarlier: boolean) => boolean;
+
+/** Whether position `end` of `text` is reachable after a token, one rule per token kind. */
+const TOKEN_STEPS: Record<GlobToken['kind'], TokenStep> = {
+  literal: (token, before, _after, text, end) =>
+    end > 0 && before[end - 1] === 1 && token.kind === 'literal' && text[end - 1] === token.value,
+  oneCharacter: (_token, before, _after, text, end) => end > 0 && before[end - 1] === 1 && text[end - 1] !== '/',
+  segmentRun: (_token, before, after, text, end) =>
+    before[end] === 1 || (end > 0 && after[end - 1] === 1 && text[end - 1] !== '/'),
+  anyRun: (_token, before, after, _text, end) => before[end] === 1 || (end > 0 && after[end - 1] === 1),
+  // Empty, or any run of characters that ends with a separator.
+  directoryRun: (_token, before, _after, text, end, reachedEarlier) =>
+    before[end] === 1 || (reachedEarlier && text[end - 1] === '/'),
+};
+
+/** Positions of `text` reachable after `token`, given the positions reachable before it. */
+function advanceToken(token: GlobToken, before: Uint8Array, text: string): Uint8Array {
+  const after = new Uint8Array(text.length + 1);
+  const step = TOKEN_STEPS[token.kind];
+  let reachedEarlier = false;
+  for (let end = 0; end <= text.length; end += 1) {
+    after[end] = step(token, before, after, text, end, reachedEarlier) ? 1 : 0;
+    reachedEarlier ||= before[end] === 1;
+  }
+  return after;
+}
+
+/** Matches without backtracking: one pass over `text` per token. */
+function matchGlobTokens(tokens: GlobToken[], text: string): boolean {
+  let reachable: Uint8Array = new Uint8Array(text.length + 1);
+  reachable[0] = 1;
+  for (const token of tokens) {
+    reachable = advanceToken(token, reachable, text);
+  }
+  return reachable[text.length] === 1;
+}
+
 function escapeSqlGlobLiteral(value: string): string {
   return value
     .replaceAll('[', '[[]')
@@ -115,12 +179,7 @@ export function compileFileScope(workspaceRoot: string, pattern: string): Compil
   const relativePattern = qualifiedPattern === normalizedRoot
     ? ''
     : qualifiedPattern.slice(rootBoundary(normalizedRoot).length);
-  const rootRegexSource = [...normalizedRoot].map(escapeRegexCharacter).join('');
-  const qualifiedRegex = new RegExp(
-    relativePattern.length > 0
-      ? `^${joinToRoot(rootRegexSource, globToRegexSource(relativePattern))}$`
-      : `^${rootRegexSource}$`,
-  );
+  const tokens = tokenizeGlob(relativePattern);
   const escapedSqlRoot = escapeSqlGlobLiteral(normalizedRoot);
   const sqlGlob = relativePattern.length > 0
     ? joinToRoot(escapedSqlRoot, globToSqlGlob(relativePattern))
@@ -129,10 +188,19 @@ export function compileFileScope(workspaceRoot: string, pattern: string): Compil
   return {
     sqlGlob,
     matches(filePath: string): boolean {
+      if (filePath.length > MAX_SCOPE_PATH_LENGTH) {
+        return false;
+      }
       const normalizedFilePath = normalizeResolvedPath(filePath);
-      return isAbsolutePath(normalizedFilePath)
-        && isWithinRoot(normalizedFilePath, normalizedRoot)
-        && qualifiedRegex.test(normalizedFilePath);
+      if (!isAbsolutePath(normalizedFilePath) || !isWithinRoot(normalizedFilePath, normalizedRoot)) {
+        return false;
+      }
+      if (relativePattern.length === 0) {
+        return normalizedFilePath === normalizedRoot;
+      }
+      const boundary = rootBoundary(normalizedRoot);
+      return normalizedFilePath.startsWith(boundary)
+        && matchGlobTokens(tokens, normalizedFilePath.slice(boundary.length));
     },
   };
 }
