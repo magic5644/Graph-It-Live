@@ -876,9 +876,9 @@ export class CallGraphIndexer {
       // Verify schema version
       const rows = loadedDb.exec("SELECT value FROM metadata WHERE key = 'schema_version'");
       const storedVersion = rows[0]?.values?.[0]?.[0];
-      if (Number(storedVersion) !== CURRENT_SCHEMA_VERSION) {
+      if (Number(storedVersion) !== CURRENT_SCHEMA_VERSION || !matchesSchemaReference(loadedDb, this.SQL)) {
         loadedDb.close();
-        return false; // stale schema → caller should rebuild
+        return false; // stale or foreign schema → caller should rebuild
       }
       // Replace current DB
       loadedDb.run("PRAGMA foreign_keys = ON");
@@ -900,6 +900,60 @@ export class CallGraphIndexer {
     this.initPromise = null;
   }
 } // end class CallGraphIndexer
+
+// ---------------------------------------------------------------------------
+// Cache validation: a loaded database holds exactly the objects this schema creates
+// ---------------------------------------------------------------------------
+
+interface SchemaReference {
+  /** Objects `SCHEMA_SQL` creates: all required. */
+  core: Set<string>;
+  /** Objects `SCHEMA_FTS5_SQL` adds: all present or all absent. */
+  fts5: Set<string>;
+}
+
+let schemaReference: SchemaReference | null = null;
+
+function schemaObjects(db: Database): Set<string> {
+  const rows = db.exec("SELECT type, name, tbl_name, sql FROM sqlite_master")[0]?.values ?? [];
+  return new Set(rows.map((row) => JSON.stringify(row)));
+}
+
+/** Built once per process from an empty database, so it follows any schema change. */
+function getSchemaReference(SQL: SqlJsStatic): SchemaReference {
+  if (schemaReference) return schemaReference;
+  const db = new SQL.Database();
+  try {
+    db.run(SCHEMA_SQL);
+    const core = schemaObjects(db);
+    try {
+      db.run(SCHEMA_FTS5_SQL);
+    } catch {
+      // FTS5 not available in this WASM build: a cache cannot hold its objects either.
+    }
+    const fts5 = new Set([...schemaObjects(db)].filter((key) => !core.has(key)));
+    schemaReference = { core, fts5 };
+    return schemaReference;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * True when `db` holds every object of the schema, the FTS5 objects all or none,
+ * and nothing else (no extra table, index, view or trigger, no altered definition).
+ */
+function matchesSchemaReference(db: Database, SQL: SqlJsStatic): boolean {
+  const reference = getSchemaReference(SQL);
+  const loaded = schemaObjects(db);
+  let fts5Count = 0;
+  for (const key of loaded) {
+    if (reference.fts5.has(key)) fts5Count += 1;
+    else if (!reference.core.has(key)) return false;
+  }
+  const coreCount = loaded.size - fts5Count;
+  return coreCount === reference.core.size && (fts5Count === 0 || fts5Count === reference.fts5.size);
+}
 
 // ---------------------------------------------------------------------------
 // Utility: resolve sql.js WASM path from extension path

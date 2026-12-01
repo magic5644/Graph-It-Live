@@ -1,0 +1,107 @@
+/// <reference types="node" />
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CallGraphIndexer } from "../../../src/analyzer/callgraph/CallGraphIndexer";
+
+const SQL_WASM_PATH = path.join(path.resolve(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
+
+/** A cache file saved from an indexer after `change` ran on its database. */
+async function savedCache(dir: string, change?: (indexer: CallGraphIndexer) => void): Promise<string> {
+  const source = new CallGraphIndexer(SQL_WASM_PATH);
+  await source.init();
+  source.indexFile(
+    [{ id: "/w/a.ts:f:1", name: "f", type: "function", lang: "typescript", path: "/w/a.ts", folder: "/w", startLine: 1, endLine: 2, startCol: 0, isExported: true }],
+    [],
+    "/w/a.ts",
+    "typescript",
+    1,
+  );
+  change?.(source);
+  const dbPath = path.join(dir, `cache-${Math.random().toString(36).slice(2)}.db`);
+  await source.saveToFile(dbPath);
+  source.dispose();
+  return dbPath;
+}
+
+function hasFts5(indexer: CallGraphIndexer): boolean {
+  return indexer.getDb().exec("SELECT 1 FROM sqlite_master WHERE name = 'nodes_fts'").length > 0;
+}
+
+describe("CallGraphIndexer cache validation after load", () => {
+  let dir: string;
+  let fresh: CallGraphIndexer;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "gil-cgdb-check-"));
+    fresh = new CallGraphIndexer(SQL_WASM_PATH);
+  });
+
+  afterEach(async () => {
+    fresh.dispose();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("loads a cache written by the current schema and keeps its rows", async () => {
+    const dbPath = await savedCache(dir);
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(true);
+    expect(fresh.getDb().exec("SELECT count(*) FROM nodes")[0].values[0][0]).toBe(1);
+  });
+
+  it("loads a cache without the optional FTS5 objects", async () => {
+    const dbPath = await savedCache(dir, (indexer) => {
+      indexer.getDb().run("DROP TRIGGER IF EXISTS nodes_fts_ai; DROP TRIGGER IF EXISTS nodes_fts_ad; DROP TRIGGER IF EXISTS nodes_fts_au; DROP TABLE IF EXISTS nodes_fts;");
+    });
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(true);
+  });
+
+  it("loads a cache with the FTS5 objects when the build provides them", async () => {
+    const probe = new CallGraphIndexer(SQL_WASM_PATH);
+    await probe.init();
+    const available = hasFts5(probe);
+    probe.dispose();
+    const dbPath = await savedCache(dir);
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(true);
+    expect(hasFts5(fresh)).toBe(available);
+  });
+
+  it.each([
+    ["an extra trigger", "CREATE TRIGGER extra_trigger AFTER INSERT ON edges BEGIN DELETE FROM nodes; END;"],
+    ["an extra view", "CREATE VIEW extra_view AS SELECT id FROM nodes;"],
+    ["an extra table", "CREATE TABLE extra_table (x INTEGER);"],
+    ["an extra index", "CREATE INDEX extra_index ON nodes(name);"],
+    ["an altered table definition", "DROP TABLE edges; CREATE TABLE edges (source_id TEXT, target_id TEXT);"],
+    ["a missing index", "DROP INDEX idx_nodes_type;"],
+  ])("rebuilds instead of loading a cache with %s", async (_label, sql) => {
+    const dbPath = await savedCache(dir, (indexer) => indexer.getDb().run(sql));
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+  });
+
+  it("rebuilds instead of loading a cache with only part of the FTS5 objects", async () => {
+    const dbPath = await savedCache(dir, (indexer) => {
+      if (!hasFts5(indexer)) {
+        indexer.getDb().run("CREATE TABLE nodes_fts (name TEXT);");
+        return;
+      }
+      indexer.getDb().run("DROP TRIGGER nodes_fts_au;");
+    });
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+  });
+
+  it("rebuilds instead of loading a truncated or unreadable file", async () => {
+    const dbPath = await savedCache(dir);
+    const bytes = await fs.readFile(dbPath);
+    await fs.writeFile(dbPath, bytes.subarray(0, 100));
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+
+    await fs.writeFile(dbPath, "not a database");
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+  });
+});
