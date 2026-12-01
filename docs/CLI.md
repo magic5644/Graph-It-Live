@@ -21,6 +21,7 @@ The `graph-it` CLI gives you full access to the dependency analysis engine of Gr
   - [cycles](#cycles)
   - [architecture](#architecture)
   - [check-architecture](#check-architecture)
+  - [decorators](#decorators)
   - [init](#init)
   - [diagram](#diagram)
   - [check](#check)
@@ -1101,6 +1102,44 @@ Unmatched files
 
 The VS Code Architecture view and the [`check_architecture`](#check_architecture) MCP tool report the same rules and counts.
 
+### decorators
+
+Lists the TypeScript and JavaScript **decorator applications** on classes and methods (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), read from the call graph index. Details and limits: [decorators guide](decorators.md).
+
+```bash
+graph-it decorators [--decorator <name>] [--module <path|package>] [--scope <file|dir|glob>] [--target class|method] [--limit N] [--offset N] [--format text|json|toon|markdown]
+```
+
+| Option | Value |
+|--------|-------|
+| `--decorator` | Decorator name. An alias import matches by its imported name (`import { Auth as A }`: `--decorator Auth` lists `@A()`); a global or unresolved decorator by its spelling |
+| `--module` | With `--decorator`: a workspace-relative path (`src/auth.ts`) or a package specifier (`@nestjs/common`); matches the declaring module or the imported one. A relative specifier (`./auth`) exits 1 |
+| `--scope` | Workspace-relative file, directory (`src/api` reads as `src/api/**`) or glob; `\` separators are accepted |
+| `--target` | `class` or `method`; the `unsupported` counts are not filtered |
+| `--limit`, `--offset` | Page size 1 to 1000 (default 100) and start; a page is also cut at 256 KB |
+
+Each application carries its file, `decoratorLocation` (line and column of the `@`, 1-based) and `declarationLocation` (the declaration name; the `class` keyword of an anonymous default class), the target, the declaration and its class, `static` and `visibility`, the `identity` (`local`, `imported` with the declaring `module` after aliases, namespace and default imports and barrels, `importedFrom`, `via` and a `reason` when a chain stops, `global`, or `unresolved` with a `reason`), and its `arguments` as written (500 characters each) with a `value` when static (`resolved`, `partial` or `unresolved`; never evaluated). The summary covers the whole filtered scope: `total`, `unsupported` (property, accessor, parameter and other decorators, counted, not listed), `identities` (name, module, kind, count), `incompleteFiles` (a parse error or a cap, with the reason), `notIndexedFiles` and `skippedFiles` (other languages).
+
+`text` groups the applications by file, one line each (arguments cut at 80 characters), with the summary first and `Showing N of M applications. Next: --offset N` when the page is cut. `json` and `toon` carry every field; `markdown` is a table with every source string in a code span.
+
+| Failure | Exit | Message |
+|---------|------|---------|
+| `--module` without `--decorator` | 1 | `--module needs --decorator; pass --decorator <name>.` |
+| A name, module or target that matches nothing | 1 | `No application of decorator "Auht" in the workspace (N files indexed). Closest names found: Auth (3). Next: …` |
+| A scope that matches no indexed file | 1 | `Scope "src/atuh/**" matches no indexed file. Closest: src/auth/**. Next: check the path.` |
+| A scope outside the workspace | 5 | `Scope "../x" is outside workspace; use a path inside the workspace.` |
+| `--offset` past the end | 1 | `Offset 500 is beyond the 120 applications; use --offset 0 to 119.` |
+| Unknown option, invalid value, unsupported format | 1, 1, 4 | as for every command |
+
+```bash
+graph-it decorators
+graph-it decorators --decorator Injectable --format json | jq '.applications[].file'
+graph-it decorators --decorator Get --module @nestjs/common --target method
+graph-it decorators --scope "src/**/*.controller.ts" --limit 50 --offset 50
+```
+
+The MCP tool [`find_decorators`](#find_decorators) and the VS Code Language Model tool `graph-it-live_find_decorators` (`#graphDecorators`) take the same parameters and give the same answer.
+
 ### init
 
 Sets up the architecture guard from the code as it is today, so that [`check-architecture`](#check-architecture) passes now and fails only on new drift. It does not judge whether the current architecture is good. Then it prints what can be improved quickly and reads the dependency matrix for you.
@@ -2120,7 +2159,7 @@ graph-it export --communities louvain --output - > graph.html
 
 ### tool
 
-Invoke any of the 20 MCP analysis tools by name (see [Tool Count: CLI vs MCP](#tool-count-cli-vs-mcp)). The other five MCP tools have dedicated CLI equivalents or are covered by `--workspace`.
+Invoke any of the 21 MCP analysis tools by name (see [Tool Count: CLI vs MCP](#tool-count-cli-vs-mcp)). The other five MCP tools have dedicated CLI equivalents or are covered by `--workspace`.
 
 ```
 graph-it tool <name> [--<param>=<value> | --<param> <value>...] [options]
@@ -2175,6 +2214,7 @@ Available MCP tools:
   scan_dead_code               Lists the unused exported symbols across a whole workspace or directory.
   explore_architecture         Explores the workspace architecture step by step: groups, one group's boundary, then the file pairs behind a group edge.
   check_architecture           Checks the workspace imports against the architecture rules declared in graphit.architecture.json.
+  find_decorators              Lists the TypeScript and JavaScript decorator applications on classes and methods, with their resolved identity and arguments.
   export_architecture_diagram  Draws a static architecture diagram of the workspace (units, one unit or folder's groups, or their dependency matrix), or the call flow or call sequence of one entry symbol, as SVG or self-contained HTML (a sequence also as Mermaid text), or returns its data as a diagram spec.
 ```
 
@@ -2380,7 +2420,7 @@ Requires an active internet connection and `npm` in `PATH`. The versions and pro
 
 ## MCP Tools Reference (via `graph-it tool`)
 
-The `graph-it tool` command invokes the 20 MCP analysis tools by name. The MCP server exposes 25 tools in total; the five that `graph-it tool` does not list have dedicated CLI equivalents: `review_pr` → `review-pr`, `query_natural_language` → `query`, `generate_wiki` → `wiki`, `get_session_stats` → `stats`, and `set_workspace` → `--workspace`. `export_architecture_diagram` is listed too, and [`diagram`](#diagram) is its dedicated command (see [Tool Count: CLI vs MCP](#tool-count-cli-vs-mcp)).
+The `graph-it tool` command invokes the 21 MCP analysis tools by name. The MCP server exposes 26 tools in total; the five that `graph-it tool` does not list have dedicated CLI equivalents: `review_pr` → `review-pr`, `query_natural_language` → `query`, `generate_wiki` → `wiki`, `get_session_stats` → `stats`, and `set_workspace` → `--workspace`. `export_architecture_diagram` and `find_decorators` are listed too, and [`diagram`](#diagram) and [`decorators`](#decorators) are their dedicated commands (see [Tool Count: CLI vs MCP](#tool-count-cli-vs-mcp)).
 
 ### Tool Details
 
@@ -2683,6 +2723,18 @@ graph-it tool explore_architecture --folder='analyzer' --group='analyzer/communi
 
 ---
 
+#### `find_decorators`
+
+**What it returns:** what [`decorators`](#decorators) reports in `json`: the applications of the page and the summary of the whole filtered scope.
+
+```bash
+graph-it tool find_decorators --decorator=Injectable
+graph-it tool find_decorators --decorator=Get --module=@nestjs/common --target=method --limit=50
+graph-it tool find_decorators --scope="src/**/*.controller.ts"
+```
+
+---
+
 #### `check_architecture`
 
 **What it returns:** what [`check-architecture`](#check-architecture) reports in `json` (same `violations`, `rules` and `totals`), with the `violations` paged by `limit` (default 50, max 500) and `offset`, or only one rule's with `rule`; `unmatchedFiles` and `resolved` are capped at `limit`, their totals whole. An agent can check a planned change against the rules before making it.
@@ -2880,12 +2932,12 @@ graph-it tool verify_dependency_usage \
 
 ## Tool Count: CLI vs MCP
 
-The CLI exposes **20 tools** via `graph-it tool --list`, and the MCP server provides **25 tools** in total. All 20 CLI tools are MCP analysis tools:
+The CLI exposes **21 tools** via `graph-it tool --list`, and the MCP server provides **26 tools** in total. All 21 CLI tools are MCP analysis tools:
 
 | Context | Tool count | Notes |
 |---------|-----------|-------|
-| `graph-it tool --list` | 20 | 20 shared analysis tools |
-| MCP server (`graph-it serve`) | 25 | 20 shared analysis tools + 5 excluded from `tool --list` (see below) |
+| `graph-it tool --list` | 21 | 21 shared analysis tools |
+| MCP server (`graph-it serve`) | 26 | 21 shared analysis tools + 5 excluded from `tool --list` (see below) |
 
 v1.20.0 removed the five transition aliases that v1.17.0 had already dropped from the MCP server. `graph-it tool <alias>` now exits non-zero and names the replacement:
 
@@ -2903,6 +2955,6 @@ The 5 MCP tools excluded from `tool --list` fall into two groups:
 - **`set_workspace`** — a **server management tool**. It tells a running MCP server instance which directory to analyze. In CLI context this is handled by the `--workspace` flag (or auto-detection from `cwd`), so it is intentionally excluded from the CLI tool list.
 - **`review_pr`, `query_natural_language`, `generate_wiki`, `get_session_stats`** — each has a dedicated, first-class CLI command instead of being invoked generically via `tool`: [`review-pr`](#review-pr), [`query`](#query), [`wiki`](#wiki), [`stats`](#stats).
 
-`export_architecture_diagram` is in `tool --list` since v1.26.0 and also has its dedicated command, [`diagram`](#diagram).
+`export_architecture_diagram` is in `tool --list` since v1.26.0 and also has its dedicated command, [`diagram`](#diagram). `find_decorators` (v1.27.0) has [`decorators`](#decorators).
 
 **Summary:** The CLI gives you 100% parity with the MCP tools. Nothing in MCP is unreachable from the CLI — `set_workspace` is redundant in CLI context, and the other 4 tools are exposed via friendlier dedicated commands rather than the generic `tool` invocation.

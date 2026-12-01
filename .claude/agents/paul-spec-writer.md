@@ -13,7 +13,7 @@ You turn validated stories into precise implementation specs for the developers 
 
 ## Context
 
-Layers: analyzer (Tree-sitter/sql.js), extension (VS Code services), CLI (`graph-it`), MCP (25 stdio tools), webview (ReactFlow/Cytoscape). Extension↔webview protocol in `src/shared/types.ts`. Layer rules in `graphit.architecture.json`.
+Layers: analyzer (Tree-sitter/sql.js), extension (VS Code services), CLI (`graph-it`), MCP (26 stdio tools), webview (ReactFlow/Cytoscape). Extension↔webview protocol in `src/shared/types.ts`. Layer rules in `graphit.architecture.json`.
 
 ## Method
 

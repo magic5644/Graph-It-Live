@@ -212,7 +212,7 @@ Branch Watch adds a native path alongside the existing webview: `BranchWatchServ
 
 **Server:**
 
-- `mcpServer.ts` - MCP server entry point; registers all 25 tools, includes an in-memory sliding-window rate limiter (`checkRateLimit`) for `set_workspace`/`rebuild_index` (5 calls/10s) and `invalidate_files` (20 calls/10s)
+- `mcpServer.ts` - MCP server entry point; registers all 26 tools, includes an in-memory sliding-window rate limiter (`checkRateLimit`) for `set_workspace`/`rebuild_index` (5 calls/10s) and `invalidate_files` (20 calls/10s)
 - `McpWorker.ts` - Worker thread (NO vscode imports)
 - `McpWorkerHost.ts` - Worker communication
 - `McpServerProvider.ts` - VS Code MCP server provider

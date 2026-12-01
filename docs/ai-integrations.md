@@ -20,7 +20,7 @@ When the extension is installed, use these tools in Copilot Agent mode without c
 | Symbols | Symbol graphs, callers, dependents, execution traces |
 | Refactoring | Breaking changes, impact analysis, unused symbols, dead-code scans, Git diff review |
 | Context | File logic, codemaps, unified graph context, natural-language graph queries |
-| Call graph | Cross-file caller/callee queries and neighbourhood expansion |
+| Call graph | Cross-file caller/callee queries and neighbourhood expansion, TS/JS decorator inventory (`find_decorators`) |
 
 The graph-context tool is available as `#graphContext`. Other native references include `#graphDeps`, `#graphFindRefs`, `#graphCallers`, `#graphImpact`, `#graphCodemap`, `#graphTrace`, `#graphDeadCode`, `#graphReviewPr`, `#graphQuery`, and `#graphArchitectureDiagram`.
 
