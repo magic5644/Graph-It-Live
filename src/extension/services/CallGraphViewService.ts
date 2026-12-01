@@ -42,6 +42,8 @@ import { untilCancelled } from "./untilCancelled";
 // Constants
 // ---------------------------------------------------------------------------
 
+const CALL_GRAPH_CLOSED = "call graph is not available: the extension is shutting down";
+
 /** One file to extract and write. */
 interface IndexJob { filePath: string; lang: SupportedLang; mtime: number }
 
@@ -263,6 +265,20 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   }
   /** Expose the indexer for LM Tools (query_call_graph). Returns null if not yet initialized. */
   public getCallGraphIndexerForLmTools(): CallGraphIndexer | null { return this.indexer; }
+  /**
+   * The index for a language model tool query (#414): built on first use, joined while a walk runs, with the
+   * file events since the last pass applied (dependents included). Throws while a full re-index runs.
+   */
+  public ensureFreshForQuery(workspaceRoot: string): Promise<CallGraphIndexer> {
+    if (this.disposed) return Promise.reject(new Error(CALL_GRAPH_CLOSED));
+    if (this.reindexing) return Promise.reject(new Error("call graph is re-indexing, retry"));
+    const normRoot = normalizePath(workspaceRoot);
+    return this.trackOperation((async () => {
+      const indexer = await this.ensureIndexer();
+      await this.indexWorkspace(normRoot, indexer, this.ensureExtractor(normRoot), undefined, true);
+      return indexer;
+    })());
+  }
   /** The panel's parser, for the LM flow diagram's lanes (export_architecture_diagram view flow). */
   public getGraphExtractorForLmTools(workspaceRoot: string): GraphExtractor { return this.ensureExtractor(workspaceRoot); }
   // ---------------------------------------------------------------------------

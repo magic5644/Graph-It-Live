@@ -10,6 +10,7 @@
  */
 
 import { IndexCache } from '@/analyzer/cache/IndexCache';
+import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
 import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import { ReviewCache } from '@/analyzer/cache/ReviewCache';
@@ -19,6 +20,7 @@ import { confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles
 import type { DeadCodeConfidence } from '@/analyzer/deadcode/deadCodeConfidence';
 import {
   ExportArchitectureDiagramParamsSchema,
+  FindDecoratorsParamsSchema,
   FindUnusedSymbolsParamsSchema,
   createErrorResponse,
   createSuccessResponse,
@@ -30,6 +32,7 @@ import {
   ScanDeadCodeParamsSchema,
   toolSchemas,
   type ExportArchitectureDiagramParams,
+  type FindDecoratorsParams,
   type GraphContextParams,
   type QueryNaturalLanguageParams,
   type ReviewPrParams,
@@ -179,6 +182,19 @@ function toRelativePath(absolutePath: string, workspaceRoot: string): string {
   return rel.replaceAll('\\', '/');
 }
 
+const NO_KEYS: ReadonlySet<string> = new Set();
+/** Keys whose values are source text kept as written, per LM tool: paths in them are already workspace-relative. */
+const UNREDACTED_KEYS: Partial<Record<string, ReadonlySet<string>>> = {
+  'graph-it-live_find_decorators': new Set(['arguments']),
+};
+
+/** Parameter names as the MCP tool's; next steps name the LM tools. */
+const LM_DECORATOR_STYLE = {
+  option: (name: string) => name,
+  next: (args: string) => `graph-it-live_find_decorators ${args}`,
+  reindex: 'graph-it-live_rebuild_index',
+};
+
 const CALL_GRAPH_UNAVAILABLE =
   'Call graph index not available. Open the Call Graph panel (graph-it-live.showCallGraph) first to build the index.';
 
@@ -286,6 +302,7 @@ export class LmToolsService {
       this.registerResolveModulePath(),
       this.registerAnalyzeBreakingChanges(),
       this.registerQueryCallGraph(),
+      this.registerFindDecorators(),
       this.registerScanDeadCode(),
       this.registerGraphContext(),
       this.registerReviewPr(),
@@ -344,7 +361,7 @@ export class LmToolsService {
       }
       let payload: unknown;
       try {
-        payload = this.redactPublicValue(JSON.parse(part.value) as unknown);
+        payload = this.redactPublicValue(JSON.parse(part.value) as unknown, UNREDACTED_KEYS[name]);
       } catch {
         return part;
       }
@@ -376,7 +393,8 @@ export class LmToolsService {
     };
   }
 
-  private redactPublicValue(value: unknown): unknown {
+  /** `unredacted`: keys holding source text, never paths (decorator arguments such as `'/users'`). */
+  private redactPublicValue(value: unknown, unredacted: ReadonlySet<string> = NO_KEYS): unknown {
     if (typeof value === 'string' && nodePath.isAbsolute(value)) {
       for (const folder of vscode.workspace.workspaceFolders ?? []) {
         const relative = toWorkspaceRelativePath(value, folder.uri.fsPath);
@@ -384,10 +402,10 @@ export class LmToolsService {
       }
       return `[external:${nodePath.basename(value)}]`;
     }
-    if (Array.isArray(value)) return value.map((item) => this.redactPublicValue(item));
+    if (Array.isArray(value)) return value.map((item) => this.redactPublicValue(item, unredacted));
     if (typeof value !== 'object' || value === null) return value;
     return Object.fromEntries(
-      Object.entries(value).map(([key, child]) => [key, this.redactPublicValue(child)]),
+      Object.entries(value).map(([key, child]) => [key, unredacted.has(key) ? child : this.redactPublicValue(child, unredacted)]),
     );
   }
 
@@ -688,13 +706,25 @@ export class LmToolsService {
    * Call sites from the call graph (CALLS and REFERENCES edges; USES only when requested).
    * Returns null when the call graph index is not built — it only exists once the Call Graph panel was opened.
    */
+  /**
+   * The call graph index with pending edits applied, or null while none was built (the panel or the
+   * background pre-index builds it). Throws `call graph is re-indexing, retry` during a full re-index.
+   */
+  private freshCallGraphIndexer(): Promise<CallGraphIndexer | null> {
+    const service = this.provider.getCallGraphViewServiceForLmTools();
+    const root = this.getWorkspaceRoot();
+    if (!service?.getCallGraphIndexerForLmTools() || !root) return Promise.resolve(null);
+    return service.ensureFreshForQuery(root);
+  }
+
   private async collectCallersFromCallGraph(
     filePath: string,
     symbolName: string,
     includeTypeOnly: boolean,
     rootDir: string | undefined,
   ): Promise<LmCallerInfo[] | null> {
-    const indexer = this.provider.getCallGraphViewServiceForLmTools()?.getCallGraphIndexerForLmTools();
+    // Re-indexing: answer from the LSP and file graph instead of a stale call graph.
+    const indexer = await this.freshCallGraphIndexer().catch(() => null);
     if (!indexer) return null;
 
     const db = indexer.getDb();
@@ -1522,15 +1552,14 @@ export class LmToolsService {
           token: vscode.CancellationToken,
         ): Promise<vscode.LanguageModelToolResult> => {
           const spider = this.provider.getSpiderForLmTools();
-          const callGraphService = this.provider.getCallGraphViewServiceForLmTools();
-          const indexer = callGraphService?.getCallGraphIndexerForLmTools();
           const rootDir = this.getWorkspaceRoot();
-          if (!spider || !indexer || !rootDir) {
-            return this.errorResult('No workspace or graph index is available.');
-          }
           const controller = new AbortController();
           const cancellation = token.onCancellationRequested(() => controller.abort());
           try {
+            const indexer = await this.freshCallGraphIndexer();
+            if (!spider || !indexer || !rootDir) {
+              return this.errorResult('No workspace or graph index is available.');
+            }
             const { executeGraphContextWithIndexes } = await import('../../mcp/tools/graphContext.js');
             const { projectGraphContextOutput } = await import('../../shared/graph-context-output.js');
             const response = await executeGraphContextWithIndexes(options.input, {
@@ -1554,6 +1583,34 @@ export class LmToolsService {
     );
   }
 
+  // ─── Tool: find_decorators ────────────────────────────────────────────────
+
+  private registerFindDecorators(): vscode.Disposable {
+    return this.registerTool<FindDecoratorsParams>(
+      'graph-it-live_find_decorators',
+      {
+        invoke: async (
+          options: vscode.LanguageModelToolInvocationOptions<FindDecoratorsParams>,
+          _token: vscode.CancellationToken,
+        ): Promise<vscode.LanguageModelToolResult> => {
+          const callGraphService = this.provider.getCallGraphViewServiceForLmTools();
+          const rootDir = this.getWorkspaceRoot();
+          if (!callGraphService || !rootDir) return this.errorResult('No workspace open.');
+          try {
+            // Same schema, query and messages as the MCP tool; the index is built or refreshed first.
+            const params = FindDecoratorsParamsSchema.parse(withoutResponseFormat(options.input));
+            const indexer = await callGraphService.ensureFreshForQuery(rootDir);
+            const { findDecoratorsInDb } = await import('../../analyzer/callgraph/decoratorQuery.js');
+            const result = findDecoratorsInDb(indexer.getDb(), rootDir, params, LM_DECORATOR_STYLE);
+            return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(result))]);
+          } catch (error) {
+            return this.errorResult(error instanceof Error ? error.message : String(error));
+          }
+        },
+      },
+    );
+  }
+
   // ─── Tool: query_call_graph ────────────────────────────────────────────────
 
   private registerQueryCallGraph(): vscode.Disposable {
@@ -1564,13 +1621,12 @@ export class LmToolsService {
           options: vscode.LanguageModelToolInvocationOptions<QueryCallGraphInput>,
           _token: vscode.CancellationToken,
         ): Promise<vscode.LanguageModelToolResult> => {
-          const callGraphService = this.provider.getCallGraphViewServiceForLmTools();
-          const indexer = callGraphService?.getCallGraphIndexerForLmTools();
-          if (!indexer) {
-            return this.errorResult(CALL_GRAPH_UNAVAILABLE);
-          }
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           try {
+            const indexer = await this.freshCallGraphIndexer();
+            if (!indexer) {
+              return this.errorResult(CALL_GRAPH_UNAVAILABLE);
+            }
             // Same lookup, BFS, defaults and paging as the MCP tool (#769).
             const params = QueryCallGraphParamsSchema.parse({ ...(withoutResponseFormat(options.input) as object), filePath });
             const { queryCallGraphInDb } = await import('../../mcp/tools/callgraph.js');
@@ -1705,7 +1761,7 @@ export class LmToolsService {
             const { exportArchitectureDiagram } = await import('../../mcp/tools/architecture.js');
             const result = await exportArchitectureDiagram(rootDir, (filePath) => spider.analyzeFromIndex(filePath), params, abort.signal, async () => {
               const callGraphService = this.provider.getCallGraphViewServiceForLmTools();
-              const indexer = callGraphService?.getCallGraphIndexerForLmTools();
+              const indexer = await this.freshCallGraphIndexer();
               if (!callGraphService || !indexer) throw new Error(CALL_GRAPH_UNAVAILABLE);
               return { db: indexer.getDb(), extractor: callGraphService.getGraphExtractorForLmTools(rootDir) };
             });
@@ -1763,12 +1819,12 @@ export class LmToolsService {
           options: vscode.LanguageModelToolInvocationOptions<QueryNaturalLanguageParams>,
           _token: vscode.CancellationToken,
         ): Promise<vscode.LanguageModelToolResult> => {
-          const indexer = this.provider.getCallGraphViewServiceForLmTools()?.getCallGraphIndexerForLmTools();
           const rootDir = this.getWorkspaceRoot();
-          if (!indexer || !rootDir) {
-            return this.errorResult(CALL_GRAPH_UNAVAILABLE);
-          }
           try {
+            const indexer = await this.freshCallGraphIndexer();
+            if (!indexer || !rootDir) {
+              return this.errorResult(CALL_GRAPH_UNAVAILABLE);
+            }
             const params = QueryNaturalLanguageParamsSchema.parse(withoutResponseFormat(options.input));
             const { queryNaturalLanguageWithDb } = await import('../../mcp/tools/query.js');
             // No LLM client: the calling model writes the answer from the subgraph.

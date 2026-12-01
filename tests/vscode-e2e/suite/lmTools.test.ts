@@ -1,7 +1,7 @@
 /**
  * E2E Tests for native Language Model Tools registration.
  *
- * Verifies that after extension activation all 24 Graph-It-Live LM tools
+ * Verifies that after extension activation all 26 Graph-It-Live LM tools
  * are present in `vscode.lm.tools`.  Tests are skipped gracefully when the
  * VS Code host doesn't support `vscode.lm.tools` (pre-1.90 or non-Copilot
  * environments) so they never cause false failures on older CI agents.
@@ -16,9 +16,9 @@
 import { before } from 'mocha';
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getIndexStatus, getProjectFile, sleep } from './_helpers';
+import { getIndexStatus, getProjectFile, settleFileEvents, sleep } from './_helpers';
 
-// Minimum set of expected tool names (all 24).
+// Minimum set of expected tool names.
 const EXPECTED_TOOLS = [
   'graph-it-live_find_referencing_files',
   'graph-it-live_analyze_dependencies',
@@ -45,6 +45,7 @@ const EXPECTED_TOOLS = [
   'graph-it-live_graph_context',
   'graph-it-live_review_pr',
   'graph-it-live_query_natural_language',
+  'graph-it-live_find_decorators',
 ];
 
 /** Returns true when vscode.lm.tools is supported by the current host. */
@@ -82,7 +83,7 @@ suite('LM Tools Registration Test Suite', () => {
     assert.ok(supported, 'vscode.lm.registerTool should be a function');
   });
 
-  test('All 24 Graph-It-Live LM tools are registered', function () {
+  test('All expected Graph-It-Live LM tools are registered', function () {
     if (!lmToolsSupported()) {
       this.skip();
     }
@@ -187,7 +188,40 @@ suite('LM Tools Registration Test Suite', () => {
     assert.strictEqual(invalid.error, '"maxFiles" must be >= 1; got 0.', JSON.stringify(invalid));
   });
 
-  test('Total Graph-It-Live tool count is exactly 25', function () {
+  // #867: graph-it-live_find_decorators on a decorated fixture file, and a scope that matches nothing.
+  test('find_decorators lists a decorated class and refuses a scope that matches nothing', async function () {
+    this.timeout(180000);
+    if (typeof vscode.lm.invokeTool !== 'function') {
+      this.skip();
+    }
+    const file = getProjectFile('sample-project', 'src', 'e2eDecorated867.ts');
+    const scope = vscode.workspace.asRelativePath(file, false);
+    const find = async (input: object): Promise<Record<string, unknown>> => {
+      const result = await vscode.lm.invokeTool('graph-it-live_find_decorators', {
+        input: { response_format: 'json', ...input },
+        toolInvocationToken: undefined,
+      });
+      return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Record<string, unknown>;
+    };
+    try {
+      await settleFileEvents([file], () => vscode.workspace.fs.writeFile(file, Buffer.from(
+        "function Sealed(path: string) { return (_target: unknown) => undefined; }\n@Sealed('/users') export class E2eBox867 {}\n",
+      )));
+      const found = await find({ decorator: 'Sealed', scope });
+      assert.strictEqual(found.error, undefined, JSON.stringify(found));
+      const [application] = found.applications as Array<{ file: string; declaration: string; arguments: Array<{ value: unknown }> }>;
+      assert.strictEqual(application.declaration, 'E2eBox867', JSON.stringify(found));
+      assert.strictEqual(application.arguments[0].value, '/users', JSON.stringify(found));
+      assert.ok(!application.file.startsWith('/'), application.file);
+
+      const missing = await find({ scope: 'nope-867/**' });
+      assert.strictEqual(missing.error, 'Scope "nope-867/**" matches no indexed file. Next: check the path.', JSON.stringify(missing));
+    } finally {
+      await settleFileEvents([file], () => vscode.workspace.fs.delete(file).then(undefined, () => undefined));
+    }
+  });
+
+  test('Total Graph-It-Live tool count is exactly 26', function () {
     if (!lmToolsSupported()) {
       this.skip();
     }
@@ -196,8 +230,8 @@ suite('LM Tools Registration Test Suite', () => {
     const graphItLiveTools = tools.filter((t) => t.name.startsWith('graph-it-live_'));
     assert.strictEqual(
       graphItLiveTools.length,
-      25,
-      `Expected 25 graph-it-live tools, found ${graphItLiveTools.length}: ${graphItLiveTools.map((t) => t.name).join(', ')}`,
+      26,
+      `Expected 26 graph-it-live tools, found ${graphItLiveTools.length}: ${graphItLiveTools.map((t) => t.name).join(', ')}`,
     );
   });
 });

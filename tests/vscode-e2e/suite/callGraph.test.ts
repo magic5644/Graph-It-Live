@@ -125,6 +125,34 @@ suite('Call Graph Test Suite', () => {
     }
   });
 
+  // #867: an edit to a decorated file shows in the next find_decorators answer, without opening a panel.
+  test('LM find_decorators follows an edit of a decorated file (#867)', async function () {
+    this.timeout(180000);
+    const file = getProjectFile('sample-project', 'src', 'e2eDecoratedEdit867.ts');
+    const scope = vscode.workspace.asRelativePath(file, false);
+    const source = (value: string) => Buffer.from(`function Tag(value: string) { return (_target: unknown) => undefined; }\n@Tag('${value}') export class Tagged867 {}\n`);
+    const tagValue = async (): Promise<unknown> => {
+      const result = await vscode.lm.invokeTool('graph-it-live_find_decorators', {
+        input: { decorator: 'Tag', scope, response_format: 'json' },
+        toolInvocationToken: undefined,
+      });
+      const part = result.content.find(p => p instanceof vscode.LanguageModelTextPart);
+      assert.ok(part instanceof vscode.LanguageModelTextPart, 'Expected a JSON tool result');
+      const answer = JSON.parse(part.value) as { error?: string; applications?: Array<{ arguments: Array<{ value: unknown }> }> };
+      assert.strictEqual(answer.error, undefined, part.value);
+      return answer.applications?.[0]?.arguments[0]?.value;
+    };
+    try {
+      await settleFileEvents([file], () => vscode.workspace.fs.writeFile(file, source('first')));
+      assert.strictEqual(await tagValue(), 'first');
+
+      await settleFileEvents([file], () => vscode.workspace.fs.writeFile(file, source('second')));
+      assert.strictEqual(await tagValue(), 'second');
+    } finally {
+      await settleFileEvents([file], () => vscode.workspace.fs.delete(file).then(undefined, () => undefined));
+    }
+  });
+
   // ============================================================================
   // B3 — Graph content: nodeCount > 0 after opening
   // ============================================================================
