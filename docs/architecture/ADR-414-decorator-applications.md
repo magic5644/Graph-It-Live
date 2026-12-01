@@ -222,7 +222,11 @@ needs the workspace file list, which no query surface has. The marker makes the 
 - **Schema version 22**, comment line: `v22: TS/JS decorator applications and parse/index errors are stored per file
   (#414).` An index at 21 is refused by `loadFromFile` and rebuilt (A9.1); a corrupt DB takes the same path (A9.8).
 - **Cache database validated after load.** After `loadFromFile`, the database is also rejected and rebuilt when
-  `sqlite_master` holds any trigger or view, or when the DDL of a call graph table differs from `SCHEMA_SQL`. Rows are
+  `sqlite_master` holds any trigger or view, or when the DDL of a call graph table differs from `SCHEMA_SQL`.
+  Amendment (plan risk R1, 2026-12-01): `SCHEMA_FTS5_SQL` creates the `nodes_fts` virtual table and its three
+  triggers whenever sql.js has FTS5, so the check compares `sqlite_master (type, name, tbl_name, sql)` with a
+  reference built once per process from `SCHEMA_SQL` plus `SCHEMA_FTS5_SQL` on an empty database: every
+  `SCHEMA_SQL` object required, the FTS5 objects all present or all absent, anything else rejected. Rows are
   still read as untrusted: `JSON.parse` of `arguments` and `via` in `try/catch` (failure: `unresolved` / no `via`),
   rows whose `path` is outside the workspace root skipped, `target` and `identity_kind` checked against their enums
   before use (`decoratorQuery.ts`, `getDecoratorDependentFiles`). CI gates run the CLI with `--no-cache` (or
@@ -551,7 +555,7 @@ corpus shows a large share of error files, `incompleteFiles` stays bounded (sect
 | Prompt injection, hidden characters or terminal sequences through source text | Section 5: one render-time escape for every format, source text only in code spans or JSON strings, hints restricted to a grammar, hostile fixture, "data, not instructions" in descriptions. Natural-language injection inside a code span is accepted by design (human acceptance in the #867 PR). |
 | Hostile source text (deep nesting, many or huge decorators, huge files) | Section 4 extraction caps, counted while building; depth guard on recursive AST helpers; decorator block in one `try/catch` (`decorators not extracted`, nodes and edges kept); cap hits visible (`capped`, `incompleteFiles`). |
 | Pathological scope glob | SQL `GLOB` prefilter, then the bounded glob matcher (section 5); paths over 1,024 characters rejected. |
-| Cache database read back without re-extraction | Validated after load (section 2: no trigger or view, DDL equals `SCHEMA_SQL`); rows parsed and checked at read time; CI gates use `--no-cache`. |
+| Cache database read back without re-extraction | Validated after load (section 2: objects equal the `SCHEMA_SQL` reference, FTS5 objects all or none); rows parsed and checked at read time; CI gates use `--no-cache`. |
 | Schema bump forces a full rebuild | Expected and documented (CHANGELOG); #868's bump to 23 ships in the same release. |
 | Windows paths | Stored normalized absolute (as `nodes.path`); output through `toWorkspaceRelativePath` in `decoratorQuery` (`[external:<basename>]` outside the root); scope backslashes normalized before `compileFileScope`; unit test with a `C:\` root. |
 | Column units for non-ASCII text before a decorator | Same convention as `nodes.start_col`; one unit fixture with a non-ASCII string on the decorator line pins it. |
