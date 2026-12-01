@@ -12,6 +12,7 @@ import path from 'node:path';
 import { CallGraphIndexer } from '../../../src/analyzer/callgraph/CallGraphIndexer';
 import type { CallGraphNode, CallGraphEdge } from '../../../src/analyzer/callgraph/CallGraphIndexer';
 import type { SupportedLang } from '../../../src/shared/callgraph-types';
+import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM_PATH = path.join(
   process.cwd(),
@@ -100,7 +101,7 @@ describe('CallGraphIndexer Memory', () => {
         }
       }
 
-      freshIndexer.indexFile(nodes, edges, filePath, lang, Date.now() + fileIdx);
+      freshIndexer.indexFile(nodes, edges, filePath, lang, Date.now() + fileIdx, NO_DECORATORS);
     }
 
     const sizeMB = dbSizeMB(freshIndexer);
@@ -137,7 +138,7 @@ describe('CallGraphIndexer Memory', () => {
         }
       }
 
-      freshIndexer.indexFile(nodes, edges, filePath, lang, Date.now() + fileIdx);
+      freshIndexer.indexFile(nodes, edges, filePath, lang, Date.now() + fileIdx, NO_DECORATORS);
     }
 
     const sizeMB = dbSizeMB(freshIndexer);

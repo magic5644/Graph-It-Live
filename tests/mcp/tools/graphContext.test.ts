@@ -28,6 +28,7 @@ import {
 import { invokeTool } from '../../../src/mcp/worker/invokeTool';
 import { normalizePath } from '../../../src/shared/path';
 import type { GraphContextResponse } from '../../../src/shared/graph-context-types';
+import { NO_DECORATORS } from "../../testUtils";
 
 const require = createRequire(import.meta.url);
 const SQL_WASM_PATH: string = require.resolve('sql.js/dist/sql-wasm.wasm');
@@ -615,7 +616,7 @@ async function indexFile(
   edges: CallGraphEdge[] = [],
 ): Promise<void> {
   const mtime = (await fs.stat(filePath)).mtimeMs;
-  indexer.indexFile(nodes, edges, filePath, 'typescript', mtime);
+  indexer.indexFile(nodes, edges, filePath, 'typescript', mtime, NO_DECORATORS);
 }
 
 function makeNode(filePath: string, name: string, startLine: number): CallGraphNode {

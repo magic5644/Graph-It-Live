@@ -12,6 +12,7 @@ import {
 } from '../../../src/analyzer/callgraph/CallGraphIndexer';
 import { GraphContextFederator } from '../../../src/analyzer/graph-context/GraphContextFederator';
 import { normalizePath } from '../../../src/shared/path';
+import { NO_DECORATORS } from "../../testUtils";
 
 const require = createRequire(import.meta.url);
 const SQL_WASM_PATH: string = require.resolve('sql.js/dist/sql-wasm.wasm');
@@ -162,6 +163,20 @@ describe('GraphContextFederator', () => {
     }));
   });
 
+  it('ignores the marker row of a file that could not be indexed', async () => {
+    const federator = new GraphContextFederator(spider, indexer);
+    const before = await federator.buildSnapshot({ question: 'check freshness' });
+    const brokenPath = normalizePath(path.join(workspaceRoot, 'src/broken.ts'));
+    await fs.writeFile(brokenPath, 'export const broken = ;\n');
+    indexer.markNotIndexed(brokenPath, 'typescript', 'parse failed');
+
+    const after = await federator.buildSnapshot({ question: 'check freshness' });
+
+    expect(after.fresh).toBe(true);
+    expect(after.revision).toBe(before.revision);
+    expect(after.nodes.map(node => node.id)).not.toContain('file:src/broken.ts');
+  });
+
   it('marks the snapshot stale when a source file changes after indexing', async () => {
     const federator = new GraphContextFederator(spider, indexer);
     const beforeChange = await federator.buildSnapshot({ question: 'check freshness' });
@@ -249,7 +264,7 @@ async function indexFile(
   edges: CallGraphEdge[] = [],
 ): Promise<void> {
   const mtime = (await fs.stat(filePath)).mtimeMs;
-  indexer.indexFile(nodes, edges, normalizePath(filePath), 'typescript', mtime);
+  indexer.indexFile(nodes, edges, normalizePath(filePath), 'typescript', mtime, NO_DECORATORS);
 }
 
 function makeNode(filePath: string, name: string, startLine: number): CallGraphNode {

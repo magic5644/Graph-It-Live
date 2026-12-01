@@ -481,7 +481,7 @@ function indexCallGraphJob(
 ): void {
   if (!extracted) return;
   try {
-    indexer.indexFile(extracted.nodes, extracted.edges, job.filePath, job.lang, extracted.mtime);
+    indexer.indexFile(extracted.nodes, extracted.edges, job.filePath, job.lang, extracted.mtime, extracted.decorators);
   } catch {
     // Skip files that fail to index, as before.
   }
@@ -735,8 +735,9 @@ function queryEdges(
   }));
 }
 
+/** Indexed files; marker rows of files that could not be indexed are not counted. */
 function countIndexedFiles(db: import("sql.js").Database): number {
-  const result = db.exec("SELECT COUNT(*) FROM file_index");
+  const result = db.exec("SELECT COUNT(*) FROM file_index WHERE index_error IS NULL");
   if (!result[0]) return 0;
   return result[0].values[0][0] as number;
 }

@@ -17,6 +17,7 @@ import { workerState } from "../../../src/mcp/shared/state";
 import { executeQueryCallGraph } from "../../../src/mcp/tools/callgraph";
 import type { RelationType } from "../../../src/shared/callgraph-types";
 import { estimateTokens } from "../../../src/shared/toon";
+import { NO_DECORATORS } from "../../testUtils";
 
 // ---------------------------------------------------------------------------
 // sql.js WASM path (real WASM from node_modules)
@@ -94,11 +95,11 @@ describe("executeQueryCallGraph", () => {
       edge(fnMain, fnHelper),
       edge(fnMain, fnProcess),
     ];
-    indexer.indexFile(nodesA, edgesA, FILE_A, "typescript", Date.now());
+    indexer.indexFile(nodesA, edgesA, FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     const nodesB = [fnProcess, fnFormat];
     const edgesB: CallGraphEdge[] = [edge(fnProcess, fnFormat)];
-    indexer.indexFile(nodesB, edgesB, FILE_B, "typescript", Date.now());
+    indexer.indexFile(nodesB, edgesB, FILE_B, "typescript", Date.now(), NO_DECORATORS);
 
     // Inject into workerState
     workerState.callGraphIndexer = indexer;
@@ -332,7 +333,7 @@ describe("executeQueryCallGraph", () => {
       ],
       FILE_B,
       "typescript",
-      Date.now(),
+      Date.now(), NO_DECORATORS,
     );
 
     const result = await executeQueryCallGraph({
@@ -356,7 +357,7 @@ describe("executeQueryCallGraph", () => {
 
   it("gives the unused share of a short direction to the other one", async () => {
     const callees = Array.from({ length: 150 }, (_, i) => node(FILE_B, `callee${i}`, 100 + i));
-    indexer.indexFile(callees, callees.map((callee) => edge(fnHelper, callee)), FILE_B, "typescript", Date.now());
+    indexer.indexFile(callees, callees.map((callee) => edge(fnHelper, callee)), FILE_B, "typescript", Date.now(), NO_DECORATORS);
 
     const result = await executeQueryCallGraph({
       filePath: FILE_A,
@@ -392,7 +393,7 @@ describe("executeQueryCallGraph", () => {
       ],
       FILE_B,
       "typescript",
-      Date.now(),
+      Date.now(), NO_DECORATORS,
     );
     const query = { filePath: FILE_A, symbolName: "helper", depth: 1 };
 
