@@ -12,6 +12,16 @@ export const DEFAULT_ONLY = "default-only";
 /** Module contents read during one resolution, by normalized path; its keys are the files the result depends on. */
 export type DeclarationReads = Map<string, Promise<string | null>>;
 
+/**
+ * Why a re-export chain stopped, one entry per failed hop, in the order they happened. `barrel` is the
+ * normalized file the hop read; `specifier` the re-export that resolved to no workspace file.
+ */
+export type DeclarationTrace = Array<{
+  cause: "not-exported" | "loop" | "ignored-directory" | "outside-workspace";
+  barrel: string;
+  specifier?: string;
+}>;
+
 /** React wrappers whose first argument is the component itself: `memo(Card)`, `React.forwardRef(function Card() {})`. */
 const COMPONENT_WRAPPER = /^(?:React\.)?(?:memo|forwardRef)$/;
 /** Wrappers that make a component out of a declaration initializer; `lazy` loads it from another module. */
@@ -141,6 +151,7 @@ function readModule(filePath: string, reads: DeclarationReads): Promise<string |
  * a default import links to the real symbol. A module without re-exports imported directly is returned as is. Null when
  * no module of a re-export chain declares `name`: the caller keeps the imported module as target. `DEFAULT_ONLY` when the module itself exports `name` only as its default export's local name.
  * `reads` caches module contents and re-export resolutions for one resolution pass; its keys are the files the result was read from.
+ * `trace`, when given, records why each failed hop stopped (decorator identities); call edges never pass it.
  */
 export async function findDeclaration(
   filePath: string,
@@ -149,29 +160,38 @@ export async function findDeclaration(
   reads: DeclarationReads,
   visited: Set<string> = new Set(),
   direct = true,
+  trace?: DeclarationTrace,
 ): Promise<ReExportTarget | typeof DEFAULT_ONLY | null> {
   const normalized = normalizePath(filePath);
   const key = `${normalized}:${name}`;
-  if (visited.has(key) || isInIgnoredDirectory(normalized)) return null;
+  const stop = (cause: DeclarationTrace[number]["cause"]) => {
+    trace?.push({ cause, barrel: normalized });
+    return null;
+  };
+  if (visited.has(key)) return stop("loop");
+  if (isInIgnoredDirectory(normalized)) return stop("ignored-directory");
   visited.add(key);
   const content = await readModule(filePath, reads);
-  if (content === null) return null;
-  // A `.vue` file is its component: its default export is the SFC component node, named after the file.
-  if (name === "default" && /\.vue$/i.test(normalized)) return { filePath: normalized, name: sfcComponentName(normalized) };
-  if (name === "default") {
-    const declared = defaultExportName(filePath, content);
-    if (declared) return { filePath: normalized, name: declared };
-  }
+  if (content === null) return stop("not-exported");
+  const byDefault = name === "default" ? defaultDeclaration(filePath, normalized, content) : undefined;
+  if (byDefault) return byDefault;
   const onlyDefault = () => exportsOnlyAsDefault(filePath, content, name);
   if (!mayReExport(content)) {
     // A module imported directly is taken at its word, unparsed; behind `export *` it must declare `name`,
     // otherwise the next `export *` module is tried.
-    if (!direct && !declaresExport(filePath, content, name)) return null;
+    if (!direct && !declaresExport(filePath, content, name)) return stop("not-exported");
     return onlyDefault() ? DEFAULT_ONLY : { filePath: normalized, name };
   }
   if (declaresExport(filePath, content, name)) return { filePath: normalized, name };
-  const found = await followReExports(filePath, content, name, resolver, reads, visited); // NOSONAR S9382 single await
-  return found ?? (onlyDefault() ? DEFAULT_ONLY : null);
+  const found = await followReExports(filePath, content, name, resolver, reads, visited, trace); // NOSONAR S9382 single await
+  return found ?? (onlyDefault() ? DEFAULT_ONLY : stop("not-exported"));
+}
+
+/** The declared name of a module's default export; a `.vue` file is its component, named after the file. */
+function defaultDeclaration(filePath: string, normalized: string, content: string): ReExportTarget | undefined {
+  if (/\.vue$/i.test(normalized)) return { filePath: normalized, name: sfcComponentName(normalized) };
+  const declared = defaultExportName(filePath, content);
+  return declared ? { filePath: normalized, name: declared } : undefined;
 }
 
 /**
@@ -186,10 +206,17 @@ async function followReExports(
   resolver: PathResolver,
   reads: DeclarationReads,
   visited: Set<string>,
+  trace?: DeclarationTrace,
 ): Promise<ReExportTarget | null> {
   const reExports = parseReExports(filePath, content);
   const follow = (specifier: string, wanted: string) => resolveOnce(filePath, specifier, resolver, reads)
-    .then(next => next ? findDeclaration(next, wanted, resolver, reads, visited, false) : null);
+    .then(next => {
+      if (next) return findDeclaration(next, wanted, resolver, reads, visited, false, trace);
+      // A relative target that is missing is the barrel's own gap; any other specifier left the workspace.
+      const relative = specifier.startsWith(".") || specifier.startsWith("/");
+      trace?.push({ cause: relative ? "not-exported" : "outside-workspace", barrel: normalizePath(filePath), specifier });
+      return null;
+    });
   for (const { specifier, names } of reExports.filter(entry => entry.names !== "all")) {
     const wanted = reExportedAs(names, name);
     if (!wanted) continue;
