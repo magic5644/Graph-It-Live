@@ -58,7 +58,9 @@ export function toWorkspaceRelativePath(
   workspaceRoot: string,
 ): string {
   const relativePath = path.relative(workspaceRoot, absolutePath);
-  if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+  // The first segment decides: `..a.ts` is a file inside the root, `../a.ts` is not.
+  const firstSegment = relativePath.split(/[\\/]/, 1)[0];
+  if (firstSegment === ".." || path.isAbsolute(relativePath)) {
     return `[external:${path.basename(absolutePath)}]`;
   }
   return relativePath.replaceAll("\\", "/");

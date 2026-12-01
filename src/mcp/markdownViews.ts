@@ -93,7 +93,8 @@ function rows(value: unknown): Row[] {
   return value.map((item) => (typeof item === "object" && item !== null ? (item as Row) : { value: item }));
 }
 
-function code(value: unknown): string {
+/** An inline code span safe inside a table cell: no backtick, pipe or line break can end it early. */
+export function code(value: unknown): string {
   return `\`${markdownCell(text(value)).replaceAll("`", "'")}\``;
 }
 
