@@ -445,15 +445,21 @@ function relativeTo(workspaceRoot: string, filePath: string): string {
   return normalizePath(path.relative(workspaceRoot, filePath)) || ".";
 }
 
-/** Files of `visited` (keys `path:name`) other than the declaring one: the barrels the chain read. */
-function viaOf(visited: Set<string>, declaring: string | null): string[] {
+/** The barrels that passed the name on to its declaration, from the imported module inward. */
+function forwardingChain(trace: DeclarationTrace): string[] {
+  return trace.filter((entry) => entry.cause === "forwarded").map((entry) => entry.barrel).reverse().slice(0, MAX_VIA);
+}
+
+/** Files a chain that stopped read (keys `path:name` of `visited`): any of them may fix it once edited. */
+function filesRead(visited: Set<string>): string[] {
   const files = [...visited].map((key) => key.slice(0, key.lastIndexOf(":")));
-  return [...new Set(files)].filter((file) => file !== declaring).slice(0, MAX_VIA);
+  return [...new Set(files)].slice(0, MAX_VIA);
 }
 
 function traceReason(trace: DeclarationTrace, name: string, workspaceRoot: string): { reason: string; barrel: string | null } {
-  const specific = trace.find((entry) => entry.cause !== "not-exported");
-  const entry = specific ?? trace[0];
+  const failures = trace.filter((entry) => entry.cause !== "forwarded");
+  const specific = failures.find((entry) => entry.cause !== "not-exported");
+  const entry = specific ?? failures[0];
   if (!entry) return { reason: `"${name}" is not exported`, barrel: null };
   const barrel = relativeTo(workspaceRoot, entry.barrel);
   switch (entry.cause) {
@@ -521,10 +527,10 @@ async function declaredIdentity(target: string, imported: string, context: Ident
     return identity({ ...base, name: imported, module: target, reason: `"${relativeTo(context.workspaceRoot, target)}" exports "${imported}" only as its default export` });
   }
   if (declared) {
-    return identity({ ...base, name: declared.name, module: declared.filePath, via: viaOf(visited, declared.filePath) });
+    return identity({ ...base, name: declared.name, module: declared.filePath, via: forwardingChain(trace) });
   }
   const { reason, barrel } = traceReason(trace, imported, context.workspaceRoot);
-  return identity({ ...base, name: imported, module: barrel ?? target, via: viaOf(visited, null), reason });
+  return identity({ ...base, name: imported, module: barrel ?? target, via: filesRead(visited), reason });
 }
 
 function isRelativeSpecifier(specifier: string): boolean {
