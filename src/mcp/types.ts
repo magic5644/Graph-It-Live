@@ -135,6 +135,7 @@ export type McpToolName =
   | "generate_wiki" // Generate markdown wiki from call graph
   | "explore_architecture" // Grouped architecture summary, group boundary, edge evidence
   | "check_architecture" // Declared architecture rules checked against the imports
+  | "find_decorators" // TS/JS decorator applications from the call graph index
   | "export_architecture_diagram"; // Static architecture diagram as SVG or HTML
 
 // ============================================================================
@@ -814,6 +815,20 @@ export const CheckArchitectureParamsSchema = z.object({
 }).strict();
 export type CheckArchitectureParams = z.infer<typeof CheckArchitectureParamsSchema>;
 
+export const FindDecoratorsParamsSchema = z.object({
+  decorator: SymbolNameSchema.min(1).optional()
+    .describe("Decorator name, as declared (an alias import matches by the imported name), e.g. Injectable"),
+  module: FilePathSchema.min(1).optional()
+    .describe("Module of the decorator, with decorator: a workspace-relative path (src/auth.ts) or a package specifier (@nestjs/common)"),
+  scope: z.string().min(1).max(256).refine((value) => !value.includes("\0"), "Scope contains null bytes").optional()
+    .describe("Workspace-relative file, directory or glob (src/**/*.controller.ts); default: the whole workspace"),
+  target: z.enum(["class", "method"]).optional().describe("List only class or only method decorators"),
+  limit: z.number().int().min(1).max(1000).optional().describe("Applications per page, 1 to 1000 (default: 100)"),
+  offset: z.number().int().min(0).max(1_000_000).optional()
+    .describe("Applications to skip, usually the nextOffset of the previous response (default: 0)"),
+}).strict();
+export type FindDecoratorsParams = z.infer<typeof FindDecoratorsParamsSchema>;
+
 /** The parameters of one symbol's views (flow, sequence), of each, and those of the architecture levels they refuse. */
 const ENTRY_DIAGRAM_PARAMS = ["filePath", "symbolName", "startLine"] as const;
 const FLOW_DIAGRAM_PARAMS = ["maxSteps"] as const;
@@ -976,6 +991,7 @@ export const toolSchemas: Record<McpToolName, z.ZodType<unknown>> = {
   scan_dead_code: ScanDeadCodeParamsSchema,
   explore_architecture: ExploreArchitectureParamsSchema,
   check_architecture: CheckArchitectureParamsSchema,
+  find_decorators: FindDecoratorsParamsSchema,
   export_architecture_diagram: ExportArchitectureDiagramParamsSchema,
   query_natural_language: QueryNaturalLanguageParamsSchema,
   generate_wiki: GenerateWikiParamsSchema,

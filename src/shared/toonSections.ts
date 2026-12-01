@@ -81,9 +81,11 @@ const MAX_NESTED_DEPTH = 3;
 function flattenScalars(obj: Record<string, unknown>, prefix: string, depth: number, encoded: Set<string>): Array<[string, unknown]> {
   return Object.entries(obj).flatMap(([key, value]): Array<[string, unknown]> => {
     const path = `${prefix}${key}`;
-    if (encoded.has(path) || Array.isArray(value) || value === undefined || value === null) {
+    if (encoded.has(path) || Array.isArray(value) || value === undefined) {
       return [];
     }
+    // A null field stays visible (`nextOffset=null`): TOON carries the same fields as JSON.
+    if (value === null) return [[path, null]];
     if (typeof value === "object") {
       return depth > MAX_NESTED_DEPTH ? [] : flattenScalars(value as Record<string, unknown>, `${path}.`, depth + 1, encoded);
     }

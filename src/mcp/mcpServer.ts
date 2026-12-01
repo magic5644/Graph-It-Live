@@ -114,6 +114,7 @@ import {
   AnalyzeBreakingChangesParamsSchema,
   AnalyzeDependenciesParamsSchema,
   CheckArchitectureParamsSchema,
+  FindDecoratorsParamsSchema,
   CrawlDependencyGraphParamsSchema,
   type CrawlDependencyGraphResult,
   createErrorResponse,
@@ -789,6 +790,7 @@ function createServer(skills: SkillCatalog | undefined): McpServer {
     { tool: "graph_context", title: "Retrieve Unified Graph Context", schema: GraphContextParamsObject, annotations: READ_ONLY },
     { tool: "explore_architecture", title: "Explore Grouped Architecture", schema: ExploreArchitectureParamsSchema, annotations: READ_ONLY },
     { tool: "check_architecture", title: "Check Architecture Rules", schema: CheckArchitectureParamsSchema, annotations: READ_ONLY },
+    { tool: "find_decorators", title: "Find Decorator Applications", schema: FindDecoratorsParamsSchema, annotations: READ_ONLY },
     // Overwrites output, or architecture.<format> for a diagram over the inline cap.
     { tool: "export_architecture_diagram", title: "Export Architecture Diagram", schema: ExportArchitectureDiagramParamsSchema, annotations: DESTRUCTIVE },
     {

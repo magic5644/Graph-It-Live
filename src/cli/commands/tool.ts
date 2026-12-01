@@ -14,6 +14,7 @@ import {
   executeAnalyzeDependencies,
   executeCrawlDependencyGraph,
   executeCheckArchitecture,
+  executeFindDecorators,
   executeExploreArchitecture,
   executeExportArchitectureDiagram,
   executeFindReferencingFiles,
@@ -36,6 +37,7 @@ import type {
   AnalyzeDependenciesParams,
   CrawlDependencyGraphParams,
   CheckArchitectureParams,
+  FindDecoratorsParams,
   ExploreArchitectureParams,
   ExportArchitectureDiagramParams,
   FindReferencingFilesParams,
@@ -80,8 +82,16 @@ const TOOL_NAMES: McpToolName[] = [
   "scan_dead_code",
   "explore_architecture",
   "check_architecture",
+  "find_decorators",
   "export_architecture_diagram",
 ];
+
+/** `graph-it tool find_decorators` takes `--name value` options: its messages name them so. */
+const TOOL_DECORATOR_STYLE = {
+  option: (name: string) => `--${name}`,
+  next: (args: string) => `graph-it tool find_decorators ${args}`,
+  reindex: "--reindex",
+};
 
 /** Transition aliases removed in v1.20.0, mapped to the command that replaces them. */
 const REMOVED_TOOLS: Partial<Record<string, string>> = {
@@ -305,6 +315,7 @@ const cliToolHandlers: Partial<Record<McpToolName, CliToolHandler>> = {
   explore_architecture: (params) => executeExploreArchitecture(params as ExploreArchitectureParams),
   export_architecture_diagram: (params) => executeExportArchitectureDiagram(params as ExportArchitectureDiagramParams),
   check_architecture: (params) => executeCheckArchitecture(params as CheckArchitectureParams),
+  find_decorators: (params) => executeFindDecorators(params as FindDecoratorsParams, TOOL_DECORATOR_STYLE),
 };
 
 async function invokeTool(tool: McpToolName, params: unknown): Promise<unknown> {
