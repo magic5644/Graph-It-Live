@@ -30,7 +30,7 @@ const FILES: Record<string, string> = {
     "  @Input() x = 1;",
     `  @Get("${"long ".repeat(30)}") long() {}`,
     // Raw control characters in the source text of an argument (ESC sequence, OSC 52, CSI, bidi).
-    `  @Get("a\u001B[2Jb\u001B]52;c;Zm9v\u0007c\u009Bd‮e") odd() {}`,
+    `  @Get("a\u001B[2Jb\u001B]52;c;Zm9v\u0007c\u009Bd\u202Ee") odd() {}`,
     "}",
   ].join("\n"),
   "src/other.ts": 'import { Authz } from "./auth";\n@Authz() export class Other {}\n',
@@ -79,7 +79,7 @@ describe.skipIf(!distExists)("graph-it decorators (E2E)", { timeout: 120_000 }, 
   it("shows terminal control sequences only as \\u{XXXX} in text (F-04)", () => {
     const { stdout } = cli("--decorator", "Get");
 
-    expect(stdout).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F‮]/);
+    expect(stdout).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202E]/);
     expect(stdout).toContain(String.raw`a\u{001B}[2Jb\u{001B}]52;c;Zm9v\u{0007}c\u{009B}d\u{202E}e`);
   });
 

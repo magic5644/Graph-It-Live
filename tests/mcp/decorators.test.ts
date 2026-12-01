@@ -126,7 +126,7 @@ describe.runIf(HAS_WASM)("graphitlive_find_decorators on a workspace", () => {
     const odd = JSON.parse(json).data.applications[1].arguments[0];
     expect(odd.value).toBe(String.raw`a\u{001B}[2Jb|c` + "`" + String.raw`d\u{000A}\u{202E}e`);
     for (const output of [json, toon, markdown]) {
-      expect(output).not.toMatch(/[\u001B‮]/);
+      expect(output).not.toMatch(/[\u001B\u202E]/);
     }
     const table = markdown.split("\n").filter((line) => line.startsWith("| `src/users.ts`"));
     expect(table).toHaveLength(3);
