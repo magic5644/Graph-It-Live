@@ -33,6 +33,9 @@ describe("parseCommandArgs", () => {
   it("refuses a missing value, a value on a flag and an extra positional (exit 1)", () => {
     expect(() => parseCommandArgs("stats", ["--stats-dir"])).toThrow("--stats-dir needs a value. Run graph-it stats --help for its options.");
     expect(() => parseCommandArgs("trace", ["a.ts#f", "--maxDepth", "--format"])).toThrow("--maxDepth needs a value.");
+    // A negative number is the option's value, refused later with its range.
+    expect(parseCommandArgs("decorators", ["--offset", "-1"])).toEqual(["--offset", "-1"]);
+    expect(() => parseCommandArgs("decorators", ["--offset", "-x"])).toThrow("--offset needs a value.");
     expect(() => parseCommandArgs("architecture", ["--matrix=yes"])).toThrow("--matrix takes no value.");
     expect(() => parseCommandArgs("summary", ["a.ts", "b.ts"])).toThrow(expect.objectContaining({
       exitCode: ExitCode.GENERAL_ERROR,

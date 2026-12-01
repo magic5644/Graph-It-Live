@@ -48,6 +48,14 @@ export const COMMAND_SPECS: Readonly<Record<string, CommandSpec>> = {
     options: { "--config": "value", "--baseline": "value", "--update-baseline": "flag", "--verbose": "flag" },
     maxPositionals: 0,
   },
+  decorators: {
+    formats: REPORT,
+    options: {
+      "--decorator": "value", "--module": "value", "--scope": "value", "--target": "value",
+      "--limit": "value", "--offset": "value",
+    },
+    maxPositionals: 0,
+  },
   init: {
     formats: REPORT,
     options: { "--yes": "flag", "--dry-run": "flag", "--output": "value", "--focus": "value" },
@@ -142,7 +150,8 @@ function readOption(command: string, spec: CommandSpec, token: string, next: str
     if (kind === "flag") throw new CliError(`${name} takes no value. ${helpHint(command)}`, ExitCode.GENERAL_ERROR);
     return { tokens: [name, token.slice(equals + 1)], used: 1 };
   }
-  const hasValue = next !== undefined && (!next.startsWith("-") || next === "-");
+  // A negative number (`--offset -1`) is a value to refuse with its range, never an option name.
+  const hasValue = next !== undefined && (!next.startsWith("-") || next === "-" || /^-\d/.test(next));
   if (kind === "value" && !hasValue) throw new CliError(`${name} needs a value. ${helpHint(command)}`, ExitCode.GENERAL_ERROR);
   return kind !== "flag" && hasValue ? { tokens: [name, next], used: 2 } : { tokens: [name], used: 1 };
 }

@@ -55,6 +55,7 @@ const VALID: Record<string, () => Args> = {
   graph_context: () => ({ mode: "neighbors", seeds: [{ filePath: "src/a.ts", symbolName: "run" }] }),
   explore_architecture: () => ({ level: "units" }),
   check_architecture: () => ({}),
+  find_decorators: () => ({ decorator: "Sealed" }),
   export_architecture_diagram: () => ({}),
   query_natural_language: () => ({ question: "what calls helper" }),
   generate_wiki: () => ({ outputDir: "wiki-out" }),
@@ -84,6 +85,7 @@ const INVALID_VALUE: Record<string, { args: Args; message: string }> = {
   graph_context: { args: { detail: "huge" }, message: '"detail" must be one of compact, standard, full; got "huge".' },
   explore_architecture: { args: { level: "x" }, message: '"level" must be one of groups, units; got "x".' },
   check_architecture: { args: { limit: 0 }, message: '"limit" must be >= 1; got 0.' },
+  find_decorators: { args: { target: "field" }, message: '"target" must be one of class, method; got "field".' },
   export_architecture_diagram: { args: { diagramFormat: "png" }, message: '"diagramFormat" must be one of svg, html, diagram-spec, mermaid; got "png".' },
   query_natural_language: { args: { depth: 9 }, message: '"depth" must be <= 5; got 9.' },
   generate_wiki: { args: { topHubsLimit: 0 }, message: '"topHubsLimit" must be >= 1; got 0.' },
@@ -111,6 +113,7 @@ const MISSING_TARGET: Record<string, { args: () => Args; message: string }> = {
   graph_context: { args: () => ({ mode: "neighbors", seeds: [{ filePath: "src/a.ts", symbolName: "rnu" }] }), message: "Seed not found: src/a.ts#rnu. Did you mean: run?" },
   explore_architecture: { args: () => ({ level: "units", from: "srx", to: "lib" }), message: 'Unknown unit "srx"' },
   check_architecture: { args: () => ({ rule: "nope" }), message: '"nope"' },
+  find_decorators: { args: () => ({ decorator: "Seald" }), message: 'No application of decorator "Seald" in the workspace' },
   export_architecture_diagram: { args: () => ({ folder: "nope" }), message: "nope" },
   query_natural_language: { args: () => ({ question: "what calls helper", fileFilter: "nope/**" }), message: "fileFilter matches no indexed file: nope/**." },
   generate_wiki: { args: () => ({ scope: "nope" }), message: "No indexed file matches the wiki filters" },
@@ -155,6 +158,7 @@ describe.skipIf(!distExists)("MCP user contract (E2E)", { timeout: TIMEOUT_MS },
     fs.writeFileSync(path.join(root, "src/b.ts"), 'import { util } from "../lib/u";\nexport function helper(x: number, y = 1) { return util() + x + y; }\nexport function unused() { return 0; }\n');
     fs.writeFileSync(path.join(root, "src/a.ts"), 'import { helper } from "./b";\nexport function run() { return helper(1); }\n');
     fs.writeFileSync(path.join(root, "lib/u.ts"), 'import { run } from "../src/a";\nexport function util() { return typeof run; }\n');
+    fs.writeFileSync(path.join(root, "src/sealed.ts"), "function Sealed() { return () => {}; }\n@Sealed() export class Box {}\n");
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: "ignore" }); // NOSONAR S4036 test fixture: git from the developer's PATH
     git("init", "-q");
     git("add", ".");

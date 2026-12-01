@@ -43,6 +43,8 @@ describe.skipIf(!distExists)("MCP tools over graph-it serve (E2E)", { timeout: 1
       path.join(tmpDir, "src/namespace.ts"),
       'import * as math from "./math";\nexport function namespaceCall() { return math.add(1, 2); }\n',
     );
+    // find_decorators lists a decorated class (#867).
+    fs.writeFileSync(path.join(tmpDir, "src/sealed.ts"), 'function Sealed() { return () => {}; }\n@Sealed() export class Box {}\n@Route("/users") export class Users {}\n');
     // check_architecture needs declared rules.
     fs.writeFileSync(
       path.join(tmpDir, "graphit.architecture.json"),
@@ -109,6 +111,7 @@ describe.skipIf(!distExists)("MCP tools over graph-it serve (E2E)", { timeout: 1
       graphitlive_graph_context: { question: "what calls helper" },
       graphitlive_explore_architecture: {},
       graphitlive_check_architecture: {},
+      graphitlive_find_decorators: { decorator: "Sealed" },
       graphitlive_export_architecture_diagram: {},
       graphitlive_query_natural_language: { question: "what calls helper" },
       graphitlive_generate_wiki: { outputDir: "wiki" },
