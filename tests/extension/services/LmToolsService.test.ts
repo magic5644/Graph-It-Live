@@ -122,6 +122,12 @@ vi.mock('node:fs/promises', () => ({
 import * as fsPromises from 'node:fs/promises';
 import * as vscode from 'vscode';
 
+/** A call graph service whose freshened index is the one it holds (ensureFreshForQuery, #867). */
+function liveIndex(indexer: unknown) {
+  const getCallGraphIndexerForLmTools = vi.fn().mockReturnValue(indexer);
+  return { getCallGraphIndexerForLmTools, ensureFreshForQuery: vi.fn(async () => getCallGraphIndexerForLmTools()) };
+}
+
 function createLogger(): VsCodeLogger {
   return {
     error: vi.fn(),
@@ -215,13 +221,13 @@ describe('LmToolsService', () => {
   // ─── registerAll ──────────────────────────────────────────────────────────
 
   describe('registerAll', () => {
-    it('registers 25 tools and returns 25 disposables', () => {
+    it('registers 26 tools and returns 26 disposables', () => {
       const provider = createProvider();
       const service = new LmToolsService({ provider, logger });
       const disposables = service.registerAll();
 
-      expect(disposables).toHaveLength(25);
-      expect(registerToolFn).toHaveBeenCalledTimes(25);
+      expect(disposables).toHaveLength(26);
+      expect(registerToolFn).toHaveBeenCalledTimes(26);
     });
 
     it('returns empty array when vscode.lm.registerTool is unavailable', () => {
@@ -358,7 +364,7 @@ describe('LmToolsService', () => {
   it('registers graph context against the live graph index', async () => {
     executeGraphContextWithIndexes.mockResolvedValueOnce({ mode: 'search', nodes: [], edges: [] });
     const spider = createProvider().getSpiderForLmTools();
-    const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: vi.fn() }) };
+    const callGraphService = { ...liveIndex({ getDb: vi.fn() }) };
     const provider = createProvider({ spider, callGraphService });
     new LmToolsService({ provider, logger }).registerAll();
     const result = await invokeTool('graph-it-live_graph_context', { question: 'where is auth?' });
@@ -388,7 +394,7 @@ describe('LmToolsService', () => {
       }),
     );
     const callGraphService = {
-      getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: vi.fn() }),
+      ...liveIndex({ getDb: vi.fn() }),
     };
     new LmToolsService({
       provider: createProvider({ callGraphService }),
@@ -542,7 +548,7 @@ describe('LmToolsService', () => {
       const db = { exec: vi.fn() };
       const extractor = { parseTree: vi.fn() };
       const callGraphService = {
-        getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => db }),
+        ...liveIndex({ getDb: () => db }),
         getGraphExtractorForLmTools: vi.fn().mockReturnValue(extractor),
       };
       const provider = createProvider({ callGraphService });
@@ -593,7 +599,7 @@ describe('LmToolsService', () => {
   describe('query_natural_language', () => {
     const TOOL = 'graph-it-live_query_natural_language';
     const db = { exec: vi.fn() };
-    const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => db }) };
+    const callGraphService = { ...liveIndex({ getDb: () => db }) };
 
     beforeEach(() => {
       queryEngineQuery.mockReset();
@@ -837,7 +843,7 @@ describe('LmToolsService', () => {
         .mockReturnValueOnce([{ values: callerRows }]);
       return {
         exec,
-        service: { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => ({ exec }) }) },
+        service: { ...liveIndex({ getDb: () => ({ exec }) }) },
       };
     }
 
@@ -924,7 +930,7 @@ describe('LmToolsService', () => {
 
     it('returns no callers when the symbol is not in the call graph', async () => {
       const exec = vi.fn().mockReturnValue([]);
-      const service = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => ({ exec }) }) };
+      const service = { ...liveIndex({ getDb: () => ({ exec }) }) };
       new LmToolsService({ provider: createProvider({ callGraphService: service }), logger }).registerAll();
 
       const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper' }) as Record<string, unknown>;
@@ -1140,7 +1146,7 @@ describe('LmToolsService', () => {
   describe('query_call_graph', () => {
     const TOOL = 'graph-it-live_query_call_graph';
     const db = { exec: vi.fn() };
-    const withIndex = () => createProvider({ callGraphService: { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => db }) } });
+    const withIndex = () => createProvider({ callGraphService: { ...liveIndex({ getDb: () => db }) } });
 
     it('returns error when call graph index is not available', async () => {
       const provider = createProvider({ callGraphService: null });
@@ -1298,7 +1304,7 @@ describe('LmToolsService', () => {
 
   it('returns a non-abort graph_context failure as a tool error', async () => {
     executeGraphContextWithIndexes.mockRejectedValueOnce(new Error('bad seed'));
-    const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: vi.fn() }) };
+    const callGraphService = { ...liveIndex({ getDb: vi.fn() }) };
     new LmToolsService({ provider: createProvider({ callGraphService }), logger }).registerAll();
 
     expect(await invokeTool('graph-it-live_graph_context', { question: 'auth' })).toEqual({ error: 'bad seed' });
@@ -1887,7 +1893,7 @@ describe('LmToolsService', () => {
         seeds: [], nodes: [{ id: 'n1', kind: 'file', name: 'a.ts', path: '/workspace/src/a.ts' }],
         edges: [], paths: [], ambiguous: [], omitted: { nodes: 0, edges: 0 }, nextQueries: [],
       });
-      const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: vi.fn() }) };
+      const callGraphService = { ...liveIndex({ getDb: vi.fn() }) };
 
       const text = await invokeText('graph-it-live_graph_context', { question: 'auth' }, createProvider({ callGraphService }));
 
@@ -1904,7 +1910,7 @@ describe('LmToolsService', () => {
         json: JSON.stringify({ nodes: [{ id: 'login', n: 'login', t: 'Function', p: '/workspace/src/auth.ts', l: 1, r: 0.9 }], edges: [], nodeCount: 1, edgeCount: 0, truncated: false }),
         meta: { llmProvider: 'none', keywordExtractionMs: 0, bfsMs: 0, totalMs: 1, tokenEstimate: 5, truncated: false },
       });
-      const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => ({}) }) };
+      const callGraphService = { ...liveIndex({ getDb: () => ({}) }) };
 
       const toon = await invokeText('graph-it-live_query_natural_language', { question: 'auth' }, createProvider({ callGraphService }));
       expect(queryEngineQuery).toHaveBeenLastCalledWith(expect.objectContaining({ outputFormat: 'toon' }));
@@ -1915,5 +1921,47 @@ describe('LmToolsService', () => {
       await invokeText('graph-it-live_query_natural_language', { question: 'auth', response_format: 'markdown' }, createProvider({ callGraphService }));
       expect(queryEngineQuery).toHaveBeenLastCalledWith(expect.objectContaining({ outputFormat: 'json' }));
     });
+  });
+});
+
+describe('LmToolsService call graph freshness (#867)', () => {
+  const logger = createLogger();
+
+  function serviceWith(ensureFreshForQuery: ReturnType<typeof vi.fn>) {
+    registeredTools.clear();
+    const callGraphService = { getCallGraphIndexerForLmTools: vi.fn().mockReturnValue({ getDb: () => ({ exec: () => [] }) }), ensureFreshForQuery, getGraphExtractorForLmTools: vi.fn() };
+    new LmToolsService({ provider: createProvider({ callGraphService }), logger }).registerAll();
+  }
+
+  it.each([
+    ['graph-it-live_query_call_graph', { filePath: '/workspace/a.ts', symbolName: 'f' }],
+    ['graph-it-live_graph_context', { question: 'what calls f' }],
+    ['graph-it-live_query_natural_language', { question: 'what calls f' }],
+  ])('%s applies pending edits first and reports a re-index as an error', async (tool, input) => {
+    const ensureFreshForQuery = vi.fn().mockRejectedValue(new Error('call graph is re-indexing, retry'));
+    serviceWith(ensureFreshForQuery);
+
+    expect(await invokeTool(tool, input)).toEqual({ error: 'call graph is re-indexing, retry' });
+    expect(ensureFreshForQuery).toHaveBeenCalledWith('/workspace');
+  });
+
+  it('export_architecture_diagram freshens the index a flow reads', async () => {
+    const ensureFreshForQuery = vi.fn().mockRejectedValue(new Error('call graph is re-indexing, retry'));
+    serviceWith(ensureFreshForQuery);
+    exportArchitectureDiagram.mockImplementationOnce(async (...args: unknown[]) => (args[4] as () => Promise<unknown>)());
+
+    expect(await invokeTool('graph-it-live_export_architecture_diagram', { view: 'flow', filePath: 'src/a.ts', symbolName: 'f' }))
+      .toEqual({ error: 'call graph is re-indexing, retry' });
+    expect(ensureFreshForQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('get_symbol_callers freshens the call graph and falls back while it re-indexes', async () => {
+    const ensureFreshForQuery = vi.fn().mockRejectedValue(new Error('call graph is re-indexing, retry'));
+    serviceWith(ensureFreshForQuery);
+
+    const result = await invokeTool('graph-it-live_get_symbol_callers', { filePath: '/workspace/a.ts', symbolName: 'f' });
+
+    expect(ensureFreshForQuery).toHaveBeenCalledTimes(1);
+    expect(result).not.toEqual({ error: 'call graph is re-indexing, retry' });
   });
 });

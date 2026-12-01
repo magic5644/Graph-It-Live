@@ -158,4 +158,25 @@ describe("CallGraphViewService keeps decorator rows fresh and records failures (
       indexer.dispose();
     }
   });
+
+  it("ensureFreshForQuery applies a pending edit before answering, and refuses during a re-index (B6)", async () => {
+    const { service, indexer, identity } = await indexedService();
+    const internals = service as unknown as { reindexing: boolean; disposed: boolean };
+    try {
+      await fs.writeFile(abs("src/service.ts"), 'import { Auth } from "./other-auth";\n@Auth() export class Service {}\n');
+      service.markFileChanged(abs("src/service.ts"), "change");
+
+      await expect(service.ensureFreshForQuery(harness.root)).resolves.toBe(indexer);
+      expect(identity("src/service.ts")).toEqual([["imported", abs("src/other-auth.ts"), null]]);
+
+      internals.reindexing = true;
+      await expect(service.ensureFreshForQuery(harness.root)).rejects.toThrow("call graph is re-indexing, retry");
+      internals.reindexing = false;
+      internals.disposed = true;
+      await expect(service.ensureFreshForQuery(harness.root)).rejects.toThrow("call graph is not available");
+    } finally {
+      internals.disposed = false;
+      indexer.dispose();
+    }
+  });
 });
