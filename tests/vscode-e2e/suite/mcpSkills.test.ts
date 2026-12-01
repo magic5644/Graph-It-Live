@@ -72,7 +72,8 @@ suite('MCP server skills (#837)', () => {
       );
       const read = await request('resources/read', { uri: 'skill://pr-review/SKILL.md' });
       const [content] = (read.result as { contents: { text: string }[] }).contents;
-      assert.match(content.text, /^---\nname: pr-review\n/);
+      // A Windows checkout serves the file with CRLF line endings (core.autocrlf).
+      assert.match(content.text, /^---\r?\nname: pr-review\r?\n/);
 
       const outside = await request('resources/read', { uri: 'skill://pr-review/../../../package.json' });
       assert.strictEqual(outside.result, undefined);
