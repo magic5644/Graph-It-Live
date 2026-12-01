@@ -50,6 +50,16 @@ describe("renderDecoratorsText", () => {
     ]);
   });
 
+  it("says when arguments were not all read or a value was cut", () => {
+    const text = renderDecoratorsText(result([
+      view({ arguments: [{ status: "resolved", value: 1, text: "1" }], argumentsTruncated: true, argumentCount: 25, capped: true }),
+      view({ decoratorLocation: { line: 2, column: 1 }, capped: true }),
+    ]));
+
+    expect(text).toContain("`@D(1)` (+24 arguments not read)  -> class");
+    expect(text).toContain("`@D()` (values cut at a limit)  -> class");
+  });
+
   it("lists incomplete, not indexed and skipped files, and the truncation line", () => {
     const text = renderDecoratorsText(result([view({})], {
       total: 2_431, nextOffset: 100, truncated: true,

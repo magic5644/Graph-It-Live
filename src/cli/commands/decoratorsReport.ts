@@ -26,6 +26,14 @@ function shortened(value: string): string {
   return value.length > TEXT_ARGUMENTS ? `${value.slice(0, TEXT_ARGUMENTS - 1)}…` : value;
 }
 
+/** What a row leaves out: arguments past the 20 read, or a value cut at a limit. */
+function limitNote(view: DecoratorApplicationView): string {
+  if (view.argumentsTruncated && view.argumentCount !== undefined) {
+    return ` (+${view.argumentCount - view.arguments.length} arguments not read)`;
+  }
+  return view.capped ? " (values cut at a limit)" : "";
+}
+
 function applicationLine(view: DecoratorApplicationView): string {
   const args = view.call ? `(${shortened(view.arguments.map((argument) => argument.text).join(", "))})` : "";
   const declaration = view.declaration === null ? "" : ` ${code(view.declaration)}`;
@@ -36,7 +44,7 @@ function applicationLine(view: DecoratorApplicationView): string {
   else if (identity.kind !== "imported") origin = ` (${identity.kind}${reason})`;
   const location = `${view.decoratorLocation.line}:${view.decoratorLocation.column}`;
   const decorator = code("@" + identity.spelledAs + args);
-  return `  ${location.padEnd(8)} ${decorator}  -> ${view.target}${declaration}${origin}`;
+  return `  ${location.padEnd(8)} ${decorator}${limitNote(view)}  -> ${view.target}${declaration}${origin}`;
 }
 
 function fileListLine(label: string, list: FileList): string[] {

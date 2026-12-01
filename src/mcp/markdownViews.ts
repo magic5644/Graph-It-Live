@@ -435,9 +435,19 @@ export function renderToolMarkdown(toolName: string, data: unknown): string | un
 }
 
 /** Source text of one decorator application's arguments, as one code span. */
-function decoratorArguments(value: unknown): string {
-  const args = rows(value).map((argument) => text(argument.text));
-  return args.length === 0 ? "" : code(args.join(", "));
+function decoratorArguments(application: Row): string {
+  const args = rows(application.arguments).map((argument) => text(argument.text));
+  const shown = args.length === 0 ? "" : code(args.join(", "));
+  if (application.argumentsTruncated === true && typeof application.argumentCount === "number") {
+    return `${shown} (+${application.argumentCount - args.length} not read)`;
+  }
+  return application.capped === true ? `${shown} (values cut at a limit)` : shown;
+}
+
+/** Kind, module, and why the identity is approximate or missing. */
+function decoratorIdentity(identity: Data): string {
+  const kind = identity.module ? `${text(identity.kind)} ${code(identity.module)}` : text(identity.kind);
+  return identity.reason ? `${kind}: ${code(identity.reason)}` : kind;
 }
 
 /** One row per application: every string read from a source file sits in a code span. */
@@ -450,8 +460,8 @@ function decoratorRow(application: Row): string {
     code(`@${text(application.decorator)}`),
     text(application.target),
     application.declaration === null || application.declaration === undefined ? "" : code(application.declaration),
-    identity.module ? `${text(identity.kind)} ${code(identity.module)}` : text(identity.kind),
-    decoratorArguments(application.arguments),
+    decoratorIdentity(identity),
+    decoratorArguments(application),
   ];
   return `| ${cells.join(" | ")} |`;
 }

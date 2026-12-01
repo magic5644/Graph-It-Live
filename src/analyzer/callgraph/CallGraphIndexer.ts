@@ -70,7 +70,6 @@ export interface IndexedCallGraphFile {
   indexedAt: number;
 }
 
-/** Complete read-only view of the call graph index. */
 /** Why a file is not indexed: a fixed vocabulary, never an error message (it may hold paths or source text). */
 export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large";
 
@@ -85,6 +84,7 @@ export function recordsIndexFailures(lang: SupportedLang): boolean {
   return lang === "typescript" || lang === "javascript";
 }
 
+/** Complete read-only view of the call graph index. */
 export interface CallGraphIndexSnapshot {
   files: readonly IndexedCallGraphFile[];
   nodes: readonly (CallGraphNode & { indexedAt: number })[];
@@ -549,7 +549,7 @@ export class CallGraphIndexer {
     // One cheap read when the workspace has no decorators.
     if (!db.exec("SELECT 1 FROM decorator_applications LIMIT 1")[0]) return [];
     const found = new Set<string>();
-    const add = (rows: SqlValue[][]) => rows.forEach(([path]) => found.add(String(path)));
+    const add = (rows: SqlValue[][]) => rows.forEach(([file]) => found.add(String(file)));
     // `IN` lists stay under the SQLite variable limit; no OR chain (its expression depth is bounded too).
     for (let start = 0; start < changed.length; start += DEPENDENT_CHUNK) {
       const chunk = changed.slice(start, start + DEPENDENT_CHUNK);
@@ -562,7 +562,8 @@ export class CallGraphIndexer {
     if (changed.length > 0) add(this.rowsReadingBarrels(new Set(changed)));
     if (created.length > 0) add(this.rowsNamingCreatedFiles(created));
     for (const file of [...changed, ...created]) found.delete(file);
-    return [...found].sort((a, b) => a.localeCompare(b));
+    // Binary order, the same on every machine.
+    return [...found].sort((a, b) => (a < b ? -1 : Number(a > b)));
   }
 
   private rowsReadingBarrels(changed: ReadonlySet<string>): SqlValue[][] {
@@ -594,8 +595,8 @@ export class CallGraphIndexer {
   /** Files with a marker row (`markNotIndexed`), by path, with their reason. */
   getNotIndexedFiles(): Array<{ path: string; lang: SupportedLang; reason: IndexErrorReason }> {
     const rows = this.getDb().exec("SELECT path, lang, index_error FROM file_index WHERE index_error IS NOT NULL ORDER BY path ASC");
-    return (rows[0]?.values ?? []).map(([path, lang, reason]) => ({
-      path: String(path),
+    return (rows[0]?.values ?? []).map(([file, lang, reason]) => ({
+      path: String(file),
       lang: lang as SupportedLang,
       reason: reason as IndexErrorReason,
     }));

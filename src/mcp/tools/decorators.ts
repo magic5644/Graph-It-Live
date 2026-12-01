@@ -18,5 +18,5 @@ export async function executeFindDecorators(params: FindDecoratorsParams, style:
   await ensureCallGraphReady();
   const indexer = workerState.callGraphIndexer;
   if (!indexer) throw new Error("Call graph indexer not initialized");
-  return findDecoratorsInDb(indexer.getDb(), workerState.config?.rootDir ?? "", params, style);
+  return findDecoratorsInDb(indexer.getDb(), workerState.getConfig().rootDir, params, style);
 }

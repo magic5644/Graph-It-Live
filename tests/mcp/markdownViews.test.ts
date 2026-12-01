@@ -102,3 +102,18 @@ describe("code()", () => {
     expect(code(undefined)).toBe("``");
   });
 });
+
+describe("find_decorators markdown view", () => {
+  it("shows the identity reason and what a row leaves out", () => {
+    const markdown = renderToolMarkdown("graphitlive_find_decorators", {
+      total: 1, returned: 1,
+      applications: [{
+        file: "src/a.ts", decorator: "Gone", target: "class", declaration: "A", decoratorLocation: { line: 3 },
+        identity: { kind: "unresolved", module: null, reason: 'module "./gone" not found' },
+        arguments: [{ text: "1" }], argumentsTruncated: true, argumentCount: 22,
+      }],
+    });
+
+    expect(markdown).toContain("| `src/a.ts` | 3 | `@Gone` | class | `A` | unresolved: `module \"./gone\" not found` | `1` (+21 not read) |");
+  });
+});

@@ -512,6 +512,7 @@ function indexCallGraphJob(
   }
   if (!recordsIndexFailures(job.lang)) return;
   const root = workerState.config?.rootDir;
+  // Debug level only (LOG_LEVEL=debug): the reason and the workspace-relative path, never the error message.
   log.debug(`call graph: ${failure}: ${root ? normalizePath(path.relative(root, job.filePath)) : path.basename(job.filePath)}`);
   try {
     indexer.markNotIndexed(job.filePath, job.lang, failure);

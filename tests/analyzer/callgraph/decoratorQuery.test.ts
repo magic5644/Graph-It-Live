@@ -56,7 +56,7 @@ describe("findDecoratorsInDb", () => {
   const find = (query: DecoratorQuery, style: QueryStyle = CLI) => findDecoratorsInDb(indexer.getDb(), root, query, style);
   const rows = (query: DecoratorQuery) => find(query).applications.map((view) => `${view.file}:${view.decoratorLocation.line}:${view.decoratorLocation.column} @${view.decorator} ${view.target} ${view.declaration}`);
 
-  it("lists class and method applications in path, line, column order with the summary (A5.1, A6.3)", () => {
+  it("lists class and method applications in path, line, column order with the summary (A5.1, A6.3, A1.7)", () => {
     const result = find({});
 
     expect(result.applications.map((view) => `${view.file}:${view.decoratorLocation.line} @${view.decorator}`)).toEqual([
@@ -176,7 +176,7 @@ describe("findDecoratorsInDb", () => {
     expect(() => find({ scope: "zzz/qqq" })).toThrow('Scope "zzz/qqq" matches no indexed file. Next: check the path.');
   });
 
-  it.each(["../x", "/etc", "src/../../x/**"])("refuses a scope outside the workspace without showing the root (A5.9): %s", (scope) => {
+  it.each(["../x", "/etc", "src/../../x/**"])("refuses a scope outside the workspace without showing the root (A5.9, F-08): %s", (scope) => {
     let message = "";
     try {
       find({ scope });
@@ -270,7 +270,38 @@ describe("findDecoratorsInDb on stored rows", () => {
     }
   });
 
-  it("reads rows of a foreign cache as untrusted (F-11)", async () => {
+  it.each([
+    ['[{"text":"x","status":"resolved","value":[null]}]'],
+    ['[{"text":"x","status":"partial","value":{"a":null}}]'],
+    ['[{"text":"x","status":"bogus"}]'],
+    ['[{"text":"x","status":"partial","value":{"a":{"status":"unresolved"}}}]'],
+    ['["plain string"]'],
+    ['{"text":"x"}'],
+    [`[{"text":"x","status":"resolved","value":${"[".repeat(40)}1${"]".repeat(40)}}]`],
+  ])("shows stored arguments of another shape as unreadable instead of failing (F-11): %s", async (stored) => {
+    const indexer = await harness.newIndexer();
+    try {
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], parseError: null });
+      indexer.getDb().run("UPDATE decorator_applications SET arguments = ?", [stored]);
+
+      expect(findDecoratorsInDb(indexer.getDb(), "/w", {}, CLI).applications[0].arguments).toEqual([{ status: "unresolved", text: "(unreadable)" }]);
+    } finally {
+      indexer.dispose();
+    }
+  });
+
+  it("puts only plain names in a hint (F-09)", async () => {
+    const indexer = await harness.newIndexer();
+    try {
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", [], "Auth"), { ...row("/w/src/a.ts", [], "Au$h"), ordinal: 1 }], parseError: null });
+
+      expect(() => findDecoratorsInDb(indexer.getDb(), "/w", { decorator: "Autj" }, CLI)).toThrow("Closest names found: Auth (1).");
+    } finally {
+      indexer.dispose();
+    }
+  });
+
+  it("checks stored rows before use: bad JSON, bad via, rows outside the workspace (F-11)", async () => {
     const indexer = await harness.newIndexer();
     try {
       indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], parseError: null });

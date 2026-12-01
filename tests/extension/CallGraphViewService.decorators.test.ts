@@ -130,7 +130,7 @@ describe("CallGraphViewService keeps decorator rows fresh and records failures (
   });
 
 
-  it("records a failed extraction with a fixed word and logs no message or absolute path", async () => {
+  it("records a failed extraction with a fixed word and logs no message or path (F-06)", async () => {
     const { service, indexer, show } = await indexedService();
     const real = GraphExtractor.prototype.extractFile;
     const spy = vi.spyOn(GraphExtractor.prototype, "extractFile").mockImplementation(function (this: GraphExtractor, filePath, ...rest) {
@@ -150,7 +150,8 @@ describe("CallGraphViewService keeps decorator rows fresh and records failures (
         [abs("src/late.ts"), "extraction failed"],
       ]);
       const logged = appendLine.mock.calls.map(([line]) => String(line)).join("\n");
-      expect(logged).toContain("Not indexed (extraction failed): src/late.ts");
+      expect(logged).toContain("A file was not indexed (extraction failed)");
+      expect(logged).not.toContain("late.ts");
       expect(logged).not.toContain("secret");
       expect(logged).not.toContain(normalizePath(harness.root));
     } finally {

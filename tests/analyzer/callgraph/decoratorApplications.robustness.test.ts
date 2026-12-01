@@ -15,7 +15,7 @@ async function firstRow(source: string) {
   return decorators.applications[0];
 }
 
-describe("extractDecoratorApplications: bounds", () => {
+describe("extractDecoratorApplications: bounds (A3.6, F-01, F-05)", () => {
   it("keeps the first 500 decorators of a file and says so", async () => {
     const source = Array.from({ length: 600 }, (_, index) => `@D${index} class C${index} {}`).join("\n");
     const { decorators } = await decoratorsOf(source);
@@ -86,7 +86,7 @@ describe("extractDecoratorApplications: bounds", () => {
     expect(value.constructor).toEqual({ status: "resolved", value: "c" });
   });
 
-  it("reports the first syntax error in source order", async () => {
+  it("reports the first syntax error in source order, keeping the rows outside it (A1.7)", async () => {
     const { decorators } = await decoratorsOf("@D() class A {}\nconst = ;\nclass B {\n  m( {}\n}");
 
     expect(decorators.parseError).toBe("syntax error at line 2");
