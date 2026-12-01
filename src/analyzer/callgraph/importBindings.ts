@@ -1,7 +1,7 @@
 import { DEFAULT_ONLY, findDeclaration, type DeclarationReads, type DeclarationTrace } from "@/analyzer/utils/declarations";
 import { isInIgnoredDirectory } from "@/analyzer/utils/PathPredicates";
 import path from "node:path";
-import { MAX_STORED_STRING, type DecoratorExtraction } from "./decoratorApplications";
+import { MAX_STORED_STRING, type DecoratorExtraction, type DecoratorReference } from "./decoratorApplications";
 import type { DecoratorIdentity } from "./decoratorTypes";
 import type { PathResolver } from "@/analyzer/utils/PathResolver";
 import type { AutoImport } from "./autoImports";
@@ -489,8 +489,30 @@ interface IdentityContext {
   workspaceRoot: string;
 }
 
-/** Identity of `imported` from a workspace module, following barrels to the declaration. */
+/**
+ * Identities of workspace modules resolved during one pass, by the `reads` they belong to: a barrel such as a
+ * package index is walked once for all the files that import a decorator from it. Same lifetime as `resolveOnce`.
+ */
+const passIdentities = new WeakMap<DeclarationReads, Map<string, Promise<DecoratorIdentity>>>();
+
+/** Identity of `imported` from a workspace module, following barrels to the declaration; once per pass. */
 async function workspaceIdentity(target: string, specifier: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
+  let cache = passIdentities.get(context.reads);
+  if (!cache) {
+    cache = new Map();
+    passIdentities.set(context.reads, cache);
+  }
+  const key = `${target}\0${imported}`;
+  let found = cache.get(key);
+  if (!found) {
+    found = declaredIdentity(target, imported, context);
+    cache.set(key, found);
+  }
+  return { ...(await found), specifier: capName(specifier) };
+}
+
+async function declaredIdentity(target: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
+  const specifier = null;
   const trace: DeclarationTrace = [];
   const visited = new Set<string>();
   const declared = await findDeclaration(target, imported, context.resolver, context.reads, visited, true, trace);
@@ -509,9 +531,42 @@ function isRelativeSpecifier(specifier: string): boolean {
   return specifier.startsWith(".") || specifier.startsWith("/");
 }
 
+/** Ancestors walked before a decorator is taken as scoped (the full shadow walk then runs). */
+const MAX_SCOPE_ANCESTORS = 256;
+
+/** Whether the reference sits inside a function or block, where an inner binding could shadow it. */
+function insideScope(root: TreeNode, reference: DecoratorReference): boolean {
+  let node: TreeNode | null = root.descendantForIndex(reference.startIndex, reference.endIndex);
+  for (let depth = 0; node && depth < MAX_SCOPE_ANCESTORS; depth += 1) {
+    if (FUNCTION_SCOPES.has(node.type) || BLOCK_SCOPES.has(node.type)) return true;
+    node = node.parent;
+  }
+  return node !== null;
+}
+
+type ImportResolution = Awaited<ReturnType<PathResolver["resolveImport"]>>;
+
+/** Import resolutions of one pass by importing directory and specifier: the files of a folder share them. */
+const passResolutions = new WeakMap<DeclarationReads, Map<string, Promise<ImportResolution>>>();
+
+function resolveImportOnce(specifier: string, context: IdentityContext): Promise<ImportResolution> {
+  let cache = passResolutions.get(context.reads);
+  if (!cache) {
+    cache = new Map();
+    passResolutions.set(context.reads, cache);
+  }
+  const key = `${path.posix.dirname(context.filePath)}\0${specifier}`;
+  let found = cache.get(key);
+  if (!found) {
+    found = context.resolver.resolveImport(context.filePath, specifier).catch(() => ({ path: null, outsideRoot: false }));
+    cache.set(key, found);
+  }
+  return found;
+}
+
 /** Identity of `imported` from `specifier`, by where the specifier resolves. */
 async function importIdentity(specifier: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
-  const resolution = await context.resolver.resolveImport(context.filePath, specifier).catch(() => ({ path: null, outsideRoot: false }));
+  const resolution = await resolveImportOnce(specifier, context);
   const target = resolution.path ? normalizePath(resolution.path) : null;
   if (target && !target.split("/").includes("node_modules") && !isInIgnoredDirectory(target)) {
     return workspaceIdentity(target, specifier, imported, context);
@@ -540,7 +595,9 @@ export async function resolveDecoratorIdentities(
   const wanted = new Set(references.flatMap((reference) => (reference ? [reference.name] : [])));
   let capped = false;
   const topLevel = topLevelBindings(root, () => { capped = true; });
-  const shadows = collectShadows(root, wanted);
+  // A binding inside a function or block can shadow only a decorator written inside one: most decorators sit on
+  // top-level classes, and their files skip the walk over the whole tree.
+  const shadows = references.some((reference) => reference && insideScope(root, reference)) ? collectShadows(root, wanted) : new Map();
   const { named, namespaces } = decoratorImports(root, wanted);
   const lookups = new Map<string, Promise<DecoratorIdentity>>();
   const lookUp = (specifier: string, imported: string) => {

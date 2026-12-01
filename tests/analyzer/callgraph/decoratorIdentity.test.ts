@@ -50,10 +50,10 @@ describe("resolveDecoratorIdentities (A2)", () => {
 
   const abs = (relative: string) => normalizePath(path.join(workspace, relative));
 
-  async function identities(source: string, file = "src/use.ts"): Promise<DecoratorIdentity[]> {
+  async function identities(source: string, file = "src/use.ts", reads: Map<string, Promise<string | null>> = new Map()): Promise<DecoratorIdentity[]> {
     const filePath = abs(file);
     await fs.writeFile(filePath, source);
-    const context = { filePath, resolver: new PathResolver(undefined, true, workspace), reads: new Map(), workspaceRoot: normalizePath(workspace) };
+    const context = { filePath, resolver: new PathResolver(undefined, true, workspace), reads, workspaceRoot: normalizePath(workspace) };
     const extraction = await parseWith(source, "typescript", async (tree, nodes) => {
       const result = extractDecoratorApplications(tree.rootNode, source, nodes);
       await resolveDecoratorIdentities(tree.rootNode, result, context);
@@ -154,6 +154,24 @@ describe("resolveDecoratorIdentities (A2)", () => {
     const [identity] = await identities(`import { Auth } from "${specifier}";\n@Auth() class X {}`);
 
     expect(identity).toMatchObject({ kind: "imported", name: "Auth", module: abs(module), reason });
+  });
+
+  it("shares one pass between files without mixing their folders or specifiers", async () => {
+    const reads = new Map<string, Promise<string | null>>();
+    const [a] = await identities('import { Auth } from "./auth";\n@Auth() class X {}', "src/a/use.ts", reads);
+    const [b] = await identities('import { Auth } from "./auth";\n@Auth() class X {}', "src/b/use.ts", reads);
+    const [viaBarrel] = await identities('import { Auth } from "../index";\n@Auth() class X {}', "src/a/use2.ts", reads);
+    const [again] = await identities('import { Auth } from "../index";\n@Auth() class X {}', "src/b/use2.ts", reads);
+
+    expect([a.module, b.module]).toEqual([abs("src/a/auth.ts"), abs("src/b/auth.ts")]);
+    expect(viaBarrel).toMatchObject({ module: abs("src/auth.ts"), specifier: "../index", via: [abs("src/index.ts")] });
+    expect(again).toEqual(viaBarrel);
+  });
+
+  it("finds an inner binding of a decorator nested in a block", async () => {
+    const [identity] = await identities('import { Auth } from "./auth";\nif (flag) { const Auth = () => () => {}; @Auth() class X {} }');
+
+    expect(identity).toMatchObject({ kind: "local", name: "Auth" });
   });
 
   it("explains a name exported only as the default export", async () => {
