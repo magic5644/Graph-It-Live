@@ -38,6 +38,7 @@ function validArgs(command: string, format: CliOutputFormat): string[] {
     cycles: ["src/a.ts"],
     architecture: format === "csv" ? ["--matrix"] : [],
     "check-architecture": [],
+    decorators: [],
     init: ["--dry-run"],
     // Mermaid draws a sequence only.
     diagram: format === "mermaid" ? ["--view", "sequence", "src/a.ts#run", "--output", "-"] : ["--output", "-"],
@@ -65,6 +66,7 @@ const INVALID_VALUE: Record<string, { args: string[]; message: string }> = {
   cycles: { args: ["src/a.ts", "--format"], message: "--format needs a value" },
   architecture: { args: ["--level", "foo"], message: '--level must be groups or units, got "foo"' },
   "check-architecture": { args: ["--config"], message: "--config needs a value" },
+  decorators: { args: ["--target", "field"], message: "--target" },
   init: { args: ["--focus"], message: "--focus needs a value" },
   diagram: { args: ["--view", "nope"], message: '--view must be units or folder or matrix or flow or sequence, got "nope"' },
   check: { args: ["--minConfidence", "x"], message: "--minConfidence" },
@@ -90,6 +92,7 @@ const MISSING_TARGET: Record<string, { args: string[]; message: string }> = {
   "check-dependencies": { args: ["src/nope.ts"], message: "File not found: src/nope.ts." },
   cycles: { args: ["src/nope.ts"], message: "File not found: src/nope.ts." },
   architecture: { args: ["--level", "units", "--from", "srx", "--to", "src"], message: 'Unknown unit "srx". Did you mean: src?' },
+  decorators: { args: ["--decorator", "Seald"], message: 'No application of decorator "Seald" in the workspace (4 files indexed). Closest names found: Sealed (1).' },
   init: { args: ["--dry-run", "--focus", "nope"], message: '--focus: no unit, package or folder named "nope"' },
   diagram: { args: ["nope", "--output", "-"], message: "Directory not found: nope" },
   "review-pr": { args: ["--base", "nope"], message: 'Unknown Git ref "nope"' },
@@ -128,6 +131,7 @@ describe.skipIf(!distExists)("CLI user contract (E2E)", { timeout: TIMEOUT_MS },
     fs.writeFileSync(path.join(root, "src/b.ts"), 'import { util } from "../lib/u";\nexport function helper() { return util(); }\n');
     fs.writeFileSync(path.join(root, "src/a.ts"), 'import { helper } from "./b";\nexport function run() { return helper(); }\n');
     fs.writeFileSync(path.join(root, "lib/u.ts"), 'import { run } from "../src/a";\nexport function util() { return run; }\n');
+    fs.writeFileSync(path.join(root, "src/sealed.ts"), "function Sealed() { return () => {}; }\n@Sealed() export class Box {}\n");
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" }); // NOSONAR S4036 test fixture: git from the developer's PATH
     git("init", "-q", "--initial-branch=main");
     git("-c", "user.name=t", "-c", "user.email=t@t", "add", ".");

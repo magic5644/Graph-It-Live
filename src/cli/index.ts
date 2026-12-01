@@ -15,6 +15,7 @@
  *   cycles <file>     List confirmed dependency cycles involving file
  *   architecture      Build full workspace architecture graph
  *   check-architecture  Check the imports against graphit.architecture.json
+ *   decorators        List TS/JS decorator applications on classes and methods
  *   diagram           Write a static architecture diagram (SVG or HTML)
  *   init              Generate graphit.architecture.json and a quick-win report
  *   check <file>      Check for unused symbols
@@ -134,6 +135,7 @@ Commands:
   architecture      Build full workspace architecture graph
   check-architecture
                     Check the imports against graphit.architecture.json (exit 1 on a new error)
+  decorators        List TS/JS decorator applications: --decorator <name> --scope <glob>
   diagram           Write an architecture diagram, or one symbol's flow or sequence (--view flow|sequence): --format svg|html|diagram-spec|mermaid --output <file>
   init              Generate graphit.architecture.json from the current code, plus a quick-win report
   check <file>      Find unused exported symbols
@@ -600,6 +602,10 @@ async function dispatch(
     }
     case "check-architecture": {
       const { run } = await import("./commands/checkArchitecture.js");
+      return run(args, runtime, format);
+    }
+    case "decorators": {
+      const { run } = await import("./commands/decorators.js");
       return run(args, runtime, format);
     }
     case "init": {

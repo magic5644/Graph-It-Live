@@ -227,6 +227,37 @@ Examples:
   graph-it check-architecture --update-baseline
   graph-it check-architecture --config config/architecture.json --format json
 `,
+  decorators: `graph-it decorators — List TS/JS decorator applications on classes and methods
+
+Usage: graph-it decorators [options]
+
+Lists every decorator applied to a class or a method, from the call graph index: the identity
+follows aliases, namespace and default imports and barrels to the declaring module (local,
+imported, global or unresolved, with a reason); arguments are kept as written and, when
+static, as values (never evaluated). Decorators on properties, accessors, parameters and
+class expressions are counted, not listed. Locations are 1-based: the decorator location is
+the line and column of the @, the declaration location those of the declaration name.
+A filter or scope matching nothing exits 1 naming the closest names or paths.
+
+Options:
+  --decorator NAME   Decorator name; an alias import matches by its imported name
+  --module MODULE    With --decorator: workspace-relative path (src/auth.ts) or package
+                     specifier (@nestjs/common); a relative specifier (./auth) is refused
+  --scope PATH       Workspace-relative file, directory or glob (default: the workspace)
+  --target KIND      class or method (counts of other targets are not filtered)
+  --limit N          Applications per page, 1 to 1000 (default: 100)
+  --offset N         Applications to skip, e.g. the nextOffset of the previous page
+  --workspace, -w    Workspace root directory (default: auto-detected)
+  --format, -f       Output format: text|json|toon|markdown (default: text); text groups
+                     the applications by file, one line each, arguments cut at 80 characters
+  --help, -h         Show this help
+
+Examples:
+  graph-it decorators
+  graph-it decorators --decorator Injectable --format json
+  graph-it decorators --decorator Auth --module @nestjs/common --target method
+  graph-it decorators --scope "src/**/*.controller.ts" --limit 50 --offset 50
+`,
   init: `graph-it init — Generate an architecture guard from the current code
 
 Usage: graph-it init [options]

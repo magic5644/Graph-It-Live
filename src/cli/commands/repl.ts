@@ -67,6 +67,7 @@ const REPL_TYPED_RUNNER_LOADERS = {
   wiki: () => import('./wiki.js'),
   'review-pr': () => import('./reviewPr.js'),
   'check-architecture': () => import('./checkArchitecture.js'),
+  decorators: () => import('./decorators.js'),
 } satisfies Record<string, () => Promise<{ run: ReplRunner }>>;
 
 /** Symbol commands backed by an MCP tool through the `tool` runner. */
