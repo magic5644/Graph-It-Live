@@ -84,13 +84,13 @@ describe('collectToonSections', () => {
 });
 
 describe('formatToonScalarHeader', () => {
-  it('skips encoded, array and empty values, and flattens nested records', () => {
+  it('skips encoded, array and undefined values, keeps null, and flattens nested records', () => {
     const header = formatToonScalarHeader(
       { a: 1, b: null, c: undefined, d: [1], omitted: { nodes: 2, deep: { x: 1 } } },
       [{ name: 'a', items: [] }],
     );
 
-    expect(header).toBe('# omitted.nodes=2 omitted.deep.x=1\n');
+    expect(header).toBe('# b=null omitted.nodes=2 omitted.deep.x=1\n');
   });
 
   it('returns an empty string for arrays, primitives and empty objects', () => {
@@ -104,7 +104,7 @@ describe('collectScalarFields', () => {
   it('returns unencoded scalars and flattens small scalar records', () => {
     const data = { nodes: [{ id: 'a' }], count: 2, omitted: { nodes: 1, deep: { x: 1 } }, none: null };
 
-    expect(collectScalarFields(data, [{ name: 'nodes', items: [] }])).toEqual([['count', 2], ['omitted.nodes', 1], ['omitted.deep.x', 1]]);
+    expect(collectScalarFields(data, [{ name: 'nodes', items: [] }])).toEqual([['count', 2], ['omitted.nodes', 1], ['omitted.deep.x', 1], ['none', null]]);
   });
 
   it('returns nothing for arrays and primitives', () => {

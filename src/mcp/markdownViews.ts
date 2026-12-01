@@ -385,6 +385,7 @@ const VIEWS: Record<string, View> = {
     ...list("Configuration warnings", d.configWarnings),
     ...continuation((d.page ?? {}) as Data),
   ],
+  find_decorators: (d) => decoratorsMarkdown(d),
   export_architecture_diagram: (d) => [
     `# Architecture diagram (${markdownText(text(d.format))})`,
     "",
@@ -431,6 +432,71 @@ export function renderToolMarkdown(toolName: string, data: unknown): string | un
   const view = VIEWS[toolName.replace(/^graphitlive_/, "")];
   if (view === undefined || typeof data !== "object" || data === null) return undefined;
   return view(data as Data).join("\n").trimEnd();
+}
+
+/** Source text of one decorator application's arguments, as one code span. */
+function decoratorArguments(value: unknown): string {
+  const args = rows(value).map((argument) => text(argument.text));
+  return args.length === 0 ? "" : code(args.join(", "));
+}
+
+/** One row per application: every string read from a source file sits in a code span. */
+function decoratorRow(application: Row): string {
+  const location = (application.decoratorLocation ?? {}) as Data;
+  const identity = (application.identity ?? {}) as Data;
+  const cells = [
+    code(application.file),
+    text(location.line),
+    code(`@${text(application.decorator)}`),
+    text(application.target),
+    application.declaration === null || application.declaration === undefined ? "" : code(application.declaration),
+    identity.module ? `${text(identity.kind)} ${code(identity.module)}` : text(identity.kind),
+    decoratorArguments(application.arguments),
+  ];
+  return `| ${cells.join(" | ")} |`;
+}
+
+function fileListLines(heading: string, value: unknown): string[] {
+  const list = (value ?? {}) as Data;
+  const first = rows(list.first);
+  if (first.length === 0) return [];
+  const more = typeof list.count === "number" && list.count > first.length ? [`_${list.count - first.length} more._`, ""] : [];
+  return [`## ${heading} (${text(list.count)})`, "", ...first.map((entry) => `- ${code(entry.path)}: ${code(entry.reason)}`), "", ...more];
+}
+
+function decoratorsMarkdown(d: Data): string[] {
+  const unsupported = (d.unsupported ?? {}) as Data;
+  const applications = rows(d.applications);
+  const skipped = (d.skippedFiles ?? {}) as Data;
+  return [
+    "# Decorator applications",
+    "",
+    ...bullets([
+      ["Shown", d.total === undefined ? undefined : `${text(d.returned)} of ${text(d.total)}`],
+      ["Not listed (unsupported targets)", d.unsupported === undefined ? undefined
+        : `${text(unsupported.property)} property, ${text(unsupported.accessor)} accessor, ${text(unsupported.parameter)} parameter, ${text(unsupported.other)} other`],
+      ["Files of other languages", typeof skipped.count === "number" && skipped.count > 0 ? skipped.count : undefined],
+    ]),
+    ...(applications.length === 0 ? [] : [
+      `## Applications (${applications.length})`,
+      "",
+      "| File | Line | Decorator | Target | Declaration | Identity | Arguments |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      ...applications.map(decoratorRow),
+      "",
+    ]),
+    ...(rows(d.identities).length === 0 ? [] : [
+      "## Identities",
+      "",
+      "| Name | Module | Kind | Count |",
+      "| --- | --- | --- | --- |",
+      ...rows(d.identities).map((entry) => `| ${code(entry.name)} | ${entry.module ? code(entry.module) : ""} | ${text(entry.kind)} | ${text(entry.count)} |`),
+      "",
+    ]),
+    ...fileListLines("Incomplete files", d.incompleteFiles),
+    ...fileListLines("Files not indexed", d.notIndexedFiles),
+    ...continuation(d),
+  ];
 }
 
 /** Tools with a markdown view, for the contract test. */

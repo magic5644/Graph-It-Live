@@ -6,6 +6,9 @@ export {
     executeQueryCallGraph
 } from "./callgraph";
 export {
+    executeFindDecorators
+} from "./decorators";
+export {
     executeGenerateCodemap
 } from "./codemap";
 export {

@@ -7,6 +7,7 @@ import {
   executeCheckArchitecture,
   executeExploreArchitecture,
   executeExportArchitectureDiagram,
+  executeFindDecorators,
   executeFindReferencingFiles,
   executeFindUnusedSymbols,
   executeGenerateCodemap,
@@ -32,6 +33,7 @@ import type {
   CheckArchitectureParams,
   ExploreArchitectureParams,
   ExportArchitectureDiagramParams,
+  FindDecoratorsParams,
   FindReferencingFilesParams,
   FindUnusedSymbolsParams,
   GenerateCodemapParams,
@@ -124,6 +126,7 @@ const toolHandlers: Partial<Record<McpToolName, ToolHandler>> = {
     executeExploreArchitecture(params as ExploreArchitectureParams, signal),
   check_architecture: (params, _config, _postMessage, signal) =>
     executeCheckArchitecture(params as CheckArchitectureParams, signal),
+  find_decorators: (params) => executeFindDecorators(params as FindDecoratorsParams),
   export_architecture_diagram: (params, _config, _postMessage, signal) =>
     executeExportArchitectureDiagram(params as ExportArchitectureDiagramParams, signal),
 };

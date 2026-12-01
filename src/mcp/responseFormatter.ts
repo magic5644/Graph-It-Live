@@ -39,7 +39,7 @@ export function formatToolResponse<T>(
   detail?: GraphContextDetail,
 ): { content: { type: 'text'; text: string }[]; structuredContent?: McpToolResponse<T>; isError?: true } {
   // Paths become workspace-relative first, so duplicated path keys compare equal.
-  const redactedResponse = compactOutput(redactAbsolutePaths(response, response.metadata.workspaceRoot));
+  const redactedResponse = compactOutput(redactAbsolutePaths(response, response.metadata.workspaceRoot, UNREDACTED_KEYS[toolName ?? ""]));
   let publicResponse: McpToolResponse<T> = redactedResponse;
   if (toolName === 'graphitlive_graph_context' && isGraphContextResponse(redactedResponse.data)) {
     publicResponse = {
@@ -227,9 +227,18 @@ function isGraphContextResponse(value: unknown): value is GraphContextResponse {
     && Array.isArray(candidate.nextQueries);
 }
 
+/**
+ * Keys whose values are source text, never paths, per tool: a decorator argument such as `'/users'` must
+ * stay as written (its paths are already workspace-relative).
+ */
+const UNREDACTED_KEYS: Partial<Record<string, ReadonlySet<string>>> = {
+  graphitlive_find_decorators: new Set(["arguments"]),
+};
+
 function redactAbsolutePaths<T>(
   response: McpToolResponse<T>,
   workspaceRoot: string,
+  unredacted: ReadonlySet<string> = new Set(),
 ): McpToolResponse<T> {
   const normalizedRoot = normalizePath(workspaceRoot);
 
@@ -247,7 +256,7 @@ function redactAbsolutePaths<T>(
     if (Array.isArray(value)) return value.map(redact);
     if (typeof value !== 'object' || value === null) return value;
     return Object.fromEntries(
-      Object.entries(value).map(([key, child]) => [key, redact(child)]),
+      Object.entries(value).map(([key, child]) => [key, unredacted.has(key) ? child : redact(child)]),
     );
   };
 
