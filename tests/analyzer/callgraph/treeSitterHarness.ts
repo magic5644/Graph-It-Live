@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileExtToLang, GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM = path.resolve("node_modules/sql.js/dist/sql-wasm.wasm");
 
@@ -65,7 +66,7 @@ export async function createTreeSitterHarness(prefix: string) {
       if (!lang) throw new Error(`No call graph language for ${name}`);
       return { file, lang, result: await extractor.extractSource(file, lang, source) };
     }));
-    for (const { file, lang, result } of extracted) indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+    for (const { file, lang, result } of extracted) indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
     indexer.resolveExternalEdges();
   }
 

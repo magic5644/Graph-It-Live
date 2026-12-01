@@ -20,6 +20,7 @@ import {
 import type { SupportedLang } from "@/shared/callgraph-types";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { NO_DECORATORS } from "../../testUtils";
 
 // ---------------------------------------------------------------------------
 // Real sql.js WASM path
@@ -109,7 +110,7 @@ describe("queryNeighbourhood", () => {
 
   it("reports no hidden nodes when the neighbourhood fits the cap", () => {
     const root = node(FILE_A, "small", 1);
-    indexer.indexFile([root], [], FILE_A, "typescript", 100);
+    indexer.indexFile([root], [], FILE_A, "typescript", 100, NO_DECORATORS);
 
     expect(queryNeighbourhood(indexer.getDb(), root.id, 1).hiddenNodeCount).toBe(0);
     expect(queryNeighbourhood(indexer.getDb(), "missing:root:1", 1).hiddenNodeCount).toBe(0);
@@ -118,8 +119,8 @@ describe("queryNeighbourhood", () => {
   it("caps a large fan-in hub and counts the hidden callers (#326)", () => {
     const hub = node(FILE_A, "hub", 1);
     const callers = Array.from({ length: 12 }, (_, i) => node(FILE_B, `caller${i}`, 10 + i * 5));
-    indexer.indexFile([hub], [], FILE_A, "typescript", 100);
-    indexer.indexFile(callers, callers.map((c) => edge(c, hub)), FILE_B, "typescript", 100);
+    indexer.indexFile([hub], [], FILE_A, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile(callers, callers.map((c) => edge(c, hub)), FILE_B, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), hub.id, 1, 5);
 
@@ -135,8 +136,8 @@ describe("queryNeighbourhood", () => {
   it("defaults the cap to MAX_NEIGHBOURHOOD_NODES", () => {
     const hub = node(FILE_A, "bigHub", 1);
     const callers = Array.from({ length: MAX_NEIGHBOURHOOD_NODES + 10 }, (_, i) => node(FILE_B, `c${i}`, 10 + i * 5));
-    indexer.indexFile([hub], [], FILE_A, "typescript", 100);
-    indexer.indexFile(callers, callers.map((c) => edge(c, hub)), FILE_B, "typescript", 100);
+    indexer.indexFile([hub], [], FILE_A, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile(callers, callers.map((c) => edge(c, hub)), FILE_B, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), hub.id, 1);
 
@@ -154,9 +155,9 @@ describe("queryNeighbourhood", () => {
     const callee2 = node(FILE_B, "util", 5);
     const distant = node(FILE_C, "distant", 20); // reachable only at depth 2
 
-    indexer.indexFile([root, callee1], [edge(root, callee1)], FILE_A, "typescript", 100);
-    indexer.indexFile([callee2], [], FILE_B, "typescript", 100);
-    indexer.indexFile([distant], [edge(callee1, distant)], FILE_C, "typescript", 100);
+    indexer.indexFile([root, callee1], [edge(root, callee1)], FILE_A, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile([callee2], [], FILE_B, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile([distant], [edge(callee1, distant)], FILE_C, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), root.id, 1);
 
@@ -175,8 +176,8 @@ describe("queryNeighbourhood", () => {
     const mid = node(FILE_A, "mid", 10);
     const deep = node(FILE_B, "deep", 5);
 
-    indexer.indexFile([root, mid], [edge(root, mid)], FILE_A, "typescript", 100);
-    indexer.indexFile([deep], [edge(mid, deep)], FILE_B, "typescript", 100);
+    indexer.indexFile([root, mid], [edge(root, mid)], FILE_A, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile([deep], [edge(mid, deep)], FILE_B, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), root.id, 2);
 
@@ -194,7 +195,7 @@ describe("queryNeighbourhood", () => {
     const root = node(FILE_A, "mainFn", 1);
     const callee = node(FILE_A, "helperFn", 10);
 
-    indexer.indexFile([root, callee], [edge(root, callee)], FILE_A, "typescript", 100);
+    indexer.indexFile([root, callee], [edge(root, callee)], FILE_A, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), root.id, 1);
 
@@ -219,9 +220,9 @@ describe("queryNeighbourhood", () => {
       [edge(nodeInA1, nodeInA2)],
       FILE_A,
       "typescript",
-      100,
+      100, NO_DECORATORS,
     );
-    indexer.indexFile([nodeInB], [], FILE_B, "typescript", 100);
+    indexer.indexFile([nodeInB], [], FILE_B, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), nodeInA1.id, 2);
 
@@ -236,7 +237,7 @@ describe("queryNeighbourhood", () => {
     const rootFile = "/workspace/gin.go";
     const caller = node(rootFile, "Default", 1, { folder: "" });
     const callee = node(rootFile, "New", 10, { folder: "" });
-    indexer.indexFile([caller, callee], [edge(caller, callee)], rootFile, "go", 100);
+    indexer.indexFile([caller, callee], [edge(caller, callee)], rootFile, "go", 100, null);
 
     const result = queryNeighbourhood(indexer.getDb(), caller.id, 1);
 
@@ -262,7 +263,7 @@ describe("queryNeighbourhood", () => {
       sourceLine: 11,
     };
 
-    indexer.indexFile([fnA, fnB], [edgeAB, edgeBA], FILE_A, "typescript", 100);
+    indexer.indexFile([fnA, fnB], [edgeAB, edgeBA], FILE_A, "typescript", 100, NO_DECORATORS);
     indexer.markCycles([
       { sourceId: fnA.id, targetId: fnB.id },
       { sourceId: fnB.id, targetId: fnA.id },
@@ -283,8 +284,8 @@ describe("queryNeighbourhood", () => {
     const root = node(FILE_A, "target", 5);
 
     // Index root (target) first so FK on edge is satisfied
-    indexer.indexFile([root], [], FILE_A, "typescript", 100);
-    indexer.indexFile([caller], [edge(caller, root)], FILE_C, "typescript", 100);
+    indexer.indexFile([root], [], FILE_A, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile([caller], [edge(caller, root)], FILE_C, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), root.id, 1);
 
@@ -299,7 +300,7 @@ describe("queryNeighbourhood", () => {
 
   it("result contains timestamp and correct depth", () => {
     const root = node(FILE_A, "ts_fn", 1);
-    indexer.indexFile([root], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([root], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     const before = Date.now();
     const result = queryNeighbourhood(indexer.getDb(), root.id, 3);
@@ -315,8 +316,8 @@ describe("queryNeighbourhood", () => {
     const callee = node(FILE_B, "callee", 5);
 
     // Index callee (edge target) first to satisfy FK constraint
-    indexer.indexFile([callee], [], FILE_B, "typescript", 100);
-    indexer.indexFile([root], [edge(root, callee)], FILE_A, "typescript", 100);
+    indexer.indexFile([callee], [], FILE_B, "typescript", 100, NO_DECORATORS);
+    indexer.indexFile([root], [edge(root, callee)], FILE_A, "typescript", 100, NO_DECORATORS);
 
     const result = queryNeighbourhood(indexer.getDb(), root.id, 1);
 

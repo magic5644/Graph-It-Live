@@ -6,6 +6,7 @@ import { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { queryNeighbourhood } from "@/analyzer/callgraph/CallGraphQuery";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 describe.each(["javascript", "typescript"] as const)("%s named import calls", (lang) => {
   let root: string;
@@ -41,7 +42,7 @@ describe.each(["javascript", "typescript"] as const)("%s named import calls", (l
     for (const [name, source] of Object.entries(files)) {
       const file = normalizePath(path.join(root, `${name}.${ext}`));
       const result = await extractor.extractSource(file, lang, source);
-      indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+      indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
     }
     indexer.resolveExternalEdges();
     return indexer.getIndexSnapshot();

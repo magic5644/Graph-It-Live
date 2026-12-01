@@ -8,6 +8,7 @@ import { workerState } from "../../../src/mcp/shared/state";
 import { executeQueryCallGraph } from "../../../src/mcp/tools/callgraph";
 import { parseToolParams } from "../../../src/mcp/paramIssues";
 import { QueryCallGraphParamsSchema } from "../../../src/mcp/types";
+import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM_PATH = path.join(process.cwd(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
 const FILE = "/workspace/src/service.ts";
@@ -33,7 +34,7 @@ describe("executeQueryCallGraph exact selector", () => {
     indexer.indexFile(
       [first, second, caller],
       [{ sourceId: caller.id, targetId: first.id, typeRelation: "CALLS", sourceLine: 9 }],
-      FILE, "typescript", Date.now(),
+      FILE, "typescript", Date.now(), NO_DECORATORS,
     );
     workerState.callGraphIndexer = indexer;
     workerState.callGraphIndexedRoot = "/workspace";
@@ -70,7 +71,7 @@ describe("executeQueryCallGraph exact selector", () => {
 
   it("selects a symbol declared on the file's first line with startLine 1", async () => {
     const top = method("boot", 0);
-    workerState.callGraphIndexer?.indexFile([top, first, second, caller], [], FILE, "typescript", Date.now());
+    workerState.callGraphIndexer?.indexFile([top, first, second, caller], [], FILE, "typescript", Date.now(), NO_DECORATORS);
     const result = await executeQueryCallGraph({ filePath: FILE, symbolName: "boot", startLine: 1 });
     expect(result.symbol).toMatchObject({ id: `${FILE}:boot:1`, startLine: 1 });
   });

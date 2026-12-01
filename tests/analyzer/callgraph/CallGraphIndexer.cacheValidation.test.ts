@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CallGraphIndexer } from "../../../src/analyzer/callgraph/CallGraphIndexer";
+import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM_PATH = path.join(path.resolve(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
 
@@ -16,7 +17,7 @@ async function savedCache(dir: string, change?: (indexer: CallGraphIndexer) => v
     [],
     "/w/a.ts",
     "typescript",
-    1,
+    1, NO_DECORATORS,
   );
   change?.(source);
   const dbPath = path.join(dir, `cache-${Math.random().toString(36).slice(2)}.db`);

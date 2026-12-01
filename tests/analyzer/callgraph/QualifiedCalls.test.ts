@@ -7,6 +7,7 @@ import { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember, workspaceFolder } from "@/analyzer/callgraph/qualifiedCalls";
 import type { SupportedLang } from "@/shared/callgraph-types";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 const LANG_OF_EXT: Record<string, SupportedLang> = {
   ".go": "go", ".rs": "rust", ".java": "java", ".cs": "csharp", ".py": "python", ".ts": "typescript", ".js": "javascript",
@@ -53,7 +54,7 @@ describe("qualified calls (#507)", () => {
       if (!lang) continue;
       const file = normalizePath(path.join(dir, name));
       const result = await extractor.extractSource(file, lang, files[name]);
-      indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+      indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
     }
     indexer.resolveExternalEdges();
     extractor.dispose();

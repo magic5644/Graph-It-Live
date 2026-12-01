@@ -70,5 +70,14 @@
     "edit": "src/client/theme-default/components/VPLink.vue",
     "file": "src/client/theme-default/support/utils.ts",
     "symbol": "normalizeLink"
+  },
+  "javascript-react": {
+    "url": "https://github.com/remix-run/react-router",
+    "tag": "v5.3.4",
+    "commit": "a5491ad8022391ff02c3035b435bde6c46c1a880",
+    "license": "MIT, LICENSE",
+    "edit": "packages/react-router/modules/matchPath.js",
+    "file": "packages/react-router/modules/matchPath.js",
+    "symbol": "matchPath"
   }
 }

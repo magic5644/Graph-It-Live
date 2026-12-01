@@ -5,6 +5,7 @@ import {
   type CallGraphNode,
 } from "../../../src/analyzer/callgraph/CallGraphIndexer";
 import { lookupCallGraphSymbol } from "../../../src/analyzer/callgraph/CallGraphSymbolLookup";
+import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM_PATH = path.join(process.cwd(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
 const FILE = "/workspace/src/service.ts";
@@ -34,8 +35,8 @@ describe("lookupCallGraphSymbol", () => {
   beforeEach(async () => {
     indexer = new CallGraphIndexer(SQL_WASM_PATH);
     await indexer.init();
-    indexer.indexFile([first, second, unique], [], FILE, "typescript", Date.now());
-    indexer.indexFile([node(OTHER_FILE, "compute", 1)], [], OTHER_FILE, "typescript", Date.now());
+    indexer.indexFile([first, second, unique], [], FILE, "typescript", Date.now(), NO_DECORATORS);
+    indexer.indexFile([node(OTHER_FILE, "compute", 1)], [], OTHER_FILE, "typescript", Date.now(), NO_DECORATORS);
   });
 
   it("returns the only node for an unambiguous bare name", () => {
@@ -72,7 +73,7 @@ describe("lookupCallGraphSymbol", () => {
 
   it("selects a symbol declared on the file's first line with startLine 1", () => {
     const top = node(FILE, "boot", 0);
-    indexer.indexFile([top, first, second, unique], [], FILE, "typescript", Date.now());
+    indexer.indexFile([top, first, second, unique], [], FILE, "typescript", Date.now(), NO_DECORATORS);
     const result = lookupCallGraphSymbol(indexer.getDb(), { filePath: FILE, symbolName: "boot", startLine: 1 });
     expect(result.symbol).toMatchObject({ id: top.id, startLine: 1 });
   });

@@ -16,7 +16,7 @@
 import { IndexCache } from "@/analyzer/cache/IndexCache";
 import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, getSqlJsWasmPath } from "@/analyzer/callgraph/CallGraphIndexer";
 import { queryNeighbourhood } from "@/analyzer/callgraph/CallGraphQuery";
-import { collectChangedFiles, fileExtToLang, getQueryFreshnessCutoffs, GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
+import { collectChangedFiles, fileExtToLang, getQueryFreshnessCutoffs, GraphExtractor, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
 import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import type {
@@ -459,9 +459,9 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     if (this.disposed) return undefined;
     const extractor = this.ensureExtractor(this.indexRoot(rootDir));
     const fileMtime = Date.now();
-    const { nodes, edges } = await extractor.extractFile(filePath, lang, fileMtime);
+    const { nodes, edges, decorators } = await extractor.extractFile(filePath, lang, fileMtime);
     if (this.disposed) return undefined;
-    indexer.indexFile(nodes, edges, filePath, lang, fileMtime);
+    indexer.indexFile(nodes, edges, filePath, lang, fileMtime, decorators);
     return { nodes, edges, rootDir };
   }
 
@@ -894,7 +894,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       try {
         for (const r of results) {
           if (r.ok && r.extracted) {
-            indexer.indexFile(r.extracted.nodes, r.extracted.edges, r.job.filePath, r.job.lang, r.job.mtime);
+            indexer.indexFile(r.extracted.nodes, r.extracted.edges, r.job.filePath, r.job.lang, r.job.mtime, r.extracted.decorators);
           }
           progressState.done++;
         }
@@ -929,14 +929,14 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
 
   /** Fallback: index extraction results one file at a time (used when a batch transaction fails). */
   private indexResultsOneByOne(
-    results: Array<{ job: { filePath: string; lang: SupportedLang; mtime: number }; extracted: { nodes: import("@/analyzer/callgraph/CallGraphIndexer").CallGraphNode[]; edges: import("@/analyzer/callgraph/CallGraphIndexer").CallGraphEdge[] } | null; ok: boolean }>,
+    results: Array<{ job: { filePath: string; lang: SupportedLang; mtime: number }; extracted: ExtractionResult | null; ok: boolean }>,
     indexer: CallGraphIndexer,
     progressState: { done: number; total: number },
   ): void {
     for (const r of results) {
       if (r.ok && r.extracted) {
         try {
-          indexer.indexFile(r.extracted.nodes, r.extracted.edges, r.job.filePath, r.job.lang, r.job.mtime);
+          indexer.indexFile(r.extracted.nodes, r.extracted.edges, r.job.filePath, r.job.lang, r.job.mtime, r.extracted.decorators);
         } catch (fileErr: unknown) {
           this.log(`[CallGraph] Index failed for ${r.job.filePath}: ${errorMessage(fileErr)}`);
         }
@@ -1233,7 +1233,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       // eslint-disable-next-line no-await-in-loop -- importers are indexed one by one into the same database
       const extracted = await extractor.extractFile(importer, lang, mtime).catch(() => null); // NOSONAR S9382 sequential DB writes
       if (this.disposed) return;
-      if (extracted) indexer.indexFile(extracted.nodes, extracted.edges, importer, lang, mtime);
+      if (extracted) indexer.indexFile(extracted.nodes, extracted.edges, importer, lang, mtime, extracted.decorators);
     }
   }
 
@@ -1249,9 +1249,9 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     const extractor = this.ensureExtractor(workspaceRoot);
     const mtime = Date.now();
     const before = this.nodeKeysOf(indexer, filePath);
-    const { nodes, edges } = await extractor.extractFile(filePath, lang, mtime);
+    const { nodes, edges, decorators } = await extractor.extractFile(filePath, lang, mtime);
     if (this.disposed) return;
-    indexer.indexFile(nodes, edges, filePath, lang, mtime);
+    indexer.indexFile(nodes, edges, filePath, lang, mtime, decorators);
     // A declaration added, removed or moved changes the file's node ids: indexFile dropped the importers'
     // edges to the old ids, so the importers are extracted again to link to the new ones. A changed return
     // annotation changes what a method called on a returned value reaches (#623).

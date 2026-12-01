@@ -20,6 +20,7 @@ import { detectCycleEdges } from "@/shared/cycleUtils";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Database, SqlJsStatic } from "sql.js";
+import type { DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +71,9 @@ export interface IndexedCallGraphFile {
 }
 
 /** Complete read-only view of the call graph index. */
+/** Why a file is not indexed: a fixed vocabulary, never an error message (it may hold paths or source text). */
+export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large";
+
 export interface CallGraphIndexSnapshot {
   files: readonly IndexedCallGraphFile[];
   nodes: readonly (CallGraphNode & { indexedAt: number })[];
@@ -99,6 +103,8 @@ CREATE TABLE IF NOT EXISTS file_index (
     lang          TEXT     NOT NULL,
     last_modified INTEGER  NOT NULL,
     indexed_at    INTEGER  NOT NULL,
+    parse_error   TEXT,               -- TS/JS: why decorators are incomplete (incompleteFiles)
+    index_error   TEXT,               -- marker row: why the file is not indexed (notIndexedFiles)
     PRIMARY KEY (path)
 );
 
@@ -150,6 +156,36 @@ CREATE INDEX IF NOT EXISTS idx_edges_cyclic ON edges(is_cyclic) WHERE is_cyclic 
 -- Applied separately via tryApplyFts5Schema() — skipped gracefully if FTS5 unavailable.
 -- SCHEMA_FTS5_SQL constant defined below.
 
+CREATE TABLE IF NOT EXISTS decorator_applications (
+    path              TEXT    NOT NULL,
+    ordinal           INTEGER NOT NULL,
+    target            TEXT    NOT NULL
+                      CHECK (target IN ('class','method','property','accessor','parameter','other')),
+    declaration       TEXT,
+    class_name        TEXT,
+    is_static         INTEGER NOT NULL DEFAULT 0,
+    visibility        TEXT,
+    spelled           TEXT    NOT NULL,
+    is_call           INTEGER NOT NULL,
+    identity_kind     TEXT    NOT NULL CHECK (identity_kind IN ('local','imported','global','unresolved')),
+    identity_name     TEXT,
+    identity_module   TEXT,
+    module_is_package INTEGER NOT NULL DEFAULT 0,
+    imported_from     TEXT,
+    specifier         TEXT,
+    via               TEXT,
+    identity_reason   TEXT,
+    arguments         TEXT    NOT NULL DEFAULT '[]',
+    argument_count    INTEGER,           -- real count when the arguments list was cut
+    capped            INTEGER NOT NULL DEFAULT 0,
+    decorator_line    INTEGER NOT NULL,
+    decorator_col     INTEGER NOT NULL,
+    declaration_line  INTEGER,
+    declaration_col   INTEGER,
+    PRIMARY KEY (path, ordinal),
+    FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS metadata (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -181,8 +217,9 @@ CREATE TABLE IF NOT EXISTS metadata (
  * v20: the Vue SFC component node carries `framework = 'vue'`; an HTML `<template src>` inside the workspace is read (#646).
  * v21: in a TS/JS ES module an unimported bare name (`new Error()`, `extends Error`, `: Promise<T>`) links nowhere
  *      but to a same-file declaration; a bare name never resolves to a Vue SFC component node.
+ * v22: TS/JS decorator applications and parse/index errors are stored per file (#414).
  */
-const CURRENT_SCHEMA_VERSION = 21;
+const CURRENT_SCHEMA_VERSION = 22;
 
 /**
  * Optional FTS5 schema for fast symbol name search.
@@ -319,6 +356,7 @@ export class CallGraphIndexer {
    * @param filePath - Normalized absolute file path
    * @param lang - Language key
    * @param mtime - File mtime at extraction time (Unix ms)
+   * @param decorators - TS/JS decorator applications; null for a language without decorators
    */
   indexFile(
     nodes: CallGraphNode[],
@@ -326,95 +364,170 @@ export class CallGraphIndexer {
     filePath: string,
     lang: SupportedLang,
     mtime: number,
+    decorators: FileDecorators | null,
+  ): void {
+    this.inFileSavepoint(() => this.writeFile(nodes, edges, filePath, lang, mtime, decorators));
+  }
+
+  /**
+   * Runs `write` atomically for one file: a savepoint inside the caller's batch, its own transaction
+   * outside one. On failure the file's previous rows are restored, then the error is rethrown.
+   */
+  private inFileSavepoint(write: () => void): void {
+    const db = this.getDb();
+    const ownTransaction = !this.inBatch;
+    if (ownTransaction) db.run("BEGIN TRANSACTION");
+    db.run("SAVEPOINT index_file");
+    try {
+      write();
+      db.run("RELEASE index_file");
+      if (ownTransaction) db.run("COMMIT");
+    } catch (err) {
+      db.run("ROLLBACK TO index_file");
+      db.run("RELEASE index_file");
+      if (ownTransaction) db.run("COMMIT");
+      throw err;
+    }
+  }
+
+  private writeFile(
+    nodes: CallGraphNode[],
+    edges: CallGraphEdge[],
+    filePath: string,
+    lang: SupportedLang,
+    mtime: number,
+    decorators: FileDecorators | null,
   ): void {
     const db = this.getDb();
     const now = Date.now();
-    const ownTransaction = !this.inBatch;
+    // Collect old node IDs BEFORE any mutation — needed to clean up dangling
+    // incoming edges later. Must happen before file_index upsert because
+    // INSERT OR REPLACE triggers FK CASCADE which deletes nodes.
+    const oldNodeIds = new Set<string>();
+    const oldRows = db.exec("SELECT id FROM nodes WHERE path = ?", [filePath]);
+    if (oldRows[0]) {
+      for (const r of oldRows[0].values) oldNodeIds.add(r[0] as string);
+    }
 
-    if (ownTransaction) db.run("BEGIN TRANSACTION");
+    // Delete only OUTGOING edges (source is in this file).
+    // Incoming edges (from other files targeting nodes in this file) are preserved
+    // so that cross-file call relationships survive incremental re-indexation.
+    // Must also happen before file_index upsert (FK CASCADE would delete nodes
+    // that the subselect references).
+    db.run(
+      `DELETE FROM edges
+       WHERE source_id IN (SELECT id FROM nodes WHERE path = ?)`,
+      [filePath],
+    );
+
+    // Upsert file_index record.
+    // INSERT OR REPLACE triggers FK CASCADE which deletes all nodes and decorator rows for this file.
+    db.run(
+      `INSERT OR REPLACE INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+      [filePath, lang, mtime, now, decorators?.parseError ?? null],
+    );
+
+    // Insert all nodes (old nodes were cascade-deleted by file_index upsert)
+    const nodeStmt = db.prepare(
+      `INSERT OR REPLACE INTO nodes
+         (id, name, type, lang, path, folder, start_line, end_line, start_col, is_exported, owner, returns, indexed_at, framework, react_eligible)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const n of nodes) {
+      nodeStmt.run([
+        n.id,
+        n.name,
+        n.type,
+        n.lang,
+        n.path,
+        n.folder,
+        n.startLine,
+        n.endLine,
+        n.startCol,
+        n.isExported ? 1 : 0,
+        n.owner ?? "",
+        n.returns ?? "",
+        now,
+        n.framework ?? null,
+        Number(n.reactEligible !== false),
+      ]);
+    }
+    nodeStmt.free();
+
+    // Insert ALL edges, including @@external: stubs for cross-file calls.
+    // @@external: targets are resolved to real node IDs later by resolveExternalEdges().
+    const edgeStmt = db.prepare(
+      `INSERT OR REPLACE INTO edges
+         (source_id, target_id, type_relation, is_cyclic, source_line, indexed_at, react_component)
+       VALUES (?, ?, ?, 0, ?, ?, ?)`,
+    );
+    for (const e of edges) {
+      // Skip edges from an external stub source (should not occur, but defensive)
+      if (e.sourceId.startsWith("@@external:")) continue;
+      edgeStmt.run([e.sourceId, e.targetId, e.typeRelation, e.sourceLine, now, Number(e.reactComponent === true)]);
+    }
+    edgeStmt.free();
+
+    // Clean up dangling incoming edges: if a node was removed or renamed (ID changed),
+    // incoming edges targeting its old ID are now orphaned and must be deleted.
+    const newNodeIds = new Set(nodes.map((n) => n.id));
+    const removedIds = [...oldNodeIds].filter((id) => !newNodeIds.has(id));
+    for (const removedId of removedIds) {
+      db.run("DELETE FROM edges WHERE target_id = ?", [removedId]);
+    }
+
+    if (decorators) this.writeDecorators(filePath, decorators.applications);
+  }
+
+  private writeDecorators(filePath: string, applications: readonly DecoratorApplicationRow[]): void {
+    if (applications.length === 0) return;
+    const stmt = this.getDb().prepare(
+      `INSERT INTO decorator_applications
+         (path, ordinal, target, declaration, class_name, is_static, visibility, spelled, is_call,
+          identity_kind, identity_name, identity_module, module_is_package, imported_from, specifier, via,
+          identity_reason, arguments, argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
     try {
-      // Collect old node IDs BEFORE any mutation — needed to clean up dangling
-      // incoming edges later. Must happen before file_index upsert because
-      // INSERT OR REPLACE triggers FK CASCADE which deletes nodes.
-      const oldNodeIds = new Set<string>();
-      const oldRows = db.exec("SELECT id FROM nodes WHERE path = ?", [filePath]);
-      if (oldRows[0]) {
-        for (const r of oldRows[0].values) oldNodeIds.add(r[0] as string);
-      }
-
-      // Delete only OUTGOING edges (source is in this file).
-      // Incoming edges (from other files targeting nodes in this file) are preserved
-      // so that cross-file call relationships survive incremental re-indexation.
-      // Must also happen before file_index upsert (FK CASCADE would delete nodes
-      // that the subselect references).
-      db.run(
-        `DELETE FROM edges
-         WHERE source_id IN (SELECT id FROM nodes WHERE path = ?)`,
-        [filePath],
-      );
-
-      // Upsert file_index record.
-      // INSERT OR REPLACE triggers FK CASCADE which deletes all nodes for this file.
-      db.run(
-        `INSERT OR REPLACE INTO file_index (path, lang, last_modified, indexed_at)
-         VALUES (?, ?, ?, ?)`,
-        [filePath, lang, mtime, now],
-      );
-
-      // Insert all nodes (old nodes were cascade-deleted by file_index upsert)
-      const nodeStmt = db.prepare(
-        `INSERT OR REPLACE INTO nodes
-           (id, name, type, lang, path, folder, start_line, end_line, start_col, is_exported, owner, returns, indexed_at, framework, react_eligible)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const n of nodes) {
-        nodeStmt.run([
-          n.id,
-          n.name,
-          n.type,
-          n.lang,
-          n.path,
-          n.folder,
-          n.startLine,
-          n.endLine,
-          n.startCol,
-          n.isExported ? 1 : 0,
-          n.owner ?? "",
-          n.returns ?? "",
-          now,
-          n.framework ?? null,
-          Number(n.reactEligible !== false),
+      for (const row of applications) {
+        const { identity } = row;
+        stmt.run([
+          filePath, row.ordinal, row.target, row.declaration, row.className, Number(row.isStatic), row.visibility,
+          row.spelled, Number(row.isCall), identity.kind, identity.name, identity.module, Number(identity.moduleIsPackage),
+          identity.importedFrom, identity.specifier, identity.via.length > 0 ? JSON.stringify(identity.via) : null,
+          identity.reason, JSON.stringify(row.arguments), row.argumentsTruncated ? row.argumentCount ?? null : null,
+          Number(row.capped === true), row.decoratorLine, row.decoratorCol, row.declarationLine, row.declarationCol,
         ]);
       }
-      nodeStmt.free();
-
-      // Insert ALL edges, including @@external: stubs for cross-file calls.
-      // @@external: targets are resolved to real node IDs later by resolveExternalEdges().
-      const edgeStmt = db.prepare(
-        `INSERT OR REPLACE INTO edges
-           (source_id, target_id, type_relation, is_cyclic, source_line, indexed_at, react_component)
-         VALUES (?, ?, ?, 0, ?, ?, ?)`,
-      );
-      for (const e of edges) {
-        // Skip edges from an external stub source (should not occur, but defensive)
-        if (e.sourceId.startsWith("@@external:")) continue;
-        edgeStmt.run([e.sourceId, e.targetId, e.typeRelation, e.sourceLine, now, Number(e.reactComponent === true)]);
-      }
-      edgeStmt.free();
-
-      // Clean up dangling incoming edges: if a node was removed or renamed (ID changed),
-      // incoming edges targeting its old ID are now orphaned and must be deleted.
-      const newNodeIds = new Set(nodes.map((n) => n.id));
-      const removedIds = [...oldNodeIds].filter((id) => !newNodeIds.has(id));
-      for (const removedId of removedIds) {
-        db.run("DELETE FROM edges WHERE target_id = ?", [removedId]);
-      }
-
-      if (ownTransaction) db.run("COMMIT");
-    } catch (err) {
-      if (ownTransaction) db.run("ROLLBACK");
-      throw err;
+    } finally {
+      stmt.free();
     }
+  }
+
+  /**
+   * Records that `filePath` could not be indexed: its previous rows are removed and a marker row keeps
+   * `reason` (a fixed word, never an error message). `last_modified = -1` makes every later pass retry it.
+   */
+  markNotIndexed(filePath: string, lang: SupportedLang, reason: IndexErrorReason): void {
+    this.inFileSavepoint(() => {
+      this.invalidateFile(filePath);
+      this.getDb().run(
+        `INSERT INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error)
+         VALUES (?, ?, -1, ?, NULL, ?)`,
+        [filePath, lang, Date.now(), reason],
+      );
+    });
+  }
+
+  /** Files with a marker row (`markNotIndexed`), by path, with their reason. */
+  getNotIndexedFiles(): Array<{ path: string; lang: SupportedLang; reason: IndexErrorReason }> {
+    const rows = this.getDb().exec("SELECT path, lang, index_error FROM file_index WHERE index_error IS NOT NULL ORDER BY path ASC");
+    return (rows[0]?.values ?? []).map(([path, lang, reason]) => ({
+      path: String(path),
+      lang: lang as SupportedLang,
+      reason: reason as IndexErrorReason,
+    }));
   }
 
   /**
@@ -763,8 +876,9 @@ export class CallGraphIndexer {
     const db = this.getDb();
     const count = (table: string): number =>
       (db.exec(`SELECT COUNT(*) FROM ${table}`)[0]?.values[0]?.[0] as number) ?? 0;
+    const files = (db.exec("SELECT COUNT(*) FROM file_index WHERE index_error IS NULL")[0]?.values[0]?.[0] as number) ?? 0;
     return {
-      files: count("file_index"),
+      files,
       symbols: count("nodes"),
       relations: count("edges"),
     };
@@ -772,13 +886,14 @@ export class CallGraphIndexer {
 
   /**
    * Return a deterministic, read-only view of every indexed file, symbol, and relation.
+   * Marker rows of files that could not be indexed are not files here: see `getNotIndexedFiles()`.
    * Callers receive newly allocated values, so inspecting this snapshot cannot alter the
    * SQLite index or its query state.
    */
   getIndexSnapshot(): CallGraphIndexSnapshot {
     const db = this.getDb();
     const fileRows = db.exec(
-      'SELECT path, lang, last_modified, indexed_at FROM file_index ORDER BY path ASC',
+      'SELECT path, lang, last_modified, indexed_at FROM file_index WHERE index_error IS NULL ORDER BY path ASC',
     );
     const nodeRows = db.exec(
       `SELECT id, name, type, lang, path, folder, start_line, end_line, start_col, is_exported, indexed_at,

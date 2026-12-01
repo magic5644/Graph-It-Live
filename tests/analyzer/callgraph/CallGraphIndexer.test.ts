@@ -38,6 +38,7 @@ import {
     CallGraphIndexer,
     getSqlJsWasmPath,
 } from "../../../src/analyzer/callgraph/CallGraphIndexer";
+import { NO_DECORATORS } from "../../testUtils";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -92,10 +93,10 @@ describe("CallGraphIndexer", () => {
   });
 
   it("removes previous symbols when re-indexing after a database export", () => {
-    indexer.indexFile([makeNode()], [], FILE_A, "typescript", 1000);
+    indexer.indexFile([makeNode()], [], FILE_A, "typescript", 1000, NO_DECORATORS);
     indexer.exportDb();
 
-    indexer.indexFile([], [], FILE_A, "typescript", 2000);
+    indexer.indexFile([], [], FILE_A, "typescript", 2000, NO_DECORATORS);
 
     expect(indexer.getCounts()).toEqual({ files: 1, symbols: 0, relations: 0 });
   });
@@ -106,14 +107,14 @@ describe("CallGraphIndexer", () => {
       [makeEdge()],
       FILE_A,
       "typescript",
-      1000,
+      1000, NO_DECORATORS,
     );
 
     expect(indexer.getCounts()).toEqual({ files: 1, symbols: 2, relations: 1 });
   });
 
   it("getCounts() follows invalidateFile()", () => {
-    indexer.indexFile([makeNode()], [], FILE_A, "typescript", 1000);
+    indexer.indexFile([makeNode()], [], FILE_A, "typescript", 1000, NO_DECORATORS);
     indexer.invalidateFile(FILE_A);
 
     expect(indexer.getCounts()).toEqual({ files: 0, symbols: 0, relations: 0 });
@@ -198,8 +199,8 @@ describe("CallGraphIndexer", () => {
     });
 
     indexer.beginBatch();
-    indexer.indexFile([nodeA], [], FILE_A, "typescript", Date.now());
-    indexer.indexFile([nodeB], [], fileB, "typescript", Date.now());
+    indexer.indexFile([nodeA], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
+    indexer.indexFile([nodeB], [], fileB, "typescript", Date.now(), NO_DECORATORS);
     indexer.commitBatch();
 
     const db = indexer.getDb();
@@ -221,7 +222,7 @@ describe("CallGraphIndexer", () => {
     });
 
     indexer.beginBatch();
-    indexer.indexFile([tempNode], [], tempFile, "typescript", Date.now());
+    indexer.indexFile([tempNode], [], tempFile, "typescript", Date.now(), NO_DECORATORS);
     indexer.rollbackBatch();
 
     const db = indexer.getDb();
@@ -238,7 +239,7 @@ describe("CallGraphIndexer", () => {
 
   it("indexFile() inserts node and file_index records", () => {
     const node = makeNode();
-    indexer.indexFile([node], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([node], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     const db = indexer.getDb();
     const fileRows = db.exec("SELECT path FROM file_index WHERE path = ?", [FILE_A]);
@@ -253,7 +254,7 @@ describe("CallGraphIndexer", () => {
     const nodeB = makeNode({ id: `${FILE_A}:helper:12`, name: "helper", startLine: 12 });
     const edge = makeEdge({ sourceId: nodeA.id, targetId: nodeB.id });
 
-    indexer.indexFile([nodeA, nodeB], [edge], FILE_A, "typescript", Date.now());
+    indexer.indexFile([nodeA, nodeB], [edge], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     const db = indexer.getDb();
     const rows = db.exec(
@@ -265,10 +266,10 @@ describe("CallGraphIndexer", () => {
 
   it("indexFile() replaces stale data on re-indexation of same file", () => {
     const nodeV1 = makeNode({ id: `${FILE_A}:oldFunc:1`, name: "oldFunc", startLine: 1 });
-    indexer.indexFile([nodeV1], [], FILE_A, "typescript", 1000);
+    indexer.indexFile([nodeV1], [], FILE_A, "typescript", 1000, NO_DECORATORS);
 
     const nodeV2 = makeNode({ id: `${FILE_A}:newFunc:10`, name: "newFunc", startLine: 10 });
-    indexer.indexFile([nodeV2], [], FILE_A, "typescript", 2000);
+    indexer.indexFile([nodeV2], [], FILE_A, "typescript", 2000, NO_DECORATORS);
 
     const db = indexer.getDb();
     const oldRows = db.exec("SELECT id FROM nodes WHERE id = ?", [nodeV1.id]);
@@ -283,7 +284,7 @@ describe("CallGraphIndexer", () => {
   // -------------------------------------------------------------------------
 
   it("invalidateFile() removes file and its nodes", () => {
-    indexer.indexFile([makeNode()], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([makeNode()], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
     indexer.invalidateFile(FILE_A);
 
     const db = indexer.getDb();
@@ -303,7 +304,7 @@ describe("CallGraphIndexer", () => {
     const nodeB = makeNode({ id: `${FILE_A}:beta:10`, name: "beta", startLine: 10 });
     const edge = makeEdge({ sourceId: nodeA.id, targetId: nodeB.id });
 
-    indexer.indexFile([nodeA, nodeB], [edge], FILE_A, "typescript", Date.now());
+    indexer.indexFile([nodeA, nodeB], [edge], FILE_A, "typescript", Date.now(), NO_DECORATORS);
     indexer.markCycles([{ sourceId: nodeA.id, targetId: nodeB.id }]);
 
     const db = indexer.getDb();
@@ -324,7 +325,7 @@ describe("CallGraphIndexer", () => {
 
   it("getFileRecord() returns lang and mtime for indexed file", () => {
     const mtime = 1_700_000_000_000;
-    indexer.indexFile([], [], FILE_A, "typescript", mtime);
+    indexer.indexFile([], [], FILE_A, "typescript", mtime, NO_DECORATORS);
 
     const record = indexer.getFileRecord(FILE_A);
     expect(record).not.toBeNull();
@@ -357,10 +358,10 @@ describe("CallGraphIndexer", () => {
     });
 
     // Index file A (defines helper)
-    indexer.indexFile([helperNode], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([helperNode], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
     // Index file B (defines main, calls helper) — cross-file edge
     const crossEdge = makeEdge({ sourceId: mainNode.id, targetId: helperNode.id, sourceLine: 3 });
-    indexer.indexFile([mainNode], [crossEdge], FILE_B, "typescript", Date.now());
+    indexer.indexFile([mainNode], [crossEdge], FILE_B, "typescript", Date.now(), NO_DECORATORS);
 
     // Verify the cross-file edge exists
     const db = indexer.getDb();
@@ -372,7 +373,7 @@ describe("CallGraphIndexer", () => {
 
     // ACT: Re-index file A (simulate saving file A — body change, same symbols)
     const helperNodeV2 = makeNode({ id: `${FILE_A}:helper:5`, name: "helper", startLine: 5 });
-    indexer.indexFile([helperNodeV2], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([helperNodeV2], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     // ASSERT: The incoming edge from B→A must still exist
     edgeRows = db.exec(
@@ -391,12 +392,12 @@ describe("CallGraphIndexer", () => {
     });
     const crossEdge = makeEdge({ sourceId: caller.id, targetId: oldFunc.id, sourceLine: 3 });
 
-    indexer.indexFile([oldFunc], [], FILE_A, "typescript", Date.now());
-    indexer.indexFile([caller], [crossEdge], FILE_B, "typescript", Date.now());
+    indexer.indexFile([oldFunc], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
+    indexer.indexFile([caller], [crossEdge], FILE_B, "typescript", Date.now(), NO_DECORATORS);
 
     // ACT: Re-index file A with renamed function (different node ID)
     const newFunc = makeNode({ id: `${FILE_A}:newFunc:5`, name: "newFunc", startLine: 5 });
-    indexer.indexFile([newFunc], [], FILE_A, "typescript", Date.now());
+    indexer.indexFile([newFunc], [], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     // ASSERT: Dangling incoming edge targeting oldFunc should be cleaned up
     const db = indexer.getDb();
@@ -441,9 +442,9 @@ describe("CallGraphIndexer", () => {
       sourceLine: 5,
     });
 
-    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", Date.now());
-    indexer.indexFile([nearNode], [], NEAR_FILE, "typescript", Date.now());
-    indexer.indexFile([farNode], [], FAR_FILE, "typescript", Date.now());
+    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", Date.now(), NO_DECORATORS);
+    indexer.indexFile([nearNode], [], NEAR_FILE, "typescript", Date.now(), NO_DECORATORS);
+    indexer.indexFile([farNode], [], FAR_FILE, "typescript", Date.now(), NO_DECORATORS);
 
     const result = indexer.resolveExternalEdges();
     expect(result.resolved).toBeGreaterThanOrEqual(1);
@@ -494,9 +495,9 @@ describe("CallGraphIndexer", () => {
       sourceLine: 3,
     });
 
-    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", 1000);
-    indexer.indexFile([unexportedNode], [], UNEXPORTED_FILE, "typescript", 2000);
-    indexer.indexFile([exportedNode], [], EXPORTED_FILE, "typescript", 1000);
+    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", 1000, NO_DECORATORS);
+    indexer.indexFile([unexportedNode], [], UNEXPORTED_FILE, "typescript", 2000, NO_DECORATORS);
+    indexer.indexFile([exportedNode], [], EXPORTED_FILE, "typescript", 1000, NO_DECORATORS);
 
     const result = indexer.resolveExternalEdges();
     expect(result.resolved).toBeGreaterThanOrEqual(1);
@@ -550,9 +551,9 @@ describe("CallGraphIndexer", () => {
       sourceLine: 7,
     });
 
-    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", 1000);
-    indexer.indexFile([lowerIdNode], [], A_FILE, "typescript", 1000);
-    indexer.indexFile([higherIdNode], [], Z_FILE, "typescript", 1000);
+    indexer.indexFile([callerNode], [stubEdge], CALLER_FILE, "typescript", 1000, NO_DECORATORS);
+    indexer.indexFile([lowerIdNode], [], A_FILE, "typescript", 1000, NO_DECORATORS);
+    indexer.indexFile([higherIdNode], [], Z_FILE, "typescript", 1000, NO_DECORATORS);
 
     const db = indexer.getDb();
     // The candidate indexed LAST carries the higher indexed_at. Under the old rule
@@ -600,10 +601,10 @@ describe("CallGraphIndexer", () => {
       local.indexFile(
         [caller],
         [makeEdge({ sourceId: caller.id, targetId: "@@external:doWork", sourceLine: 7 })],
-        CALLER_FILE, "typescript", 1000,
+        CALLER_FILE, "typescript", 1000, NO_DECORATORS,
       );
-      local.indexFile([a], [], A_FILE, "typescript", 1000);
-      local.indexFile([z], [], Z_FILE, "typescript", 1000);
+      local.indexFile([a], [], A_FILE, "typescript", 1000, NO_DECORATORS);
+      local.indexFile([z], [], Z_FILE, "typescript", 1000, NO_DECORATORS);
       const db = local.getDb();
       db.run("UPDATE nodes SET indexed_at = ? WHERE id = ?", [stamps[0], a.id]);
       db.run("UPDATE nodes SET indexed_at = ? WHERE id = ?", [stamps[1], z.id]);
@@ -649,8 +650,8 @@ describe("CallGraphIndexer", () => {
       sourceLine: 5,
     });
 
-    indexer.indexFile([javaCallerNode, javaUserNode], [stubEdge], JAVA_FILE, "java", Date.now());
-    indexer.indexFile([goUserNode], [], GO_FILE, "go", Date.now());
+    indexer.indexFile([javaCallerNode, javaUserNode], [stubEdge], JAVA_FILE, "java", Date.now(), null);
+    indexer.indexFile([goUserNode], [], GO_FILE, "go", Date.now(), null);
 
     const result = indexer.resolveExternalEdges();
 
@@ -679,11 +680,11 @@ describe("CallGraphIndexer", () => {
     const helperNode = makeNode({ id: `${FILE_A}:helper:10`, name: "helper", startLine: 10 });
     const internalEdge = makeEdge({ sourceId: mainNode.id, targetId: helperNode.id });
 
-    indexer.indexFile([mainNode, helperNode], [internalEdge], FILE_A, "typescript", Date.now());
+    indexer.indexFile([mainNode, helperNode], [internalEdge], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     // ACT: Re-index file A with different outgoing edge
     const newEdge = makeEdge({ sourceId: mainNode.id, targetId: helperNode.id, sourceLine: 99 });
-    indexer.indexFile([mainNode, helperNode], [newEdge], FILE_A, "typescript", Date.now());
+    indexer.indexFile([mainNode, helperNode], [newEdge], FILE_A, "typescript", Date.now(), NO_DECORATORS);
 
     // ASSERT: The old outgoing edge is replaced by the new one
     const db = indexer.getDb();
@@ -717,8 +718,8 @@ describe("CallGraphIndexer", () => {
     };
 
     it("flags a two-file call cycle on a cold build", () => {
-      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000);
-      indexer.indexFile([nodeY], [callsX], FILE_Y, "typescript", 1000);
+      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000, NO_DECORATORS);
+      indexer.indexFile([nodeY], [callsX], FILE_Y, "typescript", 1000, NO_DECORATORS);
 
       indexer.resolveExternalEdges();
 
@@ -726,23 +727,23 @@ describe("CallGraphIndexer", () => {
     });
 
     it("clears the flags of unchanged files when a refresh breaks the cycle, and sets them again", () => {
-      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000);
-      indexer.indexFile([nodeY], [callsX], FILE_Y, "typescript", 1000);
+      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000, NO_DECORATORS);
+      indexer.indexFile([nodeY], [callsX], FILE_Y, "typescript", 1000, NO_DECORATORS);
       indexer.resolveExternalEdges();
 
       // Only x.ts is re-extracted: it no longer calls y.
-      indexer.indexFile([nodeX], [], FILE_X, "typescript", 2000);
+      indexer.indexFile([nodeX], [], FILE_X, "typescript", 2000, NO_DECORATORS);
       indexer.resolveExternalEdges();
       expect(cyclicFlags()).toEqual({ [`${yId}->${xId}`]: 0 });
 
-      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 3000);
+      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 3000, NO_DECORATORS);
       indexer.resolveExternalEdges();
       expect(cyclicFlags()).toEqual({ [`${xId}->${yId}`]: 1, [`${yId}->${xId}`]: 1 });
     });
 
     it("recomputes the flags even when no stub is left to resolve", () => {
-      indexer.indexFile([nodeY], [], FILE_Y, "typescript", 1000);
-      indexer.indexFile([nodeX], [makeEdge({ sourceId: xId, targetId: yId })], FILE_X, "typescript", 1000);
+      indexer.indexFile([nodeY], [], FILE_Y, "typescript", 1000, NO_DECORATORS);
+      indexer.indexFile([nodeX], [makeEdge({ sourceId: xId, targetId: yId })], FILE_X, "typescript", 1000, NO_DECORATORS);
       // A stale flag, e.g. restored from a cache written before the cycle broke.
       indexer.markCycles([{ sourceId: xId, targetId: yId }]);
 
@@ -751,8 +752,8 @@ describe("CallGraphIndexer", () => {
     });
 
     it("does not let a type-only USES edge close a cycle", () => {
-      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000);
-      indexer.indexFile([nodeY], [{ ...callsX, typeRelation: "USES" }], FILE_Y, "typescript", 1000);
+      indexer.indexFile([nodeX], [callsY], FILE_X, "typescript", 1000, NO_DECORATORS);
+      indexer.indexFile([nodeY], [{ ...callsX, typeRelation: "USES" }], FILE_Y, "typescript", 1000, NO_DECORATORS);
 
       indexer.resolveExternalEdges();
 
@@ -760,7 +761,7 @@ describe("CallGraphIndexer", () => {
     });
 
     it("flags a self-recursive call", () => {
-      indexer.indexFile([nodeX], [makeEdge({ sourceId: xId, targetId: xId })], FILE_X, "typescript", 1000);
+      indexer.indexFile([nodeX], [makeEdge({ sourceId: xId, targetId: xId })], FILE_X, "typescript", 1000, NO_DECORATORS);
 
       indexer.resolveExternalEdges();
 

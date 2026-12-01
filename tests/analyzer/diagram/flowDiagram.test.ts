@@ -310,7 +310,7 @@ describe("layoutFlow on a built flow model", () => {
       for (const [name, source] of Object.entries(files)) {
         const file = normalizePath(path.join(root, name));
         const result = await extractor.extractSource(file, fileExtToLang(file) as SupportedLang, source);
-        indexer.indexFile(result.nodes, result.edges, file, fileExtToLang(file) as SupportedLang, 1);
+        indexer.indexFile(result.nodes, result.edges, file, fileExtToLang(file) as SupportedLang, 1, result.decorators);
       }
       indexer.resolveExternalEdges();
       const flow = await buildFlowModel(indexer.getDb(), { filePath: path.join(root, "src/command.ts"), symbolName: "placeOrder" }, { rootDir: root, extractor });

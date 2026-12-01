@@ -63,6 +63,7 @@ import { diagramThemeFor, flowGeometry, FlowDiagramService, FOLLOW_DEBOUNCE_MS, 
 import type { ArchitectureExtensionMessage, FlowDiagramMessage, FlowDiagramStateMessage } from "@/shared/architecture-types";
 import type { SupportedLang } from "@/shared/callgraph-types";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 const ORDER = [
   'import { save } from "./store";',
@@ -110,7 +111,7 @@ beforeAll(async () => {
     const file = normalizePath(path.join(root, name));
     const lang = fileExtToLang(file) as SupportedLang;
     const result = await extractor.extractSource(file, lang, source);
-    indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+    indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
   }
   indexer.resolveExternalEdges();
 }, 60_000);

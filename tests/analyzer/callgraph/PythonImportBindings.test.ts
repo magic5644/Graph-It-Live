@@ -41,7 +41,7 @@ describe("python import bindings (#497)", () => {
     for (const name of order) {
       const file = normalizePath(path.join(dir, name));
       const result = await extractor.extractSource(file, "python", files[name]);
-      indexer.indexFile(result.nodes, result.edges, file, "python", 1);
+      indexer.indexFile(result.nodes, result.edges, file, "python", 1, null);
     }
     indexer.resolveExternalEdges();
     const snapshot = indexer.getIndexSnapshot();
@@ -163,7 +163,7 @@ describe("python import bindings (#497)", () => {
 
   it("extracts nothing from an empty file and no edge from imports without calls", async () => {
     const file = normalizePath(path.join(root, "e.py"));
-    expect(await extractor.extractSource(file, "python", "")).toEqual({ nodes: [], edges: [] });
+    expect(await extractor.extractSource(file, "python", "")).toEqual({ nodes: [], edges: [], decorators: null });
     expect((await extractor.extractSource(file, "python", "import os\nfrom a import b\n")).edges).toEqual([]);
   });
 
@@ -185,7 +185,7 @@ describe("python import bindings (#497)", () => {
     await fs.writeFile(user, "from lib import py_add\ndef u():\n    py_add(1, 2)\n");
     const index = async (file: string, source: string) => {
       const result = await extractor.extractSource(file, "python", source);
-      indexer.indexFile(result.nodes, result.edges, file, "python", 1);
+      indexer.indexFile(result.nodes, result.edges, file, "python", 1, null);
     };
     const edges = () => indexer.getIndexSnapshot().edges.filter(e => e.typeRelation === "CALLS").length;
     await index(target, add);

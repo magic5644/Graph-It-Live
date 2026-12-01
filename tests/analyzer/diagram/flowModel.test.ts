@@ -10,6 +10,7 @@ import { flowSpec } from "@/analyzer/diagram/diagramSpec";
 import { buildFlowModel, docSubtitle, laneAt, type FlowModel, type FlowModelRequest } from "@/analyzer/diagram/flowModel";
 import type { SupportedLang } from "@/shared/callgraph-types";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 const SPEC_SCHEMA = JSON.parse(readFileSync(path.resolve("schemas/diagram-spec.schema.json"), "utf8"));
 const validateSpec = new Ajv2020({ allErrors: true }).compile(SPEC_SCHEMA);
@@ -55,7 +56,7 @@ async function flowOf(
       const file = normalizePath(path.join(dir, name));
       const lang = fileExtToLang(file) as SupportedLang;
       const result = await extractor.extractSource(file, lang, files[name]);
-      indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+      indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
     }
     indexer.resolveExternalEdges();
     const { file, ...rest } = request;
@@ -226,7 +227,7 @@ describe("buildFlowModel (#792)", () => {
       for (const [name, content] of [["a.ts", source], ["b.ts", exported("b")]]) {
         const target = normalizePath(path.join(dir, name));
         const result = await extractor.extractSource(target, "typescript", content);
-        indexer.indexFile(result.nodes, result.edges, target, "typescript", 1);
+        indexer.indexFile(result.nodes, result.edges, target, "typescript", 1, NO_DECORATORS);
       }
       indexer.resolveExternalEdges();
       await expect(buildFlowModel(indexer.getDb(), { filePath: file, symbolName: "a" }, { rootDir: dir, extractor: { parseTree: async () => null } }))
@@ -353,7 +354,7 @@ describe("buildFlowModel (#792)", () => {
     await indexer.init();
     try {
       const result = await extractor.extractSource(file, "typescript", source);
-      indexer.indexFile(result.nodes, result.edges, file, "typescript", 1);
+      indexer.indexFile(result.nodes, result.edges, file, "typescript", 1, NO_DECORATORS);
       await expect(buildFlowModel(indexer.getDb(), { filePath: file, symbolName: "gone" }, { rootDir: dir, extractor }))
         .rejects.toThrow("gone.ts is in the call graph index but cannot be read (ENOENT): re-index the workspace.");
     } finally {

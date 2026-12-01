@@ -6,6 +6,7 @@ import { CallGraphIndexer, inGraphQLNamespace } from "@/analyzer/callgraph/CallG
 import { fileExtToLang, GraphExtractor, getQueryFreshnessCutoffs } from "@/analyzer/callgraph/GraphExtractor";
 import { extractGraphQL, tokenizeGraphQL } from "@/analyzer/callgraph/graphqlExtractor";
 import { normalizePath } from "@/shared/path";
+import { NO_DECORATORS } from "../../testUtils";
 
 const FILE = "/ws/doc.graphql";
 const SQL_WASM = path.resolve("node_modules/sql.js/dist/sql-wasm.wasm");
@@ -215,7 +216,7 @@ describe("GraphQL call graph across files (#523)", () => {
       const lang = fileExtToLang(file);
       if (!lang) continue;
       const result = await extractor.extractSource(file, lang, source);
-      indexer.indexFile(result.nodes, result.edges, file, lang, 1);
+      indexer.indexFile(result.nodes, result.edges, file, lang, 1, NO_DECORATORS);
     }
     indexer.resolveExternalEdges();
     extractor.dispose();

@@ -39,7 +39,9 @@ import type { Node as TreeNode, Tree } from "web-tree-sitter";
 import { Query } from "web-tree-sitter";
 import type { CallGraphEdge, CallGraphNode } from "./CallGraphIndexer";
 import { AutoImports, type AutoImport } from "./autoImports";
-import { importLocalNames, resolveImportBindings, resolveNamedImportCalls } from "./importBindings";
+import { importLocalNames, resolveDecoratorIdentities, resolveImportBindings, resolveNamedImportCalls } from "./importBindings";
+import { extractDecoratorApplications, NOT_EXTRACTED } from "./decoratorApplications";
+import type { FileDecorators } from "./decoratorTypes";
 import { isComponentFactory, type DeclarationReads } from "@/analyzer/utils/declarations";
 import { LOCAL_ONLY, resolvePythonImportCalls } from "./pythonImportBindings";
 import { fileReturns, type FileReturns } from "./returnedTypes";
@@ -63,6 +65,8 @@ export interface ExtractorConfig {
 export interface ExtractionResult {
   nodes: CallGraphNode[];
   edges: CallGraphEdge[];
+  /** TS/JS decorator applications (#414); null for a language without decorators (and Vue/Svelte SFCs). */
+  decorators: FileDecorators | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +74,8 @@ export interface ExtractionResult {
 // ---------------------------------------------------------------------------
 
 const DEF_FUNCTION = "def.function";
+/** Decorator nodes (#414): in no capture set of processCaptures, so nodes and edges are unchanged. */
+const DECORATOR_CAPTURE = "decorator";
 const DEF_CLASS = "def.class";
 const DEF_METHOD = "def.method";
 const DEF_INTERFACE = "def.interface";
@@ -392,6 +398,8 @@ function addEdge(seen: Map<string, CallGraphEdge>, edges: CallGraphEdge[], edge:
 }
 
 const VUE_FILE = /\.vue$/i;
+/** Files whose decorators are listed (#414): every TS/JS extension; SFC scripts are out of scope. */
+const DECORATOR_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 
 /** A Vue SFC's template uses, and the `@@import:` stubs of the import bindings they name. */
 interface TemplateGraph {
@@ -509,7 +517,9 @@ export class GraphExtractor {
   ): Promise<ExtractionResult> {
     const normalizedPath = normalizePath(filePath);
     // No tree-sitter grammar ships for GraphQL: it has its own scanner.
-    if (lang === "graphql") return extractGraphQL(source, normalizedPath, this.computeFolder(normalizedPath));
+    if (lang === "graphql") return { ...extractGraphQL(source, normalizedPath, this.computeFolder(normalizedPath)), decorators: null };
+    const listsDecorators = (lang === "typescript" || lang === "javascript") && DECORATOR_FILE.test(normalizedPath);
+    const noDecorators = (parseError: string): FileDecorators | null => (listsDecorators ? { applications: [], parseError } : null);
 
     // Resolve WASM paths
     const treeSitterWasmPath = path.join(
@@ -532,7 +542,7 @@ export class GraphExtractor {
     const querySrc = await this.loadQuerySource(grammar);
     if (!querySrc.trim()) {
       // Empty query file — return empty result
-      return { nodes: [], edges: [] };
+      return { nodes: [], edges: [], decorators: noDecorators(`no query for grammar ${grammar}`) };
     }
 
     // Initialize WASM parser factory
@@ -548,7 +558,7 @@ export class GraphExtractor {
     // Parse the source
     const tree = parser.parse(script);
     if (!tree) {
-      return { nodes: [], edges: [] };
+      return { nodes: [], edges: [], decorators: noDecorators("tree-sitter produced no tree") };
     }
     try {
       // Run query (compiled Query is cached per language — safe to reuse across files)
@@ -576,9 +586,32 @@ export class GraphExtractor {
       const template = VUE_FILE.test(normalizedPath)
         ? await readTemplateGraph(tree.rootNode, normalizedPath, source, declared, { resolver, reads: passReads, workspaceRoot: this.config.workspaceRoot, autoImports })
         : undefined;
-      return this.processCaptures(captures, normalizedPath, lang, script, importTargets, { jsxImportSource, template });
+      const decorators = listsDecorators
+        ? await this.readDecorators(tree.rootNode, script, captures, { filePath: normalizedPath, resolver, reads: passReads, workspaceRoot: normalizePath(this.config.workspaceRoot) })
+        : null;
+      return { ...this.processCaptures(captures, normalizedPath, lang, script, importTargets, { jsxImportSource, template }), decorators };
     } finally {
       tree.delete();
+    }
+  }
+
+  /**
+   * Decorator applications of a TS/JS tree with their identities, while the tree is alive. A failure in this
+   * block never fails the file: its nodes and edges are kept and the file reads as incomplete.
+   */
+  private async readDecorators(
+    root: TreeNode,
+    source: string,
+    captures: ReturnType<Query["captures"]>,
+    context: Parameters<typeof resolveDecoratorIdentities>[2],
+  ): Promise<FileDecorators> {
+    try {
+      const nodes = captures.filter(capture => capture.name === DECORATOR_CAPTURE).map(capture => capture.node);
+      const extraction = extractDecoratorApplications(root, source, nodes);
+      await resolveDecoratorIdentities(root, extraction, context);
+      return extraction.decorators;
+    } catch {
+      return { applications: [], parseError: NOT_EXTRACTED };
     }
   }
 
@@ -650,7 +683,7 @@ export class GraphExtractor {
     source: string,
     importTargets: Map<number, string | null>,
     { jsxImportSource, template }: { jsxImportSource?: string; template?: TemplateGraph } = {},
-  ): ExtractionResult {
+  ): Omit<ExtractionResult, "decorators"> {
     const folder = this.computeFolder(normalizedFilePath);
     const { nodeMap, positionToNodeId, nameToNodeIds, definitions } =
       this.buildNodeMap(captures, normalizedFilePath, lang, folder, source);
