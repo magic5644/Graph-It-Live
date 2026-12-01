@@ -1,4 +1,8 @@
-import { DEFAULT_ONLY, findDeclaration, type DeclarationReads } from "@/analyzer/utils/declarations";
+import { DEFAULT_ONLY, findDeclaration, type DeclarationReads, type DeclarationTrace } from "@/analyzer/utils/declarations";
+import { isInIgnoredDirectory } from "@/analyzer/utils/PathPredicates";
+import path from "node:path";
+import { MAX_STORED_STRING, type DecoratorExtraction } from "./decoratorApplications";
+import type { DecoratorIdentity } from "./decoratorTypes";
 import type { PathResolver } from "@/analyzer/utils/PathResolver";
 import type { AutoImport } from "./autoImports";
 import type { ReExportTarget } from "@/analyzer/utils/reExports";
@@ -18,26 +22,34 @@ const BLOCK_SCOPES = new Set([
   "statement_block", "for_statement", "for_in_statement", "catch_clause", "switch_body",
 ]);
 
-function bindingNames(node: TreeNode | null): TreeNode[] {
+/** Destructuring deeper than this binds nothing more: the walk stops and `onCap` is told. */
+const MAX_BINDING_DEPTH = 64;
+
+function bindingNames(node: TreeNode | null, depth = 0, onCap?: () => void): TreeNode[] {
   if (!node) return [];
+  if (depth > MAX_BINDING_DEPTH) {
+    onCap?.();
+    return [];
+  }
+  const inner = (child: TreeNode | null) => bindingNames(child, depth + 1, onCap);
   switch (node.type) {
     case "identifier":
     case "type_identifier":
     case "shorthand_property_identifier_pattern":
       return [node];
     case "pair_pattern":
-      return bindingNames(node.childForFieldName("value"));
+      return inner(node.childForFieldName("value"));
     case "assignment_pattern":
     case "object_assignment_pattern":
-      return bindingNames(node.childForFieldName("left"));
+      return inner(node.childForFieldName("left"));
     case "required_parameter":
     case "optional_parameter":
-      return bindingNames(node.childForFieldName("pattern"));
+      return inner(node.childForFieldName("pattern"));
     case "object_pattern":
     case "array_pattern":
     case "rest_pattern":
     case "formal_parameters":
-      return node.namedChildren.flatMap(bindingNames);
+      return node.namedChildren.flatMap(inner);
     default:
       return [];
   }
@@ -356,4 +368,209 @@ export async function resolveNamedImportCalls(
     if (stubs[index] !== undefined) targets.set(call.id, stubs[index]);
   });
   return targets;
+}
+
+// ---------------------------------------------------------------------------
+// Decorator identities (#414, ADR-414 section 3)
+// ---------------------------------------------------------------------------
+
+const TOP_LEVEL_NAMED = new Set([
+  "function_declaration", "generator_function_declaration", "class_declaration", "abstract_class_declaration",
+  "enum_declaration", "internal_module", "module",
+]);
+const WRAPPING_STATEMENTS = new Set(["export_statement", "ambient_declaration", "expression_statement"]);
+const MAX_VIA = 10;
+
+interface DecoratorImport {
+  specifier: string;
+  imported: string;
+}
+
+/** The declaration a top-level statement holds: `export …`, `declare …` and a statement-level `namespace N {}` wrap it. */
+function unwrapStatement(statement: TreeNode): TreeNode | null {
+  let node: TreeNode | null = statement;
+  for (let depth = 0; node && WRAPPING_STATEMENTS.has(node.type) && depth < 4; depth += 1) {
+    node = node.type === "export_statement" ? node.childForFieldName("declaration") : node.namedChildren[0] ?? null;
+  }
+  return node;
+}
+
+/** Names one top-level declaration binds. */
+function statementBindings(node: TreeNode, onCap: () => void): string[] {
+  if (node.type === "lexical_declaration" || node.type === "variable_declaration") {
+    return node.namedChildren
+      .filter((entry) => entry.type === "variable_declarator")
+      .flatMap((declarator) => bindingNames(declarator.childForFieldName("name"), 0, onCap).map((binding) => binding.text));
+  }
+  if (TOP_LEVEL_NAMED.has(node.type)) {
+    const name = node.childForFieldName("name");
+    return name ? [name.text] : [];
+  }
+  // `import x = A.B` and `import x = require("y")`
+  const alias = node.type === "import_alias" ? node.namedChildren[0] : node.descendantsOfType("import_require_clause")[0]?.namedChildren[0];
+  return alias?.type === "identifier" ? [alias.text] : [];
+}
+
+/** Names the file's top-level declarations bind: variables, functions, classes, enums, namespaces, import-equals. */
+function topLevelBindings(root: TreeNode, onCap: () => void): Set<string> {
+  const names = new Set<string>();
+  for (const child of root.namedChildren) {
+    const node = unwrapStatement(child);
+    if (node) for (const name of statementBindings(node, onCap)) names.add(name);
+  }
+  return names;
+}
+
+/** Import bindings of the spelled names: named and default imports, and `import * as ns` namespaces. */
+function decoratorImports(root: TreeNode, wanted: Set<string>): { named: Map<string, DecoratorImport>; namespaces: Map<string, string> } {
+  const named = new Map<string, DecoratorImport>();
+  const namespaces = new Map<string, string>();
+  for (const statement of root.namedChildren.filter((node) => node.type === "import_statement")) {
+    const specifier = statement.childForFieldName("source")?.namedChildren[0]?.text;
+    if (!specifier) continue;
+    for (const { local, imported } of importedNames(statement)) {
+      if (wanted.has(local.text)) named.set(local.text, { specifier, imported });
+    }
+    const namespace = statement.descendantsOfType("namespace_import")[0]?.namedChildren[0];
+    if (namespace && wanted.has(namespace.text)) namespaces.set(namespace.text, specifier);
+  }
+  return { named, namespaces };
+}
+
+function capName(value: string): string {
+  return value.length > MAX_STORED_STRING ? `${value.slice(0, MAX_STORED_STRING - 1)}…` : value;
+}
+
+function relativeTo(workspaceRoot: string, filePath: string): string {
+  return normalizePath(path.relative(workspaceRoot, filePath)) || ".";
+}
+
+/** Files of `visited` (keys `path:name`) other than the declaring one: the barrels the chain read. */
+function viaOf(visited: Set<string>, declaring: string | null): string[] {
+  const files = [...visited].map((key) => key.slice(0, key.lastIndexOf(":")));
+  return [...new Set(files)].filter((file) => file !== declaring).slice(0, MAX_VIA);
+}
+
+function traceReason(trace: DeclarationTrace, name: string, workspaceRoot: string): { reason: string; barrel: string | null } {
+  const specific = trace.find((entry) => entry.cause !== "not-exported");
+  const entry = specific ?? trace[0];
+  if (!entry) return { reason: `"${name}" is not exported`, barrel: null };
+  const barrel = relativeTo(workspaceRoot, entry.barrel);
+  switch (entry.cause) {
+    case "loop":
+      return { reason: `re-export chain loops at "${barrel}"`, barrel: entry.barrel };
+    case "ignored-directory":
+      return { reason: `re-export chain enters ignored directory "${relativeTo(workspaceRoot, path.posix.dirname(entry.barrel))}"`, barrel: null };
+    case "outside-workspace":
+      return { reason: `re-export chain leaves the workspace at "${entry.specifier ?? ""}"`, barrel: entry.barrel };
+    default:
+      return { reason: `"${barrel}" does not export "${name}"`, barrel: entry.barrel };
+  }
+}
+
+function identity(fields: Partial<DecoratorIdentity> & Pick<DecoratorIdentity, "kind">): DecoratorIdentity {
+  const capped = (value: string | null | undefined) => (value == null ? null : capName(value));
+  return {
+    kind: fields.kind,
+    name: capped(fields.name),
+    module: capped(fields.module),
+    moduleIsPackage: fields.moduleIsPackage ?? false,
+    importedFrom: capped(fields.importedFrom),
+    specifier: capped(fields.specifier),
+    via: fields.via ?? [],
+    reason: capped(fields.reason),
+  };
+}
+
+interface IdentityContext {
+  filePath: string;
+  resolver: PathResolver;
+  reads: DeclarationReads;
+  workspaceRoot: string;
+}
+
+/** Identity of `imported` from a workspace module, following barrels to the declaration. */
+async function workspaceIdentity(target: string, specifier: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
+  const trace: DeclarationTrace = [];
+  const visited = new Set<string>();
+  const declared = await findDeclaration(target, imported, context.resolver, context.reads, visited, true, trace);
+  const base = { kind: "imported" as const, importedFrom: target, specifier };
+  if (declared === DEFAULT_ONLY) {
+    return identity({ ...base, name: imported, module: target, reason: `"${relativeTo(context.workspaceRoot, target)}" exports "${imported}" only as its default export` });
+  }
+  if (declared) {
+    return identity({ ...base, name: declared.name, module: declared.filePath, via: viaOf(visited, declared.filePath) });
+  }
+  const { reason, barrel } = traceReason(trace, imported, context.workspaceRoot);
+  return identity({ ...base, name: imported, module: barrel ?? target, via: viaOf(visited, null), reason });
+}
+
+function isRelativeSpecifier(specifier: string): boolean {
+  return specifier.startsWith(".") || specifier.startsWith("/");
+}
+
+/** Identity of `imported` from `specifier`, by where the specifier resolves. */
+async function importIdentity(specifier: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
+  const resolution = await context.resolver.resolveImport(context.filePath, specifier).catch(() => ({ path: null, outsideRoot: false }));
+  const target = resolution.path ? normalizePath(resolution.path) : null;
+  if (target && !target.split("/").includes("node_modules") && !isInIgnoredDirectory(target)) {
+    return workspaceIdentity(target, specifier, imported, context);
+  }
+  const package_ = { kind: "imported" as const, name: imported, module: specifier, moduleIsPackage: true, importedFrom: specifier, specifier };
+  // A module outside the workspace root (a monorepo sibling) is kept as its specifier, never its path.
+  if (target || resolution.outsideRoot) return identity(package_);
+  const local = isRelativeSpecifier(specifier) || (await context.resolver.localTargetOf(context.filePath, specifier).catch(() => null)) !== null;
+  return local
+    ? identity({ kind: "unresolved", name: imported, specifier, reason: `module "${specifier}" not found` })
+    : identity(package_);
+}
+
+/**
+ * Fills the identity of every nameable decorator of `extraction` (ADR-414 section 3): `local` when the file
+ * binds the spelled name, `imported` through its import (barrels followed), `global` when nothing binds it,
+ * `unresolved` when the import's module is not found. Runs only for files with decorators.
+ */
+export async function resolveDecoratorIdentities(
+  root: TreeNode,
+  extraction: DecoratorExtraction,
+  context: IdentityContext,
+): Promise<void> {
+  const references = extraction.references;
+  if (!references.some((reference) => reference !== null)) return;
+  const wanted = new Set(references.flatMap((reference) => (reference ? [reference.name] : [])));
+  let capped = false;
+  const topLevel = topLevelBindings(root, () => { capped = true; });
+  const shadows = collectShadows(root, wanted);
+  const { named, namespaces } = decoratorImports(root, wanted);
+  const lookups = new Map<string, Promise<DecoratorIdentity>>();
+  const lookUp = (specifier: string, imported: string) => {
+    const key = `${specifier}\0${imported}`;
+    let found = lookups.get(key);
+    if (!found) {
+      found = importIdentity(specifier, imported, context);
+      lookups.set(key, found);
+    }
+    return found;
+  };
+  const identities = await Promise.all(references.map(async (reference, index): Promise<DecoratorIdentity | null> => {
+    if (!reference) return null;
+    const row = extraction.decorators.applications[index];
+    const isLocal = findShadow(shadows, { text: reference.name, startIndex: reference.startIndex, endIndex: reference.endIndex }) !== undefined
+      || topLevel.has(reference.name);
+    if (isLocal) return identity({ kind: "local", name: reference.member ?? reference.name, module: context.filePath });
+    const namespace = reference.member ? namespaces.get(reference.name) : undefined;
+    if (namespace && reference.member) return lookUp(namespace, reference.member);
+    const binding = named.get(reference.name);
+    if (binding && !reference.member) return lookUp(binding.specifier, binding.imported);
+    if (binding && reference.member) {
+      const bound = await lookUp(binding.specifier, binding.imported);
+      return { ...bound, name: capName(`${bound.name ?? binding.imported}.${reference.member}`) };
+    }
+    return identity({ kind: "global", name: row.spelled });
+  }));
+  identities.forEach((found, index) => {
+    const row = extraction.decorators.applications[index];
+    if (found) row.identity = found;
+    if (capped) row.capped = true;
+  });
 }
