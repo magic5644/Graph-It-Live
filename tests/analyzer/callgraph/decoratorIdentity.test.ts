@@ -26,6 +26,10 @@ const FILES: Record<string, string> = {
   "src/no-export.ts": 'export { Auth } from "./lib/roles";',
   "src/to-package.ts": 'export { Auth } from "some-package";',
   "src/to-ignored.ts": 'export { Auth } from "./dist/auth";',
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`src/stars/dead${String(index).padStart(2, "0")}.ts`, `export function Dead${index}() {}`])),
+  "src/stars/index.ts": `${Array.from({ length: 12 }, (_, index) => `export * from "./dead${String(index).padStart(2, "0")}";`).join("\n")}\nexport * from "./nested/index";`,
+  "src/stars/nested/index.ts": 'export * from "./real";',
+  "src/stars/nested/real.ts": "export function Starred() {}",
   "src/dist/auth.ts": "export function Auth() {}",
 };
 
@@ -172,6 +176,12 @@ describe("resolveDecoratorIdentities (A2)", () => {
     const [identity] = await identities('import { Auth } from "./auth";\nif (flag) { const Auth = () => () => {}; @Auth() class X {} }');
 
     expect(identity).toMatchObject({ kind: "local", name: "Auth" });
+  });
+
+  it("lists only the barrels that passed the name on, past many dead-end star exports", async () => {
+    const [identity] = await identities('import { Starred } from "./stars";\n@Starred() class X {}');
+
+    expect(identity).toMatchObject({ kind: "imported", module: abs("src/stars/nested/real.ts"), via: [abs("src/stars/index.ts"), abs("src/stars/nested/index.ts")] });
   });
 
   it("explains a name exported only as the default export", async () => {

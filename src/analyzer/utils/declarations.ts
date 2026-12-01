@@ -13,11 +13,12 @@ export const DEFAULT_ONLY = "default-only";
 export type DeclarationReads = Map<string, Promise<string | null>>;
 
 /**
- * Why a re-export chain stopped, one entry per failed hop, in the order they happened. `barrel` is the
+ * What a re-export chain did, in the order it happened: one entry per failed hop (why it stopped), and a
+ * `forwarded` entry per barrel that passed the name on to the declaration (innermost first). `barrel` is the
  * normalized file the hop read; `specifier` the re-export that resolved to no workspace file.
  */
 export type DeclarationTrace = Array<{
-  cause: "not-exported" | "loop" | "ignored-directory" | "outside-workspace";
+  cause: "not-exported" | "loop" | "ignored-directory" | "outside-workspace" | "forwarded";
   barrel: string;
   specifier?: string;
 }>;
@@ -184,6 +185,7 @@ export async function findDeclaration(
   }
   if (declaresExport(filePath, content, name)) return { filePath: normalized, name };
   const found = await followReExports(filePath, content, name, resolver, reads, visited, trace); // NOSONAR S9382 single await
+  if (found) trace?.push({ cause: "forwarded", barrel: normalized });
   return found ?? (onlyDefault() ? DEFAULT_ONLY : stop("not-exported"));
 }
 
