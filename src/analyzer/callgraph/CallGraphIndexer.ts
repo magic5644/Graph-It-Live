@@ -19,7 +19,7 @@ import type { Framework } from "@/shared/graph-types";
 import { detectCycleEdges } from "@/shared/cycleUtils";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Database, SqlJsStatic } from "sql.js";
+import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import type { DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
 
@@ -73,6 +73,17 @@ export interface IndexedCallGraphFile {
 /** Complete read-only view of the call graph index. */
 /** Why a file is not indexed: a fixed vocabulary, never an error message (it may hold paths or source text). */
 export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large";
+
+/** Why an extraction failed: a file system error (`ENOENT`, `EACCES`, …) is a read failure, anything else the extractor's. */
+export function extractionFailure(error: unknown): IndexErrorReason {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && /^E[A-Z]+$/.test(code) ? "read failed" : "extraction failed";
+}
+
+/** Decorators are listed for TS/JS files only: their failures are recorded, other languages keep the plain skip. */
+export function recordsIndexFailures(lang: SupportedLang): boolean {
+  return lang === "typescript" || lang === "javascript";
+}
 
 export interface CallGraphIndexSnapshot {
   files: readonly IndexedCallGraphFile[];
@@ -517,6 +528,66 @@ export class CallGraphIndexer {
          VALUES (?, ?, -1, ?, NULL, ?)`,
         [filePath, lang, Date.now(), reason],
       );
+    });
+  }
+
+  /** Every path of `file_index`, marker rows included: what a pass compares with the files on disk. */
+  getIndexedPaths(): string[] {
+    return (this.getDb().exec("SELECT path FROM file_index")[0]?.values ?? []).map(([value]) => String(value));
+  }
+
+  /**
+   * Files whose decorator identities may change with `changed` (saved or deleted) and `created` files:
+   * rows importing from or resolved to a changed file, rows whose barrel chain read one, and unresolved
+   * rows whose specifier names a created file (its stem, or its directory for an `index` file). False
+   * positives only cost a re-extraction. The input files themselves are left out.
+   * shortcut: a file created as the missing target of a barrel's own re-export, and a tsconfig `paths`
+   * change, re-resolve nothing until the importing file changes (call edges share both gaps).
+   */
+  getDecoratorDependentFiles(changed: readonly string[], created: readonly string[]): string[] {
+    const db = this.getDb();
+    // One cheap read when the workspace has no decorators.
+    if (!db.exec("SELECT 1 FROM decorator_applications LIMIT 1")[0]) return [];
+    const found = new Set<string>();
+    const add = (rows: SqlValue[][]) => rows.forEach(([path]) => found.add(String(path)));
+    // `IN` lists stay under the SQLite variable limit; no OR chain (its expression depth is bounded too).
+    for (let start = 0; start < changed.length; start += DEPENDENT_CHUNK) {
+      const chunk = changed.slice(start, start + DEPENDENT_CHUNK);
+      const marks = chunk.map(() => "?").join(",");
+      add(db.exec(
+        `SELECT DISTINCT path FROM decorator_applications WHERE imported_from IN (${marks}) OR identity_module IN (${marks})`,
+        [...chunk, ...chunk],
+      )[0]?.values ?? []);
+    }
+    if (changed.length > 0) add(this.rowsReadingBarrels(new Set(changed)));
+    if (created.length > 0) add(this.rowsNamingCreatedFiles(created));
+    for (const file of [...changed, ...created]) found.delete(file);
+    return [...found].sort((a, b) => a.localeCompare(b));
+  }
+
+  private rowsReadingBarrels(changed: ReadonlySet<string>): SqlValue[][] {
+    const rows = this.getDb().exec("SELECT DISTINCT path, via FROM decorator_applications WHERE via IS NOT NULL")[0]?.values ?? [];
+    return rows.filter(([, via]) => {
+      try {
+        const barrels: unknown = JSON.parse(String(via));
+        return Array.isArray(barrels) && barrels.some((barrel) => typeof barrel === "string" && changed.has(barrel));
+      } catch {
+        return false; // A cache row that is not JSON names no barrel.
+      }
+    });
+  }
+
+  private rowsNamingCreatedFiles(created: readonly string[]): SqlValue[][] {
+    const names = new Set(created.flatMap((file) => {
+      const stem = path.posix.basename(file).replace(/\.[^.]+$/, "");
+      return stem === "index" ? [stem, path.posix.basename(path.posix.dirname(file))] : [stem];
+    }));
+    const rows = this.getDb().exec(
+      "SELECT DISTINCT path, specifier FROM decorator_applications WHERE identity_kind = 'unresolved' AND specifier IS NOT NULL",
+    )[0]?.values ?? [];
+    return rows.filter(([, specifier]) => {
+      const last = String(specifier).split("/").pop() ?? "";
+      return names.has(last) || names.has(last.replace(/\.[^.]+$/, ""));
     });
   }
 
@@ -1028,6 +1099,9 @@ interface SchemaReference {
 }
 
 let schemaReference: SchemaReference | null = null;
+
+/** Paths per `IN (…)` list of getDecoratorDependentFiles: two lists per query stay under 999 variables. */
+const DEPENDENT_CHUNK = 400;
 
 function schemaObjects(db: Database): Set<string> {
   const rows = db.exec("SELECT type, name, tbl_name, sql FROM sqlite_master")[0]?.values ?? [];

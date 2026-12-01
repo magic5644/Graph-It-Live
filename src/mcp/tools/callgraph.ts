@@ -10,7 +10,7 @@
 
 import type { IndexCache } from "@/analyzer/cache/IndexCache";
 import { AutoImports, type AutoImportProject } from "@/analyzer/callgraph/autoImports";
-import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
+import { CallGraphIndexer, extractionFailure, recordsIndexFailures, type IndexErrorReason } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import type { ExtractorConfig } from "@/analyzer/callgraph/GraphExtractor";
 import {
@@ -141,7 +141,7 @@ async function selectStaleJobs(
   autoImports: AutoImportProject[],
 ): Promise<CallGraphJob[]> {
   const onDisk = new Set(callgraphFiles);
-  invalidateMissingFiles(indexer, onDisk);
+  const deleted = invalidateMissingFiles(indexer, onDisk);
 
   const cutoffs = await getQueryFreshnessCutoffs(extensionPath);
   const { jobs } = await collectChangedFiles(
@@ -149,6 +149,7 @@ async function selectStaleJobs(
     (f) => indexer.getFileRecord(f),
     cutoffs,
   );
+  const created = jobs.filter((job) => indexer.getFileRecord(job.filePath) === null).map((job) => job.filePath);
 
   // Re-extract importers of changed files so cross-file edges get re-resolved.
   // The Spider reverse index is already warm in this process, so this is free.
@@ -157,6 +158,7 @@ async function selectStaleJobs(
   for (const filePath of pendingFiles) addIndexableJob(selected, filePath, onDisk);
   addAutoImportJobs(selected, indexer, autoImports, onDisk);
   await addReferencingJobs(selected, [...selected.values()], onDisk);
+  addDecoratorDependentJobs(selected, indexer, { deleted, created }, onDisk);
 
   if (shouldRebuild(callgraphFiles.length, selected.size)) {
     return rebuildCallGraph(indexer, callgraphFiles);
@@ -239,14 +241,30 @@ function reportMissingAutoImports(summary: CallGraphAutoImports | undefined, wor
   workerState.callGraphNotice?.(message);
 }
 
+/** Drops every indexed file no longer on disk, marker rows included; returns the dropped paths. */
 function invalidateMissingFiles(
   indexer: CallGraphIndexer,
   onDisk: Set<string>,
+): string[] {
+  const removed = indexer.getIndexedPaths().filter((indexed) => !onDisk.has(indexed));
+  for (const indexed of removed) indexer.invalidateFile(indexed);
+  return removed;
+}
+
+/**
+ * Files whose decorator identities read a changed, deleted or created file (#414): re-extracted so an
+ * edited barrel or declaring file updates their rows. The existing importer re-extraction is unchanged.
+ */
+function addDecoratorDependentJobs(
+  selected: Map<string, CallGraphJob>,
+  indexer: CallGraphIndexer,
+  { deleted, created }: { deleted: string[]; created: string[] },
+  onDisk: Set<string>,
 ): void {
-  for (const indexed of indexer.getIndexSnapshot().files) {
-    if (!onDisk.has(indexed.path)) {
-      indexer.invalidateFile(indexed.path);
-    }
+  const createdSet = new Set(created);
+  const changed = [...selected.keys()].filter((file) => !createdSet.has(file));
+  for (const dependent of indexer.getDecoratorDependentFiles([...changed, ...deleted], created)) {
+    addIndexableJob(selected, dependent, onDisk);
   }
 }
 
@@ -458,32 +476,47 @@ async function indexCallGraphWindow(
 }
 
 type ExtractedCallGraphJob = Awaited<ReturnType<GraphExtractor["extractFile"]>> & { mtime: number };
+/** An extraction that failed, with why: a fixed word, never the error message (paths, source text). */
+type FailedCallGraphJob = { failed: IndexErrorReason };
 
 async function extractCallGraphJob(
   extractor: GraphExtractor,
   job: CallGraphJob,
   reads: DeclarationReads,
-): Promise<ExtractedCallGraphJob | null> {
+): Promise<ExtractedCallGraphJob | FailedCallGraphJob> {
   try {
     const stat = await fs.stat(job.filePath);
     const result = await extractor.extractFile(job.filePath, job.lang, stat.mtimeMs, reads);
     return { ...result, mtime: stat.mtimeMs };
-  } catch {
-    // Skip files that fail to parse (binary files, encoding issues, etc.)
-    return null;
+  } catch (error) {
+    // Binary files, encoding issues, grammar failures, unreadable files.
+    return { failed: extractionFailure(error) };
   }
 }
 
 function indexCallGraphJob(
   indexer: CallGraphIndexer,
   job: CallGraphJob,
-  extracted: ExtractedCallGraphJob | null,
+  extracted: ExtractedCallGraphJob | FailedCallGraphJob,
 ): void {
-  if (!extracted) return;
+  let failure: IndexErrorReason;
+  if ("failed" in extracted) {
+    failure = extracted.failed;
+  } else {
+    try {
+      indexer.indexFile(extracted.nodes, extracted.edges, job.filePath, job.lang, extracted.mtime, extracted.decorators);
+      return;
+    } catch {
+      failure = "write failed";
+    }
+  }
+  if (!recordsIndexFailures(job.lang)) return;
+  const root = workerState.config?.rootDir;
+  log.debug(`call graph: ${failure}: ${root ? normalizePath(path.relative(root, job.filePath)) : path.basename(job.filePath)}`);
   try {
-    indexer.indexFile(extracted.nodes, extracted.edges, job.filePath, job.lang, extracted.mtime, extracted.decorators);
+    indexer.markNotIndexed(job.filePath, job.lang, failure);
   } catch {
-    // Skip files that fail to index, as before.
+    // The marker itself could not be written: the file stays absent and is retried next pass.
   }
 }
 

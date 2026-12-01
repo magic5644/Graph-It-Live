@@ -14,7 +14,7 @@
  */
 
 import { IndexCache } from "@/analyzer/cache/IndexCache";
-import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, getSqlJsWasmPath } from "@/analyzer/callgraph/CallGraphIndexer";
+import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, extractionFailure, getSqlJsWasmPath, type IndexErrorReason, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
 import { queryNeighbourhood } from "@/analyzer/callgraph/CallGraphQuery";
 import { collectChangedFiles, fileExtToLang, getQueryFreshnessCutoffs, GraphExtractor, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
 import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
@@ -41,6 +41,9 @@ import { untilCancelled } from "./untilCancelled";
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+/** One file to extract and write. */
+interface IndexJob { filePath: string; lang: SupportedLang; mtime: number }
 
 const DEFAULT_DEPTH = 1;
 /** Debounce delay (ms) for the live-refresh save listener — matches FileChangeScheduler pattern */
@@ -828,6 +831,11 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     const changed = [...this.changedFiles];
     this.changedFiles.clear();
     const mtime = Date.now();
+    // Decorator rows that read these files, collected before the events drop or replace them (#414).
+    const dependents = indexer.getDecoratorDependentFiles(
+      changed.filter(([, eventType]) => eventType !== "create").map(([filePath]) => filePath),
+      changed.filter(([, eventType]) => eventType === "create").map(([filePath]) => filePath),
+    );
     const jobs: Array<{ filePath: string; lang: SupportedLang; mtime: number }> = [];
     for (const [filePath, eventType] of changed) {
       const lang = langFromPath(filePath);
@@ -837,6 +845,9 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       else jobs.push({ filePath, lang, mtime });
     }
     await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
+    // A dependent deleted in this batch would get a marker for a missing file: it is left out.
+    const skip = new Set(changed.map(([filePath]) => filePath));
+    await this.reindexDecoratorDependents(dependents.filter((file) => !skip.has(file)), indexer, extractor);
     // Importers resolved before the file existed or changed lost their edges to it: link them again. An importer
     // shared by two files is extracted twice; each indexFile replaces the file atomically, so the last one wins.
     // A deleted file needs no importer pass: invalidateFile already dropped the edges to it.
@@ -882,7 +893,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
           try {
             return { job, extracted: await extractor.extractFile(job.filePath, job.lang, job.mtime, reads), ok: true as const };
           } catch (err: unknown) {
-            this.log(`[CallGraph] Skipping ${job.filePath}: ${errorMessage(err)}`);
+            this.recordNotIndexed(indexer, job, extractionFailure(err));
             return { job, extracted: null, ok: false as const };
           }
         }),
@@ -937,8 +948,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       if (r.ok && r.extracted) {
         try {
           indexer.indexFile(r.extracted.nodes, r.extracted.edges, r.job.filePath, r.job.lang, r.job.mtime, r.extracted.decorators);
-        } catch (fileErr: unknown) {
-          this.log(`[CallGraph] Index failed for ${r.job.filePath}: ${errorMessage(fileErr)}`);
+        } catch {
+          this.recordNotIndexed(indexer, r.job, "write failed");
         }
       }
       progressState.done++;
@@ -1231,9 +1242,48 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       if (!lang || importer === filePath) continue;
       const mtime = Date.now();
       // eslint-disable-next-line no-await-in-loop -- importers are indexed one by one into the same database
-      const extracted = await extractor.extractFile(importer, lang, mtime).catch(() => null); // NOSONAR S9382 sequential DB writes
+      const extracted = await extractor.extractFile(importer, lang, mtime).catch((err: unknown) => extractionFailure(err)); // NOSONAR S9382 sequential DB writes
       if (this.disposed) return;
-      if (extracted) indexer.indexFile(extracted.nodes, extracted.edges, importer, lang, mtime, extracted.decorators);
+      this.indexOrRecord(indexer, { filePath: importer, lang, mtime }, extracted);
+    }
+  }
+
+  /** Files whose decorator identities read a changed file: extracted again so their rows follow it (#414). */
+  private async reindexDecoratorDependents(files: readonly string[], indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
+    const mtime = Date.now();
+    const jobs = files.flatMap((filePath) => {
+      const lang = langFromPath(filePath);
+      return lang ? [{ filePath, lang, mtime }] : [];
+    });
+    if (jobs.length > 0) await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
+  }
+
+  /** Writes one extraction, or records why the file is not indexed. */
+  private indexOrRecord(indexer: CallGraphIndexer, job: IndexJob, extracted: ExtractionResult | IndexErrorReason): void {
+    if (typeof extracted === "string") {
+      this.recordNotIndexed(indexer, job, extracted);
+      return;
+    }
+    try {
+      indexer.indexFile(extracted.nodes, extracted.edges, job.filePath, job.lang, job.mtime, extracted.decorators);
+    } catch {
+      this.recordNotIndexed(indexer, job, "write failed");
+    }
+  }
+
+  /**
+   * A TS/JS file that could not be indexed keeps a marker row with a fixed reason; the log line holds that
+   * reason and the workspace-relative path only, never the error message. Other languages keep the plain skip.
+   */
+  private recordNotIndexed(indexer: CallGraphIndexer, job: IndexJob, reason: IndexErrorReason): void {
+    const root = this.getWorkspaceRoot();
+    const shown = root ? normalizePath(path.relative(root, job.filePath)) : path.basename(job.filePath);
+    this.log(`[CallGraph] Not indexed (${reason}): ${shown}`);
+    if (!recordsIndexFailures(job.lang)) return;
+    try {
+      indexer.markNotIndexed(job.filePath, job.lang, reason);
+    } catch {
+      // The marker could not be written either: the file stays absent and the next pass retries it.
     }
   }
 
@@ -1252,6 +1302,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     const { nodes, edges, decorators } = await extractor.extractFile(filePath, lang, mtime);
     if (this.disposed) return;
     indexer.indexFile(nodes, edges, filePath, lang, mtime, decorators);
+    await this.reindexDecoratorDependents(indexer.getDecoratorDependentFiles([filePath], []), indexer, extractor);
+    if (this.disposed) return;
     // A declaration added, removed or moved changes the file's node ids: indexFile dropped the importers'
     // edges to the old ids, so the importers are extracted again to link to the new ones. A changed return
     // annotation changes what a method called on a returned value reaches (#623).
