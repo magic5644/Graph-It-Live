@@ -55,6 +55,10 @@ export class AnthropicLlmClient implements LlmClient {
       body.system = systemMessages.map(m => m.content).join('\n');
     }
 
+    if (options?.jsonSchema) {
+      body.output_config = { format: { type: 'json_schema', schema: options.jsonSchema } };
+    }
+
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: {

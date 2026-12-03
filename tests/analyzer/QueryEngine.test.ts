@@ -268,6 +268,12 @@ describe('QueryEngine.extractKeywords', () => {
     expect(keywords).toEqual(['Spider', 'crawl']);
   });
 
+  it('reads keywords from a structured-output object reply', async () => {
+    const mockLlm = new MockLlmClient('{"keywords":["Spider","crawl"]}');
+    const keywords = await new QueryEngine(db, mockLlm).extractKeywords('How does Spider crawl files?');
+    expect(keywords).toEqual(['Spider', 'crawl']);
+  });
+
   it('falls back to heuristic when llmClient is null', async () => {
     const engine = new QueryEngine(db, null);
     const keywords = await engine.extractKeywords('comment Spider parcourt les fichiers');
@@ -629,7 +635,16 @@ describe('QueryEngine.query (end-to-end)', () => {
     expect(result.nodeCount).toBeGreaterThanOrEqual(0);
     expect(result.json).toBeDefined();
     expect(mockLlm.calls).toHaveLength(1);
-    expect(mockLlm.calls[0].options).toEqual({ maxTokens: 256, temperature: 0 });
+    expect(mockLlm.calls[0].options).toEqual({
+      maxTokens: 256,
+      temperature: 0,
+      jsonSchema: {
+        type: 'object',
+        properties: { keywords: { type: 'array', items: { type: 'string' } } },
+        required: ['keywords'],
+        additionalProperties: false,
+      },
+    });
     expect(mockLlm.calls[0].messages).toHaveLength(2);
     expect(mockLlm.calls[0].messages.map(message => message.content).join('\n'))
       .not.toContain('spider-id');

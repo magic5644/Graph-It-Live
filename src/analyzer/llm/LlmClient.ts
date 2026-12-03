@@ -14,6 +14,8 @@ export interface LlmMessage {
 export interface LlmCompletionOptions {
   maxTokens?: number;    // default: 256
   temperature?: number;  // default: 0.0
+  /** JSON Schema the reply must match; providers without structured outputs ignore it. */
+  jsonSchema?: Record<string, unknown>;
 }
 
 export interface LlmCompletionResult {

@@ -31,6 +31,13 @@ const SPECIFICITY_SCALE = MATCH_LIMIT;
 const FILLER_WEIGHT = 1;
 // A keyword found in the file path counts half as much as one found in the name.
 const PATH_MATCH_RATIO = 0.5;
+// Reply shape for providers with structured outputs; the array regex in extractKeywords reads it too.
+const KEYWORDS_SCHEMA = {
+  type: 'object',
+  properties: { keywords: { type: 'array', items: { type: 'string' } } },
+  required: ['keywords'],
+  additionalProperties: false,
+};
 
 const UNSCOPED_FILE_MATCHER: CompiledFileScope = {
   sqlGlob: '*',
@@ -167,7 +174,7 @@ export class QueryEngine {
               content: `Question: ${question}\n\nReturn 3-7 technical keywords as a JSON array.`,
             },
           ],
-          { maxTokens: 256, temperature: 0.0 },
+          { maxTokens: 256, temperature: 0.0, jsonSchema: KEYWORDS_SCHEMA },
         );
 
         const text = result.text.trim();
