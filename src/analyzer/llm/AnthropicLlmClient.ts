@@ -38,16 +38,15 @@ export class AnthropicLlmClient implements LlmClient {
     options?: LlmCompletionOptions,
   ): Promise<LlmCompletionResult> {
     const maxTokens = options?.maxTokens ?? 256;
-    const temperature = options?.temperature ?? 0.0;
 
     // Separate system message from user/assistant messages
     const systemMessages = messages.filter(m => m.role === 'system');
     const chatMessages = messages.filter(m => m.role !== 'system');
 
+    // No sampling parameters: newer Claude models and API versions reject `temperature` (400).
     const body: Record<string, unknown> = {
       model: this.model,
       max_tokens: maxTokens,
-      temperature,
       messages: chatMessages.map(m => ({ role: m.role, content: m.content })),
     };
 
