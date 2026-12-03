@@ -53,6 +53,8 @@ export const COMMAND_SPECS: Readonly<Record<string, CommandSpec>> = {
     options: {
       "--decorator": "value", "--module": "value", "--scope": "value", "--target": "value",
       "--limit": "value", "--offset": "value",
+      "--require": "value", "--requireModule": "value", "--inClassDecorator": "value", "--inClassDecoratorModule": "value",
+      "--classSatisfies": "flag", "--publicOnly": "flag", "--excludeName": "value",
     },
     maxPositionals: 0,
   },

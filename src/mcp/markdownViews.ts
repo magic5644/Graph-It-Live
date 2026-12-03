@@ -385,7 +385,7 @@ const VIEWS: Record<string, View> = {
     ...list("Configuration warnings", d.configWarnings),
     ...continuation((d.page ?? {}) as Data),
   ],
-  find_decorators: (d) => decoratorsMarkdown(d),
+  find_decorators: (d) => ("status" in d ? decoratorCheckMarkdown(d) : decoratorsMarkdown(d)),
   export_architecture_diagram: (d) => [
     `# Architecture diagram (${markdownText(text(d.format))})`,
     "",
@@ -472,6 +472,59 @@ function fileListLines(heading: string, value: unknown): string[] {
   if (first.length === 0) return [];
   const more = typeof list.count === "number" && list.count > first.length ? [`_${list.count - first.length} more._`, ""] : [];
   return [`## ${heading} (${text(list.count)})`, "", ...first.map((entry) => `- ${code(entry.path)}: ${code(entry.reason)}`), "", ...more];
+}
+
+function counted(value: unknown, noun: string): string {
+  return `${text(value)} ${noun}${value === 1 ? "" : "s"}`;
+}
+
+/** One declaration of the check (#868): location, target and name, every source string in a code span. */
+function checkedRow(entry: Row): string {
+  const name = entry.className ? `${text(entry.className)}.${text(entry.name)}` : text(entry.name);
+  const decorators = Array.isArray(entry.decorators) ? entry.decorators.map((value: unknown) => code(`@${text(value)}`)).join(", ") : "";
+  const reason = entry.reason ? ` | ${text(entry.reason)} | ${decorators}` : "";
+  return `| ${code(entry.file)} | ${text(entry.line)}:${text(entry.column)} | ${text(entry.target)} | ${code(name)}${reason} |`;
+}
+
+/** The missing-decorator check (#868): verdict, counts, then missing and incomplete declarations. */
+function decoratorCheckMarkdown(d: Data): string[] {
+  const counts = (d.counts ?? {}) as Data;
+  const files = (d.incompleteFiles ?? {}) as Data;
+  const byClass = (d.satisfiedByClass ?? {}) as Data;
+  const skipped = (d.skippedFiles ?? {}) as Data;
+  const missing = rows(d.missing);
+  const incomplete = rows(d.incomplete);
+  const unused = Array.isArray(d.unusedExclusions) ? (d.unusedExclusions as unknown[]).map((value) => code(value)) : [];
+  return [
+    `# Decorator check: ${text(d.status)}`,
+    "",
+    ...bullets([
+      ["Checked", counts.checked],
+      ["Satisfied", counts.satisfied],
+      ["Satisfied by class", counts.satisfiedByClass],
+      ["Missing", counts.missing],
+      ["Incomplete", counts.incomplete],
+      ["Shown", d.total === undefined ? undefined : `${text(d.returned)} of ${text(d.total)}`],
+      ["Files of other languages", typeof skipped.count === "number" && skipped.count > 0 ? skipped.count : undefined],
+      ["Unused exclusions", unused.length > 0 ? unused.join(", ") : undefined],
+    ]),
+    ...(missing.length === 0 ? [] : [
+      `## Missing (${missing.length})`, "", "| File | Line | Target | Declaration |", "| --- | --- | --- | --- |", ...missing.map(checkedRow), "",
+    ]),
+    ...(incomplete.length === 0 ? [] : [
+      `## Incomplete (${incomplete.length})`, "", "| File | Line | Target | Declaration | Reason | Decorators |", "| --- | --- | --- | --- | --- | --- |",
+      ...incomplete.map(checkedRow), "",
+    ]),
+    ...(rows(files.first).length === 0 ? [] : [
+      `## Incomplete files (${text(files.count)})`, "",
+      ...rows(files.first).map((entry) => `- ${code(entry.path)}: ${text(entry.reason)} (${code(entry.detail)})`), "",
+    ]),
+    ...(rows(byClass.first).length === 0 ? [] : [
+      `## Satisfied by class (${text(byClass.count)})`, "", "| File | Line | Target | Declaration |", "| --- | --- | --- | --- |", ...rows(byClass.first).map(checkedRow), "",
+    ]),
+    ...(d.nextOffset === null || d.nextOffset === undefined ? [] : [`_Next page: offset ${text(d.nextOffset)}._`, ""]),
+    `${counted(counts.incomplete, "declaration")} and ${counted(files.count, "file")} could not be checked (see incomplete).`,
+  ];
 }
 
 function decoratorsMarkdown(d: Data): string[] {

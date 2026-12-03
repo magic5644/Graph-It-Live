@@ -150,3 +150,6 @@
 ; --------------------------------------------------------------------------
 
 (decorator) @decorator
+
+; CLASS BODIES (#868): every class and method declaration, decorated or not, for the missing-decorator check.
+(class_body) @class_body

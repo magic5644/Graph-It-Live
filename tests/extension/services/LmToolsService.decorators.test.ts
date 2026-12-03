@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
+import { checkDecoratorsInDb } from '@/analyzer/callgraph/decoratorCheck';
 import { findDecoratorsInDb } from '@/analyzer/callgraph/decoratorQuery';
 import type { DecoratorApplicationRow } from '@/analyzer/callgraph/decoratorTypes';
 import type { GraphProvider } from '../../../src/extension/GraphProvider';
@@ -58,7 +59,12 @@ describe('LmToolsService graph-it-live_find_decorators (#867)', () => {
     registeredTools.clear();
     indexer = new CallGraphIndexer(SQL_WASM_PATH);
     await indexer.init();
-    indexer.indexFile([], [], '/workspace/src/users.ts', 'typescript', 1, { applications: [row('Get', ['"/users"'])], parseError: null });
+    const members = [
+      { ordinal: 0, kind: 'class' as const, name: 'Users', className: null, visibility: null, line: 2, col: 14, classLine: null, classCol: null },
+      { ordinal: 1, kind: 'method' as const, name: 'list', className: 'Users', visibility: 'public' as const, line: 3, col: 18, classLine: 2, classCol: 14 },
+      { ordinal: 2, kind: 'method' as const, name: 'create', className: 'Users', visibility: 'public' as const, line: 4, col: 3, classLine: 2, classCol: 14 },
+    ];
+    indexer.indexFile([], [], '/workspace/src/users.ts', 'typescript', 1, { applications: [row('Get', ['"/users"'])], members, parseError: null });
     ensureFreshForQuery = vi.fn(async () => indexer);
     const provider = {
       getSpiderForLmTools: vi.fn().mockReturnValue({ getIndexStatus: vi.fn().mockReturnValue({ state: 'complete' }) }),
@@ -89,6 +95,18 @@ describe('LmToolsService graph-it-live_find_decorators (#867)', () => {
     expect(await invoke({ response_format: 'toon' })).toContain('/users');
     expect(await invoke({ response_format: 'markdown' })).toContain('`"/users"`');
     expect(await invoke({})).not.toContain('[external:');
+  });
+
+  it('returns a failed check as a result, not an error, like the MCP tool (#868, A8.5, B4.5)', async () => {
+    const question = { require: 'Get', scope: 'src', target: 'method' as const };
+    const answer = JSON.parse(await invoke({ ...question, response_format: 'json' }));
+
+    expect(answer).toEqual(checkDecoratorsInDb(indexer.getDb(), '/workspace', question, MCP_DECORATOR_STYLE));
+    expect(answer).toMatchObject({ status: 'fail', counts: { checked: 2, satisfied: 1, missing: 1 }, missing: [{ file: 'src/users.ts', name: 'create', className: 'Users', line: 4, column: 3 }] });
+    expect(answer.error).toBeUndefined();
+    expect(JSON.parse(await invoke({ require: 'Get', scope: 'src', response_format: 'json' })).error).toBe(
+      'Check mode needs scope and target with require; missing: target. Example: graph-it-live_find_decorators require Injectable scope src/** target class.',
+    );
   });
 
   it('returns the query failures and the re-indexing state as errors (A8.6)', async () => {

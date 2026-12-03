@@ -48,7 +48,7 @@ describe("extractDecoratorApplications: targets (A1)", () => {
 
   it.each([
     ["@d export default class {}", { target: "class", declaration: "default" }, [1, 19]],
-    ["export default @d class {}", { target: "other", declaration: null }, null],
+    ["export default @d class {}", { target: "class", declaration: "default" }, [1, 19]],
     ["class K { @d [Symbol.iterator]() {} }", { target: "method", declaration: "[Symbol.iterator]" }, [1, 14]],
     ['class K { @d "my-method"() {} }', { target: "method", declaration: "my-method" }, [1, 14]],
     ["class K { @d #secret() {} }", { target: "method", declaration: "#secret", visibility: "#" }, [1, 14]],

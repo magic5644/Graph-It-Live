@@ -28,6 +28,14 @@ export interface DecoratorQuery {
   target?: "class" | "method";
   limit?: number;
   offset?: number;
+  /** Check mode (#868, `decoratorCheck.ts`): the decorator every eligible declaration must carry. */
+  require?: string;
+  requireModule?: string;
+  inClassDecorator?: string;
+  inClassDecoratorModule?: string;
+  classSatisfies?: boolean;
+  publicOnly?: boolean;
+  excludeName?: string[];
 }
 
 /** How a surface names an option (`--x` or `x`), the command a "Next:" step runs, and how to rebuild the index. */
@@ -76,13 +84,13 @@ export interface FindDecoratorsResult {
 
 export const DEFAULT_DECORATOR_LIMIT = 100;
 /** Canonical JSON bytes of one page; rows past it move to the next page (at least one row per page). */
-const PAGE_BYTE_BUDGET = 256 * 1024;
-const LISTED_FILES = 20;
+export const PAGE_BYTE_BUDGET = 256 * 1024;
+export const LISTED_FILES = 20;
 /** Invisible and control characters shown as `\u{XXXX}` in every output (bidi, zero-width, tags, separators). */
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu;
 /** Values that may appear in a hint (`Closest`, `Did you mean`): plain names and paths only. */
-const HINT_NAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/;
-const HINT_PATH = /^[\w@./+*-]+$/;
+export const HINT_NAME = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$/;
+export const HINT_PATH = /^[\w@./+*-]+$/;
 const GLOB_CHARACTER = /[*?[]/;
 
 /** Escapes invisible and control characters as `\u{XXXX}`; a backslash is never touched. */
@@ -94,7 +102,7 @@ export function escapeInvisible(value: string): string {
 // Rows
 // ---------------------------------------------------------------------------
 
-interface StoredRow {
+export interface StoredRow {
   path: string;
   target: DecoratorTarget;
   declaration: string | null;
@@ -147,19 +155,45 @@ function toStoredRow(values: SqlValue[]): StoredRow | null {
   };
 }
 
-interface IndexedFile {
+export interface IndexedFile {
   path: string;
   parseError: string | null;
   indexError: string | null;
 }
 
-interface ScopeData {
+/** One `class_members` row (#868), checked like the application rows. */
+export interface StoredMember {
+  path: string;
+  kind: "class" | "method";
+  name: string;
+  className: string | null;
+  visibility: string | null;
+  line: number;
+  col: number;
+  classLine: number | null;
+  classCol: number | null;
+}
+
+function toStoredMember(values: SqlValue[]): StoredMember | null {
+  const [filePath, kind, name, className, visibility, line, col, classLine, classCol] = values;
+  if (typeof filePath !== "string" || typeof name !== "string" || (kind !== "class" && kind !== "method")) return null;
+  const position = [integer(line), integer(col)];
+  if (position[0] === null || position[1] === null) return null;
+  return {
+    path: filePath, kind, name, className: text(className), visibility: text(visibility), line: position[0], col: position[1],
+    classLine: integer(classLine), classCol: integer(classCol),
+  };
+}
+
+export interface ScopeData {
   rows: StoredRow[];
   files: IndexedFile[];
+  /** Read only when asked (check mode). */
+  members: StoredMember[];
 }
 
 /** Rows and indexed files in scope: SQL GLOB is a superset, each distinct path is confirmed by `matches()`. */
-function readScope(db: Database, scope: CompiledFileScope, style: QueryStyle): ScopeData {
+export function readScope(db: Database, scope: CompiledFileScope, style: QueryStyle, withMembers = false): ScopeData {
   try {
     const fileValues = db.exec("SELECT path, parse_error, index_error FROM file_index WHERE path GLOB ?", [scope.sqlGlob])[0]?.values ?? [];
     const confirmed = new Map<string, boolean>();
@@ -179,7 +213,14 @@ function readScope(db: Database, scope: CompiledFileScope, style: QueryStyle): S
       [scope.sqlGlob],
     )[0]?.values ?? [];
     const rows = rowValues.map(toStoredRow).filter((row): row is StoredRow => row !== null && inScope(row.path));
-    return { rows, files };
+    const memberValues = withMembers
+      ? db.exec(
+        "SELECT path, kind, name, class_name, visibility, line, col, class_line, class_col FROM class_members WHERE path GLOB ? ORDER BY path, line, col",
+        [scope.sqlGlob],
+      )[0]?.values ?? []
+      : [];
+    const members = memberValues.map(toStoredMember).filter((member): member is StoredMember => member !== null && inScope(member.path));
+    return { rows, files, members };
   } catch {
     throw new Error(`The decorator index cannot be read; rebuild it with ${style.reindex}.`);
   }
@@ -189,11 +230,15 @@ function readScope(db: Database, scope: CompiledFileScope, style: QueryStyle): S
 // Query validation and scope
 // ---------------------------------------------------------------------------
 
-function isRelativeSpecifier(module: string): boolean {
+export function isRelativeSpecifier(module: string): boolean {
   return module === "." || module === ".." || module.startsWith("./") || module.startsWith("../");
 }
 
 function validateQuery(query: DecoratorQuery, style: QueryStyle): void {
+  const checkOnly = CHECK_ONLY_OPTIONS.filter((name) => query[name] !== undefined);
+  if (checkOnly.length > 0) {
+    throw new Error(`${checkOnly.map((name) => style.option(name)).join(", ")} ${checkOnly.length === 1 ? "applies" : "apply"} to the check; pass ${style.option("require")} <name> with ${style.option("scope")} and ${style.option("target")}.`);
+  }
   if (query.module !== undefined && query.decorator === undefined) {
     throw new Error(`${style.option("module")} needs ${style.option("decorator")}; pass ${style.option("decorator")} <name>.`);
   }
@@ -202,7 +247,10 @@ function validateQuery(query: DecoratorQuery, style: QueryStyle): void {
   }
 }
 
-interface ResolvedScope {
+/** Options of the check that mean nothing without `require` (A5.15). */
+export const CHECK_ONLY_OPTIONS = ["requireModule", "inClassDecorator", "inClassDecoratorModule", "classSatisfies", "publicOnly", "excludeName"] as const;
+
+export interface ResolvedScope {
   /** As the user wrote it, for messages. */
   label: string;
   pattern: string;
@@ -234,7 +282,7 @@ function staticPrefix(pattern: string): string {
  * A file, a directory (`dir` reads as `dir/**`) or a glob, workspace-relative or absolute inside the workspace.
  * A file is one the index holds; anything else without a wildcard is a directory.
  */
-function resolveScope(db: Database, workspaceRoot: string, input: string | undefined): ResolvedScope {
+export function resolveScope(db: Database, workspaceRoot: string, input: string | undefined): ResolvedScope {
   if (input === undefined) return { label: "the workspace", pattern: "**", compiled: compileFileScope(workspaceRoot, "**") };
   const normalized = input.replaceAll("\\", "/");
   // Only path checks become "outside workspace": the words classifyError maps to exit 5.
@@ -257,7 +305,7 @@ function resolveScope(db: Database, workspaceRoot: string, input: string | undef
 }
 
 /** Whether the index holds `filePath`; an unreadable index answers no and fails at the next read. */
-function indexHolds(db: Database, filePath: string): boolean {
+export function indexHolds(db: Database, filePath: string): boolean {
   try {
     return db.exec("SELECT 1 FROM file_index WHERE path = ?", [filePath])[0] !== undefined;
   } catch {
@@ -266,7 +314,7 @@ function indexHolds(db: Database, filePath: string): boolean {
 }
 
 /** Every path of the index, for a hint only (no decorator row is read). */
-function indexedFiles(db: Database, style: QueryStyle): IndexedFile[] {
+export function indexedFiles(db: Database, style: QueryStyle): IndexedFile[] {
   try {
     const values = db.exec("SELECT path FROM file_index")[0]?.values ?? [];
     return values.flatMap(([file]) => (typeof file === "string" ? [{ path: file, parseError: null, indexError: null }] : []));
@@ -291,14 +339,15 @@ function closestScopes(files: IndexedFile[], workspaceRoot: string, scope: Resol
 // Filters and summary
 // ---------------------------------------------------------------------------
 
-function relativePath(filePath: string, workspaceRoot: string): string | null {
+export function relativePath(filePath: string, workspaceRoot: string): string | null {
   const relative = toWorkspaceRelativePath(filePath, workspaceRoot);
   return relative.startsWith("[external:") ? null : relative;
 }
 
 /** A stored module as shown: workspace-relative for a file, the specifier for a package. */
-function shownModule(value: string | null, isPackage: boolean, workspaceRoot: string): string | null {
-  if (value === null || isPackage || !path.isAbsolute(value)) return value;
+export function shownModule(value: string | null, isPackage: boolean, workspaceRoot: string): string | null {
+  // win32 reads both `/ws/a.ts` and a drive path `c:/ws/a.ts` as absolute, whatever the host.
+  if (value === null || isPackage || !path.win32.isAbsolute(value)) return value;
   return toWorkspaceRelativePath(value, workspaceRoot);
 }
 
@@ -307,7 +356,7 @@ function matchesName(row: StoredRow, decorator: string): boolean {
   return (row.kind === "global" || row.kind === "unresolved") && row.spelled === decorator;
 }
 
-function matchesModule(row: StoredRow, module: string, workspaceRoot: string): boolean {
+export function matchesModule(row: StoredRow, module: string, workspaceRoot: string): boolean {
   return shownModule(row.module, row.moduleIsPackage, workspaceRoot) === module
     || shownModule(row.importedFrom, row.moduleIsPackage, workspaceRoot) === module;
 }
@@ -348,12 +397,12 @@ function identitiesOf(rows: StoredRow[], workspaceRoot: string): FindDecoratorsR
   return [...groups.values()].sort((a, b) => b.count - a.count || compareText(a.name, b.name) || compareText(a.module ?? "", b.module ?? ""));
 }
 
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 }
 
-function fileList(entries: { path: string; reason: string }[], workspaceRoot: string): FileList {
+export function fileList(entries: { path: string; reason: string }[], workspaceRoot: string): FileList {
   const shown = entries.flatMap((entry) => {
     const relative = relativePath(entry.path, workspaceRoot);
     return relative === null ? [] : [{ path: escapeInvisible(relative), reason: escapeInvisible(entry.reason) }];
@@ -361,7 +410,7 @@ function fileList(entries: { path: string; reason: string }[], workspaceRoot: st
   return { count: shown.length, first: shown.slice(0, LISTED_FILES) };
 }
 
-function skippedFiles(files: IndexedFile[]): FindDecoratorsResult["skippedFiles"] {
+export function skippedFiles(files: IndexedFile[]): FindDecoratorsResult["skippedFiles"] {
   const byExtension = new Map<string, number>();
   for (const { path: filePath } of files) {
     if (DECORATOR_FILE.test(filePath)) continue;
@@ -486,7 +535,7 @@ function pageOf(rows: StoredRow[], offset: number, limit: number, workspaceRoot:
 // Empty results
 // ---------------------------------------------------------------------------
 
-function plural(count: number, one: string, many = `${one}s`): string {
+export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 }
 
@@ -498,7 +547,7 @@ function unsupportedNote(unsupported: FindDecoratorsResult["unsupported"]): stri
 }
 
 /** Names of the scope with their counts, closest to `decorator` first; only plain names enter a hint. */
-function closestDecorators(rows: StoredRow[], decorator: string): string {
+export function closestDecorators(rows: StoredRow[], decorator: string): string {
   const counts = new Map<string, number>();
   for (const row of rows) {
     const name = row.name ?? row.spelled;
@@ -542,6 +591,18 @@ function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: Resolve
 // Entry point
 // ---------------------------------------------------------------------------
 
+/** The scope and its rows; a scope matching no indexed file is an error with the closest paths (A5.8). */
+export function loadScope(db: Database, root: string, input: string | undefined, style: QueryStyle, withMembers = false): { scope: ResolvedScope; data: ScopeData } {
+  const scope = resolveScope(db, root, input);
+  const data = readScope(db, scope.compiled, style, withMembers);
+  if (input !== undefined && data.files.length === 0) {
+    const closest = closestScopes(indexedFiles(db, style), root, scope);
+    const hint = closest.length > 0 ? ` Closest: ${closest.join(", ")}.` : "";
+    throw new Error(`Scope ${scope.label} matches no indexed file.${hint} Next: check the path.`);
+  }
+  return { scope, data };
+}
+
 /**
  * Applications of class and method decorators matching `query`, ordered by file, line and column, with a
  * summary over the whole filtered scope. Throws a one-line error for an invalid query, a scope outside the
@@ -550,13 +611,7 @@ function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: Resolve
 export function findDecoratorsInDb(db: Database, workspaceRoot: string, query: DecoratorQuery, style: QueryStyle): FindDecoratorsResult {
   validateQuery(query, style);
   const root = normalizePath(workspaceRoot);
-  const scope = resolveScope(db, root, query.scope);
-  const data = readScope(db, scope.compiled, style);
-  if (query.scope !== undefined && data.files.length === 0) {
-    const closest = closestScopes(indexedFiles(db, style), root, scope);
-    const hint = closest.length > 0 ? ` Closest: ${closest.join(", ")}.` : "";
-    throw new Error(`Scope ${scope.label} matches no indexed file.${hint} Next: check the path.`);
-  }
+  const { scope, data } = loadScope(db, root, query.scope, style);
   const filtered = applyFilters(data.rows, query, root);
   const listed = filtered.filter(isListed);
   if (listed.length === 0) throw emptyResultError(data, query, scope, style, root);

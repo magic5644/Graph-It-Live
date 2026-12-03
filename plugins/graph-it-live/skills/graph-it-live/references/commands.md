@@ -69,6 +69,7 @@ graph-it check-dependencies src/index.ts --format toon   # incoming and outgoing
 graph-it cycles src/index.ts --format toon      # confirmed dependency cycles for a file; cycleKinds tags each runtime or type-only (typeOnlyCycleCount)
 graph-it check src/api.ts --format toon         # unused exports of one file
 graph-it decorators --decorator Injectable --format toon   # TS/JS decorators on classes and methods (--module, --scope, --target)
+graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller   # check: exit 1 when one is missing
 ```
 
 `graph-it decorators` (CLI 1.27.0 or later) reads the call graph index: each application has its
@@ -77,6 +78,12 @@ identity (`local`, `imported` with the declaring module after aliases and barrel
 locations (the `@`, the declaration name). Property, accessor and parameter decorators are counted
 in `unsupported`, not listed. `--module` takes a workspace path or a package specifier and needs
 `--decorator`; a filter that matches nothing exits 1 with the closest names.
+
+With `--require <name>` (plus the required `--scope` and `--target class|method`) the command checks
+that every eligible class or method carries the decorator: each one is `satisfied`, `satisfiedByClass`
+(`--classSatisfies`), `missing` or `incomplete` (identity not proven). Exit 1 when one is missing
+(report on stdout), 0 otherwise, 2 when the name has several modules in scope (`--requireModule`).
+Declared members only, no inheritance. Narrow with `--inClassDecorator`, `--publicOnly`, `--excludeName`.
 
 ## `graph-it tool <name>`
 

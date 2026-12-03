@@ -138,9 +138,32 @@ export const FindDecoratorsParamsSchema = z.object({
 }).strict();
 ```
 
-#868 adds its fields with the same helpers and limits in its own pull request.
+#868 (check mode, ADR-414 addendum A5) adds, with the same helpers:
+
+```ts
+  require: NameFilter.optional(),
+  requireModule: ModuleFilter.optional(),
+  inClassDecorator: NameFilter.optional(),
+  inClassDecoratorModule: ModuleFilter.optional(),
+  classSatisfies: z.boolean().optional(),
+  publicOnly: z.boolean().optional(),
+  excludeName: z.array(NameFilter).max(100).optional(),   // bounded list: 100 x 500 characters
+```
 
 Rules: `.strict()` on every object; the CLI builds the same object and validates it with this schema; the MCP SDK `inputSchema` is this schema (not a looser one); names are compared by equality only (`=` or `IN (?, ...)`), never `LIKE`; `Class.method` is split in JS, not in SQL.
+
+## 6b. Surface added by #868 (missing-decorator check)
+
+| New surface | Threat | Control | Proof |
+|---|---|---|---|
+| `class_members` rows (names and positions from source) | T-18/T-19 control or bidi characters in a class or method name reach a CI log | Same render-time `escapeInvisible`, code spans in text and markdown | hostile-name fixture in `decoratorCheck.test.ts` |
+| `class_members` rows of a foreign cache | T-22 rows lie or hold unexpected types | Table required by the schema check after load; `kind` checked against its enum, positions as integers, rows outside the workspace skipped | cache-validation test with a tampered row |
+| Hostile file with many classes or methods | Disk and memory growth | 2,000 members per file, then `parseError` (the file reads as incomplete, never as checked); 2 MB source cap stays | robustness test |
+| `excludeName` array | Payload and CPU growth | At most 100 entries of 500 characters; equality only, `Class.method` split in JS | payload-limit test |
+| Verdict integrity (A5) | A file that failed or parsed with errors reads as "checked" and a gate goes green | Per-file `incompleteFiles` for `parse_error` and `index_error`; zero checked is an error, never `pass`; `incomplete` listed on `pass` | unit and CLI table tests |
+| Ambiguity message | Module paths disclosed | Workspace-relative paths or package specifiers only, at most five | unit test |
+
+No new file read, process, network access or path from input reaches the filesystem: the new parameters are compared as strings.
 
 ## 7. Residual risk after the fixes
 
@@ -150,6 +173,7 @@ Rules: `.strict()` on every object; the CLI builds the same object and validates
 | Identity is syntactic, not verified against installed packages (T-14) | LOW | Documented in the tool LIMITS; a `pass` is not a supply-chain statement. |
 | A cache database built elsewhere can report wrong identities (T-22) | LOW | F-11 makes it safe to read, not truthful; CI gates use `--no-cache`. |
 | A literal `\u{XXXX}` in source text reads like an escaped character (T-19) | LOW | Accepted: backslashes stay untouched so paths and regex text stay readable. |
+| A TS/JS file excluded from the index by configuration is not reported by the check (addendum A6) | LOW | Documented limit: the check reads the index only; failed files are reported. |
 | Existing indexing policy for symlinked or very large files (not decorator specific) | LOW | Out of scope for #414. |
 
 ## 8. Test plan summary (files to create with the implementation)

@@ -4,7 +4,9 @@ import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DecoratorApplicationView, FindDecoratorsResult } from "@/analyzer/callgraph/decoratorQuery";
 import { run } from "@/cli/commands/decorators";
-import { renderDecoratorsText } from "@/cli/commands/decoratorsReport";
+import { renderCheckText, renderDecoratorsText } from "@/cli/commands/decoratorsReport";
+import type { CheckDecoratorsResult } from "@/analyzer/callgraph/decoratorCheck";
+import { CliError } from "@/cli/errors";
 import type { CliRuntime } from "@/cli/runtime";
 import { workerState } from "@/mcp/shared/state";
 
@@ -78,6 +80,62 @@ describe("renderDecoratorsText", () => {
   });
 });
 
+describe("renderCheckText (#868)", () => {
+  const declaration = { file: "src/a.ts", target: "method" as const, name: "run", className: "A", line: 3, column: 5 };
+  const check = (overrides: Partial<CheckDecoratorsResult> = {}): CheckDecoratorsResult => ({
+    status: "fail",
+    counts: { checked: 30, satisfied: 25, satisfiedByClass: 22, missing: 2, incomplete: 1 },
+    total: 3, returned: 2, truncated: true, nextOffset: 2,
+    missing: [declaration, { ...declaration, file: "src/b.ts", name: "Plain", target: "class", className: null }],
+    incomplete: [],
+    incompleteFiles: { count: 21, first: [{ path: "src/x.ts", reason: "parse-error", detail: "syntax error at line 2" }] },
+    skippedFiles: { count: 2, byExtension: [{ extension: ".py", count: 2 }] },
+    satisfiedByClass: { count: 22, first: [{ ...declaration, name: "byClass" }] },
+    unusedExclusions: ["Nope"],
+    ...overrides,
+  });
+
+  it("states the verdict, what could not be checked, the missing rows by file and the next page", () => {
+    expect(renderCheckText(check()).split("\n")).toEqual([
+      "FAIL: 2 declarations missing the decorator, 30 checked (satisfied 25, satisfied by class 22, incomplete 1).",
+      "Declared members only, no inheritance.",
+      "Files not checked: 21: `src/x.ts` (parse-error: `syntax error at line 2`), and 20 more",
+      "Satisfied by class: 22: `src/a.ts`:3 `A.byClass`, and 21 more",
+      "Exclusions that matched nothing: `Nope`",
+      "Files of other languages, not checked: 2 (.py 2).",
+      "",
+      "Missing (2):",
+      "`src/a.ts`",
+      "  3:5      method `A.run`",
+      "`src/b.ts`",
+      "  3:5      class `Plain`",
+      "",
+      "Showing 2 of 3 listed declarations. Next: --offset 2 (or --scope to narrow).",
+      "",
+      "1 declaration and 21 files could not be checked (see incomplete).",
+    ]);
+  });
+
+  it("lists incomplete declarations with the decorators that could be the required one, and ends a pass with the same line", () => {
+    const text = renderCheckText(check({
+      status: "pass", counts: { checked: 1, satisfied: 0, satisfiedByClass: 0, missing: 0, incomplete: 1 }, total: 1, returned: 1, truncated: false, nextOffset: null,
+      missing: [], incomplete: [{ ...declaration, reason: "unresolved-identity", decorators: ["Auth", "a.b"] }],
+      incompleteFiles: { count: 0, first: [] }, skippedFiles: { count: 0, byExtension: [] }, satisfiedByClass: { count: 0, first: [] }, unusedExclusions: [],
+    })).split("\n");
+
+    expect(text).toEqual([
+      "PASS: 0 declarations missing the decorator, 1 checked (satisfied 0, satisfied by class 0, incomplete 1).",
+      "Declared members only, no inheritance.",
+      "",
+      "Incomplete (1):",
+      "`src/a.ts`",
+      "  3:5      method `A.run`  (unresolved-identity: `@Auth`, `@a.b`)",
+      "",
+      "1 declaration and 0 files could not be checked (see incomplete).",
+    ]);
+  });
+});
+
 describe.runIf(HAS_WASM)("graph-it decorators run()", () => {
   let root: string;
   const runtime = () => ({ workspaceRoot: root }) as unknown as CliRuntime;
@@ -86,7 +144,7 @@ describe.runIf(HAS_WASM)("graph-it decorators run()", () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cli-deco-")));
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "package.json"), "{}");
-    fs.writeFileSync(path.join(root, "src/a.ts"), 'function D() { return () => {}; }\n@D("/users") export class A {}\n');
+    fs.writeFileSync(path.join(root, "src/a.ts"), 'function D() { return () => {}; }\n@D("/users") export class A {}\nexport class B { m() {} }\n');
     workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 50, extensionPath: EXTENSION_PATH };
     workerState.indexCache = null;
   });
@@ -101,6 +159,18 @@ describe.runIf(HAS_WASM)("graph-it decorators run()", () => {
     expect(JSON.parse(await run(["--decorator", "D"], runtime(), "json"))).toMatchObject({ total: 1 });
     expect(await run([], runtime(), "toon")).toContain("total=1");
     expect(await run([], runtime(), "markdown")).toMatch(/^# Decorator applications/);
+  });
+
+  it("returns a passing check and throws a failing one with its report and one line (#868, B4.1)", async () => {
+    const pass = await run(["--require", "D", "--scope", "src", "--target", "class", "--excludeName", "B", "--publicOnly"], runtime(), "json");
+    expect(JSON.parse(pass)).toMatchObject({ status: "pass", counts: { satisfied: 1 } });
+
+    const failure = await run(["--require", "D", "--scope", "src", "--target", "class"], runtime(), "markdown").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CliError);
+    expect((failure as CliError).message).toBe("Decorator check failed: 1 declaration misses @D.");
+    expect((failure as CliError).output).toMatch(/^# Decorator check: fail/);
+    await expect(run(["--require", "D", "--scope", "src", "--target", "method", "--classSatisfies"], runtime(), "text")).rejects.toThrow("Decorator check failed: 1 declaration misses @D.");
+    await expect(run(["--excludeName", "x", "--classSatisfies", "yes"], runtime(), "text")).rejects.toThrow("--classSatisfies, --excludeName apply to the check");
   });
 
   it("reads number options and names a bad value with its CLI option", async () => {

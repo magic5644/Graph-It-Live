@@ -259,6 +259,13 @@ As a CI owner, I want a red build only on proven absence, and to see what could 
 - Vue and Svelte SFC scripts are out of scope for #414 (follow-up #866).
 - A tsconfig `paths`/`baseUrl` change leaves stored identities stale until `--reindex` / `rebuild_index` (documented limit).
 
+## Amendments from the ADR-414 #868 addendum (2026-12-03, GATE-5)
+
+- B3.3: `file-not-indexed` covers files whose indexing failed (marker row). A TS/JS file excluded from the index by configuration or ignore files is not reported: the check reads the index only (A9.5).
+- B1.10: "declared" means a function, class or function-valued constant of the index. A decorator declared as `const Roles = Reflector.createDecorator()` and never applied reads as a typo. A path-like `--requireModule` must name an indexed file.
+- B1.3: a class whose `--inClassDecorator` decorator has no proven identity makes its declarations `incomplete`; namesakes from several modules exit 2 like B1.6.
+- Ambient classes (`declare class`, declaration files) are never eligible. `export default @d class {}` is a class application (it was `other` in #867).
+
 ## Mapping: criterion to sub-issue
 
 | Sub-issue | Stories / criteria |

@@ -96,6 +96,15 @@ describe("decorator capture in the shared TS/JS query", () => {
     ]);
   });
 
+  it("returns every class and method, decorated or not, and none for a declaration file (#868)", async () => {
+    const source = "export class Plain { run() {} }\n";
+    const plain = await withPattern.extractSource(normalizePath(path.join(roots[0], "plain.ts")), "typescript", source);
+    const declarations = await withPattern.extractSource(normalizePath(path.join(roots[0], "types.d.ts")), "typescript", source);
+
+    expect(plain.decorators?.members.map((row) => `${row.kind}:${row.name}`)).toEqual(["class:Plain", "method:run"]);
+    expect(declarations.decorators?.members).toEqual([]);
+  });
+
   it("returns null decorators for a language or file kind without them", async () => {
     const graphql = await withPattern.extractSource(normalizePath(path.join(roots[0], "a.graphql")), "graphql", "type Query { a: Int }");
     const vue = await withPattern.extractSource(normalizePath(path.join(roots[0], "a.vue")), "typescript", '<script lang="ts">\n@D() class A {}\n</script>');
@@ -108,7 +117,7 @@ describe("decorator capture in the shared TS/JS query", () => {
     const large = await withPattern.extractSource(normalizePath(path.join(roots[0], "large.ts")), "typescript", `${DECORATED}\n// ${"x".repeat(2 * 1024 * 1024)}`);
     const broken = await withPattern.extractSource(normalizePath(path.join(roots[0], "broken.ts")), "typescript", "@D() class A {}\nconst = ;");
 
-    expect(large.decorators).toEqual({ applications: [], parseError: "file larger than 2 MB; decorators not extracted" });
+    expect(large.decorators).toEqual({ applications: [], members: [], parseError: "file larger than 2 MB; decorators not extracted" });
     expect(large.nodes.length).toBeGreaterThan(0);
     expect(broken.decorators?.parseError).toBe("syntax error at line 2");
     expect(broken.decorators?.applications).toHaveLength(1);
@@ -122,7 +131,7 @@ describe("decorator capture in the shared TS/JS query", () => {
     try {
       const result = await empty.extractSource(normalizePath(path.join(root, "a.ts")), "typescript", DECORATED);
 
-      expect(result).toEqual({ nodes: [], edges: [], decorators: { applications: [], parseError: "no query for grammar typescript" } });
+      expect(result).toEqual({ nodes: [], edges: [], decorators: { applications: [], members: [], parseError: "no query for grammar typescript" } });
     } finally {
       empty.dispose();
     }

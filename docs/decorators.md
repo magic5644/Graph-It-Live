@@ -1,6 +1,6 @@
 # Decorators
 
-Graph-It-Live lists the decorators applied in TypeScript and JavaScript files (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`): which classes are `@Injectable()`, where `@Get('/users')` is used, what each `@Module({ imports })` declares. The answer comes from the call graph index, so a warm run reads no source file.
+Graph-It-Live lists the decorators applied in TypeScript and JavaScript files (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`): which classes are `@Injectable()`, where `@Get('/users')` is used, what each `@Module({ imports })` declares. It also [checks](#missing-decorator-check) that every class or method of a scope carries a decorator, as a CI gate. The answer comes from the call graph index, so a warm run reads no source file.
 
 The same question has three entry points, with the same parameters and the same answer:
 
@@ -14,11 +14,12 @@ The same question has three entry points, with the same parameters and the same 
 graph-it decorators --decorator Injectable --format json
 graph-it decorators --decorator Get --module @nestjs/common --target method
 graph-it decorators --scope "src/**/*.controller.ts"
+graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller
 ```
 
 ## What is listed
 
-Decorators on a **class** (`@d class C {}`, `export @d class C {}`, `@d export default class {}`) and on a **method** (instance or `static`, `private`, `protected` or `#name`, a string or computed name) are listed, one row each, in file, line and column order. Several decorators on one declaration give one row each, in source order. Legacy (`experimentalDecorators`) and standard decorators read the same: the output states what is written.
+Decorators on a **class** (`@d class C {}`, `export @d class C {}`, `@d export default class {}`, `export default @d class {}`) and on a **method** (instance or `static`, `private`, `protected` or `#name`, a string or computed name) are listed, one row each, in file, line and column order. Several decorators on one declaration give one row each, in source order. Legacy (`experimentalDecorators`) and standard decorators read the same: the output states what is written.
 
 Decorators on properties, accessors, parameters, constructors and class expressions are **counted, not listed**: `unsupported` gives one count per kind, under the same filters, and is always present.
 
@@ -60,4 +61,39 @@ The first run builds the index; later runs read it. Editing a file updates its r
 
 In VS Code, the language model tool builds the index on first use and applies pending edits before it answers; it returns an error while a full re-index runs.
 
-The index format changed in 1.27.0 (schema 22): the first run after the update rebuilds the index once.
+## Missing-decorator check
+
+`--require <name>` (MCP and VS Code: `require`) turns the listing into a check: every eligible declaration of the scope must carry that decorator. `--scope` and `--target class|method` are required with it; there is no default.
+
+```bash
+# Every service class must be injectable, except AppModule
+graph-it decorators --require Injectable --scope "packages/**" --target class --excludeName AppModule
+# Every public method of a @Controller class must be guarded
+graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller --publicOnly
+```
+
+**Eligible declarations.** Every class (`--target class`) or every method (`--target method`) declared in the scope, decorated or not. Getters, setters, constructors, properties, abstract methods, overload signatures and `declare`d classes (including `.d.ts` files) are not eligible. Declared members only, no inheritance: a subclass method is not satisfied by a decorated superclass, and an inherited method is not checked in the subclass.
+
+| Option | Effect |
+| --- | --- |
+| `--requireModule` | Module of the required decorator (path or package specifier), when the name has namesakes |
+| `--inClassDecorator`, `--inClassDecoratorModule` | Only classes carrying that decorator, or the methods of those classes |
+| `--classSatisfies` | `--target method`: the decorator on the class satisfies its methods; they are listed in `satisfiedByClass` |
+| `--publicOnly` | Leaves out `private`, `protected` and `#name` methods (no effect on classes) |
+| `--excludeName` | Repeatable: a class or method name, or `Class.method`; a value that names no class or method of the target in a checked file is listed in `unusedExclusions` |
+
+**Verdicts.** Each eligible declaration is `satisfied` (the decorator, by identity: an alias counts, a namesake from another module does not), `satisfiedByClass`, `missing` (the file was indexed and parsed, and no decorator on the declaration can be it) or `incomplete` (`unresolved-identity`: a decorator spelled with that name but not imported, or an expression that is not a name, could be it). A file with a parse error or that failed to index is listed in `incompleteFiles` (`parse-error`, `file-not-indexed`), never read as checked. A file excluded from the index by configuration is not reported: the check reads the index only.
+
+**Output and exit codes.** `status` is `fail` when at least one declaration is `missing`. One list is paged with `--limit`/`--offset`: every `missing` declaration, then every `incomplete` one. The text ends with `N declarations and M files could not be checked (see incomplete)`.
+
+| Result | CLI | MCP and VS Code |
+| --- | --- | --- |
+| No declaration missing | exit 0, report on stdout, even with `incomplete` ones | `status: "pass"` |
+| At least one missing | exit 1, report on stdout, one line on stderr | `status: "fail"`, not a tool error |
+| The name has several modules in scope | exit 2: `Next: add --requireModule <module>.` | tool error |
+| Usage error (missing `--target`, typo in `--require`, nothing eligible in scope) | exit 1, one line on stderr, nothing on stdout | tool error |
+| Scope outside the workspace | exit 5 | tool error |
+
+A name with no application, import or function, class or function-valued constant of that name in the workspace is read as a typo and names the closest ones; a decorator declared as `const Roles = createDecorator()` and never applied reads as one too.
+
+The index format changed in 1.27.0 (schema 22, then 23 for the check): the first run after the update rebuilds the index once.

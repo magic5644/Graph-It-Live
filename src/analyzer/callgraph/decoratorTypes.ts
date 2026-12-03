@@ -65,8 +65,30 @@ export interface DecoratorApplicationRow {
   declarationCol: number | null;
 }
 
+/**
+ * One class or method declaration of a TS/JS file, decorated or not (#868, ADR-414 addendum A1): the
+ * declarations the missing-decorator check can find eligible. Positions follow `declarationLine`/`declarationCol`,
+ * so a member joins its applications by position, and a method joins its class by `classLine`/`classCol`.
+ */
+export interface ClassMemberRow {
+  ordinal: number;
+  kind: "class" | "method";
+  name: string;
+  /** Method: enclosing class ("default" for an anonymous default class, null for a class expression). */
+  className: string | null;
+  /** Method only. */
+  visibility: "public" | "private" | "protected" | "#" | null;
+  line: number;
+  col: number;
+  /** Method: position of its class; null for a class. */
+  classLine: number | null;
+  classCol: number | null;
+}
+
 /** Null on `ExtractionResult`/`indexFile` = language without decorators (non TS/JS, Vue/Svelte SFC). */
 export interface FileDecorators {
   applications: DecoratorApplicationRow[];
+  /** Every class and method declaration (#868). */
+  members: ClassMemberRow[];
   parseError: string | null;
 }

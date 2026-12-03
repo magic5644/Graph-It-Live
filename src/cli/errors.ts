@@ -7,6 +7,8 @@
  * NO import * as vscode from 'vscode' allowed!
  */
 
+import { SpiderError, SpiderErrorCode } from "../analyzer/types";
+
 /** CLI exit codes */
 export const ExitCode = {
   /** Command completed successfully */
@@ -50,6 +52,11 @@ export function classifyError(error: unknown): { message: string; exitCode: Exit
   }
 
   const message = error instanceof Error ? error.message : String(error);
+
+  // Before the message sniffing: an ambiguity message carries module paths taken from source files.
+  if (error instanceof SpiderError && error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE) {
+    return { message, exitCode: ExitCode.AMBIGUOUS_SYMBOL };
+  }
 
   if (message.includes("Path traversal") || message.includes("outside workspace") || message.includes("escapes workspace")) {
     return { message, exitCode: ExitCode.SECURITY_VIOLATION };

@@ -29,7 +29,7 @@ describe("extractDecoratorApplications: bounds (A3.6, F-01, F-05)", () => {
     const source = `@D() class A {}\n// ${"x".repeat(2 * 1024 * 1024)}`;
     const { decorators } = await decoratorsOf(source);
 
-    expect(decorators).toEqual({ applications: [], parseError: FILE_TOO_LARGE });
+    expect(decorators).toEqual({ applications: [], members: [], parseError: FILE_TOO_LARGE });
   });
 
   it("reads 20 arguments and counts the others", async () => {
@@ -115,12 +115,12 @@ describe("extractDecoratorApplications: bounds (A3.6, F-01, F-05)", () => {
       },
     });
 
-    expect(extractDecoratorApplications(broken, "@D class A {}", [broken]).decorators).toEqual({ applications: [], parseError: NOT_EXTRACTED });
+    expect(extractDecoratorApplications(broken, "@D class A {}", [broken], []).decorators).toEqual({ applications: [], members: [], parseError: NOT_EXTRACTED });
   });
 
   it("deduplicates and sorts the captured nodes", async () => {
     const result = await parseWith("@A class X {}\n@B class Y {}", "typescript", (tree, decorators) =>
-      extractDecoratorApplications(tree.rootNode, "@A class X {}\n@B class Y {}", [...decorators].reverse().concat(decorators)));
+      extractDecoratorApplications(tree.rootNode, "@A class X {}\n@B class Y {}", [...decorators].reverse().concat(decorators), []));
 
     expect(result.decorators.applications.map((row) => row.spelled)).toEqual(["A", "B"]);
   });
