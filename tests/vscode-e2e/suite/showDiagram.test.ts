@@ -152,7 +152,8 @@ suite('Show Diagram (#795)', function () {
     const fitted = shown.view!.flowZoom!;
     assert.ok(fitted > 0 && fitted <= 1, `a new diagram opens fitted, never above 100%: ${fitted}`);
     await controls({ zoom: 'in' });
-    await waitForFlow('zoomed in from the toolbar', state => state.view?.flowZoom === Math.round(fitted * 1.25 * 1000) / 1000, 30_000);
+    // flowZoom is rounded to 0.001 before and after the step: a fit of 0.2096 reads 0.21, and zoomed in 0.262, not 0.263.
+    await waitForFlow('zoomed in from the toolbar', state => Math.abs((state.view?.flowZoom ?? 0) - fitted * 1.25) <= 0.0005 * 1.25 + 0.0005, 30_000);
     await controls({ keys: ['Tab', '+'] });
     await waitForFlow('zoomed in again with + on the focused lifeline', state => (state.view?.flowZoom ?? 0) > fitted * 1.5, 30_000);
     await controls({ zoom: 'fit' });
