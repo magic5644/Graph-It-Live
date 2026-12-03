@@ -59,7 +59,7 @@ describe("resolveDecoratorIdentities (A2)", () => {
     await fs.writeFile(filePath, source);
     const context = { filePath, resolver: new PathResolver(undefined, true, workspace), reads, workspaceRoot: normalizePath(workspace) };
     const extraction = await parseWith(source, "typescript", async (tree, nodes) => {
-      const result = extractDecoratorApplications(tree.rootNode, source, nodes);
+      const result = extractDecoratorApplications(tree.rootNode, source, nodes, []);
       await resolveDecoratorIdentities(tree.rootNode, result, context);
       return result;
     });
@@ -196,7 +196,7 @@ describe("resolveDecoratorIdentities (A2)", () => {
     const source = `const ${pattern} = obj;\n@D() class X {}`;
     const context = { filePath, resolver: new PathResolver(undefined, true, workspace), reads: new Map(), workspaceRoot: normalizePath(workspace) };
     const result = await parseWith(source, "typescript", async (tree, nodes) => {
-      const extraction = extractDecoratorApplications(tree.rootNode, source, nodes);
+      const extraction = extractDecoratorApplications(tree.rootNode, source, nodes, []);
       await resolveDecoratorIdentities(tree.rootNode, extraction, context);
       return extraction;
     });

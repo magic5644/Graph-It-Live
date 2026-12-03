@@ -579,3 +579,183 @@ corpus shows a large share of error files, `incompleteFiles` stays bounded (sect
 8. **B1.10 typo check** uses applications and declared names only, and is skipped when `--requireModule` names a
    package specifier.
 9. **Vue/Svelte SFC scripts** are out of scope for #414, tracked with #866.
+
+## Addendum #868 (2026-12-03): class members, schema 23 and the check
+
+Status: accepted at GATE-5 (2026-12-03, human: B3.3 and B1.10 narrowings approved), design review rounds 1 and 2 (marine-architecture-devil) written in; round-2 item 3
+(module check by syntax) fixed by main-conversation arbitration. Replaces the `class_members` sketch of section 2 (last bullet) and the
+"error inside its class" line of *Risks*. Call sites were taken from `graph-it callers` on `main` at `0c4b36f8`.
+
+### A1. Table `class_members` (schema 23)
+
+```sql
+CREATE TABLE IF NOT EXISTS class_members (
+    path        TEXT    NOT NULL,   -- normalized absolute, as nodes.path
+    ordinal     INTEGER NOT NULL,   -- source order in the file
+    kind        TEXT    NOT NULL CHECK (kind IN ('class','method')),
+    name        TEXT    NOT NULL,   -- as decorator_applications.declaration (256 characters, "…")
+    class_name  TEXT,               -- method: enclosing class name ('default' for an anonymous default class; a named class expression keeps its name, an anonymous one NULL)
+    visibility  TEXT,               -- method: 'public' | 'private' | 'protected' | '#'; NULL for a class
+    line        INTEGER NOT NULL,   -- name node start, 1-based ('class' keyword of an anonymous default class)
+    col         INTEGER NOT NULL,
+    class_line  INTEGER,            -- method: position of its class, same convention; NULL for a class
+    class_col   INTEGER,
+    PRIMARY KEY (path, ordinal),
+    FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
+);
+```
+
+- `line`/`col` use the convention of `declaration_line`/`declaration_col`, so a member joins its applications on
+  `(path, line, col)`, and a method joins its class (and the class decorators) on `(path, class_line, class_col)`.
+  A method's class is never found by name: two classes of one file may share a name.
+- Rows: `class` for `class_declaration`, `abstract_class_declaration` and the anonymous default class; `method`
+  for every `method_definition` of any class body (class expressions included) that is not `get`/`set` and not
+  `constructor`. Nothing else is stored: properties, accessors, constructors, static blocks, index signatures.
+- Ambient classes are never stored: a class body with an `ambient_declaration` ancestor (`declare class`,
+  `declare module`) and every class of a declaration file (`.d.ts`, `.d.mts`, `.d.cts`). They cannot carry a
+  decorator, so storing them would report false `missing` rows.
+- A class expression (`const X = @d class Named {}`) has no class row and its decorators stay target `other`:
+  its methods are eligible, but they never pass `inClassDecorator` or `classSatisfies` (their `class_line`/`class_col`
+  match no class row and no class application).
+- **Fix to #867 found in this review**: TS 5 `export default @d class {}` puts the decorator inside the `class`
+  node, whose parent is the `export_statement`; `classify` returned `other` for it. It is now a `class` row
+  (`default`), like `@d export default class {}`. A class without a name takes the position of its `class` keyword
+  token on both tables (the `class` node starts at the `@` in that form).
+- Dropped from the section 2 sketch: `is_static` (no rule reads it) and `has_body`. Overload signatures
+  (`method_signature`) and abstract methods (`abstract_method_signature`) are other node types, never stored, so
+  they are not eligible by construction (B1.2 issue criterion, A1.9).
+- `CURRENT_SCHEMA_VERSION` 22 → 23, comment `v23: TS/JS class and method declarations are stored per file for the
+  decorator check (#868).` An index at 22 is refused and rebuilt; 1.27.0 users rebuild once. The cache check after
+  load builds its reference from `SCHEMA_SQL`, so the new table is required without other change.
+
+### A2. Extraction: one more pattern, not a walk
+
+**Options.** A. Walk restricted to decorated classes: rejected, `--target class` must see the undecorated
+classes of files that hold no decorator at all, the very rows the check reports `missing`. B. Walk of every
+TS/JS tree in JS: one WASM crossing per node of every file. C. **One pattern `(class_body) @class_body` appended
+to `typescript.scm`** (inherited by `javascript`/`tsx`), read in the existing single `captures()` pass: one
+capture per class, zero on a file without classes. **Decision: C.**
+
+- `extractClassMembers(bodies, source)` (pure, `decoratorApplications.ts`) reads each captured body's owner
+  (`class_declaration`, `abstract_class_declaration`, `class`) and its `method_definition` children with the
+  functions the applications use (`classDeclaration`, `methodDeclaration`: `at`, visibility, the
+  get/set/constructor filter), so names, visibility and positions are equal on both tables by construction; a
+  table test asserts equal `(line, col)` for every form (named, abstract, both default forms, string, computed and
+  `#private` method names). The loop stops at member 2,001; it never walks past the cap.
+- It runs inside `readDecorators`' existing `try/catch`: a throw gives `decorators not extracted` and no rows of
+  either table. `FileDecorators` gains `members: ClassMemberRow[]`; `ExtractionResult` and `indexFile` keep their
+  signatures, so no call site changes (`NO_DECORATORS` in tests gains `members: []`).
+- Caps: 2,000 members per file, then `parseError` `more than 2000 class members; first 2000 listed` (unless a
+  syntax error is already the reason); a source over 2 MB stores no members (same `parseError` as today).
+- The capture name is in no capture set of `processCaptures`: nodes and edges are unchanged (A9.6 suite).
+
+### A3. Writes, invalidation, snapshot and markers
+
+- `indexFile` inserts the members after the applications, in the file's `SAVEPOINT`: a failure restores both.
+- Members depend on their own file only: no dependent re-extraction is added; the cascade on `file_index` drops
+  them on re-index, delete and `markNotIndexed`. Section 3 stays the only cross-file mechanism (identities).
+- `getIndexSnapshot`, `countIndexedFiles`, `getStats` and `GraphContextFederator` freshness are unchanged:
+  members are not graph nodes, and marker rows (`index_error`) are already excluded there.
+- A marker row has no members: the check lists that file in `incompleteFiles` with reason `file-not-indexed`.
+
+### A4. The check: `checkDecoratorsInDb` in `src/analyzer/callgraph/decoratorCheck.ts`
+
+A sibling of `decoratorQuery.ts` (581 lines today) that imports its scope, row and escape helpers; same layer,
+SQLite only, no source read. Check mode = `require` present; the MCP tool, the LM tool and `graph-it decorators`
+dispatch on it. Steps, in order:
+
+1. **Cross-field rules**, first failure wins: `decorator` with `require` (A5.14); a check-only option without
+   `require` (A5.15); missing `scope`/`target` (B1.1, all missing ones named, one example); `requireModule`
+   without `require` is covered by A5.15; `inClassDecoratorModule` without `inClassDecorator` (B1.7);
+   `classSatisfies` with `target: "class"` (B2.3); a relative `requireModule`/`inClassDecoratorModule` (A5.3 rule).
+2. **Scope**: `resolveScope`/`readScope` of the inventory (A5.7–A5.9, B1.8), plus one read of `class_members`
+   with the same `GLOB` prefilter and `matches()` confirmation.
+3. **Module** (B1.10 "name + module"): a `requireModule`/`inClassDecoratorModule` (backslashes read as `/`) is
+   known when it equals a stored module as shown (`identity_module` or `imported_from`, the `matchesModule` rule
+   of the inventory, so package subpaths such as `lodash/fp` and names such as `chart.js` work) or names an indexed
+   file. Otherwise it is a package specifier when it holds no `/` after an optional `@scope/` and has no TS/JS
+   extension (the typo test is skipped); anything else exits 1 `Module "<m>" matches no indexed file or applied
+   module. Closest: …` (A5.8 hint). Syntax only picks the message, never rejects a stored value.
+4. **Typo** (B1.10): the name (with the module when given) has no application (`identity_name` or `spelled`) in
+   the whole index and no `nodes` row of that name (in that module when given) → exit 1 with `closestNames` over
+   the workspace's application names and the counts. Skipped when the module is a package specifier. Same rule for
+   `inClassDecorator`. `nodes` holds functions, classes and function-valued constants only: a decorator declared as
+   `const Roles = Reflector.createDecorator()` and never applied reads as a typo (stories amendment).
+5. **Ambiguity** (B1.6), only without `requireModule`: rows in scope with `kind` `local`/`imported`,
+   `identity_name = require` and `identity_reason IS NULL` (an approximate module never makes an ambiguity) whose
+   `identity_module` values differ → `SpiderError(AMBIGUOUS_REFERENCE)`, exit 2, first five modules listed,
+   `Next: add --requireModule <module>.` Same rule for `inClassDecorator` without `inClassDecoratorModule`
+   (`Next: add --inClassDecoratorModule <module>.`).
+6. **Files**: every in-scope TS/JS file with `index_error` (`file-not-indexed`) or `parse_error` (`parse-error`,
+   detail = the stored reason) goes to `incompleteFiles` (count + first 20); its declarations get no verdict.
+   **Per file, not per class** (replaces the *Risks* line): `parse_error` stores the first error only, so an error
+   outside a class cannot prove the class clean. Other-language files only count in `skippedFiles`.
+7. **Eligible**: members of kind `target` in clean files; `inClassDecorator` keeps classes (or methods whose
+   class, joined by position) carrying a match of that name (match rule of step 8, with
+   `inClassDecoratorModule`). A class carrying only a candidate of that name (step 8 candidate rule) is not
+   dropped: its declarations are checked, and one that would be `missing` is `incomplete`
+   (`unresolved-identity`) instead; a declaration with its own match stays `satisfied`.
+   `publicOnly` keeps methods with visibility `public`. `excludeName`: a value equal to a member name excludes
+   it; otherwise a value split on its first `.` excludes `Class.method`; values that excluded nothing are listed in
+   `unusedExclusions` (names such as `[Symbol.iterator]` or `"a.b"` are matched whole first).
+8. **Verdict** per eligible declaration, from the applications at its position (and at its class position for
+   `classSatisfies`):
+   - match = `kind` `local`/`imported`, `identity_name = require`, and `matchesModule` when `requireModule` is set;
+   - candidate = not a match and (`global`/`unresolved` spelled or named `require`; `unresolved` with reason
+     `decorator expression is not a name`; `imported` with a reason and named `require`, its module being approximate);
+   - `satisfied` if a match on the declaration; else `satisfiedByClass` if `classSatisfies` and a match on its
+     class; else `incomplete` (`unresolved-identity`, spelled decorators listed) if a candidate on the
+     declaration (or on its class under `classSatisfies`); else `missing`. A namesake from another module is
+     neither a match nor a candidate (B3.4).
+9. **Nothing to check** (B1.9): zero eligible declarations in clean files → exit 1
+   `No eligible <target> in <scope> (N files, M classes[, K files could not be checked]).`, plus with
+   `inClassDecorator` the closest class decorator names of the scope with their counts, then
+   `Next: widen --scope or change --inClassDecorator.` Never `pass` with zero checked.
+10. **Page**: one ordered list, `missing` then `incomplete`, each by path, line, column; `limit`/`offset`, the
+   256 KB budget and the offset-beyond error of the inventory. `satisfiedByClass` is count + first 20.
+
+```ts
+interface CheckedDeclaration { file: string; target: "class" | "method"; name: string; className: string | null; line: number; column: number }
+interface CheckDecoratorsResult {
+  status: "pass" | "fail";                       // fail ⇔ counts.missing > 0
+  counts: { checked: number; satisfied: number; satisfiedByClass: number; missing: number; incomplete: number };
+  total: number; returned: number; truncated: boolean; nextOffset: number | null;   // over missing + incomplete
+  missing: CheckedDeclaration[];
+  incomplete: (CheckedDeclaration & { reason: "unresolved-identity"; decorators: string[] })[];
+  incompleteFiles: { count: number; first: { path: string; reason: "parse-error" | "file-not-indexed"; detail: string }[] };
+  skippedFiles: FindDecoratorsResult["skippedFiles"];
+  satisfiedByClass: { count: number; first: CheckedDeclaration[] };
+  unusedExclusions: string[];
+}
+```
+
+Every source-derived string goes through `escapeInvisible` and workspace-relative paths, as in section 5.
+
+### A5. Surfaces
+
+- Same tool and command, no new MCP tool (counts stay 26 / 21). Schema additions (`.strict()` kept): `require`,
+  `inClassDecorator` (names, 500), `requireModule`, `inClassDecoratorModule` (1,024), `classSatisfies`,
+  `publicOnly` (boolean), `excludeName` (array, at most 100 entries of 500). Description WHEN/WHY/WHAT gains the
+  check, its verdicts, "declared members only, no inheritance" and the CI exit codes.
+- CLI: same option names (camelCase), `--classSatisfies` and `--publicOnly` flags, `--excludeName` repeatable;
+  `fail` → report on stdout, one-line `CliError` on stderr, exit 1 (as `check-architecture`); `pass` → exit 0 even
+  with `incomplete`; the text ends with `N declarations and M files could not be checked (see incomplete)`.
+- MCP and LM return the result with `isError: false` on `fail`.
+- `SpiderErrorCode.AMBIGUOUS_REFERENCE`, mapped by one `classifyError` branch **before** the message sniffing to
+  exit 2 (the message carries module paths taken from source; sniffing could read them as another failure). This
+  replaces "after the existing message sniffing" in section 5.
+
+### A6. Limits (stated in help, docs and the description LIMITS)
+
+- Declared members only, no inheritance (B2.4).
+- A TS/JS file the index never saw (excluded by configuration or ignore files) is not reported: the query reads
+  SQLite only (A9.5); failed files are reported through their marker row. This narrows B3.3's `file-not-indexed`
+  to "failed to index" (stories amendment, human decision at GATE-5).
+- Vue and Svelte SFC classes are not checked (#866): those files count in `skippedFiles` by extension.
+- Getters, setters, properties and parameters are not eligible targets (B1.2).
+
+### A7. Bench
+
+Section 7 plan on the extraction change alone, before the check: `scripts/bench-e2e.mjs --no-vscode`, main and
+branch interleaved per corpus (hono, react-router, nestjs). Target ≤ 2 % on hono and react-router; the nestjs
+figure is recorded in the PR.

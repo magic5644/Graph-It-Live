@@ -1,8 +1,9 @@
 /**
  * graphitlive_find_decorators (#414): decorator applications from the call graph index.
- * The computation lives in the analyzer (findDecoratorsInDb), shared with the CLI and the VS Code LM tool.
+ * With `require`, the missing-decorator check (#868). The computation lives in the analyzer (queryDecoratorsInDb), shared with the CLI and the VS Code LM tool.
  */
-import { findDecoratorsInDb, type FindDecoratorsResult, type QueryStyle } from "@/analyzer/callgraph/decoratorQuery";
+import { queryDecoratorsInDb, type CheckDecoratorsResult } from "@/analyzer/callgraph/decoratorCheck";
+import type { FindDecoratorsResult, QueryStyle } from "@/analyzer/callgraph/decoratorQuery";
 import { workerState } from "../shared/state";
 import type { FindDecoratorsParams } from "../types";
 import { ensureCallGraphReady } from "./callgraph";
@@ -14,9 +15,9 @@ export const MCP_DECORATOR_STYLE: QueryStyle = {
   reindex: "rebuild_index",
 };
 
-export async function executeFindDecorators(params: FindDecoratorsParams, style: QueryStyle = MCP_DECORATOR_STYLE): Promise<FindDecoratorsResult> {
+export async function executeFindDecorators(params: FindDecoratorsParams, style: QueryStyle = MCP_DECORATOR_STYLE): Promise<FindDecoratorsResult | CheckDecoratorsResult> {
   await ensureCallGraphReady();
   const indexer = workerState.callGraphIndexer;
   if (!indexer) throw new Error("Call graph indexer not initialized");
-  return findDecoratorsInDb(indexer.getDb(), workerState.getConfig().rootDir, params, style);
+  return queryDecoratorsInDb(indexer.getDb(), workerState.getConfig().rootDir, params, style);
 }

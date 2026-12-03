@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ExitCode, CliError, classifyError } from "@/cli/errors";
+import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 
 describe("CliError", () => {
   it("creates error with correct exit code", () => {
@@ -51,5 +52,11 @@ describe("classifyError", () => {
     const result = classifyError("plain string error");
     expect(result.exitCode).toBe(ExitCode.GENERAL_ERROR);
     expect(result.message).toBe("plain string error");
+  });
+  it("maps an ambiguous reference to exit 2 before the message sniffing (#868)", () => {
+    const error = new SpiderError('Decorator "Auth" is exported by 2 modules in scope: outside workspace/a.ts, src/b.ts. Next: add --requireModule <module>.', SpiderErrorCode.AMBIGUOUS_REFERENCE);
+
+    expect(classifyError(error)).toEqual({ message: error.message, exitCode: ExitCode.AMBIGUOUS_SYMBOL });
+    expect(classifyError(new SpiderError("x", SpiderErrorCode.TIMEOUT)).exitCode).toBe(ExitCode.GENERAL_ERROR);
   });
 });

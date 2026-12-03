@@ -1138,7 +1138,32 @@ graph-it decorators --decorator Get --module @nestjs/common --target method
 graph-it decorators --scope "src/**/*.controller.ts" --limit 50 --offset 50
 ```
 
-The MCP tool [`find_decorators`](#find_decorators) and the VS Code Language Model tool `graph-it-live_find_decorators` (`#graphDecorators`) take the same parameters and give the same answer.
+**Check mode** (`--require`): every eligible class or method of `--scope` must carry the decorator; a CI gate. Declared members only, no inheritance. Verdicts, eligibility and limits: [decorators.md](decorators.md#missing-decorator-check).
+
+```bash
+graph-it decorators --require <name> --scope <file|dir|glob> --target class|method [--requireModule <path|package>] [--inClassDecorator <name> [--inClassDecoratorModule <path|package>]] [--classSatisfies] [--publicOnly] [--excludeName <name|Class.method>]... [--limit N] [--offset N] [--format text|json|toon|markdown]
+```
+
+| Result or failure | Exit | Output |
+|---------|------|---------|
+| No declaration missing (even with `incomplete` ones) | 0 | Report on stdout, ending with `N declarations and M files could not be checked (see incomplete)` |
+| At least one declaration missing | 1 | Report on stdout; `Decorator check failed: 2 declarations miss @UseGuards.` on stderr |
+| `--scope` or `--target` missing | 1 | `Check mode needs --scope and --target with --require; missing: --target. Example: …` |
+| A check option without `--require`; `--decorator` or `--module` with it | 1 | `--publicOnly applies to the check; pass --require <name> with --scope and --target.` |
+| `--require` typo | 1 | `Decorator "Autth" has no application, import or declaration in the workspace. Closest names found: Auth (12). Next: check the spelling.` |
+| Nothing eligible in scope | 1 | `No eligible method in "src/**" (42 files, 17 classes). Closest class decorators in scope: Controller (12). Next: widen --scope or change --inClassDecorator.` |
+| The name has several modules in scope | 2 | `Decorator "Auth" is exported by 2 modules in scope: src/a/auth.ts, src/b/auth.ts. Next: add --requireModule <module>.` |
+| `--classSatisfies` with `--target class` | 1 | `--classSatisfies applies to --target method only.` |
+| Scope outside the workspace | 5 | as above |
+
+JSON fields: `status` (`pass` or `fail`), `counts` (`checked`, `satisfied`, `satisfiedByClass`, `missing`, `incomplete`), `total`, `returned`, `truncated`, `nextOffset` (one list: `missing` then `incomplete`), `missing[]` and `incomplete[]` (`file`, `target`, `name`, `className`, `line`, `column`; `incomplete` adds `reason` and `decorators`), `incompleteFiles` (`parse-error` or `file-not-indexed`), `skippedFiles`, `satisfiedByClass` (count and first 20), `unusedExclusions`.
+
+```bash
+graph-it decorators --require Injectable --scope "src/**" --target class --excludeName AppModule
+graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller --publicOnly --format json
+```
+
+The MCP tool [`find_decorators`](#find_decorators) and the VS Code Language Model tool `graph-it-live_find_decorators` (`#graphDecorators`) take the same parameters and give the same answer; a failed check is a result there (`status: "fail"`), not a tool error.
 
 ### init
 
@@ -2725,9 +2750,10 @@ graph-it tool explore_architecture --folder='analyzer' --group='analyzer/communi
 
 #### `find_decorators`
 
-**What it returns:** what [`decorators`](#decorators) reports in `json`: the applications of the page and the summary of the whole filtered scope.
+**What it returns:** what [`decorators`](#decorators) reports in `json`: the applications of the page and the summary of the whole filtered scope; with `--require`, the check result (`status`, `counts`, `missing`, `incomplete`, …).
 
 ```bash
+graph-it tool find_decorators --require=Injectable --scope="src/**" --target=class
 graph-it tool find_decorators --decorator=Injectable
 graph-it tool find_decorators --decorator=Get --module=@nestjs/common --target=method --limit=50
 graph-it tool find_decorators --scope="src/**/*.controller.ts"

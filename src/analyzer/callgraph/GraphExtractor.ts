@@ -76,6 +76,8 @@ export interface ExtractionResult {
 const DEF_FUNCTION = "def.function";
 /** Decorator nodes (#414): in no capture set of processCaptures, so nodes and edges are unchanged. */
 const DECORATOR_CAPTURE = "decorator";
+const CLASS_BODY_CAPTURE = "class_body";
+const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
 const DEF_CLASS = "def.class";
 const DEF_METHOD = "def.method";
 const DEF_INTERFACE = "def.interface";
@@ -517,7 +519,7 @@ export class GraphExtractor {
     // No tree-sitter grammar ships for GraphQL: it has its own scanner.
     if (lang === "graphql") return { ...extractGraphQL(source, normalizedPath, this.computeFolder(normalizedPath)), decorators: null };
     const listsDecorators = (lang === "typescript" || lang === "javascript") && DECORATOR_FILE.test(normalizedPath);
-    const noDecorators = (parseError: string): FileDecorators | null => (listsDecorators ? { applications: [], parseError } : null);
+    const noDecorators = (parseError: string): FileDecorators | null => (listsDecorators ? { applications: [], members: [], parseError } : null);
 
     // Resolve WASM paths
     const treeSitterWasmPath = path.join(
@@ -605,11 +607,13 @@ export class GraphExtractor {
   ): Promise<FileDecorators> {
     try {
       const nodes = captures.filter(capture => capture.name === DECORATOR_CAPTURE).map(capture => capture.node);
-      const extraction = extractDecoratorApplications(root, source, nodes);
+      // Declaration files only describe classes: nothing there can carry a decorator.
+      const bodies = DECLARATION_FILE.test(context.filePath) ? [] : captures.filter(capture => capture.name === CLASS_BODY_CAPTURE).map(capture => capture.node);
+      const extraction = extractDecoratorApplications(root, source, nodes, bodies);
       await resolveDecoratorIdentities(root, extraction, context);
       return extraction.decorators;
     } catch {
-      return { applications: [], parseError: NOT_EXTRACTED };
+      return { applications: [], members: [], parseError: NOT_EXTRACTED };
     }
   }
 

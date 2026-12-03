@@ -23,7 +23,7 @@ function row(ordinal: number, spelled: string, target: DecoratorTarget = "class"
 }
 
 function decorators(...rows: DecoratorApplicationRow[]): FileDecorators {
-  return { applications: rows, parseError: null };
+  return { applications: rows, members: [], parseError: null };
 }
 
 describe("CallGraphIndexer decorator rows and per-file atomicity", () => {
@@ -43,7 +43,7 @@ describe("CallGraphIndexer decorator rows and per-file atomicity", () => {
 
   it("stores every field of a decorator row and the file's parse error", () => {
     const capped: DecoratorApplicationRow = { ...row(0, "Get", "method"), argumentsTruncated: true, argumentCount: 25, capped: true, identity: { ...row(0, "Get").identity, via: ["/workspace/src/index.ts"] } };
-    indexer.indexFile([node(FILE_A, "A")], [], FILE_A, "typescript", 1, { applications: [capped], parseError: "syntax error at line 3" });
+    indexer.indexFile([node(FILE_A, "A")], [], FILE_A, "typescript", 1, { applications: [capped], members: [], parseError: "syntax error at line 3" });
     const db = indexer.getDb();
 
     expect(db.exec("SELECT target, spelled, is_call, identity_kind, identity_module, module_is_package, via, arguments, argument_count, capped, decorator_line, declaration_col FROM decorator_applications")[0].values).toEqual([
@@ -113,6 +113,24 @@ describe("CallGraphIndexer decorator rows and per-file atomicity", () => {
     expect(indexer.getNotIndexedFiles()).toEqual([{ path: FILE_A, lang: "typescript", reason: "parse failed" }]);
     expect(indexer.getIndexSnapshot().files.map((file) => file.path)).toEqual([FILE_B]);
     expect(indexer.getCounts().files).toBe(1);
+  });
+
+  it("stores the class members of a file and drops them with it (#868)", () => {
+    const members = [
+      { ordinal: 0, kind: "class" as const, name: "A", className: null, visibility: null, line: 1, col: 14, classLine: null, classCol: null },
+      { ordinal: 1, kind: "method" as const, name: "#run", className: "A", visibility: "#" as const, line: 2, col: 3, classLine: 1, classCol: 14 },
+    ];
+    const memberRows = (file: string) => indexer.getDb().exec("SELECT kind, name, class_name, visibility, line, col, class_line, class_col FROM class_members WHERE path = ? ORDER BY ordinal", [file])[0]?.values ?? [];
+    indexer.indexFile([node(FILE_A, "A")], [], FILE_A, "typescript", 5, { ...decorators(), members });
+
+    expect(memberRows(FILE_A)).toEqual([["class", "A", null, null, 1, 14, null, null], ["method", "#run", "A", "#", 2, 3, 1, 14]]);
+
+    indexer.indexFile([node(FILE_A, "A")], [], FILE_A, "typescript", 6, decorators());
+    expect(memberRows(FILE_A)).toEqual([]);
+
+    indexer.indexFile([node(FILE_A, "A")], [], FILE_A, "typescript", 7, { ...decorators(), members });
+    indexer.markNotIndexed(FILE_A, "typescript", "parse failed");
+    expect(memberRows(FILE_A)).toEqual([]);
   });
 
   it("clears the marker when the file indexes again", () => {

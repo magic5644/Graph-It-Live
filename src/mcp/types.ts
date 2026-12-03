@@ -825,7 +825,21 @@ export const FindDecoratorsParamsSchema = z.object({
   target: z.enum(["class", "method"]).optional().describe("List only class or only method decorators"),
   limit: z.number().int().min(1).max(1000).optional().describe("Applications per page, 1 to 1000 (default: 100)"),
   offset: z.number().int().min(0).max(1_000_000).optional()
-    .describe("Applications to skip, usually the nextOffset of the previous response (default: 0)"),
+    .describe("Applications (check: listed declarations) to skip, usually the nextOffset of the previous response (default: 0)"),
+  require: SymbolNameSchema.min(1).optional()
+    .describe("Check mode: the decorator every eligible declaration must carry; needs scope and target (e.g. Injectable)"),
+  requireModule: FilePathSchema.min(1).optional()
+    .describe("Check mode: module of the required decorator, a workspace-relative path or a package specifier"),
+  inClassDecorator: SymbolNameSchema.min(1).optional()
+    .describe("Check mode: only classes carrying this decorator, or the methods of those classes (e.g. Controller)"),
+  inClassDecoratorModule: FilePathSchema.min(1).optional()
+    .describe("Check mode: module of inClassDecorator, a workspace-relative path or a package specifier"),
+  classSatisfies: z.boolean().optional()
+    .describe("Check mode, target method: the required decorator on the class satisfies its methods (listed as satisfiedByClass)"),
+  publicOnly: z.boolean().optional()
+    .describe("Check mode: leave out private, protected and #name methods (no effect with target class)"),
+  excludeName: z.array(SymbolNameSchema.min(1)).max(100).optional()
+    .describe("Check mode: names (Class or method) or Class.method to leave out, at most 100; unused values are listed in unusedExclusions"),
 }).strict();
 export type FindDecoratorsParams = z.infer<typeof FindDecoratorsParamsSchema>;
 

@@ -20,7 +20,7 @@ import { detectCycleEdges } from "@/shared/cycleUtils";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
-import type { DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
+import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
 
 // ---------------------------------------------------------------------------
@@ -197,6 +197,21 @@ CREATE TABLE IF NOT EXISTS decorator_applications (
     FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS class_members (
+    path        TEXT    NOT NULL,
+    ordinal     INTEGER NOT NULL,
+    kind        TEXT    NOT NULL CHECK (kind IN ('class','method')),
+    name        TEXT    NOT NULL,
+    class_name  TEXT,
+    visibility  TEXT,
+    line        INTEGER NOT NULL,
+    col         INTEGER NOT NULL,
+    class_line  INTEGER,
+    class_col   INTEGER,
+    PRIMARY KEY (path, ordinal),
+    FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS metadata (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -229,8 +244,9 @@ CREATE TABLE IF NOT EXISTS metadata (
  * v21: in a TS/JS ES module an unimported bare name (`new Error()`, `extends Error`, `: Promise<T>`) links nowhere
  *      but to a same-file declaration; a bare name never resolves to a Vue SFC component node.
  * v22: TS/JS decorator applications and parse/index errors are stored per file (#414).
+ * v23: TS/JS class and method declarations are stored per file for the decorator check (#868).
  */
-const CURRENT_SCHEMA_VERSION = 22;
+const CURRENT_SCHEMA_VERSION = 23;
 
 /**
  * Optional FTS5 schema for fast symbol name search.
@@ -488,7 +504,25 @@ export class CallGraphIndexer {
       db.run("DELETE FROM edges WHERE target_id = ?", [removedId]);
     }
 
-    if (decorators) this.writeDecorators(filePath, decorators.applications);
+    if (decorators) {
+      this.writeDecorators(filePath, decorators.applications);
+      this.writeMembers(filePath, decorators.members);
+    }
+  }
+
+  private writeMembers(filePath: string, members: readonly ClassMemberRow[]): void {
+    if (members.length === 0) return;
+    const stmt = this.getDb().prepare(
+      `INSERT INTO class_members (path, ordinal, kind, name, class_name, visibility, line, col, class_line, class_col)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    try {
+      for (const row of members) {
+        stmt.run([filePath, row.ordinal, row.kind, row.name, row.className, row.visibility, row.line, row.col, row.classLine, row.classCol]);
+      }
+    } finally {
+      stmt.free();
+    }
   }
 
   private writeDecorators(filePath: string, applications: readonly DecoratorApplicationRow[]): void {

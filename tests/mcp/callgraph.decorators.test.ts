@@ -177,6 +177,7 @@ describe.runIf(HAS_WASM)("CallGraphIndexer.getDecoratorDependentFiles", () => {
   const decorated = (file: string, identity: Record<string, unknown>) => {
     indexer.indexFile([], [], file, "typescript", 1, {
       parseError: null,
+      members: [],
       applications: [{
         ordinal: 0, target: "class", declaration: "A", className: null, isStatic: false, visibility: null, spelled: "D", isCall: true,
         identity: { kind: "imported", name: "D", module: null, moduleIsPackage: false, importedFrom: null, specifier: null, via: [], reason: null, ...identity },
@@ -186,7 +187,7 @@ describe.runIf(HAS_WASM)("CallGraphIndexer.getDecoratorDependentFiles", () => {
   };
 
   it("returns nothing without decorator rows", () => {
-    indexer.indexFile([], [], "/w/a.ts", "typescript", 1, { applications: [], parseError: null });
+    indexer.indexFile([], [], "/w/a.ts", "typescript", 1, { applications: [], members: [], parseError: null });
 
     expect(indexer.getDecoratorDependentFiles(["/w/b.ts"], ["/w/c.ts"])).toEqual([]);
   });

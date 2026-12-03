@@ -5,6 +5,7 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import type { CheckDecoratorsResult, CheckedDeclaration, IncompleteDeclaration } from "../../analyzer/callgraph/decoratorCheck";
 import type { DecoratorApplicationView, FileList, FindDecoratorsResult } from "../../analyzer/callgraph/decoratorQuery";
 
 /**
@@ -86,5 +87,64 @@ export function renderDecoratorsText(result: FindDecoratorsResult): string {
   if (result.nextOffset !== null) {
     lines.push("", `Showing ${result.returned.toLocaleString("en-US")} of ${count(result.total, "application")}. Next: --offset ${result.nextOffset} (or --scope / --decorator to narrow).`);
   }
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Check mode (#868)
+// ---------------------------------------------------------------------------
+
+function qualifiedName(entry: CheckedDeclaration): string {
+  return entry.className === null ? entry.name : `${entry.className}.${entry.name}`;
+}
+
+function declarationLine(entry: CheckedDeclaration | IncompleteDeclaration): string {
+  const name = qualifiedName(entry);
+  const decorators = "reason" in entry ? entry.decorators.map((value) => code("@" + value)).join(", ") : "";
+  const reason = "reason" in entry ? `  (${entry.reason}: ${decorators})` : "";
+  const location = `${entry.line}:${entry.column}`;
+  return `  ${location.padEnd(8)} ${entry.target} ${code(name)}${reason}`;
+}
+
+/** Declarations grouped by file in result order. */
+function groupedDeclarations(heading: string, entries: (CheckedDeclaration | IncompleteDeclaration)[]): string[] {
+  if (entries.length === 0) return [];
+  const lines = ["", heading];
+  let file: string | null = null;
+  for (const entry of entries) {
+    if (entry.file !== file) {
+      file = entry.file;
+      lines.push(code(file));
+    }
+    lines.push(declarationLine(entry));
+  }
+  return lines;
+}
+
+/**
+ * Text report of the check: verdict and counts, the lists that explain a pass (incomplete files, satisfied by
+ * class, unused exclusions), the missing then incomplete declarations, and always the "could not be checked" line.
+ */
+export function renderCheckText(result: CheckDecoratorsResult): string {
+  const { counts, incompleteFiles, satisfiedByClass, skippedFiles } = result;
+  const skipped = skippedFiles.byExtension.map((entry) => `${entry.extension} ${entry.count}`).join(", ");
+  const files = incompleteFiles.first.map((entry) => `${code(entry.path)} (${entry.reason}: ${code(entry.detail)})`).join(", ");
+  const filesMore = incompleteFiles.count > incompleteFiles.first.length ? `, and ${incompleteFiles.count - incompleteFiles.first.length} more` : "";
+  const byClass = satisfiedByClass.first.map((entry) => `${code(entry.file)}:${entry.line} ${code(qualifiedName(entry))}`).join(", ");
+  const byClassMore = satisfiedByClass.count > satisfiedByClass.first.length ? `, and ${satisfiedByClass.count - satisfiedByClass.first.length} more` : "";
+  const lines = [
+    `${result.status.toUpperCase()}: ${count(counts.missing, "declaration")} missing the decorator, ${counts.checked.toLocaleString("en-US")} checked (satisfied ${counts.satisfied}, satisfied by class ${counts.satisfiedByClass}, incomplete ${counts.incomplete}).`,
+    "Declared members only, no inheritance.",
+    ...(incompleteFiles.count === 0 ? [] : [`Files not checked: ${incompleteFiles.count}: ${files}${filesMore}`]),
+    ...(satisfiedByClass.count === 0 ? [] : [`Satisfied by class: ${satisfiedByClass.count}: ${byClass}${byClassMore}`]),
+    ...(result.unusedExclusions.length === 0 ? [] : [`Exclusions that matched nothing: ${result.unusedExclusions.map(code).join(", ")}`]),
+    ...(skippedFiles.count === 0 ? [] : [`Files of other languages, not checked: ${skippedFiles.count} (${skipped}).`]),
+    ...groupedDeclarations(`Missing (${counts.missing}):`, result.missing),
+    ...groupedDeclarations(`Incomplete (${counts.incomplete}):`, result.incomplete),
+  ];
+  if (result.nextOffset !== null) {
+    lines.push("", `Showing ${result.returned.toLocaleString("en-US")} of ${count(result.total, "listed declaration")}. Next: --offset ${result.nextOffset} (or --scope to narrow).`);
+  }
+  lines.push("", `${count(counts.incomplete, "declaration")} and ${count(incompleteFiles.count, "file")} could not be checked (see incomplete).`);
   return lines.join("\n");
 }

@@ -135,12 +135,13 @@ describe.runIf(wasmBuilt)("work counters", { timeout: 30_000 }, () => {
     // Paths are stored absolute: drop the workspace root so the size does not
     // depend on the temp directory of the OS running the test.
     const reverseIndex = fs.readFileSync(path.join(cacheDir, "reverse-index.json"), "utf-8");
-    // Measured on macOS: 1,604 bytes and 61,440 bytes (15 SQLite pages). The ranges
-    // absorb mtimeMs precision, which differs per OS; doubling either one fails.
+    // Measured on macOS: 1,604 bytes and 86,016 bytes (21 SQLite pages; schema 23 adds the
+    // class_members table, #868). The ranges absorb mtimeMs precision, which differs per OS;
+    // doubling either one fails.
     const rootFree = reverseIndex.replaceAll(normalizePath(workspace), "").length;
     expect(rootFree).toBeGreaterThan(1_300);
     expect(rootFree).toBeLessThan(2_000);
     expect(size("callgraph.db")).toBeGreaterThanOrEqual(40_960);
-    expect(size("callgraph.db")).toBeLessThanOrEqual(81_920);
+    expect(size("callgraph.db")).toBeLessThanOrEqual(102_400);
   });
 });

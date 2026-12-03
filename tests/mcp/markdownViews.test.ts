@@ -117,3 +117,41 @@ describe("find_decorators markdown view", () => {
     expect(markdown).toContain("| `src/a.ts` | 3 | `@Gone` | class | `A` | unresolved: `module \"./gone\" not found` | `1` (+21 not read) |");
   });
 });
+
+describe("find_decorators check markdown view (#868)", () => {
+  const declaration = { file: "src/a.ts", target: "method", name: "run|x", className: "A`B", line: 3, column: 5 };
+  const check = (overrides: Record<string, unknown> = {}) => renderToolMarkdown("graphitlive_find_decorators", {
+    status: "fail",
+    counts: { checked: 3, satisfied: 0, satisfiedByClass: 1, missing: 1, incomplete: 1 },
+    total: 2, returned: 2, truncated: false, nextOffset: null,
+    missing: [declaration],
+    incomplete: [{ ...declaration, name: "go", reason: "unresolved-identity", decorators: ["Auth"] }],
+    incompleteFiles: { count: 1, first: [{ path: "src/b.ts", reason: "parse-error", detail: "syntax error at line 2" }] },
+    skippedFiles: { count: 0, byExtension: [] },
+    satisfiedByClass: { count: 1, first: [{ ...declaration, name: "byClass" }] },
+    unusedExclusions: ["Nope"],
+    ...overrides,
+  }) ?? "";
+
+  it("shows the verdict, counts, missing and incomplete declarations with source names in code spans", () => {
+    const markdown = check();
+
+    expect(markdown).toMatch(/^# Decorator check: fail\n/);
+    expect(markdown).toContain("- Missing: 1");
+    expect(markdown).toContain("## Missing (1)");
+    expect(markdown).toContain("| `src/a.ts` | 3:5 | method | `A'B.run\\|x` |");
+    expect(markdown).toContain("| `src/a.ts` | 3:5 | method | `A'B.go` | unresolved-identity | `@Auth` |");
+    expect(markdown).toContain("- `src/b.ts`: parse-error (`syntax error at line 2`)");
+    expect(markdown).toContain("## Satisfied by class (1)");
+    expect(markdown).toContain("- Unused exclusions: `Nope`");
+    expect(markdown.split("\n").at(-1)).toBe("1 declaration and 1 file could not be checked (see incomplete).");
+  });
+
+  it("names the next page and drops empty sections", () => {
+    const markdown = check({ status: "pass", missing: [], incomplete: [], nextOffset: 2, satisfiedByClass: { count: 0, first: [] }, incompleteFiles: { count: 0, first: [] } });
+
+    expect(markdown).not.toContain("## Missing");
+    expect(markdown).not.toContain("## Satisfied by class");
+    expect(markdown).toContain("_Next page: offset 2._");
+  });
+});

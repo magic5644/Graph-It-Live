@@ -14,7 +14,7 @@ function querySource(grammar: DecoratorGrammar): string {
   return files.map((file) => fs.readFileSync(path.resolve("resources/queries", file), "utf8")).join("\n");
 }
 
-export async function parseWith<T>(source: string, grammar: DecoratorGrammar, read: (tree: Tree, decorators: TreeNode[]) => T | Promise<T>): Promise<T> {
+export async function parseWith<T>(source: string, grammar: DecoratorGrammar, read: (tree: Tree, decorators: TreeNode[], classBodies: TreeNode[]) => T | Promise<T>): Promise<T> {
   const factory = WasmParserFactory.getInstance();
   await factory.init(path.resolve("node_modules/web-tree-sitter/web-tree-sitter.wasm"));
   const parser = await factory.getParser(grammar, path.resolve(`node_modules/tree-sitter-wasms/out/tree-sitter-${grammar}.wasm`));
@@ -28,14 +28,16 @@ export async function parseWith<T>(source: string, grammar: DecoratorGrammar, re
   const tree = parser.parse(source);
   if (!tree) throw new Error("no tree");
   try {
-    const decorators = query.captures(tree.rootNode).filter((capture) => capture.name === "decorator").map((capture) => capture.node);
+    const captures = query.captures(tree.rootNode);
+    const decorators = captures.filter((capture) => capture.name === "decorator").map((capture) => capture.node);
+    const classBodies = captures.filter((capture) => capture.name === "class_body").map((capture) => capture.node);
     // Awaited here: the tree is freed only once an async reader is done with it.
-    return await read(tree, decorators);
+    return await read(tree, decorators, classBodies);
   } finally {
     tree.delete();
   }
 }
 
 export function decoratorsOf(source: string, grammar: DecoratorGrammar = "typescript"): Promise<DecoratorExtraction> {
-  return parseWith(source, grammar, (tree, decorators) => extractDecoratorApplications(tree.rootNode, source, decorators));
+  return parseWith(source, grammar, (tree, decorators, classBodies) => extractDecoratorApplications(tree.rootNode, source, decorators, classBodies));
 }

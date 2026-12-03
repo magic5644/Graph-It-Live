@@ -110,4 +110,4 @@ export async function createDirectoryWithRetry(
 }
 
 /** `indexFile` payload for a TS/JS fixture without decorators (#414); non-TS/JS fixtures pass `null`. */
-export const NO_DECORATORS: import("../src/analyzer/callgraph/decoratorTypes").FileDecorators = { applications: [], parseError: null };
+export const NO_DECORATORS: import("../src/analyzer/callgraph/decoratorTypes").FileDecorators = { applications: [], members: [], parseError: null };

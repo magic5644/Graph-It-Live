@@ -1601,8 +1601,9 @@ export class LmToolsService {
             // Same schema, query and messages as the MCP tool; the index is built or refreshed first.
             const params = FindDecoratorsParamsSchema.parse(withoutResponseFormat(options.input));
             const indexer = await callGraphService.ensureFreshForQuery(rootDir);
-            const { findDecoratorsInDb } = await import('../../analyzer/callgraph/decoratorQuery.js');
-            const result = findDecoratorsInDb(indexer.getDb(), rootDir, params, LM_DECORATOR_STYLE);
+            const { queryDecoratorsInDb } = await import('../../analyzer/callgraph/decoratorCheck.js');
+            // A check that fails is a result (status "fail"), not a tool error, as on MCP.
+            const result = queryDecoratorsInDb(indexer.getDb(), rootDir, params, LM_DECORATOR_STYLE);
             return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(result))]);
           } catch (error) {
             return this.errorResult(error instanceof Error ? error.message : String(error));

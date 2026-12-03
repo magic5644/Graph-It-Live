@@ -241,7 +241,7 @@ describe("findDecoratorsInDb on stored rows", () => {
     const indexer = await harness.newIndexer();
     try {
       const raw = "a\u001B[2Jb\u0007c\u202Ed\u200Be\u2028f\u009Bg\\h";
-      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", [raw], "Do\u202Ec")], parseError: null });
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", [raw], "Do\u202Ec")], members: [], parseError: null });
       const [view] = findDecoratorsInDb(indexer.getDb(), "/w", {}, CLI).applications;
 
       expect(view.arguments[0].text).toBe(String.raw`a\u{001B}[2Jb\u{0007}c\u{202E}d\u{200B}e\u{2028}f\u{009B}g\h`);
@@ -257,7 +257,7 @@ describe("findDecoratorsInDb on stored rows", () => {
     try {
       for (let index = 0; index < 1000; index += 1) {
         const file = `/w/src/f${String(index).padStart(4, "0")}.ts`;
-        indexer.indexFile([], [], file, "typescript", 1, { applications: [row(file, Array.from({ length: 20 }, () => "x".repeat(500)))], parseError: null });
+        indexer.indexFile([], [], file, "typescript", 1, { applications: [row(file, Array.from({ length: 20 }, () => "x".repeat(500)))], members: [], parseError: null });
       }
       const result = findDecoratorsInDb(indexer.getDb(), "/w", { limit: 1000 }, CLI);
 
@@ -281,7 +281,7 @@ describe("findDecoratorsInDb on stored rows", () => {
   ])("shows stored arguments of another shape as unreadable instead of failing (F-11): %s", async (stored) => {
     const indexer = await harness.newIndexer();
     try {
-      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], parseError: null });
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], members: [], parseError: null });
       indexer.getDb().run("UPDATE decorator_applications SET arguments = ?", [stored]);
 
       expect(findDecoratorsInDb(indexer.getDb(), "/w", {}, CLI).applications[0].arguments).toEqual([{ status: "unresolved", text: "(unreadable)" }]);
@@ -293,7 +293,7 @@ describe("findDecoratorsInDb on stored rows", () => {
   it("puts only plain names in a hint (F-09)", async () => {
     const indexer = await harness.newIndexer();
     try {
-      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", [], "Auth"), { ...row("/w/src/a.ts", [], "Au$h"), ordinal: 1 }], parseError: null });
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", [], "Auth"), { ...row("/w/src/a.ts", [], "Au$h"), ordinal: 1 }], members: [], parseError: null });
 
       expect(() => findDecoratorsInDb(indexer.getDb(), "/w", { decorator: "Autj" }, CLI)).toThrow("Closest names found: Auth (1).");
     } finally {
@@ -304,8 +304,8 @@ describe("findDecoratorsInDb on stored rows", () => {
   it("checks stored rows before use: bad JSON, bad via, rows outside the workspace (F-11)", async () => {
     const indexer = await harness.newIndexer();
     try {
-      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], parseError: null });
-      indexer.indexFile([], [], "/elsewhere/b.ts", "typescript", 1, { applications: [row("/elsewhere/b.ts", ["out"])], parseError: null });
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], members: [], parseError: null });
+      indexer.indexFile([], [], "/elsewhere/b.ts", "typescript", 1, { applications: [row("/elsewhere/b.ts", ["out"])], members: [], parseError: null });
       indexer.getDb().run("UPDATE decorator_applications SET arguments = 'not json', via = '[1,' WHERE path = '/w/src/a.ts'");
       const result = findDecoratorsInDb(indexer.getDb(), "/w", {}, CLI);
 
@@ -332,7 +332,7 @@ describe("findDecoratorsInDb on stored rows", () => {
   it("works with a Windows drive root (A4.4)", async () => {
     const indexer = await harness.newIndexer();
     try {
-      indexer.indexFile([], [], "c:/ws/src/a.ts", "typescript", 1, { applications: [row("c:/ws/src/a.ts", [])], parseError: null });
+      indexer.indexFile([], [], "c:/ws/src/a.ts", "typescript", 1, { applications: [row("c:/ws/src/a.ts", [])], members: [], parseError: null });
       const result = findDecoratorsInDb(indexer.getDb(), "C:\\ws", { scope: "src\\a.ts" }, CLI);
 
       expect(result.applications.map((view) => view.file)).toEqual(["src/a.ts"]);

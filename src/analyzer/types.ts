@@ -25,6 +25,8 @@ export enum SpiderErrorCode {
   UNKNOWN = "UNKNOWN",
   /** Reverse index not ready (dead code scan guard) */
   INDEX_NOT_READY = "INDEX_NOT_READY",
+  /** One name, several declaring modules: the caller must pick one (exit 2 on the CLI). */
+  AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE",
 }
 
 /**

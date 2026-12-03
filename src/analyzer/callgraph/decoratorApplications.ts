@@ -5,6 +5,7 @@
  */
 import type { Node as TreeNode } from "web-tree-sitter";
 import type {
+  ClassMemberRow,
   DecoratorApplicationRow,
   DecoratorArgument,
   DecoratorIdentity,
@@ -15,6 +16,8 @@ import type {
 
 /** Rows kept per file. */
 export const MAX_DECORATORS_PER_FILE = 500;
+/** Class and method declarations kept per file (#868). */
+export const MAX_MEMBERS_PER_FILE = 2000;
 /** Source size above which decorators are not extracted (UTF-8 bytes). */
 export const MAX_DECORATOR_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Stored names and other strings. */
@@ -30,6 +33,7 @@ const MAX_HELPER_DEPTH = 32;
 const MAX_ERROR_WALK_STEPS = 10_000;
 
 export const TOO_MANY_DECORATORS = `more than ${MAX_DECORATORS_PER_FILE} decorators; first ${MAX_DECORATORS_PER_FILE} listed`;
+export const TOO_MANY_MEMBERS = `more than ${MAX_MEMBERS_PER_FILE} class members; first ${MAX_MEMBERS_PER_FILE} listed`;
 export const FILE_TOO_LARGE = "file larger than 2 MB; decorators not extracted";
 export const NOT_EXTRACTED = "decorators not extracted";
 export const NOT_A_NAME = "decorator expression is not a name";
@@ -316,22 +320,33 @@ interface Declaration {
 
 const OTHER: Declaration = { target: "other", declaration: null, className: null, isStatic: false, visibility: null, at: null };
 
-function classDeclaration(source: string, nameNode: TreeNode | null, fallback: TreeNode): Declaration {
+/** Position of a class: its name, else its `class` keyword (`export default @d class {}` starts at the `@`). */
+function classPosition(owner: TreeNode): { row: number; column: number } {
+  const name = owner.childForFieldName("name");
+  return (name ?? owner.children.find((child) => child?.type === "class") ?? owner).startPosition;
+}
+
+function classDeclaration(source: string, owner: TreeNode): Declaration {
+  const name = owner.childForFieldName("name");
   return {
     target: "class",
-    declaration: nameNode ? storedText(source, nameNode) : "default",
+    declaration: name ? storedText(source, name) : "default",
     className: null,
     isStatic: false,
     visibility: null,
-    at: (nameNode ?? fallback).startPosition,
+    at: classPosition(owner),
   };
+}
+
+function isDefaultClass(node: TreeNode): boolean {
+  return node.type === "class" && node.parent?.type === "export_statement";
 }
 
 function enclosingClassName(source: string, body: TreeNode): string | null {
   const owner = body.parent;
   const name = owner?.childForFieldName("name");
   if (name) return storedText(source, name);
-  return owner?.type === "class" && owner.parent?.type === "export_statement" ? "default" : null;
+  return owner && isDefaultClass(owner) ? "default" : null;
 }
 
 function methodName(source: string, name: TreeNode): string {
@@ -382,12 +397,12 @@ function decoratedMember(decorator: TreeNode, members: Map<number, TreeNode | nu
 function classify(source: string, decorator: TreeNode, members: Map<number, TreeNode | null>): Declaration {
   const parent = decorator.parent;
   if (!parent) return OTHER;
-  if (CLASS_DECLARATIONS.has(parent.type)) return classDeclaration(source, parent.childForFieldName("name"), parent);
+  if (CLASS_DECLARATIONS.has(parent.type) || isDefaultClass(parent)) return classDeclaration(source, parent);
   if (parent.type === "export_statement") {
     const declaration = parent.childForFieldName("declaration");
-    if (declaration && CLASS_DECLARATIONS.has(declaration.type)) return classDeclaration(source, declaration.childForFieldName("name"), declaration);
+    if (declaration && CLASS_DECLARATIONS.has(declaration.type)) return classDeclaration(source, declaration);
     const value = parent.childForFieldName("value");
-    return value?.type === "class" ? classDeclaration(source, null, value) : OTHER;
+    return value?.type === "class" ? classDeclaration(source, value) : OTHER;
   }
   if (parent.type === "class_body") {
     const member = decoratedMember(decorator, members);
@@ -396,6 +411,66 @@ function classify(source: string, decorator: TreeNode, members: Map<number, Tree
   if (parent.type === "public_field_definition") return { ...OTHER, target: "property" };
   if (parent.type === "required_parameter" || parent.type === "optional_parameter") return { ...OTHER, target: "parameter" };
   return OTHER;
+}
+
+// ---------------------------------------------------------------------------
+// Class members (#868, ADR-414 addendum A2): every class and method, decorated or not
+// ---------------------------------------------------------------------------
+
+/** Ambient classes (`declare class`, `declare module`) cannot carry a decorator: they are never eligible. */
+function isAmbient(node: TreeNode): boolean {
+  let current = node.parent;
+  for (let depth = 0; current && depth <= MAX_HELPER_DEPTH; depth += 1, current = current.parent) {
+    if (current.type === "ambient_declaration") return true;
+  }
+  return false;
+}
+
+/**
+ * The class row of a body's owner and the position its methods point to; no class row for a class expression,
+ * whose methods point to a position no class row holds (its decorators are `other`). Null for an ambient class.
+ */
+function classOf(source: string, body: TreeNode): { row: Declaration | null; at: { row: number; column: number } } | null {
+  const owner = body.parent;
+  if (!owner || isAmbient(owner)) return null;
+  const isClass = CLASS_DECLARATIONS.has(owner.type) || isDefaultClass(owner);
+  return { row: isClass ? classDeclaration(source, owner) : null, at: classPosition(owner) };
+}
+
+/** The rows of one class body: its class (none for a class expression), then its methods in source order. */
+function bodyMembers(source: string, body: TreeNode): Omit<ClassMemberRow, "ordinal">[] {
+  const owner = classOf(source, body);
+  if (!owner) return [];
+  const { row, at } = owner;
+  const rows: Omit<ClassMemberRow, "ordinal">[] = [];
+  if (row?.at) {
+    rows.push({ kind: "class", name: row.declaration ?? "default", className: null, visibility: null, line: row.at.row + 1, col: row.at.column + 1, classLine: null, classCol: null });
+  }
+  for (const child of namedChildrenOf(body)) {
+    const method = child.type === "method_definition" ? methodDeclaration(source, child, body) : OTHER;
+    if (method.target !== "method" || !method.at || method.declaration === null) continue;
+    rows.push({
+      kind: "method", name: method.declaration, className: method.className, visibility: method.visibility,
+      line: method.at.row + 1, col: method.at.column + 1, classLine: at.row + 1, classCol: at.column + 1,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Class and method declarations of the captured class bodies, at most `MAX_MEMBERS_PER_FILE`; `capped` past it.
+ * Bodies are read one at a time and the loop stops at the cap, so a huge file is never read past it.
+ */
+function extractClassMembers(source: string, bodies: readonly TreeNode[]): { members: ClassMemberRow[]; capped: boolean } {
+  const members: ClassMemberRow[] = [];
+  const unique = [...new Map(bodies.map((node) => [node.id, node])).values()].sort((a, b) => a.startIndex - b.startIndex);
+  for (const body of unique) {
+    for (const row of bodyMembers(source, body)) {
+      if (members.length >= MAX_MEMBERS_PER_FILE) return { members, capped: true };
+      members.push({ ordinal: members.length, ...row });
+    }
+  }
+  return { members, capped: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -472,13 +547,14 @@ function syntaxError(root: TreeNode): string | null {
 }
 
 /**
- * Rows for the `decorator` nodes of one TS/JS tree, in source order. Identities stay `unresolved`
- * placeholders here; `resolveDecoratorIdentities` fills them from `references`.
+ * Rows for the `decorator` nodes of one TS/JS tree, in source order, and the class and method declarations
+ * of its `class_body` nodes. Identities stay `unresolved` placeholders here; `resolveDecoratorIdentities` fills
+ * them from `references`.
  */
-export function extractDecoratorApplications(root: TreeNode, source: string, decoratorNodes: readonly TreeNode[]): DecoratorExtraction {
+export function extractDecoratorApplications(root: TreeNode, source: string, decoratorNodes: readonly TreeNode[], classBodies: readonly TreeNode[]): DecoratorExtraction {
   // A UTF-16 unit is at most 3 UTF-8 bytes: most files are measured without encoding them.
   if (source.length * 3 > MAX_DECORATOR_SOURCE_BYTES && Buffer.byteLength(source, "utf8") > MAX_DECORATOR_SOURCE_BYTES) {
-    return { decorators: { applications: [], parseError: FILE_TOO_LARGE }, references: [] };
+    return { decorators: { applications: [], members: [], parseError: FILE_TOO_LARGE }, references: [] };
   }
   try {
     const unique = [...new Map(decoratorNodes.map((node) => [node.id, node])).values()]
@@ -491,9 +567,12 @@ export function extractDecoratorApplications(root: TreeNode, source: string, dec
       applications.push(row);
       references.push(reference);
     }
-    const parseError = syntaxError(root) ?? (unique.length > MAX_DECORATORS_PER_FILE ? TOO_MANY_DECORATORS : null);
-    return { decorators: { applications, parseError }, references };
+    const { members: declarations, capped } = extractClassMembers(source, classBodies);
+    const parseError = syntaxError(root)
+      ?? (unique.length > MAX_DECORATORS_PER_FILE ? TOO_MANY_DECORATORS : null)
+      ?? (capped ? TOO_MANY_MEMBERS : null);
+    return { decorators: { applications, members: declarations, parseError }, references };
   } catch {
-    return { decorators: { applications: [], parseError: NOT_EXTRACTED }, references: [] };
+    return { decorators: { applications: [], members: [], parseError: NOT_EXTRACTED }, references: [] };
   }
 }

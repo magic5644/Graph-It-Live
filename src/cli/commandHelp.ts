@@ -227,9 +227,10 @@ Examples:
   graph-it check-architecture --update-baseline
   graph-it check-architecture --config config/architecture.json --format json
 `,
-  decorators: `graph-it decorators — List TS/JS decorator applications on classes and methods
+  decorators: `graph-it decorators — List TS/JS decorator applications, or check that a decorator is present
 
 Usage: graph-it decorators [options]
+       graph-it decorators --require NAME --scope PATH --target class|method [check options]
 
 Lists every decorator applied to a class or a method, from the call graph index: the identity
 follows aliases, namespace and default imports and barrels to the declaring module (local,
@@ -239,6 +240,12 @@ class expressions are counted, not listed. Locations are 1-based: the decorator 
 the line and column of the @, the declaration location those of the declaration name.
 A filter or scope matching nothing exits 1 naming the closest names or paths.
 
+Check mode (--require): every eligible class or method in --scope must carry the decorator.
+Each one is satisfied, satisfied by class, missing (proven absent) or incomplete (identity
+not proven); files that failed to index or parse are listed, never read as checked.
+Declared members only, no inheritance. Exit 1 when one is missing (report on stdout), 0
+otherwise, even with incomplete ones; exit 2 when the name has several modules in scope.
+
 Options:
   --decorator NAME   Decorator name; an alias import matches by its imported name
   --module MODULE    With --decorator: workspace-relative path (src/auth.ts) or package
@@ -247,16 +254,28 @@ Options:
   --target KIND      class or method (counts of other targets are not filtered)
   --limit N          Applications per page, 1 to 1000 (default: 100)
   --offset N         Applications to skip, e.g. the nextOffset of the previous page
+
   --workspace, -w    Workspace root directory (default: auto-detected)
   --format, -f       Output format: text|json|toon|markdown (default: text); text groups
                      the applications by file, one line each, arguments cut at 80 characters
   --help, -h         Show this help
+
+Check options (need --require, --scope and --target):
+  --require NAME                 Decorator every eligible declaration must carry
+  --requireModule MODULE         Module of --require (path or package specifier)
+  --inClassDecorator NAME        Only classes carrying NAME, or the methods of those classes
+  --inClassDecoratorModule MODULE  Module of --inClassDecorator
+  --classSatisfies               --target method: the decorator on the class satisfies its methods
+  --publicOnly                   Leave out private, protected and #name methods (no effect on classes)
+  --excludeName NAME             Class, method or Class.method to leave out; repeatable
 
 Examples:
   graph-it decorators
   graph-it decorators --decorator Injectable --format json
   graph-it decorators --decorator Auth --module @nestjs/common --target method
   graph-it decorators --scope "src/**/*.controller.ts" --limit 50 --offset 50
+  graph-it decorators --require Injectable --scope "src/**" --target class --excludeName AppModule
+  graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller --publicOnly
 `,
   init: `graph-it init — Generate an architecture guard from the current code
 

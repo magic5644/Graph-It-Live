@@ -205,7 +205,7 @@ suite('LM Tools Registration Test Suite', () => {
     };
     try {
       await settleFileEvents([file], () => vscode.workspace.fs.writeFile(file, Buffer.from(
-        "function Sealed(path: string) { return (_target: unknown) => undefined; }\n@Sealed('/users') export class E2eBox867 {}\n",
+        "function Sealed(path: string) { return (_target: unknown) => undefined; }\n@Sealed('/users') export class E2eBox867 { @Sealed('/x') shut() {} open() {} }\n",
       )));
       const found = await find({ decorator: 'Sealed', scope });
       assert.strictEqual(found.error, undefined, JSON.stringify(found));
@@ -216,6 +216,14 @@ suite('LM Tools Registration Test Suite', () => {
 
       const missing = await find({ scope: 'nope-867/**' });
       assert.strictEqual(missing.error, 'Scope "nope-867/**" matches no indexed file. Next: check the path.', JSON.stringify(missing));
+
+      // #868: the check returns a fail verdict as a result, not an error (A8.8).
+      const checked = await find({ require: 'Sealed', scope, target: 'method' });
+      assert.strictEqual(checked.error, undefined, JSON.stringify(checked));
+      assert.strictEqual(checked.status, 'fail', JSON.stringify(checked));
+      assert.deepStrictEqual((checked.missing as Array<{ name: string }>).map((entry) => entry.name), ['open'], JSON.stringify(checked));
+      const usage = await find({ require: 'Sealed', scope });
+      assert.strictEqual(usage.error, 'Check mode needs scope and target with require; missing: target. Example: graph-it-live_find_decorators require Injectable scope src/** target class.', JSON.stringify(usage));
     } finally {
       await settleFileEvents([file], () => vscode.workspace.fs.delete(file).then(undefined, () => undefined));
     }
