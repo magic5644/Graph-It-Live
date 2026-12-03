@@ -126,7 +126,7 @@ describe('AnthropicLlmClient', () => {
     const sentBody = JSON.parse(init.body as string);
     expect(sentBody.model).toBe('claude-test-model');
     expect(sentBody.max_tokens).toBe(128);
-    expect(sentBody.temperature).toBe(0.5);
+    expect(sentBody).not.toHaveProperty('temperature');
     expect(sentBody.messages).toEqual([{ role: 'user', content: 'hello' }]);
     expect(sentBody).not.toHaveProperty('output_config');
   });
