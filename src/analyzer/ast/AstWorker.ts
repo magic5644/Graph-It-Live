@@ -43,6 +43,7 @@ import { getLogger } from '../../shared/logger';
 import { detectLanguageFromExtension } from '../../shared/utils/languageDetection';
 import { SignatureAnalyzer } from '../SignatureAnalyzer';
 import { SymbolAnalyzer } from '../SymbolAnalyzer';
+import { NameUseSymbolAnalyzer, type NameUseLanguage } from '../languages/NameUseSymbolAnalyzer';
 import { PythonSymbolAnalyzer } from '../languages/PythonSymbolAnalyzer';
 import { RustSymbolAnalyzer } from '../languages/RustSymbolAnalyzer';
 import type { WorkerRequest, WorkerResponse } from './AstWorkerProtocol';
@@ -80,13 +81,26 @@ const symbolAnalyzer = new SymbolAnalyzer(data.rootDir, { maxFiles: 100 });
 // for Python/Rust files will throw errors (caught in handleMessage)
 const pythonSymbolAnalyzer = new PythonSymbolAnalyzer(undefined, extensionPath);
 const rustSymbolAnalyzer = new RustSymbolAnalyzer(undefined, extensionPath);
+// Go: exports and written names for the dead-code scan (ADR-699), created on first use.
+const nameUseAnalyzers = new Map<NameUseLanguage, NameUseSymbolAnalyzer>();
+function nameUseAnalyzer(language: NameUseLanguage): NameUseSymbolAnalyzer {
+  let analyzer = nameUseAnalyzers.get(language);
+  if (!analyzer) {
+    analyzer = new NameUseSymbolAnalyzer(language, extensionPath);
+    nameUseAnalyzers.set(language, analyzer);
+  }
+  return analyzer;
+}
 const signatureAnalyzer = new SignatureAnalyzer();
 
 /**
  * Detect language based on file extension
  */
-function detectLanguage(filePath: string): 'python' | 'rust' | 'typescript' {
+function detectLanguage(filePath: string): 'python' | 'rust' | 'typescript' | NameUseLanguage {
   const language = detectLanguageFromExtension(filePath);
+  if (language === 'go') {
+    return language;
+  }
   if (language === 'python') {
     return 'python';
   }
@@ -132,6 +146,10 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
             message.content
           );
           result = { symbols, dependencies };
+        } else if (language === 'go') {
+          const analyzer = nameUseAnalyzer(language);
+          await analyzer.ensureInitialized();
+          result = analyzer.analyzeFileContent(message.filePath, message.content);
         } else {
           const { symbols, dependencies } = symbolAnalyzer.analyzeFileContent(
             message.filePath,

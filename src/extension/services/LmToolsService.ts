@@ -16,7 +16,7 @@ import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import { ReviewCache } from '@/analyzer/cache/ReviewCache';
 import { reportOutOfRootImports } from '@/analyzer/utils/workspaceBoundary';
 import { unresolvedImportsField } from '@/analyzer/utils/unresolvedImports';
-import { confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles } from '@/analyzer/deadcode/DeadCodeScanner';
+import { assertUnusedExportsSupported, confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles } from '@/analyzer/deadcode/DeadCodeScanner';
 import type { DeadCodeConfidence } from '@/analyzer/deadcode/deadCodeConfidence';
 import {
   ExportArchitectureDiagramParamsSchema,
@@ -623,13 +623,14 @@ export class LmToolsService {
           }
           const min = minConfidence.data ?? 'high';
           try {
-            const [found, { symbols }] = await Promise.all([
+            assertUnusedExportsSupported(filePath, rootDir ?? nodePath.dirname(filePath));
+            const [found, exported] = await Promise.all([
               spider.findUnusedSymbols(filePath),
-              spider.getSymbolGraph(filePath),
+              spider.getExportedSymbols(filePath),
             ]);
             const { listed: unusedSymbols, byConfidence } = filterByConfidence(found, min);
             const hint = confidenceHint(byConfidence, min);
-            const exportedCount = symbols.filter((s) => s.isExported).length;
+            const exportedCount = exported.length;
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({

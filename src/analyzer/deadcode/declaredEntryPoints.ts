@@ -15,7 +15,7 @@ const SAM_FILE_NAMES = ["template.yaml", "template.yml"];
 const CODEGEN_FILE_NAMES = ["codegen.yml", "codegen.yaml", "codegen.ts", "codegen.json"];
 
 export const MANIFEST_FILE_NAMES: ReadonlySet<string> = new Set([
-  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
+  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", "go.mod", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
 ]);
 
 /** Every export of the file is used. */
@@ -56,6 +56,8 @@ export interface EntryPointSources {
   rustAttributed: ReadonlyMap<string, ReadonlyArray<{ name: string; attribute: string }>>;
   /** Deployment manifest (Dockerfile, compose, Procfile...) → the `module.name` pairs it writes (deployManifestReferences) */
   deployRefs: ReadonlyMap<string, readonly string[]>;
+  /** Go file → its package clause (goPackageName) */
+  goPackages?: ReadonlyMap<string, string>;
 }
 
 interface Entry {
@@ -106,6 +108,7 @@ const MANIFEST_READERS: Readonly<Record<string, ManifestReader>> = {
   "setup.cfg": (...args) => setupCfgEntries(...args),
   "setup.py": (...args) => setupPyEntries(...args),
   "Cargo.toml": (...args) => cargoEntries(...args),
+  "go.mod": (...args) => goModEntries(...args),
   ...Object.fromEntries(SERVERLESS_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => serverlessEntries(...args)])),
   ...Object.fromEntries(SAM_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => samEntries(...args)])),
   ...Object.fromEntries(CODEGEN_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => codegenEntries(...args)])),
@@ -391,6 +394,31 @@ function pythonEntry(manifestFile: string, value: string, source: string, source
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Go
+
+/** The package clause of a Go source (`package name`), undefined when there is none. */
+export function goPackageName(content: string): string | undefined {
+  return /^package[ \t]+(\w+)/m.exec(content)?.[1];
+}
+
+/**
+ * Story G5: every package of a module that another module may import, i.e. not `main` and not below an `internal/`
+ * folder (the Go toolchain refuses such imports), is public API consumed outside the workspace: all its files are
+ * declared. Files of a nested module belong to it; `testdata/` folders hold no package.
+ */
+function goModEntries(manifest: Manifest, rel: string, sources: EntryPointSources, out: Collected): void {
+  const dir = path.posix.dirname(manifest.file);
+  const nested = sources.manifests
+    .map((other) => path.posix.dirname(other.file))
+    .filter((other) => other !== dir && other.startsWith(`${dir}/`) && sources.manifests.some((m) => m.file === `${other}/go.mod`));
+  for (const [file, pkg] of sources.goPackages ?? []) {
+    if (pkg === "main" || !file.startsWith(`${dir}/`) || file.endsWith("_test.go") || nested.some((other) => file.startsWith(`${other}/`))) continue;
+    const folders = file.slice(dir.length + 1).split("/").slice(0, -1);
+    if (folders.some((folder) => folder === "internal" || folder === "testdata")) continue;
+    out.entries.push({ file, name: WHOLE_FILE, source: `declared:${rel}#module` });
+  }
+}
+
 // Rust
 
 function cargoEntries(manifest: Manifest, rel: string, sources: EntryPointSources, out: Collected): void {

@@ -34,6 +34,7 @@ import {
   collectDeclaredEntryPoints,
   deepImportablePackageName,
   deepSpecifierPackages,
+  goPackageName,
   MANIFEST_FILE_NAMES,
   pythonAllNames,
   rustAttributedFunctions,
@@ -47,6 +48,7 @@ const log = getLogger("DeadCodeTextIndex");
 
 const READ_CONCURRENCY = 16;
 const RUST_FILE = /\.rs$/i;
+const GO_FILE = /\.go$/i;
 const PYTHON_FILE = /\.pyi?$/i;
 const JS_FAMILY_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
 const YAML_FILE = /\.ya?ml$/i;
@@ -80,6 +82,8 @@ interface FileFacts {
   urls: string[];
   /** Non-test JS/TS sources: the file names they build at run time (templatedSourceNames) */
   nameTemplates: string[];
+  /** Go sources: the package clause */
+  goPackage?: string;
 }
 
 const NO_FACTS: Omit<FileFacts, "mtimeMs" | "size"> = {
@@ -189,6 +193,10 @@ export class DeadCodeTextIndex {
       rustPubMods: byFile((entry) => entry.rustPubMods),
       rustAttributed: byFile((entry) => entry.rustAttributed),
       deployRefs: new Map([...facts].filter(([, entry]) => entry.deployRefs.length > 0).map(([file, entry]) => [file, entry.deployRefs])),
+      goPackages: new Map(files.flatMap((file) => {
+        const pkg = facts.get(file)?.goPackage;
+        return pkg ? [[file, pkg] as const] : [];
+      })),
     });
     for (const warning of warnings) log.warn(`Dead-code scan: ${warning}`);
     return entryPoints;
@@ -224,6 +232,7 @@ export class DeadCodeTextIndex {
       pythonAll: path.posix.basename(file) === "__init__.py" ? pythonAllNames(content) : [],
       rustPubMods: rust ? rustPublicModules(content) : [],
       rustAttributed: rust ? rustAttributedFunctions(content) : [],
+      ...(GO_FILE.test(file) ? { goPackage: goPackageName(content) } : {}),
       deployRefs: isDeployManifest(path.posix.basename(file)) ? deployManifestReferences(content) : [],
       deepSpecifiers: JS_FAMILY_FILE.test(file) ? deepSpecifierPackages(content) : [],
       ...bundlerLoads(file, content, test),

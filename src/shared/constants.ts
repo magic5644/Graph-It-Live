@@ -38,6 +38,12 @@ export const SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS = [
     ...RUST_EXTENSIONS,
 ];
 
+// Extensions whose unused exports the dead-code scan reports: symbol analysis, plus the languages read by name (ADR-699)
+export const DEAD_CODE_EXTENSIONS = [
+    ...SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS,
+    ...GO_EXTENSIONS,
+];
+
 // Unified regex for source files we analyze across extension/webview/mcp
 // One list for the analyzer, the webview tip and package.json's editor-title menu (checked by a test).
 export const SUPPORTED_SOURCE_EXTENSIONS = [

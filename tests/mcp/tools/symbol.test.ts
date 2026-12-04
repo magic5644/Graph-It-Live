@@ -134,24 +134,22 @@ describe("symbol tools", () => {
             evidence: { importers: 0, firstImporters: [] },
           },
         ]),
-        getSymbolGraph: vi.fn(async () => ({
-          symbols: [
-            {
-              name: "unused",
-              kind: "VariableDeclaration",
-              line: 2,
-              isExported: true,
-              id: `${filePath}:unused`,
-            },
-            {
-              name: "used",
-              kind: "FunctionDeclaration",
-              line: 5,
-              isExported: true,
-              id: `${filePath}:used`,
-            },
-          ],
-        })),
+        getExportedSymbols: vi.fn(async () => [
+          {
+            name: "unused",
+            kind: "VariableDeclaration",
+            line: 2,
+            isExported: true,
+            id: `${filePath}:unused`,
+          },
+          {
+            name: "used",
+            kind: "FunctionDeclaration",
+            line: 5,
+            isExported: true,
+            id: `${filePath}:used`,
+          },
+        ]),
       };
 
       setupWorkerState(spiderMock);
@@ -166,6 +164,28 @@ describe("symbol tools", () => {
       expect(result.hint).toContain("pass minConfidence low");
       expect((await executeFindUnusedSymbols({ filePath, minConfidence: "low" })).unusedSymbols.map((s) => s.name)).toEqual(["unused", "entry"]);
       expect(result.unusedSymbols[0].category).toBe("type");
+    });
+
+    it("reads a Go file through the exported-symbol count of the unused-export check (#699)", async () => {
+      const filePath = await createTempFile(tempDir, "store.go", "package store\n");
+      const spiderMock = {
+        findUnusedSymbols: vi.fn(async () => []),
+        getExportedSymbols: vi.fn(async () => [{ name: "New", kind: "Function", line: 3, isExported: true, id: `${filePath}:New`, category: "function" }]),
+      };
+      setupWorkerState(spiderMock);
+      expect(await executeFindUnusedSymbols({ filePath })).toMatchObject({ relativePath: "store.go", unusedCount: 0, totalExportedSymbols: 1 });
+      expect(spiderMock.getExportedSymbols).toHaveBeenCalledWith(filePath);
+    });
+
+    it.each(["Main.kt", "App.csproj", "README"])("refuses %s, naming the supported extensions (#699 F2)", async (name) => {
+      const filePath = await createTempFile(tempDir, name, "");
+      const spiderMock = { findUnusedSymbols: vi.fn(), getExportedSymbols: vi.fn() };
+      setupWorkerState(spiderMock);
+      const error = await executeFindUnusedSymbols({ filePath }).catch((e: unknown) => e as Error);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toMatch(new RegExp(`for the unused-export check: ${name.replace(".", String.raw`\.`)}\\. Supported extensions: \\.ts, .*\\.go\\.`));
+      expect((error as Error).message).not.toContain(tempDir);
+      expect(spiderMock.findUnusedSymbols).not.toHaveBeenCalled();
     });
   });
 });

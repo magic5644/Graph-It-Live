@@ -25,6 +25,7 @@ import { getRelativePath } from '../../shared/path';
 import { classifyUnused, codeForNames, EVIDENCE_PATHS, inDeepImportedPackage, isGeneratedFile, isMigrationFile, isTestFile, runsAsProgram, loadsReaching, namedAgain, rustQualifiedUse, type DeadCodeConfidence, type ExcludedExport, type ExcludedFile, type UnreferencedFile, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
 import { declaredReason, isDeployCommandReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
 import { DeadCodeTextIndex, type WorkspaceTextFacts } from '../deadcode/DeadCodeTextIndex';
+import { NAME_USE_FILE, SpiderNameUseScan, type NameUseContext } from './SpiderNameUseScan';
 import { cascadeConfidence, deadByCascade } from '../deadcode/deadCodeCascade';
 import { FRAMEWORK_ROUTE, isFrameworkRoute } from '../deadcode/frameworkRoutes';
 
@@ -84,7 +85,7 @@ interface ExportsOfFile {
 const FRAMEWORK_DEFAULT_EXPORT = 'convention:framework-default-export';
 
 /** Shared by every target of a dead-code scan: each file's re-exports and the workspace's computed loads read once. */
-export interface DeadCodeContext {
+export interface DeadCodeContext extends NameUseContext {
   reExportMemo: ReExportMemo;
   /** How a barrel's consumers use its exports, per consumer filter: the same for every target of a scan. */
   barrelUsage?: { production: Map<string, Promise<Set<string>>>; all: Map<string, Promise<Set<string>>> };
@@ -141,9 +142,17 @@ export class SpiderSymbolService {
     private readonly languageService: LanguageService
   ) {
     this.textIndex = new DeadCodeTextIndex(fileReader);
+    this.nameUseScan = new SpiderNameUseScan({
+      analyze: (file, content) => this.analyzeContent(normalizePath(file), content),
+      fileReader,
+      findReferencingFiles,
+      getConfig,
+    });
   }
 
   private readonly textIndex: DeadCodeTextIndex;
+  /** Go: unused exports read by name (ADR-699) */
+  private readonly nameUseScan: SpiderNameUseScan;
   /** AST analyses persisted across runs, keyed by content hash; null analyzes every file. */
   private analysisCache: SymbolAnalysisCache | null = null;
   /** Module resolutions shared by the targets of a running dead-code scan, which reads one snapshot. */
@@ -228,6 +237,15 @@ export class SpiderSymbolService {
     }
   }
 
+  /** The exported symbols of a file, as the unused-export check counts them (Go read by its own analyzer, ADR-699). */
+  async getExportedSymbols(filePath: string): Promise<SymbolInfo[]> {
+    const key = normalizePath(filePath);
+    const { symbols } = NAME_USE_FILE.test(key)
+      ? await this.analyzeContent(key, await this.fileReader.readFile(key))
+      : await this.getSymbolGraph(filePath);
+    return symbols.filter((symbol) => symbol.isExported);
+  }
+
   useAnalysisCache(cache: SymbolAnalysisCache | null): void {
     this.analysisCache = cache;
   }
@@ -278,6 +296,10 @@ export class SpiderSymbolService {
    */
   async findUnusedSymbols(filePath: string, scanContext?: DeadCodeContext): Promise<UnusedSymbol[]> {
     const context: DeadCodeContext = scanContext ?? { reExportMemo: new Map() };
+    // Go: an analysis failure propagates, so a scan counts the file as skipped rather than clean (ADR-699).
+    if (NAME_USE_FILE.test(filePath)) {
+      return this.nameUseScan.findUnused(normalizePath(filePath), context, (await this.workspaceTextFacts(context)).entryPoints, context.excluded);
+    }
     try {
       const target = normalizePath(filePath);
       if (SVELTE_FILE.test(target)) return [];
@@ -1476,15 +1498,16 @@ export class SpiderSymbolService {
     scopePath: string,
     options: { maxFiles?: number; hasReverseIndex: boolean }
   ): Promise<{ filesToScan: string[]; filesBeyondLimit: number }> {
-    if (!options.hasReverseIndex) {
+    const collector = new SourceFileCollector({ excludeNodeModules: this.getConfig().excludeNodeModules ?? true });
+    // Files the symbol analyser supports, as the export scan reads them.
+    const analysableFiles = (await collector.collectAllSourceFiles(scopePath)).filter((f) => !this.isUsageUnverifiable(f) || NAME_USE_FILE.test(f));
+    // Nothing to scan needs no index: an empty scope is reported as such (scannedFiles 0), not as an index not ready.
+    if (!options.hasReverseIndex && analysableFiles.length > 0) {
       throw new SpiderError(
         'Dead code scan requires the reverse index. Wait for indexing to complete or call rebuild_index first.',
         SpiderErrorCode.INDEX_NOT_READY,
       );
     }
-    const collector = new SourceFileCollector({ excludeNodeModules: this.getConfig().excludeNodeModules ?? true });
-    // Files the symbol analyser supports, as the export scan reads them.
-    const analysableFiles = (await collector.collectAllSourceFiles(scopePath)).filter((f) => !this.isUsageUnverifiable(f));
     const filesToScan = analysableFiles.slice(0, options.maxFiles ?? Number.POSITIVE_INFINITY);
     return { filesToScan, filesBeyondLimit: analysableFiles.length - filesToScan.length };
   }

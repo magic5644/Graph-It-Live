@@ -1,5 +1,5 @@
 import { getRelativePath } from "../shared/helpers";
-import { confidenceHint, filterByConfidence } from "../../analyzer/deadcode/DeadCodeScanner";
+import { assertUnusedExportsSupported, confidenceHint, filterByConfidence } from "../../analyzer/deadcode/DeadCodeScanner";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { workerState } from "../shared/state";
 import type {
@@ -58,14 +58,14 @@ export async function executeFindUnusedSymbols(
   const spider = workerState.getSpider();
   const config = workerState.getConfig();
   await validateFileExists(filePath);
+  assertUnusedExportsSupported(filePath, config.rootDir);
 
   const minConfidence = params.minConfidence ?? "high";
   const { listed: unusedSymbols, byConfidence } = filterByConfidence(await spider.findUnusedSymbols(filePath), minConfidence);
   const hint = confidenceHint(byConfidence, minConfidence);
 
   // Get all exported symbols to calculate percentage
-  const { symbols } = await spider.getSymbolGraph(filePath);
-  const exportedSymbols = symbols.filter((s) => s.isExported);
+  const exportedSymbols = await spider.getExportedSymbols(filePath);
 
   const unusedCount = unusedSymbols.length;
   const totalExportedSymbols = exportedSymbols.length;

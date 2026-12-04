@@ -16,7 +16,10 @@ export type DeadCodeConfidence = "high" | "medium" | "low";
  * - `test-only-use`: only test files use the export. `medium`.
  * - `dynamic-import-in-workspace`: the workspace loads modules by computed path that may reach the file. `medium`.
  * - `convention:decorated`: a decorator may register the definition by reference (`@app.route`, `@click.command`,
- *   `@pytest.fixture`), which no import shows. `medium`.
+ *   `@pytest.fixture`), or a Java annotation or C# attribute lets a framework call it by reflection, which no import
+ *   shows. `medium`.
+ * - `convention:implements`: Java `@Override`, C# `override` or an explicit interface implementation, any Go method: it
+ *   may fulfil a supertype contract whose caller is outside the workspace (`compareTo` called by a sort). `medium`.
  * - `named-in-own-file`: the name is written again in its own file (comments aside): code of the file may use it,
  *   so deleting it may break the file; dropping the `export` keyword may be the fix. `medium`.
  * - `name-written-elsewhere`: Rust only, another Rust file writes the export's name; the Rust analysis does not
@@ -40,6 +43,7 @@ export type DeadCodeReason =
   | "test-only-use"
   | "dynamic-import-in-workspace"
   | "convention:decorated"
+  | "convention:implements"
   | "named-in-own-file"
   | "name-written-elsewhere"
   | "convention:test-file"
@@ -131,7 +135,7 @@ const PYTHON_TEST_FILE = /(?:^test_[^/]*|_test|^conftest)\.py$/;
 export function isTestFile(relativePath: string): boolean {
   const segments = normalizePath(relativePath).split("/");
   const name = segments.pop() ?? "";
-  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || segments.some((segment) => TEST_DIRS.has(segment));
+  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || name.endsWith("_test.go") || segments.some((segment) => TEST_DIRS.has(segment));
 }
 
 export interface ConfidenceInput {
@@ -145,6 +149,8 @@ export interface ConfidenceInput {
   testFile: boolean;
   /** A decorator may register the definition by reference */
   decorated?: boolean;
+  /** It may fulfil a supertype contract (SymbolInfo.overrides) */
+  implements?: boolean;
   /** Rust: another Rust file writes the export's name */
   nameWrittenElsewhere?: boolean;
   /** The name is written again in its own file */
@@ -165,6 +171,7 @@ export function classifyUnused(input: ConfidenceInput): Pick<UnusedSymbol, "conf
   if (input.testOnlyUse) reasons.push("test-only-use");
   if (input.dynamicLoads.length > 0) reasons.push("dynamic-import-in-workspace");
   if (input.decorated) reasons.push("convention:decorated");
+  if (input.implements) reasons.push("convention:implements");
   if (input.namedInOwnFile) reasons.push("named-in-own-file");
   if (input.nameWrittenElsewhere) reasons.push("name-written-elsewhere");
   if (input.testFile) reasons.push("convention:test-file");
