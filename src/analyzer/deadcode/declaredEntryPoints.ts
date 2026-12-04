@@ -13,9 +13,10 @@ import { deployModuleName } from "./deadCodeConfidence";
 const SERVERLESS_FILE_NAMES = ["serverless.yml", "serverless.yaml"];
 const SAM_FILE_NAMES = ["template.yaml", "template.yml"];
 const CODEGEN_FILE_NAMES = ["codegen.yml", "codegen.yaml", "codegen.ts", "codegen.json"];
+const JAVA_BUILD_FILE_NAMES = ["pom.xml", "build.gradle", "build.gradle.kts"];
 
 export const MANIFEST_FILE_NAMES: ReadonlySet<string> = new Set([
-  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", "go.mod", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
+  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", "go.mod", ...JAVA_BUILD_FILE_NAMES, "module-info.java", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
 ]);
 
 /** Every export of the file is used. */
@@ -58,6 +59,10 @@ export interface EntryPointSources {
   deployRefs: ReadonlyMap<string, readonly string[]>;
   /** Go file → its package clause (goPackageName) */
   goPackages?: ReadonlyMap<string, string>;
+  /** Java file → its package declaration (javaPackageName) */
+  javaPackages?: ReadonlyMap<string, string>;
+  /** `META-INF/services/<interface>` file → the classes it lists (javaServiceClasses) */
+  javaServices?: ReadonlyMap<string, readonly string[]>;
 }
 
 interface Entry {
@@ -90,6 +95,7 @@ export function collectDeclaredEntryPoints(sources: EntryPointSources): { entryP
     for (const { name, attribute } of functions) collected.entries.push({ file, name, source: `attribute:#[${attribute}]` });
   }
   deployManifestEntries(sources, collected);
+  javaServiceEntries(sources, collected);
 
   const entryPoints = new Map<string, Map<string, string>>();
   for (const { file, name, source } of collected.entries) {
@@ -109,6 +115,8 @@ const MANIFEST_READERS: Readonly<Record<string, ManifestReader>> = {
   "setup.py": (...args) => setupPyEntries(...args),
   "Cargo.toml": (...args) => cargoEntries(...args),
   "go.mod": (...args) => goModEntries(...args),
+  ...Object.fromEntries(JAVA_BUILD_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => javaBuildEntries(...args)])),
+  "module-info.java": (...args) => moduleInfoEntries(...args),
   ...Object.fromEntries(SERVERLESS_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => serverlessEntries(...args)])),
   ...Object.fromEntries(SAM_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => samEntries(...args)])),
   ...Object.fromEntries(CODEGEN_FILE_NAMES.map((name): [string, ManifestReader] => [name, (...args) => codegenEntries(...args)])),
@@ -416,6 +424,73 @@ function goModEntries(manifest: Manifest, rel: string, sources: EntryPointSource
     const folders = file.slice(dir.length + 1).split("/").slice(0, -1);
     if (folders.some((folder) => folder === "internal" || folder === "testdata")) continue;
     out.entries.push({ file, name: WHOLE_FILE, source: `declared:${rel}#module` });
+  }
+}
+
+// Java
+
+/** The package declaration of a Java source (`package a.b;`), undefined in the default package. */
+export function javaPackageName(content: string): string | undefined {
+  return /^[ \t]*package[ \t]+([\w.]+)[ \t]*;/m.exec(content)?.[1];
+}
+
+/** The classes a `META-INF/services` file lists, one per line, `#` comments aside. */
+export function javaServiceClasses(content: string): string[] {
+  return content.split(/\r?\n/).map((line) => line.split("#")[0].trim()).filter((line) => /^[\w.$]+$/.test(line));
+}
+
+const PUBLISH_MARKERS = ["<distributionManagement>", "central-publishing-maven-plugin", "nexus-staging-maven-plugin", "maven-publish", "java-library", "com.vanniktech.maven.publish"];
+
+/** A `maven-deploy-plugin` block with `<skip>true</skip>`, or `maven.deploy.skip` set: the module is built, not published. */
+function skipsDeploy(text: string): boolean {
+  const compact = text.replaceAll(/\s+/g, "");
+  if (compact.includes("<maven.deploy.skip>true</maven.deploy.skip>")) return true;
+  const plugin = compact.indexOf("<artifactId>maven-deploy-plugin</artifactId>");
+  if (plugin < 0) return false;
+  const end = compact.indexOf("</plugin>", plugin);
+  return compact.slice(plugin, end < 0 ? undefined : end).includes("<skip>true</skip>");
+}
+
+/**
+ * Story J5: a Maven or Gradle module that publishes a library (a publishing marker in its build file or in a build file
+ * of a folder above it, deployment not skipped) exposes its `src/main/java` sources to other projects: all are
+ * declared, unless a `module-info.java` there says which packages it exports (moduleInfoEntries).
+ */
+function javaBuildEntries(manifest: Manifest, rel: string, sources: EntryPointSources, out: Collected): void {
+  const dir = path.posix.dirname(manifest.file);
+  const buildFiles = sources.manifests.filter((other) => JAVA_BUILD_FILE_NAMES.includes(path.posix.basename(other.file)));
+  const published = buildFiles.some((other) => {
+    const otherDir = path.posix.dirname(other.file);
+    return (otherDir === dir || dir.startsWith(`${otherDir}/`)) && PUBLISH_MARKERS.some((marker) => other.text.includes(marker));
+  });
+  const sourceRoot = `${dir}/src/main/java`;
+  if (!published || skipsDeploy(manifest.text) || sources.manifests.some((other) => other.file === `${sourceRoot}/module-info.java`)) return;
+  for (const file of sources.javaPackages?.keys() ?? []) {
+    if (file.startsWith(`${sourceRoot}/`)) out.entries.push({ file, name: WHOLE_FILE, source: `declared:${rel}#publish` });
+  }
+}
+
+/** Story J5: the packages a `module-info.java` exports (`exports a.b;`, qualified or not) are API for other modules. */
+function moduleInfoEntries(manifest: Manifest, rel: string, sources: EntryPointSources, out: Collected): void {
+  const exported = new Set([...maskNonCode(manifest.text).matchAll(/\bexports\s+([\w.]+)/g)].map((match) => match[1]));
+  const root = path.posix.dirname(manifest.file);
+  for (const [file, pkg] of sources.javaPackages ?? []) {
+    if (file.startsWith(`${root}/`) && exported.has(pkg)) out.entries.push({ file, name: WHOLE_FILE, source: `declared:${rel}#exports` });
+  }
+}
+
+/** Story J5: a class a `META-INF/services` file lists is loaded by `ServiceLoader` (`a.b.Outer$Inner` is `Inner` in `a/b/Outer.java`). */
+function javaServiceEntries(sources: EntryPointSources, out: Collected): void {
+  for (const [serviceFile, classes] of sources.javaServices ?? []) {
+    const source = `declared:${getRelativePath(serviceFile, sources.rootDir)}`;
+    for (const fqcn of classes) {
+      const [outer, ...nested] = fqcn.split("$");
+      const suffix = `/${outer.replaceAll(".", "/")}.java`;
+      const name = nested.at(-1) ?? outer.split(".").at(-1) ?? outer;
+      for (const file of sources.javaPackages?.keys() ?? []) {
+        if (file.endsWith(suffix)) out.entries.push({ file, name, source });
+      }
+    }
   }
 }
 

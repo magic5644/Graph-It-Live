@@ -8,12 +8,13 @@ import type { Dependency, NameUses, SpiderConfig, SymbolDependency, SymbolInfo }
 import { normalizePath } from '../types';
 import { classifyUnused, isGeneratedFile, isTestFile, type ExcludedExport, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
 import { declaredReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
-import { buildNameUseIndex, goNameUsers, namedInOwnFile, type NameUseIndex, type NameUsers } from '../deadcode/nameUseDeadCode';
+import { buildNameUseIndex, goNameUsers, namedInOwnFile, topLevelName, typeMemberUsers, writersOf, type NameUseIndex, type NameUsers } from '../deadcode/nameUseDeadCode';
 
 const log = getLogger('SpiderNameUseScan');
 
 /** Files whose unused exports the scan reads by name (ADR-699). */
-export const NAME_USE_FILE = /\.go$/i;
+export const NAME_USE_FILE = /\.(?:go|java)$/i;
+const GO_FILE = /\.go$/i;
 
 const READ_CONCURRENCY = 8;
 
@@ -35,7 +36,7 @@ export interface NameUseDeps {
 }
 
 /**
- * Unused exports of a Go file (ADR-699, stories G1–G7): its exports against the names the files that see them write.
+ * Unused exports of a Go or Java file (ADR-699, stories G1–G7, J1–J6): its exports against the names the files that see them write.
  * Declared entry points and runtime conventions go to `excluded` with their reason.
  */
 export class SpiderNameUseScan {
@@ -48,32 +49,29 @@ export class SpiderNameUseScan {
     if (!own || exported.length === 0) return [];
 
     const index = await this.languageIndex(path.extname(target).toLowerCase(), context);
-    const folder = path.posix.dirname(target);
-    const importerPaths = await this.packageImporters(folder, index, context);
-    const importerSet = new Set(importerPaths);
     const testFile = isTestFile(this.relative(target));
+    const scope = GO_FILE.test(target)
+      ? await this.goScope(target, own, index, context)
+      : { usersOf: (symbol: SymbolInfo) => typeMemberUsers(symbol, target, index), importersOf: (symbol: SymbolInfo) => writersOf(topLevelName(symbol, target), target, index) };
 
     const unused: Array<{ symbol: SymbolInfo; users: NameUsers }> = [];
     for (const symbol of exported) {
-      const reason = symbol.entryPoint ?? declaredReason(entryPoints, target, symbol.name);
+      const reason = symbol.entryPoint ?? declaredReason(entryPoints, target, symbol.name) ?? (testFile && symbol.isDecorated && symbol.category === 'function' ? 'convention:test-function' : undefined);
       if (reason) {
         excluded?.push({ filePath: target, name: symbol.name, kind: symbol.kind, line: symbol.line, reason });
         continue;
       }
-      const users = goNameUsers(symbol, target, index, importerSet);
+      const users = scope.usersOf(symbol);
       if (!users.production && !(testFile && users.test)) unused.push({ symbol, users });
     }
     // A member of an unused type goes with it: only the type is listed.
     const unusedIds = new Set(unused.map(({ symbol }) => symbol.id));
-    // `package main` runs: its files call each other with no import.
-    const siblings = (index.byFolder.get(folder) ?? []).filter((entry) => entry.file !== target).map((entry) => entry.file);
-    const importers = (own.packageName === 'main' ? siblings : importerPaths).map((file) => this.relative(file));
     return unused
       .filter(({ symbol }) => !symbol.parentSymbolId || !unusedIds.has(symbol.parentSymbolId))
       .map(({ symbol, users }) => ({
         ...symbol,
         ...classifyUnused({
-          importers,
+          importers: scope.importersOf(symbol).map((file) => this.relative(file)).sort((a, b) => a.localeCompare(b)),
           testOnlyUse: users.test,
           testFile,
           decorated: symbol.isDecorated,
@@ -83,6 +81,17 @@ export class SpiderNameUseScan {
           dynamicLoads: [],
         }),
       }));
+  }
+
+  /** Go (story G3): who sees an export is its package and the files importing it; `package main` runs, its files are its importers. */
+  private async goScope(target: string, own: NameUses, index: NameUseIndex, context: NameUseContext) {
+    const folder = path.posix.dirname(target);
+    const importerPaths = await this.packageImporters(folder, index, context);
+    const importerSet = new Set(importerPaths);
+    const importers = own.packageName === 'main'
+      ? (index.byFolder.get(folder) ?? []).filter((entry) => entry.file !== target).map((entry) => entry.file)
+      : importerPaths;
+    return { usersOf: (symbol: SymbolInfo) => goNameUsers(symbol, target, index, importerSet), importersOf: () => importers };
   }
 
   /** Every workspace file with `extension`, analysed once per scan; an unreadable file is left out with a warning. */

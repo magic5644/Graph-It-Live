@@ -63,6 +63,25 @@ func internalOnly() {}
 
 const key = (root: string, file: string, name: string) => `${path.relative(root, file).replaceAll("\\", "/")}#${name}`;
 
+/** A temporary workspace, indexed and scanned: items by `relative/path#name`, the excluded ones with their reason. */
+async function scanWorkspace(prefix: string, files: Record<string, string>) {
+  const root = await fs.mkdtemp(path.join(tmpdir(), prefix));
+  for (const [relative, content] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+    await fs.writeFile(path.join(root, relative), content);
+  }
+  const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+  await spider.buildFullIndex();
+  const result = await spider.scanDeadCode();
+  return {
+    root,
+    spider,
+    result,
+    items: new Map(result.entries.flatMap((entry) => entry.unusedSymbols.map((symbol) => [key(root, entry.filePath, symbol.name), symbol] as const))),
+    reasons: result.excluded.map((e) => [key(root, e.filePath, e.name), e.reason]),
+  };
+}
+
 describe("Spider - unused exports read by name: Go (#699)", { timeout: 60_000 }, () => {
   let root: string;
   let spider: Spider;
@@ -71,17 +90,10 @@ describe("Spider - unused exports read by name: Go (#699)", { timeout: 60_000 },
   let scannedFiles: number;
 
   beforeAll(async () => {
-    root = await fs.mkdtemp(path.join(tmpdir(), "gitl-nameuse-go-"));
-    for (const [relative, content] of Object.entries(GO)) {
-      await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
-      await fs.writeFile(path.join(root, relative), content);
-    }
-    spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
-    await spider.buildFullIndex();
-    const result = await spider.scanDeadCode();
+    let result: Awaited<ReturnType<typeof scanWorkspace>>["result"];
+    ({ root, spider, items, result } = await scanWorkspace("gitl-nameuse-go-", GO));
     scannedFiles = result.scannedFiles;
     excluded = result.excluded;
-    items = new Map(result.entries.flatMap((entry) => entry.unusedSymbols.map((symbol) => [key(root, entry.filePath, symbol.name), symbol] as const)));
   });
 
   afterAll(async () => {
@@ -145,3 +157,112 @@ describe("Spider - unused exports read by name: Go (#699)", { timeout: 60_000 },
     );
   });
 });
+
+/** Java read by name (ADR-699, stories J1–J6): an application module, a published library, a JPMS module. */
+const JAVA: Record<string, string> = {
+  "pom.xml": "<project><artifactId>app</artifactId></project>\n",
+  "src/main/java/com/acme/App.java": `package com.acme;
+import com.acme.util.Strings;
+import com.acme.web.Controller;
+import static com.acme.util.Maths.square;
+public class App {
+  public static void main(String[] args) {
+    new Service().run();
+    Strings.trim(" ");
+    square(2);
+    Shape s = new Circle();
+    s.area();
+    new Child().go();
+    Class<?> c = Controller.class;
+    String text = "pad baseDead";
+  }
+}
+`,
+  "src/main/java/com/acme/Service.java": `package com.acme;
+public class Service {
+  public int counter;
+  public void run() { helper(); }
+  public void deadMethod() {}
+  public void helper() {}
+  public void onlyTests() {}
+  @Override public String toString() { return ""; }
+  public static class Nested { public void inner() {} }
+}
+`,
+  "src/main/java/com/acme/util/Strings.java": "package com.acme.util;\npublic final class Strings {\n  public static String trim(String s) { return s; }\n  public static String pad(String s) { return s; } // pad\n}\n",
+  "src/main/java/com/acme/util/Maths.java": "package com.acme.util;\npublic class Maths {\n  public static int square(int x) { return x * x; }\n  public static int cube(int x) { return x * x * x; }\n}\n",
+  "src/main/java/com/acme/Shape.java": "package com.acme;\npublic interface Shape {\n  double area();\n  double perimeter();\n}\n",
+  "src/main/java/com/acme/Circle.java": "package com.acme;\npublic class Circle implements Shape {\n  @Override public double area() { return radius(); }\n  @Override public double perimeter() { return 0; }\n  public double radius() { return 1; }\n}\n",
+  "src/main/java/com/acme/Base.java": "package com.acme;\npublic abstract class Base {\n  public void template() {}\n  public void baseDead() {}\n}\n",
+  "src/main/java/com/acme/Child.java": "package com.acme;\nclass Child extends Base {\n  void go() { template(); }\n}\n",
+  "src/main/java/com/acme/web/Controller.java": "package com.acme.web;\n@RestController\npublic class Controller {\n  @GetMapping public String list() { return \"\"; }\n}\n",
+  "src/main/java/com/acme/Orphan.java": "package com.acme;\npublic class Orphan { public void lonely() {} }\n",
+  "src/main/java/com/acme/plugins/MyPlugin.java": "package com.acme.plugins;\npublic class MyPlugin implements Runnable { public void run() {} }\n",
+  "src/main/resources/META-INF/services/java.lang.Runnable": "# plugins\ncom.acme.plugins.MyPlugin\n",
+  "src/test/java/com/acme/ServiceTest.java": "package com.acme;\npublic class ServiceTest {\n  @Test public void runs() { new Service().onlyTests(); }\n  public void testHelper() {}\n}\n",
+  // a published library module
+  "lib/pom.xml": "<project><artifactId>lib</artifactId><distributionManagement><repository><id>r</id></repository></distributionManagement></project>\n",
+  "lib/src/main/java/com/lib/Api.java": "package com.lib;\npublic class Api { public void apiDead() {} }\n",
+  // a published parent whose child skips deployment
+  "tools/pom.xml": "<project><artifactId>tools</artifactId><build><plugins><plugin><artifactId>maven-deploy-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins></build></project>\n",
+  "tools/src/main/java/com/tools/Tool.java": "package com.tools;\npublic class Tool { public void toolDead() {} }\n",
+  // a JPMS module: only exported packages are API
+  "mod/src/main/java/module-info.java": "module com.mod {\n  exports com.mod.api;\n  // exports com.mod.internal;\n}\n",
+  "mod/src/main/java/com/mod/api/Pub.java": "package com.mod.api;\npublic class Pub { public void pubDead() {} }\n",
+  "mod/src/main/java/com/mod/internal/Hidden.java": "package com.mod.internal;\npublic class Hidden { public void hiddenDead() {} }\n",
+  "mod/src/main/java/com/mod/internal/User.java": "package com.mod.internal;\nclass User { void use() { new Hidden(); } }\n",
+};
+
+describe("Spider - unused exports read by name: Java (#699)", { timeout: 60_000 }, () => {
+  let scan: Awaited<ReturnType<typeof scanWorkspace>>;
+
+  beforeAll(async () => {
+    scan = await scanWorkspace("gitl-nameuse-java-", JAVA);
+  });
+
+  afterAll(async () => {
+    await fs.rm(scan.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it.each([
+    ["src/main/java/com/acme/Service.java#counter", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/Service.java#deadMethod", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/Service.java#Nested", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/Service.java#helper", "medium", ["named-in-own-file"]],
+    ["src/main/java/com/acme/Service.java#onlyTests", "medium", ["test-only-use"]],
+    ["src/main/java/com/acme/Service.java#toString", "medium", ["convention:implements"]],
+    ["src/main/java/com/acme/util/Strings.java#pad", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/util/Maths.java#cube", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/Shape.java#perimeter", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/Circle.java#perimeter", "medium", ["convention:implements"]],
+    ["src/main/java/com/acme/Circle.java#radius", "medium", ["named-in-own-file"]],
+    ["src/main/java/com/acme/Base.java#baseDead", "high", ["importers-use-other-exports"]],
+    ["src/main/java/com/acme/web/Controller.java#list", "medium", ["convention:decorated"]],
+    ["src/main/java/com/acme/Orphan.java#Orphan", "low", ["no-importer"]],
+    ["src/test/java/com/acme/ServiceTest.java#ServiceTest", "low", ["no-importer", "convention:test-file"]],
+    ["tools/src/main/java/com/tools/Tool.java#Tool", "low", ["no-importer"]],
+    ["mod/src/main/java/com/mod/internal/Hidden.java#hiddenDead", "high", ["importers-use-other-exports"]],
+  ])("rates %s as %s (%s)", (item, confidence, reasons) => {
+    expect(scan.items.get(item)).toMatchObject({ confidence, reasons });
+  });
+
+  it("never reports a used member, a static import, a subtype's bare call, a member of an unused type", () => {
+    for (const item of [
+      "src/main/java/com/acme/App.java#App", "src/main/java/com/acme/Service.java#run", "src/main/java/com/acme/util/Strings.java#trim",
+      "src/main/java/com/acme/util/Maths.java#square", "src/main/java/com/acme/Shape.java#area", "src/main/java/com/acme/Base.java#template",
+      "src/main/java/com/acme/Service.java#inner", "src/main/java/com/acme/Orphan.java#lonely", "src/main/java/com/acme/web/Controller.java#Controller",
+    ]) expect(scan.items.has(item), item).toBe(false);
+  });
+
+  it("excludes main, test methods, services, a published library and a module's exported packages, with their reason", () => {
+    expect(scan.reasons).toEqual(expect.arrayContaining([
+      ["src/main/java/com/acme/App.java#main", "convention:main"],
+      ["src/test/java/com/acme/ServiceTest.java#runs", "convention:test-function"],
+      ["src/main/java/com/acme/plugins/MyPlugin.java#MyPlugin", "declared:src/main/resources/META-INF/services/java.lang.Runnable"],
+      ["lib/src/main/java/com/lib/Api.java#Api", "declared:lib/pom.xml#publish"],
+      ["mod/src/main/java/com/mod/api/Pub.java#Pub", "declared:mod/src/main/java/module-info.java#exports"],
+    ]));
+    expect(scan.reasons.map(([item]) => item)).not.toContain("tools/src/main/java/com/tools/Tool.java#Tool");
+  });
+});
+

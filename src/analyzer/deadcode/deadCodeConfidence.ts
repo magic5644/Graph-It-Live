@@ -130,12 +130,14 @@ const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec", "e2e", "__fixtu
 // `.test.ts`, `.spec.ts`, `.e2e.ts`, and a kind before them: `.integration-test.ts`, `.e2e-spec.ts`.
 const TEST_FILE = /\.(?:(?:[a-z\d]+-)?(?:test|spec)|e2e)\.[^/.]+$/;
 const PYTHON_TEST_FILE = /(?:^test_[^/]*|_test|^conftest)\.py$/;
+// JUnit and Failsafe naming: `FooTest.java`, `FooTests.java`, `FooIT.java`, `TestFoo.java`.
+const JAVA_TEST_FILE = /^(?:\w+Tests?|\w*[a-z\d]IT|Test\w+)\.java$/;
 
 /** Test files and the files of test folders (a workspace-relative path with `/`). */
 export function isTestFile(relativePath: string): boolean {
   const segments = normalizePath(relativePath).split("/");
   const name = segments.pop() ?? "";
-  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || name.endsWith("_test.go") || segments.some((segment) => TEST_DIRS.has(segment));
+  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || name.endsWith("_test.go") || JAVA_TEST_FILE.test(name) || segments.some((segment) => TEST_DIRS.has(segment));
 }
 
 export interface ConfidenceInput {
