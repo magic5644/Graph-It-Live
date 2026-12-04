@@ -43,6 +43,7 @@ export const DEAD_CODE_EXTENSIONS = [
     ...SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS,
     ...GO_EXTENSIONS,
     ...JAVA_EXTENSIONS,
+    '.cs',
 ];
 
 // Unified regex for source files we analyze across extension/webview/mcp

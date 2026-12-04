@@ -188,6 +188,33 @@ suite('LM Tools Registration Test Suite', () => {
     assert.strictEqual(invalid.error, '"maxFiles" must be >= 1; got 0.', JSON.stringify(invalid));
   });
 
+  // #699: Go, Java and C# files are read by name; another file type is refused with the supported extensions.
+  test('find_unused_symbols reads Go, Java and C# files and refuses go.mod', async function () {
+    this.timeout(180000);
+    if (typeof vscode.lm.invokeTool !== 'function') {
+      this.skip();
+    }
+    const find = async (file: vscode.Uri): Promise<Record<string, unknown>> => {
+      const result = await vscode.lm.invokeTool('graph-it-live_find_unused_symbols', {
+        input: { filePath: file.fsPath, minConfidence: 'low', response_format: 'json' },
+        toolInvocationToken: undefined,
+      });
+      return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Record<string, unknown>;
+    };
+    for (const file of [
+      getProjectFile('go-project', 'models', 'user.go'),
+      getProjectFile('java-project', 'models', 'User.java'),
+      getProjectFile('csharp-project', 'Models', 'User.cs'),
+    ]) {
+      const json = await find(file);
+      assert.strictEqual(json.error, undefined, JSON.stringify(json));
+      assert.ok(String(json.relativePath).endsWith(vscode.workspace.asRelativePath(file, false).split('/').slice(-2).join('/')), JSON.stringify(json));
+      assert.ok(Number(json.totalExportedSymbols) > 0, JSON.stringify(json));
+    }
+    const refused = await find(getProjectFile('go-project', 'go.mod'));
+    assert.match(String(refused.error), /^Unsupported file type '\.mod' for the unused-export check: .*go\.mod\. Supported extensions: .*\.go, \.java, \.cs\./, JSON.stringify(refused));
+  });
+
   // #867: graph-it-live_find_decorators on a decorated fixture file, and a scope that matches nothing.
   test('find_decorators lists a decorated class and refuses a scope that matches nothing', async function () {
     this.timeout(180000);

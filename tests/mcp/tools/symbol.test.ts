@@ -183,7 +183,7 @@ describe("symbol tools", () => {
       setupWorkerState(spiderMock);
       const error = await executeFindUnusedSymbols({ filePath }).catch((e: unknown) => e as Error);
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toMatch(new RegExp(`for the unused-export check: ${name.replace(".", String.raw`\.`)}\\. Supported extensions: \\.ts, .*\\.go\\.`));
+      expect((error as Error).message).toMatch(new RegExp(`for the unused-export check: ${name.replace(".", String.raw`\.`)}\\. Supported extensions: \\.ts, .*\\.go, \\.java, \\.cs\\.`));
       expect((error as Error).message).not.toContain(tempDir);
       expect(spiderMock.findUnusedSymbols).not.toHaveBeenCalled();
     });

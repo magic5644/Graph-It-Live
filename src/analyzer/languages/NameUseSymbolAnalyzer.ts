@@ -1,19 +1,21 @@
 import path from "node:path";
 import type { Node, Parser } from "web-tree-sitter";
 import type { NameUses, SymbolDependency, SymbolInfo } from "../types";
+import { extractCSharpSymbols } from "./csharpSymbols";
 import { extractGoSymbols } from "./goSymbols";
 import { extractJavaSymbols } from "./javaSymbols";
 import { WasmParserFactory } from "./WasmParserFactory";
 
-export type NameUseLanguage = "go" | "java";
+export type NameUseLanguage = "go" | "java" | "csharp";
 
 const GRAMMARS: Record<NameUseLanguage, { grammar: string; extract: (root: Node, filePath: string) => { symbols: SymbolInfo[]; nameUses: NameUses } }> = {
   go: { grammar: "go", extract: extractGoSymbols },
   java: { grammar: "java", extract: extractJavaSymbols },
+  csharp: { grammar: "c_sharp", extract: extractCSharpSymbols },
 };
 
 /**
- * Exports and written names of Go and Java files for the dead-code scan (ADR-699), on the tree-sitter WASM grammars the
+ * Exports and written names of Go, Java and C# files for the dead-code scan (ADR-699), on the tree-sitter WASM grammars the
  * import parsers already load. Runs in the AST worker. No cross-file dependency: the scan reads uses by name.
  */
 export class NameUseSymbolAnalyzer {

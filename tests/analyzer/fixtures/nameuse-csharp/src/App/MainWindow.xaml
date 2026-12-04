@@ -1,0 +1,1 @@
+<Window x:Class="Acme.MainWindow"><TextBlock Text="{Binding Title}"/></Window>

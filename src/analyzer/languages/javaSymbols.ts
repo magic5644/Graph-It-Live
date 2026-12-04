@@ -126,7 +126,8 @@ export function extractJavaSymbols(root: Node, filePath: string): { symbols: Sym
     if (TYPE_DECLARATIONS[node.type]) visitType(node, undefined);
   }
   const { bare, members } = collectNames(root, JAVA_RULES);
-  return { symbols, nameUses: { bare: [...bare], members: [...members], supertypes: [...fileSupertypes(root)] } };
+  const types = root.descendantsOfType(Object.keys(TYPE_DECLARATIONS)).flatMap((declaration) => declaration.childForFieldName("name")?.text ?? []);
+  return { symbols, nameUses: { bare: [...bare], members: [...members], supertypes: [...fileSupertypes(root)], types: [...new Set(types)] } };
 }
 
 /** The names a method or field declares; none for another member. */

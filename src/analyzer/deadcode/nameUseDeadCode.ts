@@ -22,6 +22,12 @@ export interface NameUseIndex {
   byFolder: ReadonlyMap<string, readonly NameUseFile[]>;
   bareWriters: ReadonlyMap<string, readonly NameUseFile[]>;
   memberWriters: ReadonlyMap<string, readonly NameUseFile[]>;
+  /** The files whose types extend or implement a type, by its simple name */
+  subtypeFiles: ReadonlyMap<string, readonly NameUseFile[]>;
+  /** Types every file reads the members of bare (C# `global using static`) */
+  globalSupertypes: ReadonlySet<string>;
+  /** A type and its subtypes, transitively, computed once per scan and type */
+  families: Map<string, ReadonlySet<string>>;
 }
 
 /** Who writes an export's name: production files, test files. */
@@ -40,13 +46,39 @@ export function buildNameUseIndex(entries: ReadonlyArray<{ file: string; test: b
   const byFolder = new Map<string, NameUseFile[]>();
   const bareWriters = new Map<string, NameUseFile[]>();
   const memberWriters = new Map<string, NameUseFile[]>();
+  const subtypeFiles = new Map<string, NameUseFile[]>();
+  const globalSupertypes = new Set<string>();
   for (const { file, test, uses } of entries) {
     const entry: NameUseFile = { file, test, uses, bare: new Set(uses.bare), members: new Set(uses.members) };
     push(byFolder, path.posix.dirname(file), entry);
     for (const name of entry.bare) push(bareWriters, name, entry);
     for (const name of entry.members) push(memberWriters, name, entry);
+    for (const name of new Set(uses.supertypes)) push(subtypeFiles, name, entry);
+    for (const name of uses.globalSupertypes ?? []) globalSupertypes.add(name);
   }
-  return { byFolder, bareWriters, memberWriters };
+  return { byFolder, bareWriters, memberWriters, subtypeFiles, globalSupertypes, families: new Map() };
+}
+
+/**
+ * A type and every type declared in a file that extends it, directly or through another subtype (`C extends B extends A`).
+ * A file's supertypes are not tied to one of its types, so every type of a subtype's file joins: it only keeps exports alive.
+ */
+function family(owner: string, index: NameUseIndex): ReadonlySet<string> {
+  const cached = index.families.get(owner);
+  if (cached) return cached;
+  const types = new Set([owner]);
+  const queue = [owner];
+  for (let type = queue.pop(); type !== undefined; type = queue.pop()) {
+    for (const entry of index.subtypeFiles.get(type) ?? []) {
+      for (const subtype of entry.uses.types ?? []) {
+        if (types.has(subtype)) continue;
+        types.add(subtype);
+        queue.push(subtype);
+      }
+    }
+  }
+  index.families.set(owner, types);
+  return types;
 }
 
 function users(files: Iterable<NameUseFile>, keep: (entry: NameUseFile) => boolean): NameUsers {
@@ -91,7 +123,8 @@ export function topLevelName(symbol: SymbolInfo, target: string): string {
 /**
  * Stories J2, C2: a type is used when another file writes its name, bare or qualified; a method, field, property or
  * event when another file writes `.name` (Java `T::name`), or writes it bare in a type that extends or implements its
- * owner (or reads it through a static import, or is another part of a C# `partial` owner).
+ * owner, directly or through another subtype (or reads it through a static import, C# `global using static` included,
+ * or is another part of a C# `partial` owner).
  */
 export function typeMemberUsers(symbol: SymbolInfo, target: string, index: NameUseIndex): NameUsers {
   const name = symbol.name;
@@ -99,11 +132,10 @@ export function typeMemberUsers(symbol: SymbolInfo, target: string, index: NameU
   if (symbol.category === "class" || symbol.category === "interface" || !symbol.parentSymbolId) {
     return users([...(index.bareWriters.get(name) ?? []), ...(index.memberWriters.get(name) ?? [])], others);
   }
-  const owner = ownerName(symbol.parentSymbolId);
-  return users(
-    [...(index.memberWriters.get(name) ?? []), ...(index.bareWriters.get(name) ?? []).filter((entry) => entry.uses.supertypes.includes(owner))],
-    others,
-  );
+  const types = family(ownerName(symbol.parentSymbolId), index);
+  const everyFile = [...types].some((type) => index.globalSupertypes.has(type));
+  const readsBare = (entry: NameUseFile) => everyFile || entry.uses.supertypes.some((type) => types.has(type));
+  return users([...(index.memberWriters.get(name) ?? []), ...(index.bareWriters.get(name) ?? []).filter(readsBare)], others);
 }
 
 /** The other files that write `name`, bare or as a member, workspace-relative order left to the caller. */

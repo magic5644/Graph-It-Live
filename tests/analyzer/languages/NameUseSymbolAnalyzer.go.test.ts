@@ -49,6 +49,13 @@ var _ = func() { var Local = 1; _ = Local }
     expect(analyze(source).symbols.every((s) => s.entryPoint === undefined)).toBe(true);
   });
 
+  it("marks //export functions for cgo, and counts //go:linkname names as used", () => {
+    const { symbols, nameUses } = analyze("package p\n\n//export Callback\nfunc Callback() {}\n\n// export NotADirective\nfunc Plain() {}\n\n//go:linkname localNow runtime.Nanotime\nfunc localNow() int64\n\n//go:linkname Pushed\nfunc Pushed() {}\n");
+    expect(symbols.map((s) => [s.name, s.entryPoint])).toEqual([["Callback", "convention:cgo-export"], ["Plain", undefined], ["Pushed", undefined]]);
+    expect(nameUses.bare).toEqual(expect.arrayContaining(["localNow", "Nanotime", "Pushed"]));
+    expect(nameUses.bare).not.toContain("NotADirective");
+  });
+
   it("splits bare names from selected members; declarations, receivers, packages, comments and strings are no use", () => {
     const { nameUses } = analyze(`package p
 import (

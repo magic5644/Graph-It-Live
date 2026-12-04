@@ -251,11 +251,15 @@ describe("isTestFile", () => {
     // #728: Playwright / Jest conventions
     "apps/web/playwright/login.e2e.ts", "apps/web/playwright/fixtures/users.ts", "src/x/__fixtures__/event.fixture.ts",
     "src/__mocks__/fs.ts", "cypress/support/commands.ts", "lib/x.integration-test.ts", "api/x.controller.e2e-spec.ts", "src/a.unit-test.js",
+    // #699: Go, Java, .NET
+    "pkg/store_test.go", "src/FooTest.java", "src/FooTests.java", "src/FooIT.java", "src/TestFoo.java", "src/Test2Foo.java",
+    "Acme.Tests/A.cs", "src/Acme.UnitTests/A.cs", "Acme.IntegrationTests\\A.cs", "Acme.Test/A.cs",
   ])("treats %s as a test file", (file) => {
     expect(isTestFile(file)).toBe(true);
   });
 
-  it.each(["src/latest.ts", "src/testing.ts", "src/contest.py", "src/attest_test_helper.ts", "spec.ts", "src/protest.spec", "src/e2e.ts", "src/playwright.ts", "src/mocks/x.ts", "src/latest-test.ts", "src/contest-spec.md"])(
+  it.each(["src/latest.ts", "src/testing.ts", "src/contest.py", "src/attest_test_helper.ts", "spec.ts", "src/protest.spec", "src/e2e.ts", "src/playwright.ts", "src/mocks/x.ts", "src/latest-test.ts", "src/contest-spec.md",
+    "pkg/store_test.go.txt", "src/Testimonial.java", "src/Testable.java", "src/Contest.java", "src/Latest.java", "Acme.Testing/A.cs", "AcmeTests/A.cs"])(
     "treats %s as production code",
     (file) => {
       expect(isTestFile(file)).toBe(false);

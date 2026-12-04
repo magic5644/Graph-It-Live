@@ -18,7 +18,7 @@ export type DeadCodeConfidence = "high" | "medium" | "low";
  * - `convention:decorated`: a decorator may register the definition by reference (`@app.route`, `@click.command`,
  *   `@pytest.fixture`), or a Java annotation or C# attribute lets a framework call it by reflection, which no import
  *   shows. `medium`.
- * - `convention:implements`: Java `@Override`, C# `override` or an explicit interface implementation, any Go method: it
+ * - `convention:implements`: Java `@Override`, C# `override`, any Go method: it
  *   may fulfil a supertype contract whose caller is outside the workspace (`compareTo` called by a sort). `medium`.
  * - `named-in-own-file`: the name is written again in its own file (comments aside): code of the file may use it,
  *   so deleting it may break the file; dropping the `export` keyword may be the fix. `medium`.
@@ -131,13 +131,15 @@ const TEST_DIRS = new Set(["test", "tests", "__tests__", "spec", "e2e", "__fixtu
 const TEST_FILE = /\.(?:(?:[a-z\d]+-)?(?:test|spec)|e2e)\.[^/.]+$/;
 const PYTHON_TEST_FILE = /(?:^test_[^/]*|_test|^conftest)\.py$/;
 // JUnit and Failsafe naming: `FooTest.java`, `FooTests.java`, `FooIT.java`, `TestFoo.java`.
-const JAVA_TEST_FILE = /^(?:\w+Tests?|\w*[a-z\d]IT|Test\w+)\.java$/;
+const JAVA_TEST_FILE = /^(?:\w+Tests?|\w*[a-z\d]IT|Test[A-Z\d_]\w*)\.java$/;
+// .NET test project folders: `Acme.Tests`, `Acme.UnitTests`, `Acme.IntegrationTests`.
+const DOTNET_TEST_PROJECT = /\.(?:Unit|Integration|Functional|Acceptance)?Tests?$/;
 
 /** Test files and the files of test folders (a workspace-relative path with `/`). */
 export function isTestFile(relativePath: string): boolean {
   const segments = normalizePath(relativePath).split("/");
   const name = segments.pop() ?? "";
-  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || name.endsWith("_test.go") || JAVA_TEST_FILE.test(name) || segments.some((segment) => TEST_DIRS.has(segment));
+  return TEST_FILE.test(name) || PYTHON_TEST_FILE.test(name) || name.endsWith("_test.go") || JAVA_TEST_FILE.test(name) || segments.some((segment) => TEST_DIRS.has(segment) || DOTNET_TEST_PROJECT.test(segment));
 }
 
 export interface ConfidenceInput {
