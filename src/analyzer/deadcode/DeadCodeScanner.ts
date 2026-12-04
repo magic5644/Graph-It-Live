@@ -1,4 +1,6 @@
+import path from "node:path";
 import type { Spider } from "../Spider";
+import { DEAD_CODE_EXTENSIONS } from "../../shared/constants";
 import { getRelativePath } from "../../shared/path";
 import { validateWorkspacePath } from "../../shared/pathSecurity";
 import { unresolvedImportsField, unresolvedImportsReaching, type UnresolvedImport, type UnresolvedImportsField } from "../utils/unresolvedImports";
@@ -67,6 +69,16 @@ export function confidenceHint(byConfidence: Record<DeadCodeConfidence, number>,
   return `${counts}-confidence item(s) not listed: pass minConfidence ${hidden.at(-1)} to list them.`;
 }
 
+/** Throws when the unused-export check does not read `filePath`'s language: never an empty success (story F2). */
+export function assertUnusedExportsSupported(filePath: string, rootDir: string): void {
+  const ext = path.extname(filePath).toLowerCase();
+  if ((DEAD_CODE_EXTENSIONS as readonly string[]).includes(ext)) return;
+  throw new Error(
+    `Unsupported file type '${ext || path.basename(filePath)}' for the unused-export check: ${getRelativePath(filePath, rootDir)}. ` +
+      `Supported extensions: ${DEAD_CODE_EXTENSIONS.join(", ")}. Run the check on a source file of one of these languages, or on a folder.`,
+  );
+}
+
 export async function scanDeadCode(
   spider: Spider,
   rootDir: string,
@@ -88,7 +100,9 @@ export async function scanDeadCode(
       unusedSymbols: listed,
     }];
   });
-  const hint = confidenceHint(byConfidence, minConfidence);
+  const hint = rawResult.scannedFiles === 0
+    ? `No source file the unused-export check reads in ${getRelativePath(scopePath, rootDir) || "."}: it reads ${DEAD_CODE_EXTENSIONS.join(", ")} files.`
+    : confidenceHint(byConfidence, minConfidence);
 
   return {
     rootDir,

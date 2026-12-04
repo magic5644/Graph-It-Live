@@ -911,6 +911,11 @@ export class Spider {
     return this.symbolService.findUnusedSymbols(filePath);
   }
 
+  /** Exported symbols as the unused-export check counts them (Go included, ADR-699). */
+  getExportedSymbols(filePath: string): Promise<import('./types').SymbolInfo[]> {
+    return this.symbolService.getExportedSymbols(filePath);
+  }
+
   async scanDeadCode(
     scopePath?: string,
     options?: { maxFiles?: number; signal?: AbortSignal; onProgress?: (done: number, total: number) => void }

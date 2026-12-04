@@ -266,8 +266,35 @@ export interface SymbolInfo {
   category: "function" | "class" | "variable" | "interface" | "type" | "other";
   /** The module's default export, listed under its declared name (`export default function Panel` is `Panel`) */
   isDefaultExport?: boolean;
-  /** Python: the definition has decorators, which may register it by reference (routes, commands, fixtures) */
+  /**
+   * Python decorators, Java annotations, C# attributes: the definition (or, Java and C#, its enclosing type) carries
+   * one, which may register it by reference (routes, commands, fixtures, injection)
+   */
   isDecorated?: boolean;
+  /**
+   * Java `@Override`, C# `override` or an explicit interface implementation, any Go method: it may fulfil a supertype
+   * contract whose caller is outside the workspace
+   */
+  overrides?: boolean;
+  /** Go, Java, C#: called by the runtime or a test runner, never by the workspace (`convention:main`, `convention:test-function`) */
+  entryPoint?: string;
+}
+
+/**
+ * Go, Java, C#: the names a file writes, as the dead-code scan reads them (ADR-699). Declaration names excluded;
+ * comments and strings are not code.
+ */
+export interface NameUses {
+  /** Names written alone: `f()`, `T`, `x` */
+  bare: string[];
+  /** Names written as the member of an access: `x.name`, `pkg.Name`, Java `T::name`, a qualified name's last part */
+  members: string[];
+  /** Simple names of the types this file's types extend or implement, a `partial` type's own name, a static import's type */
+  supertypes: string[];
+  /** Go: the package clause */
+  packageName?: string;
+  /** Go: the file has a dot import (`import . "x"`): its bare names may use an imported package's exports */
+  dotImport?: boolean;
 }
 
 export interface SymbolDependency {

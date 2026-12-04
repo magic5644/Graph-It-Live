@@ -1239,7 +1239,7 @@ describe('LmToolsService', () => {
     const fail = () => Promise.reject(new Error('analyzer failed'));
     const spider = {
       findReferencingFilesThroughBarrels: fail, analyze: fail, crawl: fail, getSymbolGraph: fail,
-      findUnusedSymbols: fail, getSymbolDependents: fail, verifyDependencyUsage: fail,
+      findUnusedSymbols: fail, getExportedSymbols: fail, getSymbolDependents: fail, verifyDependencyUsage: fail,
       traceFunctionExecution: fail, buildFullIndex: fail, scanDeadCode: fail,
       clearCache: vi.fn(),
       invalidateFile: () => { throw new Error('analyzer failed'); },
@@ -1463,7 +1463,7 @@ describe('LmToolsService', () => {
           { name: 'unused', kind: 'function', line: 5, confidence: 'high' },
           { name: 'entry', kind: 'function', line: 9, confidence: 'low' },
         ]),
-        getSymbolGraph: vi.fn().mockResolvedValue({ symbols: fileSymbols, dependencies: [] }),
+        getExportedSymbols: vi.fn().mockResolvedValue(fileSymbols.filter((s: { isExported?: boolean }) => s.isExported)),
       };
       new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
 
@@ -1485,12 +1485,22 @@ describe('LmToolsService', () => {
     it('find_unused_symbols lists lower levels on request and rejects an unknown level', async () => {
       const spider = {
         findUnusedSymbols: vi.fn().mockResolvedValue([{ name: 'entry', kind: 'function', line: 9, confidence: 'low' }]),
-        getSymbolGraph: vi.fn().mockResolvedValue({ symbols, dependencies: [] }),
+        getExportedSymbols: vi.fn().mockResolvedValue(symbols),
       };
       new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
 
       expect(await invokeTool('graph-it-live_find_unused_symbols', { filePath: A, minConfidence: 'low' })).toMatchObject({ unusedCount: 1 });
       expect(JSON.stringify(await invokeTool('graph-it-live_find_unused_symbols', { filePath: A, minConfidence: 'sure' }))).toContain('minConfidence');
+    });
+
+    it('find_unused_symbols refuses a language the check does not read, naming the supported extensions (#699)', async () => {
+      const spider = { findUnusedSymbols: vi.fn(), getExportedSymbols: vi.fn() };
+      new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
+
+      const result = await invokeTool('graph-it-live_find_unused_symbols', { filePath: 'src/Main.kt' });
+
+      expect(JSON.stringify(result)).toMatch(/Unsupported file type '\.kt' for the unused-export check: src\/Main\.kt\. Supported extensions: .*\.go/);
+      expect(spider.findUnusedSymbols).not.toHaveBeenCalled();
     });
   });
 

@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { SymbolDependency, SymbolInfo } from "../types";
+import type { NameUses, SymbolDependency, SymbolInfo } from "../types";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 
@@ -31,7 +31,8 @@ export function ensureGitignore(cacheDir: string): void {
   }
 }
 
-export type SymbolGraph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[] };
+/** `nameUses`: Go, Java and C# only (ADR-699). */
+export type SymbolGraph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses };
 
 /**
  * One file's AST analyses, valid while its content hashes to `hash`: JSON text with the file's own path

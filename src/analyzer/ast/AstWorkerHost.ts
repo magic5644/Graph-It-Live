@@ -19,7 +19,7 @@ import type {
   SignatureInfo,
   TypeAliasInfo,
 } from '../SignatureAnalyzer';
-import type { SymbolDependency, SymbolInfo } from '../types';
+import type { NameUses, SymbolDependency, SymbolInfo } from '../types';
 import type { WorkerRequest, WorkerResponse } from './AstWorkerProtocol';
 
 const log = getLogger('AstWorkerHost');
@@ -180,14 +180,14 @@ export class AstWorkerHost {
   public async analyzeFile(
     filePath: string,
     content: string
-  ): Promise<{ symbols: SymbolInfo[]; dependencies: SymbolDependency[] }> {
+  ): Promise<{ symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses }> {
     const result = await this.sendRequest({
       type: 'analyzeFile',
       id: 0, // will be set by sendRequest
       filePath,
       content,
     });
-    return result as { symbols: SymbolInfo[]; dependencies: SymbolDependency[] };
+    return result as { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses };
   }
 
   /**

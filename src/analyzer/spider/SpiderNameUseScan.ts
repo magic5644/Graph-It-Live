@@ -1,0 +1,144 @@
+import path from 'node:path';
+import { mapWithConcurrency } from '../../shared/concurrency';
+import { getLogger } from '../../shared/logger';
+import { getRelativePath } from '../../shared/path';
+import type { FileReader } from '../FileReader';
+import { SourceFileCollector } from '../SourceFileCollector';
+import type { Dependency, NameUses, SpiderConfig, SymbolDependency, SymbolInfo } from '../types';
+import { normalizePath } from '../types';
+import { classifyUnused, isGeneratedFile, isTestFile, type ExcludedExport, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
+import { declaredReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
+import { buildNameUseIndex, goNameUsers, namedInOwnFile, type NameUseIndex, type NameUsers } from '../deadcode/nameUseDeadCode';
+
+const log = getLogger('SpiderNameUseScan');
+
+/** Files whose unused exports the scan reads by name (ADR-699). */
+export const NAME_USE_FILE = /\.go$/i;
+
+const READ_CONCURRENCY = 8;
+
+type Graph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses };
+
+/** Shared by the targets of one scan: each language's files analysed once, each Go package's importers looked up once. */
+export interface NameUseContext {
+  /** Each file read and analysed once per scan, whether as a target or for the index */
+  analyses?: Map<string, Promise<{ generated: boolean; graph: Graph }>>;
+  indexes?: Map<string, Promise<NameUseIndex>>;
+  importers?: Map<string, Promise<string[]>>;
+}
+
+export interface NameUseDeps {
+  analyze: (file: string, content: string) => Promise<Graph>;
+  fileReader: FileReader;
+  findReferencingFiles: (file: string) => Promise<Dependency[]>;
+  getConfig: () => SpiderConfig;
+}
+
+/**
+ * Unused exports of a Go file (ADR-699, stories G1–G7): its exports against the names the files that see them write.
+ * Declared entry points and runtime conventions go to `excluded` with their reason.
+ */
+export class SpiderNameUseScan {
+  constructor(private readonly deps: NameUseDeps) {}
+
+  async findUnused(target: string, context: NameUseContext, entryPoints: DeclaredEntryPoints, excluded?: ExcludedExport[]): Promise<UnusedSymbol[]> {
+    const { generated, graph } = await this.analysis(target, context);
+    const own = graph.nameUses;
+    const exported = graph.symbols.filter((symbol) => symbol.isExported);
+    if (!own || exported.length === 0) return [];
+
+    const index = await this.languageIndex(path.extname(target).toLowerCase(), context);
+    const folder = path.posix.dirname(target);
+    const importerPaths = await this.packageImporters(folder, index, context);
+    const importerSet = new Set(importerPaths);
+    const testFile = isTestFile(this.relative(target));
+
+    const unused: Array<{ symbol: SymbolInfo; users: NameUsers }> = [];
+    for (const symbol of exported) {
+      const reason = symbol.entryPoint ?? declaredReason(entryPoints, target, symbol.name);
+      if (reason) {
+        excluded?.push({ filePath: target, name: symbol.name, kind: symbol.kind, line: symbol.line, reason });
+        continue;
+      }
+      const users = goNameUsers(symbol, target, index, importerSet);
+      if (!users.production && !(testFile && users.test)) unused.push({ symbol, users });
+    }
+    // A member of an unused type goes with it: only the type is listed.
+    const unusedIds = new Set(unused.map(({ symbol }) => symbol.id));
+    // `package main` runs: its files call each other with no import.
+    const siblings = (index.byFolder.get(folder) ?? []).filter((entry) => entry.file !== target).map((entry) => entry.file);
+    const importers = (own.packageName === 'main' ? siblings : importerPaths).map((file) => this.relative(file));
+    return unused
+      .filter(({ symbol }) => !symbol.parentSymbolId || !unusedIds.has(symbol.parentSymbolId))
+      .map(({ symbol, users }) => ({
+        ...symbol,
+        ...classifyUnused({
+          importers,
+          testOnlyUse: users.test,
+          testFile,
+          decorated: symbol.isDecorated,
+          implements: symbol.overrides,
+          namedInOwnFile: namedInOwnFile(symbol, own),
+          generated,
+          dynamicLoads: [],
+        }),
+      }));
+  }
+
+  /** Every workspace file with `extension`, analysed once per scan; an unreadable file is left out with a warning. */
+  private languageIndex(extension: string, context: NameUseContext): Promise<NameUseIndex> {
+    context.indexes ??= new Map();
+    let index = context.indexes.get(extension);
+    if (!index) {
+      index = this.readLanguageFiles(extension, context).then(buildNameUseIndex);
+      context.indexes.set(extension, index);
+    }
+    return index;
+  }
+
+  /** Kept per scan without the file text: a large workspace's sources would stay in memory. */
+  private analysis(file: string, context: NameUseContext): Promise<{ generated: boolean; graph: Graph }> {
+    context.analyses ??= new Map();
+    let analysis = context.analyses.get(file);
+    if (!analysis) {
+      analysis = this.deps.fileReader.readFile(file).then(async (content) => ({ generated: isGeneratedFile(content), graph: await this.deps.analyze(file, content) }));
+      context.analyses.set(file, analysis);
+    }
+    return analysis;
+  }
+
+  private async readLanguageFiles(extension: string, context: NameUseContext): Promise<Array<{ file: string; test: boolean; uses: NameUses }>> {
+    const { rootDir, excludeNodeModules } = this.deps.getConfig();
+    const collector = new SourceFileCollector({ excludeNodeModules: excludeNodeModules ?? true });
+    const paths = (await collector.collectFiles(rootDir, (name) => name.toLowerCase().endsWith(extension))).map(normalizePath);
+    const files = await mapWithConcurrency(paths, READ_CONCURRENCY, async (file) => {
+      try {
+        const uses = (await this.analysis(file, context)).graph.nameUses;
+        return uses ? { file, test: isTestFile(this.relative(file)), uses } : undefined;
+      } catch (error) {
+        log.warn('Dead-code scan: cannot read the names of', file, error instanceof Error ? error.message : String(error));
+        return undefined;
+      }
+    });
+    return files.filter((entry) => entry !== undefined);
+  }
+
+  /** The files outside `folder` that import its Go package (the reverse index links an import to one of its files). */
+  private packageImporters(folder: string, index: NameUseIndex, context: NameUseContext): Promise<string[]> {
+    context.importers ??= new Map();
+    let importers = context.importers.get(folder);
+    if (!importers) {
+      const own = index.byFolder.get(folder) ?? [];
+      importers = Promise.all(own.map((entry) => this.deps.findReferencingFiles(entry.file))).then((lists) =>
+        [...new Set(lists.flat().map((dep) => normalizePath(dep.path)))]
+          .filter((file) => path.posix.dirname(file) !== folder)
+          .sort((a, b) => a.localeCompare(b)));
+      context.importers.set(folder, importers);
+    }
+    return importers;
+  }
+
+  private relative(file: string): string {
+    return getRelativePath(file, this.deps.getConfig().rootDir);
+  }
+}

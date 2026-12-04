@@ -308,8 +308,9 @@ describe("SymbolAnalysisCache", () => {
 
     it("analyzes each file once, then nothing while unchanged, then only the changed file", async () => {
       const cold = await run();
-      expect(cold.analyzed).toEqual(expect.arrayContaining(["src/Widget.vue", "src/a.ts", "src/lib.py", "src/lib.rs"]));
-      expect(cold.analyzed).not.toContain("src/main.go");
+      // Go is read by name since #699 (ADR-699): analysed once too, and cached like the others.
+      expect(cold.analyzed).toEqual(expect.arrayContaining(["src/Widget.vue", "src/a.ts", "src/lib.py", "src/lib.rs", "src/main.go"]));
+      expect(cold.analyzed.filter((file) => file === "src/main.go")).toHaveLength(1);
       expect(cold.internal.length).toBeGreaterThan(0);
 
       const warm = await run();
