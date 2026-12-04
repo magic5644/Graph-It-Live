@@ -101,6 +101,10 @@ function detectLanguage(filePath: string): 'python' | 'rust' | 'typescript' | Na
   if (language === 'go' || language === 'java') {
     return language;
   }
+  // A `.csproj` is a project file, not C# source.
+  if (language === 'csharp' && /\.cs$/i.test(filePath)) {
+    return 'csharp';
+  }
   if (language === 'python') {
     return 'python';
   }
@@ -146,7 +150,7 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
             message.content
           );
           result = { symbols, dependencies };
-        } else if (language === 'go' || language === 'java') {
+        } else if (language === 'go' || language === 'java' || language === 'csharp') {
           const analyzer = nameUseAnalyzer(language);
           await analyzer.ensureInitialized();
           result = analyzer.analyzeFileContent(message.filePath, message.content);

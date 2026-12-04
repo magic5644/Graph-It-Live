@@ -15,7 +15,7 @@ import type { CliOutputFormat } from "../formatter";
 import { formatOutput } from "../formatter";
 import { readChoiceOption } from "../options";
 import type { CliRuntime } from "../runtime";
-import { parseSymbolRef } from "../symbols";
+import { parseTargetRef } from "../symbols";
 
 export async function run(
   args: string[],
@@ -61,7 +61,7 @@ export async function run(
   }
 
   // File argument → existing per-file unused symbol check
-  const ref = parseSymbolRef(candidatePath, runtime.workspaceRoot);
+  const ref = parseTargetRef(positional[0], runtime.workspaceRoot);
 
   const result = await executeFindUnusedSymbols({
     filePath: ref.filePath,

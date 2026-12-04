@@ -43,6 +43,19 @@ describe('check command', () => {
     expect(mocks.executeScanDeadCode).toHaveBeenCalledWith(expected, undefined, expect.any(Function));
   });
 
+  // #699: a missing file or one outside the workspace is named as typed or workspace-relative, never by its absolute path.
+  it.each([
+    [['src/missing.go'], /^File not found: src\/missing\.go\./, 1],
+    [['../elsewhere/x.go'], /^File path "\.\.\/elsewhere\/x\.go" resolves outside workspace/, 5],
+  ])('refuses %j without an absolute path', async (args, message, exitCode) => {
+    const error = await run(args, runtime(), 'json').catch((e: unknown) => e as Error);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(message);
+    expect((error as Error).message).not.toContain(root);
+    expect(classifyError(error).exitCode).toBe(exitCode);
+    expect(mocks.executeFindUnusedSymbols).not.toHaveBeenCalled();
+  });
+
   it('scans a folder given before or after --minConfidence', async () => {
     await run(['--minConfidence', 'medium', 'src'], runtime(), 'json');
     await run(['src', '--minConfidence', 'medium'], runtime(), 'json');

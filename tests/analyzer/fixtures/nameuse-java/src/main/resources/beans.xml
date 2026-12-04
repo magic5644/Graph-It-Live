@@ -1,0 +1,1 @@
+<beans><bean class="com.acme.XmlBean" init-method="start"/></beans>

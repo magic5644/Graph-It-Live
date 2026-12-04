@@ -86,6 +86,17 @@ function addValues(declaration: Node, add: Add): void {
   }
 }
 
+/** Directives are comments the toolchain reads: `//export F` exposes F to C, `//go:linkname local pkg.remote` links by name. */
+function applyDirectives(root: Node, symbols: SymbolInfo[], bare: Set<string>): void {
+  for (const comment of root.namedChildren.filter((node) => node.type === "comment")) {
+    const exported = /^\/\/export\s+(\w+)/.exec(comment.text)?.[1];
+    const symbol = symbols.find((candidate) => candidate.name === exported && !candidate.parentSymbolId);
+    if (symbol) symbol.entryPoint = "convention:cgo-export";
+    const linked = /^\/\/go:linkname\s+(\S+)(?:\s+(\S+))?/.exec(comment.text)?.slice(1) ?? [];
+    for (const name of linked.filter(Boolean)) bare.add(name.slice(name.lastIndexOf(".") + 1));
+  }
+}
+
 /**
  * The exports of a Go file (stories G1, G2, G5) and the names it writes. Exports are the top-level functions, types,
  * variables and constants with a capitalised name, and the capitalised methods of a capitalised type (`overrides`:
@@ -109,6 +120,7 @@ export function extractGoSymbols(root: Node, filePath: string): { symbols: Symbo
   const packageName = root.namedChildren.find((node) => node.type === "package_clause")?.namedChildren[0]?.text;
   const dotImport = root.namedChildren.some((node) => node.type === "import_declaration" && node.descendantsOfType("dot").length > 0);
   const { bare, members } = collectNames(root, GO_RULES);
+  applyDirectives(root, symbols, bare);
   return {
     symbols,
     nameUses: { bare: [...bare], members: [...members], supertypes: [], ...(packageName ? { packageName } : {}), ...(dotImport ? { dotImport } : {}) },

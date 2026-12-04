@@ -97,6 +97,7 @@ public class A extends Base implements I, a.b.K<T> {
   it("collects the supertypes of every type of the file, exported or not", () => {
     const { nameUses } = analyze("package a;\nclass Hidden extends Base { private static class Deep implements Deeper {} }\ninterface J extends K {}\n");
     expect(nameUses.supertypes).toEqual(expect.arrayContaining(["Base", "Deeper", "K"]));
+    expect(nameUses.types).toEqual(["Hidden", "Deep", "J"]);
   });
 
   it("keeps the declarations around a syntax error inside a body", () => {

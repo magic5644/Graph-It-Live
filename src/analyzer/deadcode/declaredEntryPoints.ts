@@ -16,8 +16,13 @@ const CODEGEN_FILE_NAMES = ["codegen.yml", "codegen.yaml", "codegen.ts", "codege
 const JAVA_BUILD_FILE_NAMES = ["pom.xml", "build.gradle", "build.gradle.kts"];
 
 export const MANIFEST_FILE_NAMES: ReadonlySet<string> = new Set([
-  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", "go.mod", ...JAVA_BUILD_FILE_NAMES, "module-info.java", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
+  "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Cargo.toml", "go.mod", ...JAVA_BUILD_FILE_NAMES, "module-info.java", "Directory.Build.props", ...SERVERLESS_FILE_NAMES, ...SAM_FILE_NAMES, ...CODEGEN_FILE_NAMES,
 ]);
+
+/** Manifests by name, and C# project files (`<name>.csproj`). */
+export function isManifestFile(name: string): boolean {
+  return MANIFEST_FILE_NAMES.has(name) || name.endsWith(".csproj");
+}
 
 /** Every export of the file is used. */
 export const WHOLE_FILE = "*";
@@ -82,7 +87,8 @@ export function collectDeclaredEntryPoints(sources: EntryPointSources): { entryP
   for (const manifest of sources.manifests) {
     // A BOM (common in files written on Windows) is not JSON or TOML.
     const text = manifest.text.replace(/^\uFEFF/, "");
-    MANIFEST_READERS[path.posix.basename(manifest.file)]?.({ ...manifest, text }, getRelativePath(manifest.file, sources.rootDir), sources, collected);
+    const name = path.posix.basename(manifest.file);
+    (MANIFEST_READERS[name] ?? (name.endsWith(".csproj") ? csprojEntries : undefined))?.({ ...manifest, text }, getRelativePath(manifest.file, sources.rootDir), sources, collected);
   }
   for (const file of sources.files) {
     if (path.posix.basename(file) === "__main__.py") collected.entries.push({ file, name: WHOLE_FILE, source: "declared:__main__.py" });
@@ -491,6 +497,42 @@ function javaServiceEntries(sources: EntryPointSources, out: Collected): void {
         if (file.endsWith(suffix)) out.entries.push({ file, name, source });
       }
     }
+  }
+}
+
+// C#
+
+/** NuGet package metadata: an SDK project packs by default, these say it is meant to. */
+const NUGET_MARKERS = /<(?:PackageId|PackageTags|PackageProjectUrl|PackageLicense\w*|PackageReadmeFile|PackageIcon\w*|PackageDescription)>|<GeneratePackageOnBuild>\s*true|<IsPackable>\s*true/i;
+// Test frameworks by package prefix: `xunit`, `xunit.v3`, `NUnit`, `MSTest.TestFramework`, `TUnit`, the test SDK.
+const TEST_PROJECT = /<IsTestProject>\s*true|Include="(?:xunit|nunit|mstest|tunit|microsoft\.net\.test\.sdk)/i;
+const EXE_PROJECT = /<OutputType>\s*(?:Exe|WinExe)\s*</i;
+const NOT_PACKABLE = /<IsPackable>\s*false/i;
+
+/**
+ * Stories C5, C6: a library project published as a NuGet package (package metadata in its `.csproj` or a
+ * `Directory.Build.props` above it; not `Exe`, not `IsPackable` false) exposes its `public` API to other projects: every
+ * `.cs` file of the project is declared. A test project (xunit, NUnit, MSTest, `IsTestProject`) is run by its test runner.
+ * The files of a nested project belong to it.
+ * shortcut: a test project's files are excluded, not read as tests, so a use from one still counts as production; the
+ * usual `*.Tests` folders and `test/` trees are tests by path (isTestFile).
+ */
+function csprojEntries(manifest: Manifest, rel: string, sources: EntryPointSources, out: Collected): void {
+  const dir = path.posix.dirname(manifest.file);
+  const props = sources.manifests.filter((other) => {
+    const otherDir = path.posix.dirname(other.file);
+    return path.posix.basename(other.file) === "Directory.Build.props" && (otherDir === dir || dir.startsWith(`${otherDir}/`));
+  });
+  const test = TEST_PROJECT.test(manifest.text) || props.some((other) => /<IsTestProject>\s*true/i.test(other.text));
+  const published = !test && !EXE_PROJECT.test(manifest.text) && ![manifest, ...props].some((other) => NOT_PACKABLE.test(other.text)) && [manifest, ...props].some((other) => NUGET_MARKERS.test(other.text));
+  if (!test && !published) return;
+  const nested = sources.manifests
+    .filter((other) => other.file.endsWith(".csproj"))
+    .map((other) => path.posix.dirname(other.file))
+    .filter((other) => other !== dir && other.startsWith(`${dir}/`));
+  const source = test ? `convention:test-project` : `declared:${rel}#package`;
+  for (const file of sources.files) {
+    if (/\.cs$/i.test(file) && file.startsWith(`${dir}/`) && !nested.some((other) => file.startsWith(`${other}/`))) out.entries.push({ file, name: WHOLE_FILE, source });
   }
 }
 

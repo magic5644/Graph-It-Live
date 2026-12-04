@@ -13,8 +13,17 @@ import { buildNameUseIndex, goNameUsers, namedInOwnFile, topLevelName, typeMembe
 const log = getLogger('SpiderNameUseScan');
 
 /** Files whose unused exports the scan reads by name (ADR-699). */
-export const NAME_USE_FILE = /\.(?:go|java)$/i;
+export const NAME_USE_FILE = /\.(?:go|java|cs)$/i;
 const GO_FILE = /\.go$/i;
+/**
+ * Markup that names a language's code: C# Razor views and components, XAML bindings and `x:Class`, Web Forms pages;
+ * Java Spring, MyBatis and `web.xml` configurations (fully qualified class names), JSP pages and tags.
+ */
+const MARKUP_READERS: Readonly<Record<string, RegExp>> = {
+  '.cs': /\.(?:cshtml|razor|xaml|axaml|aspx|ascx)$/i,
+  '.java': /\.(?:xml|jsp|jspx|tag)$/i,
+};
+const IDENTIFIER = /[A-Za-z_]\w*/g;
 
 const READ_CONCURRENCY = 8;
 
@@ -36,7 +45,7 @@ export interface NameUseDeps {
 }
 
 /**
- * Unused exports of a Go or Java file (ADR-699, stories G1–G7, J1–J6): its exports against the names the files that see them write.
+ * Unused exports of a Go, Java or C# file (ADR-699, stories G1–G7, J1–J6, C1–C6): its exports against the names the files that see them write.
  * Declared entry points and runtime conventions go to `excluded` with their reason.
  */
 export class SpiderNameUseScan {
@@ -119,10 +128,12 @@ export class SpiderNameUseScan {
   private async readLanguageFiles(extension: string, context: NameUseContext): Promise<Array<{ file: string; test: boolean; uses: NameUses }>> {
     const { rootDir, excludeNodeModules } = this.deps.getConfig();
     const collector = new SourceFileCollector({ excludeNodeModules: excludeNodeModules ?? true });
-    const paths = (await collector.collectFiles(rootDir, (name) => name.toLowerCase().endsWith(extension))).map(normalizePath);
+    const markup = MARKUP_READERS[extension];
+    const isMarkup = (name: string) => markup?.test(name) === true;
+    const paths = (await collector.collectFiles(rootDir, (name) => name.toLowerCase().endsWith(extension) || isMarkup(name))).map(normalizePath);
     const files = await mapWithConcurrency(paths, READ_CONCURRENCY, async (file) => {
       try {
-        const uses = (await this.analysis(file, context)).graph.nameUses;
+        const uses = isMarkup(file) ? await this.markupNames(file) : (await this.analysis(file, context)).graph.nameUses;
         return uses ? { file, test: isTestFile(this.relative(file)), uses } : undefined;
       } catch (error) {
         log.warn('Dead-code scan: cannot read the names of', file, error instanceof Error ? error.message : String(error));
@@ -130,6 +141,16 @@ export class SpiderNameUseScan {
       }
     });
     return files.filter((entry) => entry !== undefined);
+  }
+
+  /**
+   * Every identifier of a markup file, as a bare name and a member: `@Model.Title`, `<Counter />`, `{Binding Title}`,
+   * `class="com.acme.Foo"`.
+   * shortcut: markup words count too, which can only keep an export alive; parse the markup if one hides a dead export.
+   */
+  private async markupNames(file: string): Promise<NameUses> {
+    const names = [...new Set((await this.deps.fileReader.readFile(file)).match(IDENTIFIER) ?? [])];
+    return { bare: names, members: names, supertypes: [] };
   }
 
   /** The files outside `folder` that import its Go package (the reverse index links an import to one of its files). */

@@ -582,3 +582,55 @@ describe("declaredEntryPoints - deployment manifests (#757)", () => {
     expect(deploy(["ab/index.ts"], { "a/Dockerfile": ["index.handler"] }).entries).toEqual([]);
   });
 });
+
+describe("declaredEntryPoints - Go, Java, C# (#699)", () => {
+  /** The same workspace under `root`: a POSIX root, or a Windows drive root once normalized. */
+  const run = (root: string) => {
+    const at = (relative: string) => `${root}/${relative}`;
+    const files = [
+      "go/api/api.go", "go/internal/x/x.go", "go/cmd/main.go", "go/api/api_test.go", "go/nested/n.go",
+      "lib/src/main/java/a/Api.java", "app/src/main/java/a/App.java", "mod/src/main/java/a/api/Pub.java", "mod/src/main/java/a/impl/Impl.java",
+      "cs/Lib/Api.cs", "cs/Lib/Inner/Inner.cs", "cs/Lib/Inner/Inner.csproj", "cs/Tool/Tool.cs", "cs/Off/Off.cs", "cs/Plain/Plain.cs", "cs/Tests/T.cs",
+    ];
+    const input: EntryPointSources = {
+      rootDir: root,
+      files: new Set(files.map(at)),
+      manifests: [
+        { file: at("go/go.mod"), text: "module example.com/go\n" },
+        { file: at("go/nested/go.mod"), text: "module example.com/nested\n" },
+        { file: at("lib/pom.xml"), text: "<project><distributionManagement><repository/></distributionManagement></project>" },
+        { file: at("app/pom.xml"), text: "<project/>" },
+        { file: at("mod/pom.xml"), text: "<project><distributionManagement><repository/></distributionManagement></project>" },
+        { file: at("mod/src/main/java/module-info.java"), text: "module m { exports a.api; }" },
+        { file: at("cs/Directory.Build.props"), text: "<Project><PropertyGroup><PackageTags>x</PackageTags></PropertyGroup></Project>" },
+        { file: at("cs/Lib/Lib.csproj"), text: "<Project Sdk=\"Microsoft.NET.Sdk\" />" },
+        { file: at("cs/Lib/Inner/Inner.csproj"), text: "<Project><PropertyGroup><IsPackable>false</IsPackable></PropertyGroup></Project>" },
+        { file: at("cs/Tool/Tool.csproj"), text: "<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>" },
+        { file: at("cs/Off/Off.csproj"), text: "<Project><PropertyGroup><IsPackable>false</IsPackable></PropertyGroup></Project>" },
+        { file: at("cs/Tests/Tests.csproj"), text: "<Project><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>" },
+        { file: at("plain/Plain.csproj"), text: "<Project />" },
+      ],
+      pythonAll: new Map(),
+      rustPubMods: new Map(),
+      rustAttributed: new Map(),
+      deployRefs: new Map(),
+      goPackages: new Map([["go/api/api.go", "api"], ["go/internal/x/x.go", "x"], ["go/cmd/main.go", "main"], ["go/api/api_test.go", "api"], ["go/nested/n.go", "n"]].map(([f, p]) => [at(f), p])),
+      javaPackages: new Map([["lib/src/main/java/a/Api.java", "a"], ["app/src/main/java/a/App.java", "a"], ["mod/src/main/java/a/api/Pub.java", "a.api"], ["mod/src/main/java/a/impl/Impl.java", "a.impl"]].map(([f, p]) => [at(f), p])),
+      javaServices: new Map([[at("app/src/main/resources/META-INF/services/x.Plugin"), ["a.App$Nested"]]]),
+    };
+    const { entryPoints } = collectDeclaredEntryPoints(input);
+    return [...entryPoints].flatMap(([file, names]) => [...names].map(([name, reason]) => `${file.slice(root.length + 1)}#${name} ${reason}`)).sort((a, b) => a.localeCompare(b));
+  };
+
+  it.each([normalizePath(path.resolve("/ws")), normalizePath("C:\\ws")])("declares module, publish, exports, services and NuGet files under %s", (root) => {
+    expect(run(root)).toEqual([
+      "app/src/main/java/a/App.java#Nested declared:app/src/main/resources/META-INF/services/x.Plugin",
+      "cs/Lib/Api.cs#* declared:cs/Lib/Lib.csproj#package",
+      "cs/Tests/T.cs#* convention:test-project",
+      "go/api/api.go#* declared:go/go.mod#module",
+      "go/nested/n.go#* declared:go/nested/go.mod#module",
+      "lib/src/main/java/a/Api.java#* declared:lib/pom.xml#publish",
+      "mod/src/main/java/a/api/Pub.java#* declared:mod/src/main/java/module-info.java#exports",
+    ]);
+  });
+});

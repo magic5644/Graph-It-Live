@@ -272,7 +272,7 @@ export interface SymbolInfo {
    */
   isDecorated?: boolean;
   /**
-   * Java `@Override`, C# `override` or an explicit interface implementation, any Go method: it may fulfil a supertype
+   * Java `@Override`, C# `override`, any Go method: it may fulfil a supertype
    * contract whose caller is outside the workspace
    */
   overrides?: boolean;
@@ -291,6 +291,10 @@ export interface NameUses {
   members: string[];
   /** Simple names of the types this file's types extend or implement, a `partial` type's own name, a static import's type */
   supertypes: string[];
+  /** Java, C#: simple names of every type the file declares, so a subtype's subtypes are found too */
+  types?: string[];
+  /** C#: the types of `global using static` directives, whose members every file of the project reads bare */
+  globalSupertypes?: string[];
   /** Go: the package clause */
   packageName?: string;
   /** Go: the file has a dot import (`import . "x"`): its bare names may use an imported package's exports */

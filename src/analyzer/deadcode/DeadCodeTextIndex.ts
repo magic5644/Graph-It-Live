@@ -37,7 +37,7 @@ import {
   goPackageName,
   javaPackageName,
   javaServiceClasses,
-  MANIFEST_FILE_NAMES,
+  isManifestFile,
   pythonAllNames,
   rustAttributedFunctions,
   rustPublicModules,
@@ -144,7 +144,7 @@ export class DeadCodeTextIndex {
       this.rootDir = root;
       this.perFile = new Map();
     }
-    const isManifest = (name: string): boolean => MANIFEST_FILE_NAMES.has(name);
+    const isManifest = isManifestFile;
     // One walk for the source files and the manifests next to them.
     const collector = new SourceFileCollector({ excludeNodeModules });
     const walked = (await collector.collectFiles(rootDir, (name) => isSupportedSourceFile(name) || isManifest(name) || isDeployManifest(name) || isScriptRunner(name) || HTML_FILE.test(name))).map(normalizePath);
@@ -220,7 +220,10 @@ export class DeadCodeTextIndex {
       const names = await fs.readdir(dir).catch(() => [] as string[]);
       await Promise.all(names.map(async (name) => {
         const file = path.posix.join(dir, name);
-        const content = await this.fileReader.readFile(file).catch(() => "");
+        const content = await this.fileReader.readFile(file).catch((error: Error) => {
+          log.warn(`Dead-code scan: cannot read ${file}: ${error.message}`);
+          return "";
+        });
         services.set(file, javaServiceClasses(content));
       }));
     }));
