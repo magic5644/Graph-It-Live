@@ -35,6 +35,8 @@ import {
   deepImportablePackageName,
   deepSpecifierPackages,
   goPackageName,
+  javaPackageName,
+  javaServiceClasses,
   MANIFEST_FILE_NAMES,
   pythonAllNames,
   rustAttributedFunctions,
@@ -49,6 +51,8 @@ const log = getLogger("DeadCodeTextIndex");
 const READ_CONCURRENCY = 16;
 const RUST_FILE = /\.rs$/i;
 const GO_FILE = /\.go$/i;
+const JAVA_FILE = /\.java$/i;
+const JAVA_BUILD_FILE = /^(?:pom\.xml|build\.gradle(?:\.kts)?)$/;
 const PYTHON_FILE = /\.pyi?$/i;
 const JS_FAMILY_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
 const YAML_FILE = /\.ya?ml$/i;
@@ -84,6 +88,8 @@ interface FileFacts {
   nameTemplates: string[];
   /** Go sources: the package clause */
   goPackage?: string;
+  /** Java sources: the package declaration */
+  javaPackage?: string;
 }
 
 const NO_FACTS: Omit<FileFacts, "mtimeMs" | "size"> = {
@@ -185,6 +191,11 @@ export class DeadCodeTextIndex {
       }
       return map;
     };
+    const byPackage = (pick: (entry: FileFacts) => string | undefined): Map<string, string> => new Map(files.flatMap((file) => {
+      const entry = facts.get(file);
+      const pkg = entry ? pick(entry) : undefined;
+      return pkg ? [[file, pkg] as const] : [];
+    }));
     const { entryPoints, warnings } = collectDeclaredEntryPoints({
       rootDir: root,
       files: new Set(files),
@@ -193,13 +204,27 @@ export class DeadCodeTextIndex {
       rustPubMods: byFile((entry) => entry.rustPubMods),
       rustAttributed: byFile((entry) => entry.rustAttributed),
       deployRefs: new Map([...facts].filter(([, entry]) => entry.deployRefs.length > 0).map(([file, entry]) => [file, entry.deployRefs])),
-      goPackages: new Map(files.flatMap((file) => {
-        const pkg = facts.get(file)?.goPackage;
-        return pkg ? [[file, pkg] as const] : [];
-      })),
+      goPackages: byPackage((entry) => entry.goPackage),
+      javaPackages: byPackage((entry) => entry.javaPackage),
+      javaServices: await this.javaServices([...facts.keys()].filter((file) => JAVA_BUILD_FILE.test(path.posix.basename(file)))),
     });
     for (const warning of warnings) log.warn(`Dead-code scan: ${warning}`);
     return entryPoints;
+  }
+
+  /** The `src/main/resources/META-INF/services` files next to Maven and Gradle build files, and the classes they list. */
+  private async javaServices(buildFiles: string[]): Promise<Map<string, string[]>> {
+    const services = new Map<string, string[]>();
+    await Promise.all(buildFiles.map(async (buildFile) => {
+      const dir = path.posix.join(path.posix.dirname(buildFile), "src/main/resources/META-INF/services");
+      const names = await fs.readdir(dir).catch(() => [] as string[]);
+      await Promise.all(names.map(async (name) => {
+        const file = path.posix.join(dir, name);
+        const content = await this.fileReader.readFile(file).catch(() => "");
+        services.set(file, javaServiceClasses(content));
+      }));
+    }));
+    return services;
   }
 
   /** `ciDefinition`: a CI file of a dot-folder, read for the paths it writes only (its `steps.x` keys are no handlers). */
@@ -232,7 +257,7 @@ export class DeadCodeTextIndex {
       pythonAll: path.posix.basename(file) === "__init__.py" ? pythonAllNames(content) : [],
       rustPubMods: rust ? rustPublicModules(content) : [],
       rustAttributed: rust ? rustAttributedFunctions(content) : [],
-      ...(GO_FILE.test(file) ? { goPackage: goPackageName(content) } : {}),
+      ...packageFacts(file, content),
       deployRefs: isDeployManifest(path.posix.basename(file)) ? deployManifestReferences(content) : [],
       deepSpecifiers: JS_FAMILY_FILE.test(file) ? deepSpecifierPackages(content) : [],
       ...bundlerLoads(file, content, test),
@@ -240,6 +265,12 @@ export class DeadCodeTextIndex {
       ...(test || LINT_CONFIG.some((re) => re.test(path.posix.basename(file))) ? { writtenPaths: [], workingDirs: [] } : writtenFacts(content)),
     };
   }
+}
+
+/** The package a Go or Java source declares: its files are API by package (go.mod, module-info.java). */
+function packageFacts(file: string, content: string): Pick<FileFacts, "goPackage" | "javaPackage"> {
+  if (GO_FILE.test(file)) return { goPackage: goPackageName(content) };
+  return JAVA_FILE.test(file) ? { javaPackage: javaPackageName(content) } : {};
 }
 
 /** What a bundler loads from a non-test JS-family source besides its imports: `import.meta.glob`, `new URL(..., import.meta.url)`. */

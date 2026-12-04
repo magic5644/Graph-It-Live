@@ -72,7 +72,7 @@ describe('SpiderSymbolService unsupported languages', () => {
   });
 
   it('reports no unused symbols for unsupported files', async () => {
-    await expect(service.findUnusedSymbols('/ws/Foo.java')).resolves.toEqual([]);
+    await expect(service.findUnusedSymbols('/ws/Foo.kt')).resolves.toEqual([]);
     expect(analyzeFile).not.toHaveBeenCalled();
   });
 });

@@ -78,6 +78,41 @@ export function goNameUsers(symbol: SymbolInfo, target: string, index: NameUseIn
   return { production: byImporters.production, test: bySiblings.test || byImporters.test };
 }
 
+/** The simple name of the type that declares a member: `Inner` for `<file>:Outer.Inner`. */
+export function ownerName(parentSymbolId: string): string {
+  return parentSymbolId.slice(parentSymbolId.lastIndexOf(":") + 1).split(".").at(-1) ?? "";
+}
+
+/** The top-level type a Java or C# export belongs to: `Outer` for `<file>:Outer.Inner.m`. */
+export function topLevelName(symbol: SymbolInfo, target: string): string {
+  return symbol.id.slice(target.length + 1).split(".")[0];
+}
+
+/**
+ * Stories J2, C2: a type is used when another file writes its name, bare or qualified; a method, field, property or
+ * event when another file writes `.name` (Java `T::name`), or writes it bare in a type that extends or implements its
+ * owner (or reads it through a static import, or is another part of a C# `partial` owner).
+ */
+export function typeMemberUsers(symbol: SymbolInfo, target: string, index: NameUseIndex): NameUsers {
+  const name = symbol.name;
+  const others = (entry: NameUseFile) => entry.file !== target;
+  if (symbol.category === "class" || symbol.category === "interface" || !symbol.parentSymbolId) {
+    return users([...(index.bareWriters.get(name) ?? []), ...(index.memberWriters.get(name) ?? [])], others);
+  }
+  const owner = ownerName(symbol.parentSymbolId);
+  return users(
+    [...(index.memberWriters.get(name) ?? []), ...(index.bareWriters.get(name) ?? []).filter((entry) => entry.uses.supertypes.includes(owner))],
+    others,
+  );
+}
+
+/** The other files that write `name`, bare or as a member, workspace-relative order left to the caller. */
+export function writersOf(name: string, target: string, index: NameUseIndex): string[] {
+  const files = new Set([...(index.bareWriters.get(name) ?? []), ...(index.memberWriters.get(name) ?? [])].map((entry) => entry.file));
+  files.delete(target);
+  return [...files];
+}
+
 /** The name is written again in its own file (`named-in-own-file`): dropping the export may be the fix. */
 export function namedInOwnFile(symbol: SymbolInfo, own: NameUses): boolean {
   return own.bare.includes(symbol.name) || own.members.includes(symbol.name);

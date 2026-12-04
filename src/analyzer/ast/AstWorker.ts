@@ -81,7 +81,7 @@ const symbolAnalyzer = new SymbolAnalyzer(data.rootDir, { maxFiles: 100 });
 // for Python/Rust files will throw errors (caught in handleMessage)
 const pythonSymbolAnalyzer = new PythonSymbolAnalyzer(undefined, extensionPath);
 const rustSymbolAnalyzer = new RustSymbolAnalyzer(undefined, extensionPath);
-// Go: exports and written names for the dead-code scan (ADR-699), created on first use.
+// Go, Java: exports and written names for the dead-code scan (ADR-699), created on first use.
 const nameUseAnalyzers = new Map<NameUseLanguage, NameUseSymbolAnalyzer>();
 function nameUseAnalyzer(language: NameUseLanguage): NameUseSymbolAnalyzer {
   let analyzer = nameUseAnalyzers.get(language);
@@ -98,7 +98,7 @@ const signatureAnalyzer = new SignatureAnalyzer();
  */
 function detectLanguage(filePath: string): 'python' | 'rust' | 'typescript' | NameUseLanguage {
   const language = detectLanguageFromExtension(filePath);
-  if (language === 'go') {
+  if (language === 'go' || language === 'java') {
     return language;
   }
   if (language === 'python') {
@@ -146,7 +146,7 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
             message.content
           );
           result = { symbols, dependencies };
-        } else if (language === 'go') {
+        } else if (language === 'go' || language === 'java') {
           const analyzer = nameUseAnalyzer(language);
           await analyzer.ensureInitialized();
           result = analyzer.analyzeFileContent(message.filePath, message.content);
