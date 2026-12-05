@@ -1942,7 +1942,7 @@ The composite Action has no trigger of its own. Consumer repositories must add a
 
 The Action is informational by default. Set `fail-on-risk: high` or `critical` to gate a pull request. It analyzes the consumer checkout in an isolated temporary directory and sends only a sanitized report to GitHub.
 
-Pin the Action to a release tag, such as `magic5644/Graph-It-Live/.github/actions/graph-it-review-gate@v1.18.0`. Never use `pull_request_target` to inspect untrusted PR code. Set `comment: false` for fork PRs; then grant only `contents: read` rather than `pull-requests: write`.
+Pin the Action to a release tag, such as `magic5644/Graph-It-Live/.github/actions/graph-it-review-gate@v1.26.3` (`delta-diagram` needs v1.26.2 or later). Never use `pull_request_target` to inspect untrusted PR code. Set `comment: false` for fork PRs; then grant only `contents: read` rather than `pull-requests: write`.
 
 ---
 
