@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import { getRelativePath, normalizePath } from "../../shared/path";
 import { ReportReads } from "./ReportReads";
@@ -16,6 +17,10 @@ export const CASE_MISMATCH_NEXT = "Write each import with the file's letter case
 /** What to do about imports of files the analysis leaves out. */
 export const EXCLUDED_IMPORTS_NEXT =
   "Re-include an excluded file with a !<path> line in .graphitignore, or exclude its importers too.";
+
+/** What to do about a type name declared in several places: no edge is drawn (#886 D8). */
+export const AMBIGUOUS_TYPES_NEXT =
+  "The workspace declares this type name in several namespaces the file imports, or in several projects: no edge is drawn. Qualify the name or add a using alias.";
 
 /**
  * An import of a workspace file the analysis cannot follow (#774): its target does not exist (a generated file not
@@ -39,6 +44,11 @@ export interface UnresolvedImport {
   caseOf?: string;
   /** The existing file the import names, which the analysis does not read (`settings.json`), normalized */
   notAnalyzed?: string;
+  /**
+   * A C# type name several workspace files declare (#886): no edge is drawn. `candidates` are the full names, `line` the
+   * first use (0 when the report never shows it: only the first EXAMPLES are located), `candidateFiles` normalized.
+   */
+  ambiguous?: { name: string; line: number; candidates: string[]; candidateFiles: string[] };
 }
 
 /** An import the analysis cannot follow, before locate: its target, absolute (missing, or `excluded`). */
@@ -109,6 +119,15 @@ export function locateUnfollowedImports(
 }
 
 
+/** A type name used in a file that several declarations match. */
+export interface AmbiguousExample {
+  file: string;
+  specifier: string;
+  name: string;
+  line: number;
+  candidates: string[];
+}
+
 type Example = { file: string; specifier: string; existing?: string };
 
 /**
@@ -126,6 +145,9 @@ export interface UnresolvedImportsReport {
   /** Imports of an existing file the analysis does not read (`./settings` with settings.json): `existing` names it */
   notAnalyzedCount: number;
   notAnalyzedExamples: Example[];
+  /** Uses of a type name several workspace files declare, one per (file, specifier): no edge is drawn */
+  ambiguousCount: number;
+  ambiguousExamples: AmbiguousExample[];
   next?: string;
 }
 
@@ -196,9 +218,47 @@ function examplesOf(imports: readonly UnresolvedImport[], rootDir: string): Exam
     .map(({ weight: _weight, ...example }) => example);
 }
 
+/** The order of the ambiguous examples: by file, then specifier. */
+export function compareAmbiguous(a: UnresolvedImport, b: UnresolvedImport): number {
+  return a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier);
+}
+
+/** The ambiguous imports, in report order; the first EXAMPLES are the ones the report shows. */
+export function ambiguousImports(imports: readonly UnresolvedImport[]): UnresolvedImport[] {
+  return imports.filter((item) => item.ambiguous).sort(compareAmbiguous);
+}
+
+/** The ambiguous imports the report shows: the only ones whose line is looked up. */
+export function shownAmbiguous(imports: readonly UnresolvedImport[]): UnresolvedImport[] {
+  return ambiguousImports(imports).slice(0, EXAMPLES);
+}
+
+/** The name as written, from the candidates' full names: the last segment without its type arguments (`MyApp.Repo<T>` is `Repo`). */
+export function writtenName(candidates: readonly string[]): string {
+  let depth = 0;
+  let start = 0;
+  const full = candidates[0] ?? "";
+  for (const [i, char] of full.split("").entries()) {
+    if (char === "<") depth++;
+    else if (char === ">") depth--;
+    else if (char === "." && depth === 0) start = i + 1;
+  }
+  const last = full.slice(start);
+  const generic = last.indexOf("<");
+  return generic < 0 ? last : last.slice(0, generic);
+}
+
+/** `Foo` when the source line at `line` writes `[Foo]` and not `FooAttribute`; else `name`. */
+export async function attributeNameAt(file: string, line: number, name: string): Promise<string> {
+  if (!name.endsWith("Attribute") || line < 1) return name;
+  const text = (await readFile(file, "utf8")).split(/\r?\n/)[line - 1] ?? "";
+  return text.includes(name) ? name : name.slice(0, -"Attribute".length);
+}
+
 /** Workspace-relative report of the imports the analysis cannot follow. */
 export function reportUnresolvedImports(imports: readonly UnresolvedImport[], rootDir: string): UnresolvedImportsReport {
-  const missing = imports.filter((item) => !item.excluded && !item.caseOf && !item.notAnalyzed);
+  const ambiguous = ambiguousImports(imports);
+  const missing = imports.filter((item) => !item.excluded && !item.caseOf && !item.notAnalyzed && !item.ambiguous);
   const notAnalyzed = imports.filter((item) => item.notAnalyzed);
   const excluded = imports.filter((item) => item.excluded);
   const cases = imports.filter((item) => item.caseOf);
@@ -206,6 +266,7 @@ export function reportUnresolvedImports(imports: readonly UnresolvedImport[], ro
     missing.length > 0 ? UNRESOLVED_IMPORTS_NEXT : "",
     excluded.length > 0 ? EXCLUDED_IMPORTS_NEXT : "",
     cases.length > 0 ? CASE_MISMATCH_NEXT : "",
+    ambiguous.length > 0 ? AMBIGUOUS_TYPES_NEXT : "",
   ].filter(Boolean).join(" ");
   return {
     count: missing.length,
@@ -216,6 +277,14 @@ export function reportUnresolvedImports(imports: readonly UnresolvedImport[], ro
     caseMismatchExamples: examplesOf(cases, rootDir),
     notAnalyzedCount: notAnalyzed.length,
     notAnalyzedExamples: examplesOf(notAnalyzed, rootDir),
+    ambiguousCount: ambiguous.length,
+    ambiguousExamples: shownAmbiguous(imports).map(({ importer, specifier, ambiguous: { name, line, candidates } = { name: "", line: 0, candidates: [] } }) => ({
+      file: getRelativePath(importer, rootDir),
+      specifier,
+      name,
+      line,
+      candidates,
+    })),
     ...(next ? { next } : {}),
   };
 }
@@ -237,11 +306,13 @@ export function describeUnresolvedImports(field: UnresolvedImportsField): string
   // `?? 0` / `?? []`: a report written before excluded, case and not-analyzed files were counted.
   const cases = (report.caseMismatchExamples ?? []).map(({ file, specifier, existing }) => `${file} imports ${specifier}, which differs only in letter case from ${existing}`).join("; ");
   const notAnalyzed = (report.notAnalyzedExamples ?? []).map(({ file, specifier, existing }) => `${file} imports ${specifier}, which matches ${existing}, which is not analyzed`).join("; ");
+  const ambiguous = (report.ambiguousExamples ?? []).map(({ file, name, line, candidates }) => `${file}:${line} uses ${name}, declared as ${candidates.join(", ")}`).join("; ");
   const parts: [number, string][] = [
     [report.count, `${counted(report.count, "import of workspace files resolves", "imports of workspace files resolve")} to no file (e.g. ${listed(report.examples)}).`],
     [report.excludedCount ?? 0, `${counted(report.excludedCount ?? 0, "import resolves", "imports resolve")} to a file excluded from the analysis (.gitignore, .graphitignore or a default exclusion), whose own imports are not followed (e.g. ${listed(report.excludedExamples ?? [])}).`],
     [report.caseMismatchCount ?? 0, `${counted(report.caseMismatchCount ?? 0, "import differs", "imports differ")} only in letter case from an existing file (e.g. ${cases}).`],
     [report.notAnalyzedCount ?? 0, `${counted(report.notAnalyzedCount ?? 0, "import matches", "imports match")} only a file the analysis does not read (e.g. ${notAnalyzed}).`],
+    [report.ambiguousCount ?? 0, `${counted(report.ambiguousCount ?? 0, "type name is", "type names are")} declared in several places, so no edge is drawn (e.g. ${ambiguous}).`],
   ];
   const shown = parts.filter(([count]) => count > 0).map(([, text]) => text);
   if (shown.length === 0) return null;

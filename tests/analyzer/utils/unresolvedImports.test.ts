@@ -14,6 +14,9 @@ import {
   sameCaseFileOf,
   projectFolders,
   UNTRACKED_IMPORTS,
+  AMBIGUOUS_TYPES_NEXT,
+  attributeNameAt,
+  writtenName,
   locateUnfollowedImports,
   UNRESOLVED_IMPORTS_NEXT,
   unresolvedImportsField,
@@ -111,7 +114,7 @@ describe("unresolvedImports (#774)", () => {
   });
 
   it("reports 0 with no examples and no next when everything resolves", () => {
-    const empty = { count: 0, examples: [], excludedCount: 0, excludedExamples: [], caseMismatchCount: 0, caseMismatchExamples: [], notAnalyzedCount: 0, notAnalyzedExamples: [] };
+    const empty = { count: 0, examples: [], excludedCount: 0, excludedExamples: [], caseMismatchCount: 0, caseMismatchExamples: [], notAnalyzedCount: 0, notAnalyzedExamples: [], ambiguousCount: 0, ambiguousExamples: [] };
     expect(reportUnresolvedImports([], ROOT)).toEqual(empty);
     expect(describeUnresolvedImports(empty)).toBeNull();
   });
@@ -137,6 +140,8 @@ describe("unresolvedImports (#774)", () => {
       caseMismatchExamples: [],
       notAnalyzedCount: 0,
       notAnalyzedExamples: [],
+      ambiguousCount: 0,
+      ambiguousExamples: [],
       next: `${UNRESOLVED_IMPORTS_NEXT} ${EXCLUDED_IMPORTS_NEXT}`,
     });
     expect(describeUnresolvedImports(report)).toContain(
@@ -251,6 +256,70 @@ describe("unresolvedImports (#774)", () => {
 
       expect(withUnresolvedImports(outside, [loader])).toBe(outside);
       expect(withUnresolvedImports(outside, [])).toBe(outside);
+    });
+  });
+
+  describe("ambiguous type names (#886)", () => {
+    const use = (importer: string, specifier: string, candidates: string[], line = 3): UnresolvedImport => ({
+      importer,
+      specifier,
+      ambiguous: { name: writtenName(candidates), line, candidates, candidateFiles: ["/repo/A.cs", "/repo/B.cs"] },
+    });
+    const imports = [use("/repo/z.cs", "A.User | B.User", ["A.User", "B.User"]), use("/repo/a.cs", "A.User | B.User", ["A.User", "B.User"], 7), loader];
+
+    it("counts one per (file, specifier), apart from missing files, examples sorted by file", () => {
+      const report = reportUnresolvedImports(imports, ROOT);
+
+      expect(report).toMatchObject({ count: 1, ambiguousCount: 2 });
+      expect(report.ambiguousExamples).toEqual([
+        { file: "a.cs", specifier: "A.User | B.User", name: "User", line: 7, candidates: ["A.User", "B.User"] },
+        { file: "z.cs", specifier: "A.User | B.User", name: "User", line: 3, candidates: ["A.User", "B.User"] },
+      ]);
+      expect(report.next).toContain(AMBIGUOUS_TYPES_NEXT);
+    });
+
+    it("has no next text and a zero count without ambiguity, and caps the examples at 5", () => {
+      expect(reportUnresolvedImports([], ROOT)).toMatchObject({ ambiguousCount: 0, ambiguousExamples: [] });
+      expect(reportUnresolvedImports([], ROOT).next).toBeUndefined();
+      const many = Array.from({ length: 7 }, (_, i) => use(`/repo/f${i}.cs`, "A.U | B.U", ["A.U", "B.U"]));
+      const report = reportUnresolvedImports(many, ROOT);
+      expect(report.ambiguousCount).toBe(7);
+      expect(report.ambiguousExamples).toHaveLength(5);
+    });
+
+    it("adds one sentence to the description, none for a report written before this change", () => {
+      const text = describeUnresolvedImports(reportUnresolvedImports(imports.slice(0, 1), ROOT))!;
+      expect(text).toContain("1 type name is declared in several places, so no edge is drawn (e.g. z.cs:3 uses User, declared as A.User, B.User).");
+      expect(text).toContain(AMBIGUOUS_TYPES_NEXT);
+      const old = { ...reportUnresolvedImports([], ROOT), ambiguousCount: undefined, ambiguousExamples: undefined } as never;
+      expect(describeUnresolvedImports(old)).toBeNull();
+    });
+
+    it("writtenName drops type arguments and keeps the last segment", () => {
+      expect(writtenName(["MyApp.Repo<T>", "B.Repo<T>"])).toBe("Repo");
+      expect(writtenName(["A.Outer<List<int>>.Inner"])).toBe("Inner");
+      expect(writtenName([])).toBe("");
+    });
+
+    it("attributeNameAt reads Foo from [Foo], keeps FooAttribute when written, and skips other names", async () => {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "graph-it-attr-")));
+      try {
+        const file = path.join(dir, "x.cs");
+        fs.writeFileSync(file, "[Foo]\n[FooAttribute]\n");
+        expect(await attributeNameAt(file, 1, "FooAttribute")).toBe("Foo");
+        expect(await attributeNameAt(file, 2, "FooAttribute")).toBe("FooAttribute");
+        expect(await attributeNameAt(file, 0, "FooAttribute")).toBe("FooAttribute");
+        expect(await attributeNameAt(file, 1, "User")).toBe("User");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("lowers a candidate file one level, once, with the unresolved-import reason; leaves others alone", () => {
+      const file = (filePath: string): UnreferencedFile => ({ filePath, exports: 1, confidence: "high", reasons: ["no-importer"], evidence: { importers: 0, firstImporters: [] } });
+      expect(withUnresolvedImports(file("/repo/A.cs"), imports)).toMatchObject({ confidence: "medium", reasons: ["no-importer", "unresolved-import-in-workspace"] });
+      const other = file("/repo/C.cs");
+      expect(withUnresolvedImports(other, imports.slice(0, 2))).toBe(other);
     });
   });
 });

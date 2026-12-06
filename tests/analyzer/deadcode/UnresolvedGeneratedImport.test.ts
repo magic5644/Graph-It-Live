@@ -67,6 +67,8 @@ describe("unresolved import of a generated file (#774)", () => {
       caseMismatchExamples: [],
       notAnalyzedCount: 0,
       notAnalyzedExamples: [],
+      ambiguousCount: 0,
+      ambiguousExamples: [],
       next: UNRESOLVED_IMPORTS_NEXT,
     };
     const files = await scanUnreferencedFiles(spider, root, {});
