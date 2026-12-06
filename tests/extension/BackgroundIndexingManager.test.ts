@@ -59,6 +59,8 @@ let workspaceRoot: string;
 const createSpider = () => ({
     workspaceRoot,
     getSerializedReverseIndex: vi.fn(() => 'SERIALIZED'),
+    getSerializedDeclarations: vi.fn((): string | null => 'DECLS'),
+    restoreDeclarations: vi.fn(() => true),
     cancelIndexing: vi.fn(),
     disableReverseIndex: vi.fn(),
     enableReverseIndex: vi.fn(() => true),
@@ -106,6 +108,7 @@ const createManager = (config: Partial<BackgroundIndexingConfig> = {}) => {
 
 const managers: BackgroundIndexingManager[] = [];
 const cacheDir = () => path.join(workspaceRoot, '.graph-it', 'cache');
+const cachedDeclarations = () => fs.readFileSync(path.join(cacheDir(), 'declarations.json'), 'utf-8');
 const cachedIndex = () => fs.readFileSync(path.join(cacheDir(), 'reverse-index.json'), 'utf-8');
 const openCache = () => IndexCache.open(workspaceRoot);
 const options = { excludeNodeModules: true, ignoreTypeImports: false };
@@ -193,6 +196,47 @@ describe('BackgroundIndexingManager', () => {
 
         expect(spider.enableReverseIndex).toHaveBeenCalledWith('FROM_CLI');
         expect(spider.buildFullIndexInWorker).not.toHaveBeenCalled();
+    });
+
+    it('restores the declarations before the reverse index', async () => {
+        (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options }, declarations: 'DECLS_FROM_CLI' });
+        const { restore, spider } = createManager();
+
+        await restore();
+
+        expect(spider.restoreDeclarations).toHaveBeenCalledWith('DECLS_FROM_CLI');
+        expect(spider.restoreDeclarations.mock.invocationCallOrder[0]).toBeLessThan(spider.enableReverseIndex.mock.invocationCallOrder[0]);
+    });
+
+    it('ignores a declarations file the spider cannot use, with a log line', async () => {
+        (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options }, declarations: '{corrupt' });
+        const { restore, spider, logger } = createManager();
+        spider.restoreDeclarations.mockReturnValue(false);
+
+        await restore();
+
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('declarations.json'));
+        expect(spider.enableReverseIndex).toHaveBeenCalledWith('FROM_CLI');
+    });
+
+    it('does not restore declarations when none were cached', async () => {
+        (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options } });
+        const { restore, spider } = createManager();
+
+        await restore();
+
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+    });
+
+    it('writes the declarations with the reverse index, including on dispose', async () => {
+        const { manager, restore, spider } = createManager();
+        await restore();
+        expect(cachedDeclarations()).toBe('DECLS');
+        spider.getSerializedDeclarations.mockReturnValue('DECLS_AFTER_EDITS');
+
+        await manager.dispose();
+
+        expect(cachedDeclarations()).toBe('DECLS_AFTER_EDITS');
     });
 
     it('rebuilds when the cached index was built with other options', async () => {

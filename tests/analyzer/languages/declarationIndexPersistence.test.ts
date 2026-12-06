@@ -27,10 +27,10 @@ describe("DeclarationIndex persistence (#886 A1)", () => {
   const write = (name: string, content: string) => fs.writeFileSync(path.join(root, name), content);
   const file = (name: string) => normalizePath(path.join(root, name));
   const prepare = vi.fn(() => Promise.resolve());
-  const make = (extractor = lines()) => ({
+  const make = (extractor = lines(), reader = new FileReader()) => ({
     extractor,
     index: new DeclarationIndex<WorkspaceFact>({
-      root, extractor, reader: new FileReader(), prepare, isSource: (name) => name.endsWith(".cs"),
+      root, extractor, reader, prepare, isSource: (name) => name.endsWith(".cs"),
     }),
   });
   /** A first run that scans and persists. */
@@ -178,5 +178,74 @@ describe("DeclarationIndex persistence (#886 A1)", () => {
     expect(again.extractor.extract).not.toHaveBeenCalled();
     expect(again.index.lookup("", "A3")).toHaveLength(1);
     expect(again.index.lookup("", "A")).toEqual([]);
+  });
+
+  describe("mtime and size stamp", () => {
+    const reading = () => {
+      const reader = new FileReader();
+      const spy = vi.spyOn(reader, "readFile");
+      return { reader, spy };
+    };
+    const restored = async (data: string) => {
+      const { reader, spy } = reading();
+      const made = make(lines(), reader);
+      made.index.restore(data);
+      await made.index.ready();
+      return { ...made, spy };
+    };
+
+    it("persists mtime and size per entry", async () => {
+      const entries = (JSON.parse(await persisted()) as { entries: Array<[string, { mtime: number; size: number }]> }).entries;
+      expect(entries.map(([, e]) => e.size)).toEqual([fs.statSync(path.join(root, "A.cs")).size, fs.statSync(path.join(root, "B.cs")).size]);
+      expect(entries[0][1].mtime).toBe(fs.statSync(path.join(root, "A.cs")).mtimeMs);
+    });
+
+    it("reads no file when mtime and size match", async () => {
+      const { spy, extractor, index } = await restored(await persisted());
+      expect(spy).not.toHaveBeenCalled();
+      expect(extractor.extract).not.toHaveBeenCalled();
+      expect(index.serialize()).toBeNull();
+    });
+
+    it("reads and re-extracts a file whose size changed", async () => {
+      const data = await persisted();
+      write("B.cs", "decl B2\n");
+      const { spy, extractor } = await restored(data);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(extractor.extract).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads a file whose mtime changed, keeps its facts on a matching hash and refreshes the stamp", async () => {
+      const data = await persisted();
+      const later = new Date(Date.now() + 60_000);
+      fs.utimesSync(path.join(root, "B.cs"), later, later);
+      const touched = await restored(data);
+      expect(touched.spy).toHaveBeenCalledTimes(1);
+      expect(touched.extractor.extract).not.toHaveBeenCalled();
+      const again = await restored(touched.index.serialize() as string);
+      expect(again.spy).not.toHaveBeenCalled();
+    });
+
+    it("reads an entry persisted without a stamp", async () => {
+      const payload = JSON.parse(await persisted()) as { entries: Array<[string, Record<string, unknown>]> };
+      for (const [, entry] of payload.entries) { delete entry.mtime; delete entry.size; }
+      const { spy, extractor } = await restored(JSON.stringify(payload));
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(extractor.extract).not.toHaveBeenCalled();
+    });
+
+    it("ignores a schema 1 payload and scans from scratch", async () => {
+      const data = (await persisted()).replace(`"schema":${DECLARATIONS_SCHEMA}`, '"schema":1');
+      const { index, extractor } = make();
+      expect(index.restore(data)).toBe(false);
+      await index.ready();
+      expect(extractor.extract).toHaveBeenCalledTimes(2);
+    });
+
+    it("rejects a non-numeric stamp", async () => {
+      const payload = JSON.parse(await persisted()) as { entries: Array<[string, Record<string, unknown>]> };
+      payload.entries[0][1].mtime = "x";
+      expect(make().index.restore(JSON.stringify(payload))).toBe(false);
+    });
   });
 });
