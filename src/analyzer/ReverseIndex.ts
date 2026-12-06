@@ -31,8 +31,9 @@ const log = getLogger('ReverseIndex');
  * v7: entries carry `typeOnly` for type-only imports (#740).
  * v8: a target imported statically and through import() is static; `import type` plus import() is dynamic (#741).
  * v9: Python imports under `if TYPE_CHECKING:` carry `typeOnly` (#745).
+ * v10: C# file edges come from the types a file declares and uses, not from folders (#886).
  */
-const INDEX_VERSION = 9;
+const INDEX_VERSION = 10;
 
 /**
  * ReverseIndex - Maintains a mapping from target files to their referencing files

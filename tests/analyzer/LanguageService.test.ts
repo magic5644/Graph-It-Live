@@ -313,4 +313,20 @@ describe("LanguageService", () => {
       expect(analyzer1).not.toBe(analyzer2);
     });
   });
+
+  describe("declaration index (#886)", () => {
+    it("affectedBy is [] for an unsupported file and for an analyzer without affectedBy", async () => {
+      const service = new LanguageService("/ws");
+      expect(await service.affectedBy("/ws/notes.txt")).toEqual([]);
+      expect(await service.affectedBy("/ws/a.py")).toEqual([]);
+    });
+
+    it("indexRevisions lists the revision of each created analyzer of this workspace only", () => {
+      const service = new LanguageService("/ws-a");
+      expect(service.indexRevisions()).toEqual([]);
+      const analyzer = service.getAnalyzer("/ws-a/A.cs");
+      expect(service.indexRevisions()).toEqual([analyzer.indexRevision?.()]);
+      expect(new LanguageService("/ws-b").indexRevisions()).toEqual([]);
+    });
+  });
 });

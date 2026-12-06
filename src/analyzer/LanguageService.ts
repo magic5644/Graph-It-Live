@@ -47,6 +47,28 @@ export class LanguageService {
     return LanguageService.getAnalyzer(actualPath, this.rootDir, this.extensionPath, this.ignoreTypeImports);
   }
 
+  /** Files whose dependency edges may change with this file's declarations; [] for an analyzer without `affectedBy`. */
+  async affectedBy(filePath: string): Promise<string[]> {
+    if (!LanguageService.isSupported(filePath)) return [];
+    return (await this.getAnalyzer(filePath).affectedBy?.(filePath)) ?? [];
+  }
+
+  /**
+   * `indexRevision()` of every analyzer already created for this workspace, in a fixed language order:
+   * part of the unresolved-report cache key, since a declaration index changes without any reverse-index entry moving.
+   */
+  indexRevisions(): number[] {
+    const prefix = `${this.rootDir ?? ""}\u0000`;
+    const revisions: number[] = [];
+    for (const cache of [LanguageService.typeScriptParsers, LanguageService.pythonParsers, LanguageService.rustParsers,
+      LanguageService.csharpParsers, LanguageService.goParsers, LanguageService.javaParsers] as ReadonlyArray<Map<string, ILanguageAnalyzer>>) {
+      for (const [key, analyzer] of cache) {
+        if (key.startsWith(prefix) && analyzer.indexRevision) revisions.push(analyzer.indexRevision());
+      }
+    }
+    return revisions;
+  }
+
   /**
    * Instance method to get symbol analyzer with instance-specific config
    */

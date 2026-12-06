@@ -22,6 +22,8 @@ import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
 import type { Dependency, ILanguageAnalyzer, IndexingProgressCallback, SpiderConfig } from './types';
 import { RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
+import { mapWithConcurrency } from '@/shared/concurrency';
+import { getLogger } from '@/shared/logger';
 import { normalizePath } from '@/shared/path';
 import type { GraphEdge } from '@/shared/graph-types';
 import { YIELD_INTERVAL_MS, yieldToEventLoop } from './utils/EventLoopYield';
@@ -30,6 +32,8 @@ import type { OutOfRootImports } from './utils/workspaceBoundary';
 import { ReportReads } from './utils/ReportReads';
 import { resolveTargets } from './utils/resolveFileImports';
 import { caseVariantOf, sameCaseFileOf, locateUnfollowedImports, projectFolders, type UnfollowedImport, type UnresolvedImport } from './utils/unresolvedImports';
+
+const log = getLogger('Spider');
 
 // Some file systems store mtimes in whole seconds: an edit during indexing may predate its start by that much.
 const MTIME_GRANULARITY_MS = 2000;
@@ -230,6 +234,12 @@ function addReadOnlyEdge(source: string, dependencyPath: string, imported: Depen
 
 export class Spider {
   private readonly activeIndexingOperations = new Set<Promise<unknown>>();
+  /** Files waiting for re-analysis after a declaration change elsewhere; drained by one shared run. */
+  private readonly pendingDependents = new Set<string>();
+  private dependentsDrain: Promise<void> | null = null;
+  private readonly queuingDependents = new Set<Promise<unknown>>();
+  /** The pending worker cold build: an edit made meanwhile may be missed by the worker, so its file is queued. */
+  private coldBuild: Promise<unknown> | null = null;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
   private workerShutdownPromise: Promise<void> | null = null;
@@ -422,7 +432,8 @@ export class Spider {
         this.cancellation,
         () => this.config,
         () => yieldToEventLoop(),
-        (filePath) => this.symbolService.getSymbolGraph(filePath)
+        (filePath) => this.symbolService.getSymbolGraph(filePath),
+        (filePath) => this.languageService.affectedBy(filePath)
       );
 
       this.cacheCoordinator = new SpiderCacheCoordinator(this.cache, this.symbolCache, this.reverseIndexManager);
@@ -450,7 +461,11 @@ export class Spider {
     let shutdownError: unknown;
     try { await this.beginShutdown(); }
     catch (error) { shutdownError = error; }
+    this.pendingDependents.clear();
+    await this.dependentsDrain;
     await this.drainIndexingOperations();
+    // Parsers are shared per root: a later Spider on it rescans lazily (correct edges, one extra scan).
+    LanguageService.releaseWorkspace(this.config.rootDir);
     if (shutdownError !== undefined) throw shutdownError;
   }
 
@@ -538,14 +553,79 @@ export class Spider {
   }
 
   /**
-   * Re-analyses the files whose unresolved imports may now resolve to a created file:
-   * their own mtime never moves, so the reverse index would keep the missing edge.
-   * @returns The re-analysed source files
+   * Re-analyses the files whose edges may change with `filePath`: importers whose unresolved imports it may
+   * resolve (create), and, for an analyzer indexing declarations (C#), the files that use a type it declares
+   * or declared. Their own mtime never moves, so the reverse index would keep the stale edge. For such an
+   * analyzer the file itself is queued on create and change too (the MCP watcher only invalidates it).
+   * One drain runs at a time and every caller shares it; a drain never rejects.
+   * @returns The files this call queued
    */
-  async reanalyzeUnresolvedImporters(createdFilePath: string): Promise<string[]> {
-    const importers = this.reverseIndexManager.getUnresolvedImportersOf(createdFilePath);
-    await Promise.all(importers.map((importer) => this.reanalyzeFile(importer)));
-    return importers;
+  async reanalyzeDependentsOf(filePath: string, event: 'create' | 'change' | 'delete'): Promise<string[]> {
+    if (this.disposed) return [];
+    const queuing = this.queueDependentsOf(filePath, event);
+    this.queuingDependents.add(queuing);
+    void queuing.finally(() => this.queuingDependents.delete(queuing)).catch(() => {});
+    const queued = await queuing;
+    if (this.pendingDependents.size > 0) await this.drainDependents();
+    return queued;
+  }
+
+  private async queueDependentsOf(filePath: string, event: 'create' | 'change' | 'delete'): Promise<string[]> {
+    const queued = new Set<string>();
+    if (event === 'create') for (const importer of this.reverseIndexManager.getUnresolvedImportersOf(filePath)) queued.add(normalizePath(importer));
+    try {
+      const declares = LanguageService.isSupported(filePath) && this.languageService.getAnalyzer(filePath).affectedBy !== undefined;
+      if (declares) {
+        for (const file of await this.languageService.affectedBy(filePath)) queued.add(normalizePath(file));
+        if (event !== 'delete') queued.add(normalizePath(filePath));
+      }
+    } catch (error) {
+      // The index could not be read: warn, and still re-analyse what is known.
+      log.warn(`Cannot list the files affected by ${filePath}:`, error);
+    }
+    if (this.coldBuild !== null) queued.add(normalizePath(filePath));
+    for (const file of queued) this.pendingDependents.add(file);
+    return [...queued];
+  }
+
+  private drainDependents(): Promise<void> {
+    this.dependentsDrain ??= this.runDependentsDrain();
+    return this.dependentsDrain;
+  }
+
+  private async runDependentsDrain(): Promise<void> {
+    // A failed or cancelled build still drains.
+    await this.coldBuild?.catch((error: unknown) => log.warn('Cold index build failed; re-analysing queued files anyway:', error));
+    await this.drainPendingDependents();
+  }
+
+  /** Waits for the events still working out their files: a burst of events on one file re-analyses it once. */
+  private async settleQueuing(): Promise<void> {
+    if (this.queuingDependents.size === 0) return;
+    await Promise.allSettled(this.queuingDependents);
+    return this.settleQueuing();
+  }
+
+  private async drainPendingDependents(): Promise<void> {
+    await this.settleQueuing();
+    if (this.disposed || this.pendingDependents.size === 0) {
+      // Cleared in the same turn as the emptiness check: a file queued after it starts the next drain.
+      this.dependentsDrain = null;
+      return;
+    }
+    const snapshot = [...this.pendingDependents];
+    this.pendingDependents.clear();
+    await mapWithConcurrency(snapshot, this.config.indexingConcurrency ?? 8, (file) =>
+      this.reanalyzeFile(file).catch((error: unknown) => {
+        log.warn(`Cannot re-analyse ${file}:`, error);
+        return null;
+      }));
+    return this.drainPendingDependents();
+  }
+
+  /** @deprecated Use {@link reanalyzeDependentsOf}; kept until the extension and MCP watcher call it. */
+  reanalyzeUnresolvedImporters(createdFilePath: string): Promise<string[]> {
+    return this.reanalyzeDependentsOf(createdFilePath, 'create');
   }
 
   /**
@@ -681,7 +761,8 @@ export class Spider {
     // One report per index state: a CLI command asks for it more than once (init: unused exports, then dead files).
     // shortcut: a non-source file created since (`settings.json`) changes no index entry, so the report keeps
     // calling its import missing until the next index change; key on folder mtimes if that ever matters.
-    const key = JSON.stringify([recorded, unindexed, indexedFiles]);
+    // An ambiguous candidate can move between two files with no index entry changing: the declaration index revisions are part of the key.
+    const key = JSON.stringify([recorded, unindexed, indexedFiles, this.languageService.indexRevisions()]);
     if (this.unresolvedReport?.key !== key) {
       const report = this.collectUnresolvedImports(recorded, unindexed, indexedFiles);
       this.unresolvedReport = { key, report };
@@ -777,7 +858,10 @@ export class Spider {
   ): Promise<{ indexedFiles: number; duration: number; cancelled: boolean }> {
     if (this.disposed) return { indexedFiles: 0, duration: 0, cancelled: true };
     const startedAt = Date.now();
-    const result = await this.trackIndexingOperation(this.indexingService.buildFullIndexInWorker(workerPath, progressCallback));
+    const build = this.trackIndexingOperation(this.indexingService.buildFullIndexInWorker(workerPath, progressCallback));
+    this.coldBuild = build;
+    void build.finally(() => { if (this.coldBuild === build) this.coldBuild = null; }).catch(() => {});
+    const result = await build;
     this.snapshotResolverInputs(startedAt);
     return result;
   }
@@ -786,9 +870,9 @@ export class Spider {
     await this.indexingService.disposeWorker();
   }
 
-  async reindexStaleFiles(staleFiles: string[], progressCallback?: IndexingProgressCallback): Promise<number> {
+  async reindexStaleFiles(staleFiles: string[], progressCallback?: IndexingProgressCallback, deletedFiles?: string[]): Promise<number> {
     if (this.disposed) return 0;
-    return this.trackIndexingOperation(this.indexingService.reindexStaleFiles(staleFiles, progressCallback));
+    return this.trackIndexingOperation(this.indexingService.reindexStaleFiles(staleFiles, progressCallback, deletedFiles));
   }
 
   private trackIndexingOperation<T>(operation: Promise<T>): Promise<T> {
@@ -807,6 +891,7 @@ export class Spider {
   /**
    * Read one file's direct dependency graph without writing Spider cache or
    * reverse-index state. This deliberately bypasses SpiderDependencyAnalyzer.
+   * It writes no Spider or reverse-index state, but `parseImports` refreshes the declaration index entry of each file it reads.
    */
   async getReadOnlyDependencyGraph(
     filePath: string,

@@ -132,3 +132,63 @@ describe('SpiderIndexingService', () => {
     expect(processed).toBe(2);
   });
 });
+
+describe('SpiderIndexingService re-index with declaration changes (#886)', () => {
+  function withAffected(affectedBy: (file: string) => Promise<string[]>) {
+    const analyzed: string[] = [];
+    const reverseIndex = { ensure: vi.fn(), removeDependenciesFromSource: vi.fn(), isEnabled: () => true };
+    const status = new IndexerStatus();
+    const setTotal = vi.spyOn(status, 'setTotal');
+    const service = new SpiderIndexingService(
+      { analyze: async (file: string) => { analyzed.push(file); return []; } } as unknown as SpiderDependencyAnalyzer,
+      { delete: vi.fn() } as unknown as Cache<Dependency[]>,
+      reverseIndex as unknown as ReverseIndexManager,
+      { collectAllSourceFiles: async () => FILES } as unknown as SourceFileCollector,
+      status,
+      { cancel: vi.fn() } as unknown as SpiderWorkerManager,
+      new SpiderIndexingCancellation(),
+      () => ({ rootDir: '/ws', indexingConcurrency: 1 }) as SpiderConfig,
+      async () => {},
+      undefined,
+      affectedBy,
+    );
+    return { service, analyzed, setTotal };
+  }
+
+  it('adds the files affected by every stale and deleted file, once, and counts them in the total', async () => {
+    const { service, analyzed, setTotal } = withAffected(async (file) => ({
+      '/ws/a.ts': ['/ws/b.ts', '/ws/c.ts'],
+      '/ws/gone.ts': ['/ws/c.ts', '/ws/d.ts'],
+    })[file] ?? []);
+
+    const processed = await service.reindexStaleFiles(['/ws/a.ts', '/ws/b.ts'], undefined, ['/ws/gone.ts']);
+
+    expect(analyzed).toEqual(['/ws/a.ts', '/ws/b.ts', '/ws/c.ts', '/ws/d.ts']);
+    expect(processed).toBe(4);
+    expect(setTotal).toHaveBeenCalledWith(4);
+  });
+
+  it('never re-analyses a deleted file named by another list', async () => {
+    const { service, analyzed } = withAffected(async (file) => (file === '/ws/a.ts' ? ['/ws/gone.ts', '/ws/b.ts'] : []));
+
+    await service.reindexStaleFiles(['/ws/a.ts'], undefined, ['/ws/gone.ts']);
+
+    expect(analyzed).toEqual(['/ws/a.ts', '/ws/b.ts']);
+  });
+
+  it('keeps going when one affectedBy fails', async () => {
+    const { service, analyzed } = withAffected(async (file) => {
+      if (file === '/ws/a.ts') throw new Error('boom');
+      return ['/ws/c.ts'];
+    });
+
+    await service.reindexStaleFiles(['/ws/a.ts', '/ws/b.ts']);
+
+    expect(analyzed).toEqual(['/ws/a.ts', '/ws/b.ts', '/ws/c.ts']);
+  });
+
+  it('without an affectedBy function the stale list is analysed as given', async () => {
+    const { service } = createService({ analyze: async () => [] });
+    expect(await service.reindexStaleFiles(['/ws/a.ts', '/ws/a.ts'], undefined, ['/ws/x.ts'])).toBe(1);
+  });
+});
