@@ -18,6 +18,7 @@ import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { PathResolver } from '../utils/PathResolver';
 import { importBindings, namespaceUse, type ImportBinding, type NamespaceUse } from '../utils/namespaceUsage';
 import { extractFilePath } from '../utils/PathExtractor';
+import { resolveTargets } from '../utils/resolveFileImports';
 import { isPythonOrRust, namesModule, pythonStarExports, readImportBindings } from '../utils/pyRsImports';
 import { mayReExport, readModuleReExports, type ModuleReExports, type ReExportTarget } from '../utils/reExports';
 import { DEFAULT_ONLY, findDeclaration, type DeclarationReads } from '../utils/declarations';
@@ -158,7 +159,7 @@ export class SpiderSymbolService {
   /** Module resolutions shared by the targets of a running dead-code scan, which reads one snapshot. */
   private scanResolutions: Map<string, Promise<string | null>> | undefined;
   /** Dependency targets resolved during the running dead-code scan (resolveDependencyTarget). */
-  private scanDependencyResolutions: Map<string, Promise<string | null>> | undefined;
+  private scanDependencyResolutions: Map<string, Promise<string[]>> | undefined;
 
   async getSymbolGraph(filePath: string): Promise<SymbolGraph> {
     if (!path.isAbsolute(filePath)) {
@@ -191,8 +192,8 @@ export class SpiderSymbolService {
       // This is critical for cross-platform path comparison in verifyDependencyUsage
       // Use language-specific resolver (Python, TypeScript, etc.), once per specifier: a file's
       // dependencies repeat the specifier of each import they come through.
-      const resolutions = new Map<string, Promise<string | null>>();
-      const resolveOnce = (specifier: string): Promise<string | null> => {
+      const resolutions = new Map<string, Promise<string[]>>();
+      const resolveOnce = (specifier: string): Promise<string[]> => {
         let resolved = resolutions.get(specifier);
         if (!resolved) {
           resolved = this.resolveDependencyTarget(key, specifier);
@@ -200,25 +201,28 @@ export class SpiderSymbolService {
         }
         return resolved;
       };
-      const resolvedDependencies = await Promise.all(
+      const resolvedDependencies = (await Promise.all(
         result.dependencies.map(async (dep) => {
           try {
-            const resolved = await resolveOnce(dep.targetFilePath);
-            if (resolved) {
-              const targetFilePath = normalizePath(resolved);
-              const symbolName = this.symbolDependencyHelper.extractSymbolName(dep.targetSymbolId);
-              return {
-                ...dep,
-                targetFilePath,
-                targetSymbolId: this.symbolDependencyHelper.buildUsedSymbolId(targetFilePath, symbolName),
-              };
+            const targets = await resolveOnce(dep.targetFilePath);
+            // One name can be declared in several files (a `partial` type): each part is used.
+            if (targets.length > 0) {
+              return targets.map((resolved) => {
+                const targetFilePath = normalizePath(resolved);
+                const symbolName = this.symbolDependencyHelper.extractSymbolName(dep.targetSymbolId);
+                return {
+                  ...dep,
+                  targetFilePath,
+                  targetSymbolId: this.symbolDependencyHelper.buildUsedSymbolId(targetFilePath, symbolName),
+                };
+              });
             }
           } catch {
             // If resolution fails, keep original module specifier
           }
-          return dep;
+          return [dep];
         })
-      );
+      )).flat();
 
       const resolvedResult = {
         symbols: result.symbols,
@@ -262,12 +266,13 @@ export class SpiderSymbolService {
    * A dependency's specifier resolved by its file's language analyzer, null when it resolves to no file. A
    * dead-code scan reads each (file, specifier) once: the symbol graphs of a scan's files outlive the LRU cache.
    */
-  private resolveDependencyTarget(fromFilePath: string, specifier: string): Promise<string | null> {
+  private resolveDependencyTarget(fromFilePath: string, specifier: string): Promise<string[]> {
     const resolveNow = async () => {
       try {
-        return await this.languageService.getAnalyzer(fromFilePath).resolvePath(fromFilePath, specifier);
+        const targets = await resolveTargets(this.languageService.getAnalyzer(fromFilePath), fromFilePath, specifier);
+        return targets.flatMap(({ path: target }) => (target ? [target] : []));
       } catch {
-        return null;
+        return [];
       }
     };
     const memo = this.scanDependencyResolutions;
@@ -1025,7 +1030,7 @@ export class SpiderSymbolService {
         if (normalizePath(dep.targetFilePath) === target) return true;
         if (path.isAbsolute(dep.targetFilePath)) return false;
         const resolved = await this.resolveDependencyTarget(sourcePath, dep.targetFilePath);
-        return resolved !== null && normalizePath(resolved) === target;
+        return resolved.some((candidate) => normalizePath(candidate) === target);
       })
     );
     return candidates.filter((_, i) => matches[i]);
@@ -1160,6 +1165,8 @@ export class SpiderSymbolService {
 
   /** Files a source imports with a bare `import './x'`, which carries no symbol for the AST to find. */
   private async sideEffectTargets(normalizedSource: string): Promise<Set<string>> {
+    // C# emits no side-effect import: skipping it keeps the call from scanning the workspace and parsing the file.
+    if (normalizedSource.toLowerCase().endsWith('.cs')) return new Set();
     return new Set(await this.resolvedImports(normalizedSource, (dep) => dep.type === 'side-effect'));
   }
 
@@ -1167,8 +1174,8 @@ export class SpiderSymbolService {
   private async resolvedImports(source: string, keep: (dep: Dependency) => boolean = () => true): Promise<string[]> {
     const analyzer = this.languageService.getAnalyzer(source);
     const imports = await analyzer.parseImports(source);
-    const resolved = await Promise.all(imports.filter(keep).map((dep) => analyzer.resolvePath(source, dep.module)));
-    return resolved.filter((target): target is string => target !== null).map(normalizePath);
+    const resolved = await Promise.all(imports.filter(keep).map((dep) => resolveTargets(analyzer, source, dep.module)));
+    return resolved.flat().flatMap(({ path: target }) => (target ? [normalizePath(target)] : []));
   }
 
   private markAllAsUsed(targetFiles: string[]): Map<string, boolean> {

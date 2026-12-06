@@ -561,10 +561,9 @@ function escapeMermaidLabel(label: string): string {
   // Strip ASCII control characters (U+0000–U+001F and U+007F) that break diagram structure.
   // eslint-disable-next-line no-control-regex
   const cleaned = label.replaceAll('"', "'").replaceAll(/[\x00-\x1F\x7F]/g, ' ').trim();
-  if (cleaned.length <= MAX_MERMAID_LABEL_LENGTH) {
-    return cleaned;
-  }
-  return cleaned.slice(0, MAX_MERMAID_LABEL_LENGTH - 1) + "…";
+  const cut = cleaned.length <= MAX_MERMAID_LABEL_LENGTH ? cleaned : cleaned.slice(0, MAX_MERMAID_LABEL_LENGTH - 1) + "…";
+  // After the cut, so an entity is never split: a C# generic (`MyApp.Repo<T>`) would otherwise read as an HTML tag.
+  return cut.replaceAll("<", "#lt;").replaceAll(">", "#gt;");
 }
 
 // Node declarations precede edges, so an entry is added only while its two

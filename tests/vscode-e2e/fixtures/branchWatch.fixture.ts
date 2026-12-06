@@ -35,7 +35,9 @@ export async function createBranchWatchFixture(mode: 'git' | 'noGit' | 'unborn' 
       await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await fs.writeFile(path.join(root, file), content);
     }
-    await fs.writeFile(path.join(root, path.dirname(language.source), `isolated${path.extname(language.source)}`), language.content);
+    // A C# type is found by name: a second `Api` in the same namespace would make every use of it ambiguous (#886).
+    const isolated = path.extname(language.source) === '.cs' ? language.content.replaceAll('Api', 'Isolated') : language.content;
+    await fs.writeFile(path.join(root, path.dirname(language.source), `isolated${path.extname(language.source)}`), isolated);
   }
   await fs.writeFile(path.join(root, 'go.mod'), 'module example.com/watch\n\ngo 1.22\n');
   await fs.writeFile(path.join(root, 'python/__init__.py'), '');

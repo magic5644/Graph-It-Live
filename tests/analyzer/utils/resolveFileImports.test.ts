@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { normalizePath, type Dependency, type ILanguageAnalyzer } from "@/analyzer/types";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
-import { resolveFileImports } from "@/analyzer/utils/resolveFileImports";
+import { resolveFileImports, resolveTargets } from "@/analyzer/utils/resolveFileImports";
 
 const imp = (module: string, line = 1): Dependency => ({ path: "", type: "import", line, module });
 
@@ -185,5 +185,54 @@ describe("PathResolver.resolveImport", () => {
       path: normalizePath(path.join(mono, "core", "src", "x.ts")),
       outsideRoot: false,
     });
+  });
+});
+
+describe("resolveTargets and N targets (#886)", () => {
+  const from = "/repo/src/Use.cs";
+  const inside = (p: string) => normalizePath(p).startsWith("/repo/");
+  const multi = (targets: Record<string, string[]>): ILanguageAnalyzer => ({
+    parseImports: async () => [],
+    resolvePath: async () => null,
+    resolvePaths: async (_from, specifier) => targets[specifier] ?? [],
+  });
+
+  it("returns every path of resolvePaths, each against the boundary", async () => {
+    const analyzer = multi({ "N.P": ["/repo/A.cs", "/elsewhere/B.cs"] });
+    expect(await resolveTargets(analyzer, from, "N.P", inside)).toEqual([
+      { path: "/repo/A.cs", outsideRoot: false },
+      { path: null, outsideRoot: true },
+    ]);
+  });
+
+  it("wraps resolveImport or resolvePath as one target, and returns a null path for no target", async () => {
+    const viaImport: ILanguageAnalyzer = { parseImports: async () => [], resolvePath: async () => null, resolveImport: async () => ({ path: "/repo/x.ts", outsideRoot: false }) };
+    expect(await resolveTargets(viaImport, from, "./x")).toEqual([{ path: "/repo/x.ts", outsideRoot: false }]);
+    const viaPath: ILanguageAnalyzer = { parseImports: async () => [], resolvePath: async () => "/other/x.ts" };
+    expect(await resolveTargets(viaPath, from, "./x", inside)).toEqual([{ path: null, outsideRoot: true }]);
+    expect(await resolveTargets(viaPath, from)).toEqual([{ path: "/other/x.ts", outsideRoot: false }]);
+  });
+
+  it("maps one import to N targets, dedups by path keeping the first module and line", async () => {
+    const analyzer = multi({ "N.P": ["/repo/A.cs", "/repo/B.cs"], "N.Q": ["/repo/B.cs"] });
+    const result = await resolveFileImports(analyzer, from, [imp("N.P", 3), imp("N.Q", 5)], inside);
+    expect(result.dependencies.map((d) => [d.path, d.module, d.line])).toEqual([["/repo/A.cs", "N.P", 3], ["/repo/B.cs", "N.P", 3]]);
+    expect(result.unresolvedImports).toEqual([]);
+  });
+
+  it("records an import with no target as unresolved, and an out-of-root one as out of root", async () => {
+    const analyzer = multi({ "N.Out": ["/elsewhere/O.cs"] });
+    const result = await resolveFileImports(analyzer, from, [imp("N.None"), imp("N.Out")], inside);
+    expect(result.unresolvedImports).toEqual(["N.None"]);
+    expect(result.outOfRootImports).toEqual(["N.Out"]);
+    expect(result.dependencies).toEqual([]);
+  });
+
+  it("drops a target equal to the file itself only for an analyzer with resolvePaths", async () => {
+    const withPaths = await resolveFileImports(multi({ "N.Self": [from] }), from, [imp("N.Self")], inside);
+    expect(withPaths.dependencies).toEqual([]);
+    const single: ILanguageAnalyzer = { parseImports: async () => [], resolvePath: async () => from };
+    const kept = await resolveFileImports(single, from, [imp("./self")], inside);
+    expect(kept.dependencies.map((d) => d.path)).toEqual([from]);
   });
 });

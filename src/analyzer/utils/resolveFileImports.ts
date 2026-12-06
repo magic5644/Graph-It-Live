@@ -27,44 +27,73 @@ export async function resolveFileImports(
   const unresolvedImports = new Set<string>();
 
   const resolutions = await Promise.all(
-    parsedImports.map(async (imp): Promise<ImportResolution> =>
-      analyzer.resolveImport
-        ? analyzer.resolveImport(filePath, imp.module)
-        : applyBoundary(await analyzer.resolvePath(filePath, imp.module), isWithinWorkspace),
-    ),
+    parsedImports.map((imp) => resolveTargets(analyzer, filePath, imp.module, isWithinWorkspace)),
   );
+  // A use of the file's own types resolves to the file itself; only a multi-target analyzer drops it (TS self imports stay).
+  const self = analyzer.resolvePaths ? normalizePath(filePath) : null;
 
   for (const [index, imp] of parsedImports.entries()) {
-    const { path: resolvedPath, outsideRoot } = resolutions[index];
+    const targets = resolutions[index];
+    if (targets.length === 0) unresolvedImports.add(imp.module);
 
-    if (outsideRoot) {
-      outOfRootImports.add(toReportableSpecifier(imp.module));
-      continue;
-    }
-    if (!resolvedPath) {
-      unresolvedImports.add(imp.module);
-      continue;
-    }
+    for (const { path: resolvedPath, outsideRoot } of targets) {
+      if (outsideRoot) {
+        outOfRootImports.add(toReportableSpecifier(imp.module));
+        continue;
+      }
+      if (!resolvedPath) {
+        unresolvedImports.add(imp.module);
+        continue;
+      }
 
-    const normalizedResolved = normalizePath(resolvedPath);
-    const previous = seenResolvedPaths.get(normalizedResolved);
-    if (previous) {
-      mergeImport(previous, imp);
-      continue;
+      const normalizedResolved = normalizePath(resolvedPath);
+      if (normalizedResolved === self) continue;
+      addDependency(normalizedResolved, imp, seenResolvedPaths, dependencies);
     }
-
-    const dependency: Dependency = {
-      path: normalizedResolved,
-      type: imp.type,
-      line: imp.line,
-      module: imp.module,
-      ...(imp.typeOnly ? { typeOnly: true } : {}),
-    };
-    seenResolvedPaths.set(normalizedResolved, dependency);
-    dependencies.push(dependency);
   }
 
   return { dependencies, outOfRootImports: [...outOfRootImports], unresolvedImports: [...unresolvedImports] };
+}
+
+/** One in-root target: a repeated target folds into its first dependency. */
+function addDependency(
+  normalizedResolved: string,
+  imp: Dependency,
+  seenResolvedPaths: Map<string, Dependency>,
+  dependencies: Dependency[],
+): void {
+  const previous = seenResolvedPaths.get(normalizedResolved);
+  if (previous) {
+    mergeImport(previous, imp);
+    return;
+  }
+  const dependency: Dependency = {
+    path: normalizedResolved,
+    type: imp.type,
+    line: imp.line,
+    module: imp.module,
+    ...(imp.typeOnly ? { typeOnly: true } : {}),
+  };
+  seenResolvedPaths.set(normalizedResolved, dependency);
+  dependencies.push(dependency);
+}
+
+/**
+ * The files a specifier resolves to, each against the workspace boundary: `resolvePaths` when the analyzer has it (one
+ * name, several files), else `resolveImport` or `resolvePath` as a single target. An empty array is unresolved. Every
+ * file-edge call site goes through this helper, so no part of a `partial` type is dropped (#886).
+ */
+export async function resolveTargets(
+  analyzer: ILanguageAnalyzer,
+  fromFile: string,
+  specifier: string,
+  isWithinWorkspace?: (resolvedPath: string) => boolean,
+): Promise<ImportResolution[]> {
+  if (analyzer.resolvePaths) {
+    return (await analyzer.resolvePaths(fromFile, specifier)).map((target) => applyBoundary(target, isWithinWorkspace));
+  }
+  if (analyzer.resolveImport) return [await analyzer.resolveImport(fromFile, specifier)];
+  return [applyBoundary(await analyzer.resolvePath(fromFile, specifier), isWithinWorkspace)];
 }
 
 /** What loading the target costs: type-only (erased) < dynamic `import()` (lazy) < static (#740, #741). */
@@ -88,8 +117,8 @@ export function mergeImport(previous: Pick<Dependency, "type" | "typeOnly">, nex
 /** Boundary check for analyzers without resolveImport(), which apply none themselves. */
 function applyBoundary(
   resolvedPath: string | null,
-  isWithinWorkspace: (resolvedPath: string) => boolean,
+  isWithinWorkspace?: (resolvedPath: string) => boolean,
 ): ImportResolution {
-  if (resolvedPath && !isWithinWorkspace(resolvedPath)) return { path: null, outsideRoot: true };
+  if (resolvedPath && isWithinWorkspace && !isWithinWorkspace(resolvedPath)) return { path: null, outsideRoot: true };
   return { path: resolvedPath, outsideRoot: false };
 }

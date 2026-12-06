@@ -385,6 +385,21 @@ describe("formatOutput - mermaid", () => {
     expect(out).toContain("--> ");
   });
 
+  it("escapes < and > in a label so a C# generic is not read as an HTML tag (#886)", () => {
+    const graph = { nodes: [{ id: "a", name: "MyApp.Repo<T>" }, { id: "b", name: "b.ts" }], edges: [{ source: "a", target: "b" }] };
+    const out = formatOutput(graph, "mermaid", "path");
+    expect(out).toContain("MyApp.Repo#lt;T#gt;");
+    expect(out).not.toMatch(/Repo<T>/);
+  });
+
+  it("never splits an entity when a long label is cut", () => {
+    const name = `${"x".repeat(118)}<T>`;
+    const out = formatOutput({ nodes: [{ id: "a", name }, { id: "b", name: "b.ts" }], edges: [{ source: "a", target: "b" }] }, "mermaid", "path");
+    const label = out.split("\n").find((line) => line.includes("xxxx")) ?? "";
+    expect(label).toContain("#lt;…");
+    expect(label.replace(/#[lg]t;/g, "")).not.toMatch(/[<>#]/);
+  });
+
   it("exits 4 instead of drawing the keys of a payload with no graph", () => {
     expect(() => formatOutput(objectData, "mermaid", "summary")).toThrow(
       expect.objectContaining({ exitCode: 4, message: "This graph-it summary result has no graph to draw as --format mermaid: use text, json, toon or markdown." }),
