@@ -890,7 +890,8 @@ export class SpiderBuilder {
       cancellation,
       () => config,
       () => yieldToEventLoop(),
-      (filePath) => symbolService.getSymbolGraph(filePath)
+      (filePath) => symbolService.getSymbolGraph(filePath),
+      (filePath) => languageService.affectedBy(filePath)
     );
 
     // Phase 5: Coordinator

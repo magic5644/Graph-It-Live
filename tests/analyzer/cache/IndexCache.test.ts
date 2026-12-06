@@ -430,6 +430,8 @@ describe("IndexCache", () => {
       expect(spider.validateReverseIndex).toHaveBeenCalledWith(0.2, sourceFiles());
       expect(spider.handleFileDeleted).toHaveBeenCalledWith("/w/gone.ts");
       expect(onReindexStart).toHaveBeenCalledWith(1);
+      // The deleted files let the index re-resolve the files that used their types (#886).
+      expect(spider.reindexStaleFiles).toHaveBeenCalledWith(["/w/a.ts"], undefined, ["/w/gone.ts"]);
       expect(outcome).toMatchObject({ fromCache: true, filesAnalyzed: 1, filesFound: 1 });
       expect(open().readReverseIndex(OPTIONS)).toBe("SERIALIZED");
     });

@@ -30,7 +30,8 @@ export class SpiderIndexingService {
     private readonly cancellation: SpiderIndexingCancellation,
     private readonly getConfig: () => SpiderConfig,
     private readonly yieldToEventLoop: () => Promise<void>,
-    private readonly getSymbolGraph?: GetSymbolGraph
+    private readonly getSymbolGraph?: GetSymbolGraph,
+    private readonly affectedBy?: (filePath: string) => Promise<string[]>
   ) {}
 
   cancel(): void {
@@ -174,25 +175,53 @@ export class SpiderIndexingService {
     });
   }
 
-  async reindexStaleFiles(staleFiles: string[], progressCallback?: IndexingProgressCallback): Promise<number> {
+  /**
+   * Files whose edges depend on the declarations of the stale or deleted ones (C#: a type moved, a namespace changed):
+   * their own mtime never moves, so the validation does not list them.
+   */
+  private async withAffectedFiles(staleFiles: string[], deletedFiles: string[]): Promise<string[]> {
+    const affectedBy = this.affectedBy;
+    // Keyed by normalized path, first spelling kept: the stale list is analysed as given.
+    const merged = new Map(staleFiles.map((file) => [normalizePath(file), file] as const));
+    if (affectedBy) {
+      const gone = new Set(deletedFiles.map((file) => normalizePath(file)));
+      const lists = await Promise.all([...staleFiles, ...deletedFiles].map((file) => affectedBy(file).catch((error: unknown) => {
+        log.warn(`Cannot list the files affected by ${file}:`, error);
+        return [] as string[];
+      })));
+      // A deleted file is never re-analysed because another file's list names it.
+      for (const file of lists.flat()) {
+        const key = normalizePath(file);
+        if (!gone.has(key) && !merged.has(key)) merged.set(key, file);
+      }
+    }
+    return [...merged.values()];
+  }
+
+  async reindexStaleFiles(
+    staleFiles: string[],
+    progressCallback?: IndexingProgressCallback,
+    deletedFiles: string[] = [],
+  ): Promise<number> {
     if (!this.reverseIndexManager.isEnabled()) {
       return 0;
     }
 
     this.cancellation.reset();
-    log.info(`Re-indexing ${staleFiles.length} stale files`);
+    const files = await this.withAffectedFiles(staleFiles, deletedFiles);
+    log.info(`Re-indexing ${files.length} stale files`);
 
     // Drive the same status lifecycle as buildFullIndex: callers that restored a
     // persisted index reach a ready state through here, and would otherwise keep
     // reporting "idle" forever.
     this.indexerStatus.startCounting();
-    this.indexerStatus.setTotal(staleFiles.length);
+    this.indexerStatus.setTotal(files.length);
     this.indexerStatus.startIndexing();
 
     const concurrency = this.getConfig().indexingConcurrency ?? 8;
     let processed = 0;
 
-    await mapWithConcurrency(staleFiles, concurrency, async (filePath) => {
+    await mapWithConcurrency(files, concurrency, async (filePath) => {
       if (this.cancellation.isCancelled()) return;
       const normalized = normalizePath(filePath);
       log.debug(`Re-indexing stale file: ${filePath}`);
@@ -209,7 +238,7 @@ export class SpiderIndexingService {
 
       processed++;
       this.indexerStatus.updateProgress(processed, filePath);
-      progressCallback?.(processed, staleFiles.length, filePath);
+      progressCallback?.(processed, files.length, filePath);
       // Yield once per `concurrency` files, as the former batch loop did.
       if (processed % concurrency === 0) await this.yieldToEventLoop();
     });

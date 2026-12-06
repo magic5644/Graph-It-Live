@@ -449,7 +449,7 @@ async function reindexChanged(
   if (validation.staleFiles.length > 0) {
     options.onReindexStart?.(validation.staleFiles.length);
   }
-  const reindexed = await spider.reindexStaleFiles(validation.staleFiles);
+  const reindexed = await spider.reindexStaleFiles(validation.staleFiles, undefined, validation.missingFiles);
   log.info(`Incremental index: ${reindexed} changed, ${validation.missingFiles.length} deleted`);
 
   const filesIndexed = spider.getCacheStats().reverseIndexStats?.indexedFiles ?? 0;

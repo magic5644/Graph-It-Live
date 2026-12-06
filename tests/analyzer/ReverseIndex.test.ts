@@ -343,7 +343,7 @@ describe('ReverseIndex', () => {
             // Serialize
             const serialized = index.serialize();
             
-            expect(serialized.version).toBe(9);
+            expect(serialized.version).toBe(10);
             expect(serialized.rootDir).toBe(rootDir);
             expect(serialized.timestamp).toBeGreaterThan(0);
 
@@ -363,6 +363,13 @@ describe('ReverseIndex', () => {
 
             // Check file hashes are restored
             expect(restored!.getFileHash('/test/project/src/a.ts')).toEqual({ mtime: 1234567890, size: 1024 });
+        });
+
+        it('rejects a version 9 file: C# edges were folder-based then (#886)', () => {
+            const serialized = index.serialize();
+            serialized.version = 9;
+
+            expect(ReverseIndex.deserialize(serialized, rootDir)).toBeNull();
         });
 
         it('should reject wrong version', () => {
