@@ -272,8 +272,8 @@ describe("unresolvedImports (#774)", () => {
 
       expect(report).toMatchObject({ count: 1, ambiguousCount: 2 });
       expect(report.ambiguousExamples).toEqual([
-        { file: "a.cs", specifier: "A.User | B.User", name: "User", line: 7, candidates: ["A.User", "B.User"] },
-        { file: "z.cs", specifier: "A.User | B.User", name: "User", line: 3, candidates: ["A.User", "B.User"] },
+        { file: "a.cs", specifier: "A.User | B.User", name: "User", line: 7, candidates: ["A.User", "B.User"], candidateFiles: ["A.cs", "B.cs"] },
+        { file: "z.cs", specifier: "A.User | B.User", name: "User", line: 3, candidates: ["A.User", "B.User"], candidateFiles: ["A.cs", "B.cs"] },
       ]);
       expect(report.next).toContain(AMBIGUOUS_TYPES_NEXT);
     });
@@ -293,6 +293,15 @@ describe("unresolvedImports (#774)", () => {
       expect(text).toContain(AMBIGUOUS_TYPES_NEXT);
       const old = { ...reportUnresolvedImports([], ROOT), ambiguousCount: undefined, ambiguousExamples: undefined } as never;
       expect(describeUnresolvedImports(old)).toBeNull();
+    });
+
+    it("names the declaring files, sorted, when one full name sits in several; old reports keep the text", () => {
+      const dup: UnresolvedImport = { importer: "/repo/u.cs", specifier: "D.Dup", ambiguous: { name: "Dup", line: 1, candidates: ["D.Dup"], candidateFiles: ["/repo/D2.cs", "/repo/D1.cs"] } };
+      const report = reportUnresolvedImports([dup], ROOT);
+      expect(report.ambiguousExamples[0].candidateFiles).toEqual(["D1.cs", "D2.cs"]);
+      expect(describeUnresolvedImports(report)).toContain("u.cs:1 uses Dup, declared as D.Dup in D1.cs, D2.cs");
+      const old = { ...report, ambiguousExamples: [{ file: "u.cs", specifier: "D.Dup", name: "Dup", line: 1, candidates: ["D.Dup"] }] };
+      expect(describeUnresolvedImports(old)).toContain("declared as D.Dup)");
     });
 
     it("writtenName drops type arguments and keeps the last segment", () => {
