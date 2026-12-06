@@ -2,7 +2,7 @@ import type { Node } from "web-tree-sitter";
 import type { NameUses, SymbolInfo } from "../types";
 import { collectNames, isLastNamed, type NameRole, type NameRules } from "./nameUses";
 
-const TYPE_DECLARATIONS: Readonly<Record<string, [kind: string, category: SymbolInfo["category"]]>> = {
+export const TYPE_DECLARATIONS: Readonly<Record<string, [kind: string, category: SymbolInfo["category"]]>> = {
   class_declaration: ["Class", "class"],
   struct_declaration: ["Struct", "class"],
   interface_declaration: ["Interface", "interface"],
@@ -12,7 +12,7 @@ const TYPE_DECLARATIONS: Readonly<Record<string, [kind: string, category: Symbol
   delegate_declaration: ["Delegate", "type"],
 };
 
-const NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespace_declaration"]);
+export const NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespace_declaration"]);
 
 /** Declarations whose `name` field names what they declare: never a use of that name. */
 const DECLARATIONS = new Set([

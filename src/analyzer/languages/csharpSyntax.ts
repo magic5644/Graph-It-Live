@@ -1,0 +1,293 @@
+import type { Node } from "web-tree-sitter";
+import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
+import type { DeclarationIndex, WorkspaceFact } from "./declarationIndex";
+
+export interface CSharpGlobalUsing extends WorkspaceFact {
+  kind: "namespace" | "static" | "alias";
+  /** Dotted full name as written; empty when an alias target is no name (a tuple). */
+  target: string;
+  /** The names the directive writes, each encoded by `encodeChain`; the first is the target itself when `target` is not empty. */
+  chains: readonly string[];
+}
+
+export type CSharpIndex = DeclarationIndex<CSharpGlobalUsing>;
+
+/** One written name of a qualified chain; `arity` is the number of type arguments (0 when not generic). */
+export interface Seg {
+  name: string;
+  arity: number;
+}
+
+/** `global::A.B.T` (qualifier `global`), `X::A.T` (qualifier `X`), `A.B<int>.T`: a name read left to right. */
+export interface Chain {
+  qualifier: string | null;
+  segs: Seg[];
+}
+
+export const TYPE_NODE_TYPES = Object.keys(TYPE_DECLARATIONS);
+
+/** Node types that read as a name, possibly qualified. */
+const CHAIN_TYPES = new Set(["identifier", "generic_name", "qualified_name", "alias_qualified_name", "member_access_expression"]);
+
+export function isChainType(type: string): boolean {
+  return CHAIN_TYPES.has(type);
+}
+
+/** `Repo`1`: the key the index stores a generic type under. */
+export function segKey(seg: Seg): string {
+  return seg.arity > 0 ? `${seg.name}\`${seg.arity}` : seg.name;
+}
+
+/** `Pair<,>` has 2 type arguments, `Repo<>` and `List<User>` have 1. */
+function genericArity(generic: Node): number {
+  const list = generic.namedChildren.find((child) => child.type === "type_argument_list");
+  return list ? list.children.filter((child) => child.type === ",").length + 1 : 0;
+}
+
+function segOf(node: Node | null): Seg | null {
+  if (node?.type === "identifier") return { name: node.text, arity: 0 };
+  if (node?.type !== "generic_name") return null;
+  const name = node.namedChildren.find((child) => child.type === "identifier");
+  return name ? { name: name.text, arity: genericArity(node) } : null;
+}
+
+/** The last child of a `qualified_name` is the written name; the others qualify it. */
+function qualifiedParts(node: Node): { qualifier: Node | null; name: Node | null } {
+  const count = node.namedChildCount;
+  return { qualifier: count > 1 ? node.namedChild(0) : null, name: node.namedChild(count - 1) };
+}
+
+/**
+ * Reads a name left to right without recursion: a chain of any length cannot overflow the stack.
+ * Null when the leftmost part is not a name (`foo().Bar`, `this.X`).
+ */
+export function flattenChain(node: Node): Chain | null {
+  const segs: Seg[] = [];
+  let qualifier: string | null = null;
+  let current: Node | null = node;
+  while (current) {
+    let next: Node | null = null;
+    let name: Node | null = current;
+    if (current.type === "qualified_name") {
+      ({ qualifier: next, name } = qualifiedParts(current));
+    } else if (current.type === "member_access_expression") {
+      next = current.childForFieldName("expression");
+      name = current.childForFieldName("name");
+    } else if (current.type === "alias_qualified_name") {
+      const parts = qualifiedParts(current);
+      qualifier = parts.qualifier?.text ?? null;
+      name = parts.name;
+    }
+    const seg = segOf(name);
+    if (!seg) return null;
+    segs.push(seg);
+    current = next;
+  }
+  return { qualifier, segs: segs.toReversed() };
+}
+
+/** `A.B.Repo`1` or `global::A.T`: a chain as a string a fact can keep. */
+export function encodeChain(chain: Chain): string {
+  const prefix = chain.qualifier === null ? "" : `${chain.qualifier}::`;
+  return `${prefix}${chain.segs.map(segKey).join(".")}`;
+}
+
+export function decodeChain(text: string): Chain {
+  const split = text.indexOf("::");
+  const qualifier = split < 0 ? null : text.slice(0, split);
+  const segs = text.slice(split < 0 ? 0 : split + 2).split(".").map((part): Seg => {
+    const tick = part.indexOf("`");
+    return tick < 0 ? { name: part, arity: 0 } : { name: part.slice(0, tick), arity: Number(part.slice(tick + 1)) };
+  });
+  return { qualifier, segs };
+}
+
+/** The parts of a chain, not names of their own. */
+export function isChainPart(parentType: string | undefined, field: string | null): boolean {
+  if (parentType === "qualified_name" || parentType === "alias_qualified_name" || parentType === "generic_name") return true;
+  return parentType === "member_access_expression" && (field === "expression" || field === "name");
+}
+
+/** The names inside `node` (itself included) that start a chain: the type and each type argument. */
+export function chainRootsIn(node: Node): Node[] {
+  const roots = isChainType(node.type) ? [node] : [];
+  for (const candidate of node.descendantsOfType(["identifier", "generic_name", "qualified_name", "alias_qualified_name"])) {
+    const parent = candidate.parent;
+    const field = parent?.childForFieldName("name")?.id === candidate.id ? "name" : null;
+    // A tuple element's own name (`User a`) is a declaration, not a use.
+    if (!isChainPart(parent?.type, field) && !(field === "name" && parent?.type === "tuple_element")) roots.push(candidate);
+  }
+  return roots;
+}
+
+/** The dotted name of a namespace declaration. */
+export function namespaceName(node: Node): string {
+  const name = node.childForFieldName("name");
+  const chain = name ? flattenChain(name) : null;
+  return chain ? chain.segs.map((seg) => seg.name).join(".") : "";
+}
+
+export interface TypeDecl {
+  node: Node;
+  scope: string;
+  key: string;
+  display: string;
+  partial: boolean;
+  attribute: boolean;
+  /** `file`-scoped: visible in its own file only. */
+  fileLocal: boolean;
+}
+
+function modifiersOf(decl: Node): string[] {
+  return decl.namedChildren.filter((child) => child.type === "modifier").map((child) => child.text);
+}
+
+/** This grammar reads `file class X` as an error node followed by the class. */
+function isFileLocal(decl: Node): boolean {
+  if (modifiersOf(decl).includes("file")) return true;
+  const before = decl.previousSibling;
+  return before?.type === "ERROR" && before.text.trim() === "file";
+}
+
+function typeParameterNames(decl: Node): string[] {
+  const list = decl.childForFieldName("type_parameters") ?? decl.namedChildren.find((child) => child.type === "type_parameter_list");
+  return (list?.namedChildren ?? []).filter((child) => child.type === "type_parameter").map((child) => child.childForFieldName("name")?.text ?? child.text);
+}
+
+function nameParts(decl: Node): { key: string; display: string } | null {
+  const name = decl.childForFieldName("name")?.text;
+  if (!name) return null;
+  const params = typeParameterNames(decl);
+  if (params.length === 0) return { key: name, display: name };
+  return { key: `${name}\`${params.length}`, display: `${name}<${params.join(",")}>` };
+}
+
+/** `Attribute` suffix on the name, or on the first base type (the grammar's `bases` list is not walked further). */
+function isAttribute(decl: Node, name: string): boolean {
+  if (name.endsWith("Attribute")) return true;
+  const bases = decl.childForFieldName("bases") ?? decl.namedChildren.find((child) => child.type === "base_list");
+  return bases?.namedChild(0)?.text.endsWith("Attribute") ?? false;
+}
+
+function ancestorsOf(node: Node): Node[] {
+  const found: Node[] = [];
+  for (let up = node.parent; up; up = up.parent) {
+    if (NAMESPACES.has(up.type) || TYPE_DECLARATIONS[up.type]) found.push(up);
+  }
+  return found.reverse();
+}
+
+/** The namespace, the enclosing types' keys and display names, and file-scope of one declaration. */
+function enclosingOf(node: Node): { ns: string; keys: string[]; displays: string[]; fileLocal: boolean } {
+  const found = { ns: "", keys: [] as string[], displays: [] as string[], fileLocal: isFileLocal(node) };
+  for (const ancestor of ancestorsOf(node)) {
+    if (NAMESPACES.has(ancestor.type)) {
+      found.ns = [found.ns, namespaceName(ancestor)].filter(Boolean).join(".");
+      continue;
+    }
+    const parts = nameParts(ancestor);
+    if (parts) {
+      found.keys.push(parts.key);
+      found.displays.push(parts.display);
+    }
+    found.fileLocal ||= isFileLocal(ancestor);
+  }
+  return found;
+}
+
+/** Every type declared in `root` (outside inactive regions), with the scope and key the index stores it under. */
+export function typeDeclarations(root: Node, isInactive: (index: number) => boolean): TypeDecl[] {
+  const found: TypeDecl[] = [];
+  for (const node of root.descendantsOfType(TYPE_NODE_TYPES)) {
+    const own = nameParts(node);
+    const name = node.childForFieldName("name")?.text;
+    if (!own || !name || isInactive(node.startIndex)) continue;
+    const { ns, keys, displays, fileLocal } = enclosingOf(node);
+    found.push({
+      node,
+      scope: [ns, ...keys].filter(Boolean).join("."),
+      key: own.key,
+      display: [ns, ...displays, own.display].filter(Boolean).join("."),
+      partial: modifiersOf(node).includes("partial"),
+      attribute: isAttribute(node, name),
+      fileLocal,
+    });
+  }
+  return found;
+}
+
+/** The full namespace name of every namespace declaration of `root`. */
+export function namespaceNames(root: Node, isInactive: (index: number) => boolean): string[] {
+  const names = new Set<string>();
+  for (const node of root.descendantsOfType([...NAMESPACES])) {
+    if (isInactive(node.startIndex)) continue;
+    const parts = [...ancestorsOf(node).filter((ancestor) => NAMESPACES.has(ancestor.type)), node].map(namespaceName);
+    names.add(parts.filter(Boolean).join("."));
+  }
+  return [...names];
+}
+
+function conditionHolds(node: Node | null): boolean {
+  if (!node) return false;
+  switch (node.type) {
+    case "boolean_literal":
+      return node.text === "true";
+    case "parenthesized_expression":
+      return conditionHolds(node.namedChild(0));
+    case "prefix_unary_expression":
+      return !conditionHolds(node.childForFieldName("argument") ?? node.namedChild(0));
+    case "binary_expression": {
+      const left = conditionHolds(node.childForFieldName("left"));
+      const right = conditionHolds(node.childForFieldName("right"));
+      const operator = node.child(1)?.text;
+      if (operator === "&&") return left && right;
+      if (operator === "||") return left || right;
+      if (operator === "==") return left === right;
+      return operator === "!=" && left !== right;
+    }
+    default:
+      // A conditional symbol: none is defined, so the branch is inactive (`#if DEBUG`).
+      return false;
+  }
+}
+
+interface BranchState {
+  parentActive: boolean;
+  taken: boolean;
+  active: boolean;
+}
+
+/**
+ * The `[start, end)` ranges of `#if` branches that do not compile when no symbol is defined: their text is not code.
+ * The grammar keeps the nodes of every branch, so the ranges are what tells an active use from an inactive one.
+ */
+export function inactiveRanges(root: Node): Array<[number, number]> {
+  const directives = root.descendantsOfType(["if_directive", "elif_directive", "else_directive", "endif_directive"]);
+  const ranges: Array<[number, number]> = [];
+  const stack: BranchState[] = [];
+  const isActive = () => stack.at(-1)?.active ?? true;
+  for (const [i, directive] of directives.entries()) {
+    const top = stack.at(-1);
+    if (directive.type === "if_directive") {
+      const parentActive = isActive();
+      const holds = parentActive && conditionHolds(directive.namedChild(0));
+      stack.push({ parentActive, taken: holds, active: holds });
+    } else if (top && directive.type === "elif_directive") {
+      top.active = top.parentActive && !top.taken && conditionHolds(directive.namedChild(0));
+      top.taken ||= top.active;
+    } else if (top && directive.type === "else_directive") {
+      top.active = top.parentActive && !top.taken;
+      top.taken ||= top.active;
+    } else if (directive.type === "endif_directive") {
+      stack.pop();
+    }
+    if (!isActive()) ranges.push([directive.endIndex, directives[i + 1]?.startIndex ?? Number.MAX_SAFE_INTEGER]);
+  }
+  return ranges;
+}
+
+export function inactiveTest(root: Node): (index: number) => boolean {
+  const ranges = inactiveRanges(root);
+  if (ranges.length === 0) return () => false;
+  return (index) => ranges.some(([start, end]) => index >= start && index < end);
+}

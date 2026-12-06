@@ -349,6 +349,21 @@ export interface ILanguageAnalyzer {
   ): Promise<ImportResolution>;
 
   /**
+   * Every file a module specifier names, for a language where one name can be declared in several files (C# `partial`
+   * types). An empty array means unresolved. Callers go through `resolveTargets()`, never `resolvePath()` (#886).
+   */
+  resolvePaths?(fromFile: string, moduleSpecifier: string): Promise<string[]>;
+
+  /** Files whose edges may change because `filePath` was created, changed or deleted, beyond its importers (#886). */
+  affectedBy?(filePath: string): Promise<string[]>;
+
+  /** The candidate files of an ambiguous specifier, or null when it is not ambiguous. Parses nothing (#886). */
+  ambiguityOf?(fromFile: string, moduleSpecifier: string): Promise<string[] | null>;
+
+  /** Bumped whenever the analyzer's workspace index changes; 0 before its first scan (#886). */
+  indexRevision?(): number;
+
+  /**
    * Where an import that resolved to nothing deterministically points in the workspace, whether it exists or not
    * (a generated file not built yet), or null when the specifier may name a library. Without it, the TS/JS path
    * resolver decides (relative and alias specifiers) (#774). `reads` shares the file-system reads of one report.

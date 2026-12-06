@@ -1,16 +1,14 @@
-import fs from "node:fs/promises";
 import path from "node:path";
-import { Node, Parser } from "web-tree-sitter";
-import { firstNonNull } from "../../shared/concurrency";
+import { Parser } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
-import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
+import { bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
 
 /**
- * C# import parser backed by tree-sitter WASM.
+ * C# dependency parser backed by tree-sitter WASM: a file depends on the files declaring the types it names (#886).
  * Requires `extensionPath` to locate `dist/wasm`.
  * In unit tests, mock `WasmParserFactory` directly to avoid WASM initialization.
  */
@@ -20,6 +18,7 @@ export class CSharpParser implements ILanguageAnalyzer {
     private readonly rootDir: string;
   private readonly extensionPath?: string;
   private initPromise: Promise<void> | null = null;
+  private index: CSharpIndex | null = null;
 
     constructor(rootDir?: string, extensionPath?: string) {
     this.fileReader = new FileReader();
@@ -68,8 +67,30 @@ export class CSharpParser implements ILanguageAnalyzer {
   }
 
 
+  /** The declarations of every `.cs` file of the root, built on first use (ADR-886 D2, D3). */
+  private getIndex(): CSharpIndex {
+    this.index ??= createCSharpIndex({
+      root: this.rootDir,
+      reader: this.fileReader,
+      prepare: () => this.ensureInitialized(),
+      isSource: CSharpParser.isCSharpSource,
+      parse: (content) => this.parser?.parse(content) ?? null,
+    });
+    return this.index;
+  }
+
+  /** The predicate `detectLanguage` applies: `Foo.CS` is C#, a `.csproj` is not (#887). */
+  private static isCSharpSource(fileName: string): boolean {
+    return path.extname(fileName).toLowerCase() === ".cs";
+  }
+
+  /**
+   * One dependency per full type name the file uses, `module` = that name (`MyApp.Repo<T>`), or the candidates joined by
+   * ` | ` when the name is ambiguous. External names give none.
+   */
   async parseImports(filePath: string): Promise<Dependency[]> {
     const actualPath = extractFilePath(filePath);
+    if (!CSharpParser.isCSharpSource(actualPath)) return [];
 
     let content: string;
     try {
@@ -78,150 +99,67 @@ export class CSharpParser implements ILanguageAnalyzer {
       throw SpiderError.fromError(error, actualPath);
     }
 
-    await this.ensureInitialized();
-
-    if (!this.parser) {
-      return [];
-    }
+    const index = this.getIndex();
+    await index.ready();
+    if (!this.parser) return [];
+    index.factsFor(actualPath, content);
 
     const tree = this.parser.parse(content);
-    if (!tree) {
-      return [];
-    }
+    if (!tree) return [];
     try {
-      const deps: Dependency[] = [];
-      this.extractUsings(tree.rootNode, actualPath, deps);
-      return deps;
+      return bindUses(tree.rootNode, actualPath, index);
     } finally {
       tree.delete();
     }
   }
 
-  /**
-   * Extracts `using Namespace;` and `using static Type;` declarations from the AST.
-   */
-  private extractUsings(node: Node, filePath: string, deps: Dependency[]): void {
-    if (node.type === "using_directive") {
-      // The name child contains the namespace/type path
-      const nameNode = node.children.find(
-        (c) => c.type === "identifier" || c.type === "qualified_name" || c.type === "member_access_expression"
-      );
-      if (nameNode) {
-        const specifier = nameNode.text.trim();
-        if (specifier) {
-          deps.push({
-            path: normalizePath(filePath),
-            type: "import",
-            line: nameNode.startPosition.row + 1,
-            module: specifier,
-          });
-        }
-      }
-    }
-
-    for (const child of node.children) {
-      this.extractUsings(child, filePath, deps);
-    }
+  /** A use of a type can sit in several files (`partial`): never asked of this method, see `resolvePaths`. */
+  async resolvePath(fromFile: string, moduleSpecifier: string): Promise<string | null> {
+    return (await this.resolvePaths(fromFile, moduleSpecifier))[0] ?? null;
   }
 
-    /**
-     * Never reported as resolving to no file (#774): a `using` names a namespace, which no file path follows and
-     * which a referenced assembly or NuGet package provides as often as the workspace.
-     */
-    localTargetOf(): Promise<string | null> {
-        return Promise.resolve(null);
-    }
+  /** Every file declaring the type `moduleSpecifier` names: all parts of a `partial` type, none when two files declare it. */
+  async resolvePaths(_fromFile: string, moduleSpecifier: string): Promise<string[]> {
+    if (!parseFullName(moduleSpecifier)) return [];
+    const index = this.getIndex();
+    await index.ready();
+    return sitesOfSpecifier(index, moduleSpecifier).map((site) => site.file);
+  }
 
-    async resolvePath(_fromFile: string, moduleSpecifier: string): Promise<string | null> {
-        if (this.isFrameworkNamespace(moduleSpecifier)) return null;
-        const segments = moduleSpecifier.split('.');
-        if (segments.length < 2) return null;
-        // Guard against path traversal: reject empty, dot-only, or slash-containing segments
-        if (segments.some(CSharpParser.isUnsafeSegment)) return null;
-        return this.resolveNamespace(segments);
+  /**
+   * The files declaring the candidates of an ambiguous specifier, or null when it is not ambiguous. Parses nothing: the
+   * specifier names its candidates.
+   */
+  async ambiguityOf(_fromFile: string, moduleSpecifier: string): Promise<string[] | null> {
+    const index = this.getIndex();
+    await index.ready();
+    const names = moduleSpecifier.split(" | ");
+    if (names.length === 1) {
+      const name = parseFullName(moduleSpecifier);
+      const sites = name ? index.lookup(name.scope, name.key) : [];
+      return sites.length > 1 && !sites.every((site) => site.partial) ? sites.map((site) => site.file) : null;
     }
+    return [...new Set(names.flatMap((name) => {
+      const full = parseFullName(name);
+      return full ? index.lookup(full.scope, full.key).map((site) => site.file) : [];
+    }))].sort((a, b) => (a < b ? -1 : Number(a > b)));
+  }
 
-    /** Wraps namespace resolution in try/catch so no errors propagate from the async helpers. */
-    private async resolveNamespace(segments: string[]): Promise<string | null> {
-        try {
-            return await this.resolveViaSuffix(segments) ?? await this.resolveViaLastSegment(segments);
-        } catch {
-            return null;
-        }
-    }
+  /** Files whose names may bind differently now that `filePath` changed (#886 D7). */
+  affectedBy(filePath: string): Promise<string[]> {
+    return this.getIndex().affectedBy(normalizePath(filePath));
+  }
 
-    /** Rejects segments that are empty, parent-directory refs, or contain path separators. */
-    private static isUnsafeSegment(segment: string): boolean {
-        return segment === '' || segment === '..' || segment.includes('/');
-    }
+  /** Bumped when the declarations change: part of the unresolved-report cache key. */
+  indexRevision(): number {
+    return this.index?.revision ?? 0;
+  }
 
-    /** Try progressively shorter namespace suffixes as directory paths. */
-    private async resolveViaSuffix(segments: string[]): Promise<string | null> {
-        const targetDirs: string[] = [];
-        for (let i = segments.length - 1; i >= 1; i--) {
-            const targetDir = path.resolve(this.rootDir, segments.slice(i).join(path.sep));
-            if (this.isWithinRoot(targetDir)) targetDirs.push(targetDir);
-        }
-        // One non-recursive readdir per suffix, in suffix order; stop at the first hit.
-        const csFile = await firstNonNull(targetDirs, dir => this.findFirstCsFile(dir));
-        return csFile ? normalizePath(csFile) : null;
-    }
-
-    /** Fallback: search for a directory matching the last segment name. */
-    private async resolveViaLastSegment(segments: string[]): Promise<string | null> {
-        const lastSegment = segments.at(-1) ?? '';
-        if (!lastSegment) return null;
-        const foundDir = await this.findDirectory(this.rootDir, lastSegment, 3);
-        if (!foundDir || !this.isWithinRoot(foundDir)) return null;
-        const csFile = await this.findFirstCsFile(foundDir);
-        return csFile ? normalizePath(csFile) : null;
-    }
-
-    /** Verify that a resolved path remains inside the workspace root (prevent path traversal). */
-    private isWithinRoot(resolvedPath: string): boolean {
-      return isPathWithinRootCanonical(resolvedPath, this.rootDir);
-    }
-
-    private isFrameworkNamespace(ns: string): boolean {
-        const prefixes = [
-            'System', 'Microsoft', 'Newtonsoft', 'NUnit', 'Xunit', 'MSTest',
-            'AutoMapper', 'FluentValidation', 'MediatR', 'Serilog',
-        ];
-        return prefixes.some(p => ns === p || ns.startsWith(p + '.'));
-    }
-
-    /** Return the first .cs file in a directory (alphabetically), non-recursive. */
-    private async findFirstCsFile(dir: string): Promise<string | null> {
-        try {
-            const entries = await fs.readdir(dir, { withFileTypes: true });
-            const csFiles = entries
-                .filter(e => e.isFile() && e.name.endsWith('.cs'))
-                .sort((a, b) => a.name.localeCompare(b.name));
-            return csFiles.length > 0 ? path.join(dir, csFiles[0].name) : null;
-        } catch {
-            return null;
-        }
-    }
-
-    /** Recursively find a directory by name within dir (depth-limited). */
-    private async findDirectory(dir: string, dirName: string, maxDepth: number): Promise<string | null> {
-        if (maxDepth <= 0) return null;
-        try {
-            const entries = await fs.readdir(dir, { withFileTypes: true });
-            const subdirs = entries.filter(CSharpParser.isTraversableDir);
-            for (const entry of subdirs) {
-                if (entry.name === dirName) return path.join(dir, entry.name);
-                // eslint-disable-next-line no-await-in-loop -- depth-first search stops at the first match; going concurrent would read the whole tree to maxDepth
-                const found = await this.findDirectory(path.join(dir, entry.name), dirName, maxDepth - 1);
-                if (found) return found;
-            }
-        } catch {
-            // Directory not accessible
-        }
-        return null;
-    }
-
-    private static isTraversableDir(entry: { isDirectory(): boolean; name: string }): boolean {
-        return entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules';
-    }
+  /**
+   * Never reported as resolving to no file (#774): a type no workspace file declares is a framework or package type,
+   * and an ambiguous one is reported through `ambiguityOf`.
+   */
+  localTargetOf(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
 }

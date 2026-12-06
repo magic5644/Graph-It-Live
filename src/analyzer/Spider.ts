@@ -28,6 +28,7 @@ import { YIELD_INTERVAL_MS, yieldToEventLoop } from './utils/EventLoopYield';
 import { PathResolver } from './utils/PathResolver';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 import { ReportReads } from './utils/ReportReads';
+import { resolveTargets } from './utils/resolveFileImports';
 import { caseVariantOf, sameCaseFileOf, locateUnfollowedImports, projectFolders, type UnfollowedImport, type UnresolvedImport } from './utils/unresolvedImports';
 
 // Some file systems store mtimes in whole seconds: an edit during indexing may predate its start by that much.
@@ -200,6 +201,33 @@ export interface SpiderServices {
  *
  * @see {@link SpiderBuilder} for the recommended way to construct Spider instances
  */
+interface ReadOnlyGraphState {
+  nodes: Set<string>;
+  edges: Array<GraphEdge & { sourceLine?: number }>;
+  nodeLabels: Record<string, string>;
+  seenResolvedPaths: Map<string, GraphEdge>;
+}
+
+/** One resolved target of `imported` into the read-only graph: a repeated target keeps one edge. */
+function addReadOnlyEdge(source: string, dependencyPath: string, imported: Dependency, state: ReadOnlyGraphState): void {
+  const seen = state.seenResolvedPaths.get(dependencyPath);
+  if (seen) {
+    // A runtime import of a target also imported as a type keeps the edge runtime.
+    if (!imported.typeOnly) delete seen.typeOnly;
+    return;
+  }
+  state.nodes.add(dependencyPath);
+  const edge = {
+    ...fileEdge(source, dependencyPath, imported),
+    ...(imported.line > 0 ? { sourceLine: imported.line } : {}),
+  };
+  state.seenResolvedPaths.set(dependencyPath, edge);
+  state.edges.push(edge);
+  if (imported.module.startsWith('@') && imported.module.includes('/') && !imported.module.startsWith('@/')) {
+    state.nodeLabels[dependencyPath] = imported.module;
+  }
+}
+
 export class Spider {
   private readonly activeIndexingOperations = new Set<Promise<unknown>>();
   private disposed = false;
@@ -797,28 +825,17 @@ export class Spider {
       const parsedImports = await analyzer.parseImports(filePath);
       const seenResolvedPaths = new Map<string, GraphEdge>();
 
-      const resolvedPaths = await Promise.all(parsedImports.map((imported) => analyzer.resolvePath(filePath, imported.module)));
+      const isWithinWorkspace = (resolvedPath: string) => this.resolver.isWithinWorkspace(resolvedPath);
+      const resolutions = await Promise.all(parsedImports.map((imported) => resolveTargets(analyzer, filePath, imported.module, isWithinWorkspace)));
+      // A use of the file's own types resolves to the file itself; only a multi-target analyzer drops it (as resolveFileImports does).
+      const self = analyzer.resolvePaths ? normalizedFilePath : null;
       for (const [i, imported] of parsedImports.entries()) {
-        const resolvedPath = resolvedPaths[i];
-        if (!resolvedPath || !this.resolver.isWithinWorkspace(resolvedPath)) continue;
+        for (const { path: resolvedPath } of resolutions[i]) {
+          if (!resolvedPath || !isWithinWorkspace(resolvedPath)) continue;
 
-        const dependencyPath = normalizePath(resolvedPath);
-        const seen = seenResolvedPaths.get(dependencyPath);
-        if (seen) {
-          // A runtime import of a target also imported as a type keeps the edge runtime.
-          if (!imported.typeOnly) delete seen.typeOnly;
-          continue;
-        }
-        nodes.add(dependencyPath);
-        const edge = {
-          ...fileEdge(normalizedFilePath, dependencyPath, imported),
-          ...(imported.line > 0 ? { sourceLine: imported.line } : {}),
-        };
-        seenResolvedPaths.set(dependencyPath, edge);
-        edges.push(edge);
-
-        if (imported.module.startsWith('@') && imported.module.includes('/') && !imported.module.startsWith('@/')) {
-          nodeLabels[dependencyPath] = imported.module;
+          const dependencyPath = normalizePath(resolvedPath);
+          if (dependencyPath === self) continue;
+          addReadOnlyEdge(normalizedFilePath, dependencyPath, imported, { nodes, edges, nodeLabels, seenResolvedPaths });
         }
       }
     } catch {
