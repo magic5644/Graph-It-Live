@@ -730,6 +730,16 @@ export class Spider {
     this.reverseIndexManager.disable();
   }
 
+  /** Loads the declarations persisted by an earlier run (#886 A1); false when none are usable. */
+  restoreDeclarations(data: string): boolean {
+    return this.languageService.restoreDeclarations(data);
+  }
+
+  /** The declarations to persist next to the reverse index, or null (#886 A1). */
+  getSerializedDeclarations(): string | null {
+    return this.languageService.serializeDeclarations();
+  }
+
   getSerializedReverseIndex(): string | null {
     return this.reverseIndexManager.getSerialized();
   }

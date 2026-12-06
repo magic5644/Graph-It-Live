@@ -10,6 +10,9 @@ import { createIgnoreMatcher, shouldSkipDirectory, type IgnoreMatcher } from "..
 
 const log = getLogger("DeclarationIndex");
 
+/** Layout of the persisted payload (#886 A1). Bump when `FileDeclarations` or its serialization changes. */
+export const DECLARATIONS_SCHEMA = 1;
+
 /** Files read at once by the first scan. */
 const SCAN_CONCURRENCY = 16;
 
@@ -104,6 +107,11 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private readonly isIgnored: IgnoreMatcher;
   private readyPromise: Promise<void> | null = null;
   private untrusted = false;
+  /** Entries came from `restore()`: a change against them is a real diff, not an unknown baseline (A1). */
+  private restoredBaseline = false;
+  /** Entries differ from what was restored or nothing was restored: `serialize()` has something to write. */
+  private dirty = false;
+  private scanned = false;
   private wideCache: readonly W[] | null = null;
   private skipped = 0;
   private revisionCount = 0;
@@ -138,6 +146,66 @@ export class DeclarationIndex<W extends WorkspaceFact> {
       throw error;
     });
     return this.readyPromise;
+  }
+
+  /**
+   * The entries as a JSON payload for `.graph-it/cache/` (paths relative to the root), or null when the first scan has
+   * not run or nothing changed since `restore()`.
+   */
+  serialize(): string | null {
+    if (!this.scanned || !this.dirty) return null;
+    const entries = [...this.entries.entries()]
+      .sort(([a], [b]) => byCodeUnit(a, b))
+      .map(([file, entry]) => [normalizePath(path.relative(this.root, file)), entry]);
+    return JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries });
+  }
+
+  /**
+   * Loads a payload written by `serialize()` as the trusted baseline of the first scan, which then re-extracts only the
+   * files whose hash changed (A1). False, with the index untouched, only when the payload is corrupt or of another
+   * schema; once the scan ran the live index is fresher and the payload is ignored without complaint.
+   */
+  restore(data: string): boolean {
+    if (this.readyPromise !== null) return true;
+    let loaded: Array<[string, FileDeclarations<W>]>;
+    try {
+      loaded = this.parsePayload(data);
+    } catch {
+      return false;
+    }
+    this.clear();
+    for (const [file, entry] of loaded) this.index(file, entry);
+    this.revisionCount++;
+    this.restoredBaseline = true;
+    this.dirty = false;
+    return true;
+  }
+
+  /** The strings of a parsed entry through the pool, as a scan does: JSON.parse would keep one copy per occurrence. */
+  private interned(entry: FileDeclarations<W>): FileDeclarations<W> {
+    const pool = (text: string) => this.intern(text);
+    return {
+      hash: entry.hash,
+      declares: entry.declares.map((d) => ({ ...d, scope: pool(d.scope), key: pool(d.key), display: pool(d.display) })),
+      scopes: entry.scopes.map(pool),
+      names: entry.names.map(pool),
+      workspaceWide: entry.workspaceWide.map((fact) => ({
+        ...fact, key: pool(fact.key), identifiers: fact.identifiers.map(pool), ...(fact.alias === undefined ? {} : { alias: pool(fact.alias) }),
+      })),
+    };
+  }
+
+  private parsePayload(data: string): Array<[string, FileDeclarations<W>]> {
+    const payload = JSON.parse(data) as { schema?: unknown; entries?: unknown };
+    if (payload?.schema !== DECLARATIONS_SCHEMA || !Array.isArray(payload.entries)) throw new Error("schema mismatch");
+    return payload.entries.map((item: unknown) => {
+      const [relative, entry] = item as [unknown, FileDeclarations<W>];
+      if (typeof relative !== "string" || !isFileDeclarations(entry)) throw new Error("malformed entry");
+      const file = normalizePath(path.join(this.root, relative));
+      const outside = path.relative(this.root, file);
+      if (outside === ".." || outside.startsWith(`..${path.sep}`) || path.isAbsolute(outside)) throw new Error("entry outside the root");
+      return [file, this.interned(entry)];
+    });
   }
 
   lookup(scope: string, key: string): readonly DeclarationSite[] {
@@ -198,26 +266,47 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   }
 
   private async scan(): Promise<void> {
-    await this.deps.prepare();
-    this.clear();
+    const baseline = this.restoredBaseline;
+    // A restored baseline may need no extraction at all: the grammar is then never loaded (A1).
+    let prepared: Promise<void> | null = baseline ? null : this.deps.prepare();
+    await prepared;
+    if (!baseline) this.clear();
     const files = await new SourceFileCollector({ excludeNodeModules: true }).collectFiles(this.root, this.deps.isSource);
+    const collected = new Set(files.map((file) => normalizePath(file)));
     let firstSkipped: string | undefined;
+    const skip = (file: string) => {
+      this.skipped++;
+      firstSkipped ??= file;
+    };
     await mapWithConcurrency(files, SCAN_CONCURRENCY, async (file) => {
+      const normalized = normalizePath(file);
+      let content: string;
       try {
-        const content = await this.deps.reader.readFile(file);
-        const facts: FileDeclarations<W> = {
-          hash: createHash("sha256").update(content).digest("hex"),
-          ...this.deps.extractor.extract(content, (text) => this.intern(text)),
-        };
-        this.replace(normalizePath(file), facts, false);
+        content = await this.deps.reader.readFile(file);
       } catch {
-        this.skipped++;
-        firstSkipped ??= file;
+        skip(file);
+        return;
+      }
+      const hash = createHash("sha256").update(content).digest("hex");
+      if (this.entries.get(normalized)?.hash === hash) return;
+      prepared ??= this.deps.prepare();
+      await prepared;
+      try {
+        this.replace(normalized, { hash, ...this.deps.extractor.extract(content, (text) => this.intern(text)) }, baseline);
+      } catch {
+        skip(file);
       }
     });
+    if (baseline) {
+      // Restored entries whose file is gone: a recorded removal, so `affectedBy` names the files that used them.
+      for (const file of this.entries.keys()) {
+        if (!collected.has(file)) this.replace(file, null, true);
+      }
+    }
     if (this.skipped > 0) log.warn(`Declaration scan skipped ${this.skipped} file(s), first: ${firstSkipped}`);
-    // The scan may have read the changed file's new content, so its old declarations are unknown (D7.7).
-    this.untrusted = true;
+    this.scanned = true;
+    // Without a restored baseline the scan may have read the changed file's new content, so its old declarations are unknown (D7.7).
+    this.untrusted = !baseline;
   }
 
   private clear(): void {
@@ -228,6 +317,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     this.pending.clear();
     this.wideCache = null;
     this.skipped = 0;
+    this.restoredBaseline = false;
   }
 
   /** Re-reads `file`, or drops it when the exact-case name no longer exists (a plain stat is case-insensitive on macOS and Windows). */
@@ -238,7 +328,10 @@ export class DeclarationIndex<W extends WorkspaceFact> {
       return;
     }
     try {
-      this.factsFor(file, await this.deps.reader.readFile(file));
+      const content = await this.deps.reader.readFile(file);
+      // The grammar loads on demand: a restored index may not have needed it yet.
+      if (this.entries.get(file)?.hash !== createHash("sha256").update(content).digest("hex")) await this.deps.prepare();
+      this.factsFor(file, content);
     } catch {
       this.removeEntry(file);
     }
@@ -256,6 +349,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     if (previous) this.unindex(file, previous);
     if (next) this.index(file, next);
     this.revisionCount++;
+    this.dirty = true;
     this.wideCache = null;
     if (!diff) return;
     this.diffSites(previous, next, diff);
@@ -335,4 +429,14 @@ export class DeclarationIndex<W extends WorkspaceFact> {
 
 function prefixSet(scopes: readonly string[] | undefined): Set<string> {
   return new Set((scopes ?? []).flatMap(prefixesOf));
+}
+
+const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function isFileDeclarations(value: unknown): value is FileDeclarations<WorkspaceFact> {
+  const entry = value as Partial<FileDeclarations<WorkspaceFact>> | null;
+  return typeof entry === "object" && entry !== null && typeof entry.hash === "string"
+    && isStringArray(entry.scopes) && isStringArray(entry.names)
+    && Array.isArray(entry.declares) && entry.declares.every((d) => typeof d?.scope === "string" && typeof d.key === "string" && typeof d.display === "string" && typeof d.partial === "boolean" && typeof d.attribute === "boolean")
+    && Array.isArray(entry.workspaceWide) && entry.workspaceWide.every((w) => typeof w?.key === "string" && isStringArray(w.identifiers));
 }

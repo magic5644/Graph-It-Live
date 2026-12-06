@@ -353,6 +353,8 @@ describe("IndexCache", () => {
       getSerializedReverseIndex: vi.fn(() => "SERIALIZED"),
       getCacheStats: vi.fn(() => ({ reverseIndexStats: { indexedFiles: 3 } })),
       useSymbolAnalysisCache: vi.fn(),
+      restoreDeclarations: vi.fn(() => true),
+      getSerializedDeclarations: vi.fn((): string | null => null),
       ...overrides,
     });
     const run = (spider: ReturnType<typeof createSpider>, cache: IndexCache | null, build = vi.fn(async () => ({ indexedFiles: 4, cancelled: false }))) =>
@@ -395,6 +397,92 @@ describe("IndexCache", () => {
 
       expect(outcome.cacheWarning).toContain(`.graph-it/cache/${file}`);
       expect(outcome.fromCache).toBe(false);
+    });
+
+    describe("declarations (#886 A1)", () => {
+      const file = () => path.join(cacheDir, "declarations.json");
+      const withDeclarations = (overrides: Partial<Record<keyof Spider, unknown>> = {}) =>
+        createSpider({ getSerializedDeclarations: vi.fn(() => '{"schema":1,"entries":[]}'), ...overrides });
+
+      it("writes the declarations next to the reverse index, atomically, inside .graph-it/cache only", async () => {
+        await run(withDeclarations(), open());
+
+        expect(open().readDeclarations()).toBe('{"schema":1,"entries":[]}');
+        expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+        expect(fs.readdirSync(tmpDir).sort()).toEqual([".graph-it", "package.json", "src"]);
+        expect(fs.readdirSync(path.join(tmpDir, ".graph-it")).sort()).toEqual([".gitignore", "cache"]);
+      });
+
+      it("hands the stored declarations to the spider before the reverse index is restored", async () => {
+        await run(withDeclarations(), open());
+        const spider = createSpider();
+
+        await run(spider, open());
+
+        expect(spider.restoreDeclarations).toHaveBeenCalledWith('{"schema":1,"entries":[]}');
+        const [restoreAt] = spider.restoreDeclarations.mock.invocationCallOrder;
+        const [enableAt] = spider.enableReverseIndex.mock.invocationCallOrder;
+        expect(restoreAt).toBeLessThan(enableAt);
+      });
+
+      it("keeps the declarations when a later save carries none", async () => {
+        await run(withDeclarations(), open());
+        await run(createSpider(), open());
+
+        expect(open().readDeclarations()).not.toBeNull();
+      });
+
+      it("writes declarations that changed even when the reverse index did not", async () => {
+        await run(createSpider(), open());
+        await run(withDeclarations(), open());
+
+        expect(open().readDeclarations()).toBe('{"schema":1,"entries":[]}');
+      });
+
+      it("ignores declarations written for another analyzer version and does not warn", async () => {
+        await run(withDeclarations(), open());
+        const meta = readMeta();
+        fs.writeFileSync(path.join(cacheDir, "meta.json"), JSON.stringify({ ...meta, version: "0.0.0-other" }));
+        const spider = createSpider();
+
+        const outcome = await run(spider, open());
+
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+        expect(outcome.cacheWarning).toBeUndefined();
+      });
+
+      it("drops the declarations when the guard no longer matches and none are rewritten", async () => {
+        await run(withDeclarations(), open());
+        fs.writeFileSync(path.join(tmpDir, "tsconfig.json"), "{}");
+
+        await run(createSpider(), new IndexCache(tmpDir, [path.join(tmpDir, "tsconfig.json")]));
+
+        expect(fs.existsSync(file())).toBe(false);
+      });
+
+      it("warns when the file is truncated, even though the reverse index restored", async () => {
+        await run(withDeclarations(), open());
+        fs.writeFileSync(file(), '{"trunc');
+
+        const outcome = await run(createSpider({ restoreDeclarations: vi.fn(() => false) }), open());
+
+        expect(outcome.cacheWarning).toContain(".graph-it/cache/declarations.json");
+      });
+
+      it("warns when the payload parses but the index refuses it", async () => {
+        await run(withDeclarations(), open());
+
+        const outcome = await run(createSpider({ restoreDeclarations: vi.fn(() => false) }), open());
+
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json unreadable (truncated?); the index was rebuilt");
+      });
+
+      it("is removed by clear()", async () => {
+        await run(withDeclarations(), open());
+        open().clear();
+
+        expect(fs.existsSync(file())).toBe(false);
+      });
     });
 
     it("does not warn on a cold start or a healthy cache", async () => {

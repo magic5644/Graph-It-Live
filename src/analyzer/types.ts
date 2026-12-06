@@ -357,6 +357,12 @@ export interface ILanguageAnalyzer {
   /** Files whose edges may change because `filePath` was created, changed or deleted, beyond its importers (#886). */
   affectedBy?(filePath: string): Promise<string[]>;
 
+  /** Loads persisted workspace declarations before the first scan; false when the payload cannot be used (#886 A1). */
+  restoreDeclarations?(data: string): boolean;
+
+  /** The workspace declarations to persist, or null when there is nothing new to write (#886 A1). */
+  serializeDeclarations?(): string | null;
+
   /** The candidate files of an ambiguous specifier, or null when it is not ambiguous. Parses nothing (#886). */
   ambiguityOf?(fromFile: string, moduleSpecifier: string): Promise<string[] | null>;
 

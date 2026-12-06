@@ -41,6 +41,7 @@ const LOCK_POLL_MS = 250;
 const META_FILE = "meta.json";
 const REVERSE_INDEX_FILE = "reverse-index.json";
 const CALLGRAPH_FILE = "callgraph.db";
+const DECLARATIONS_FILE = "declarations.json";
 const LOCK_FILE = "index.lock";
 /** Sub-directory of the cached review-pr results (#840): `--reindex` clears it with the index. */
 export const REVIEW_CACHE_DIR = "review";
@@ -99,6 +100,10 @@ function isProcessAlive(pid: number): boolean {
     // EPERM: the process exists but belongs to another user.
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+function pushOnce(list: string[], item: string): void {
+  if (!list.includes(item)) list.push(item);
 }
 
 function sameOptions(a: ReverseIndexOptions | undefined, b: ReverseIndexOptions): boolean {
@@ -170,6 +175,16 @@ export class IndexCache {
     }
   }
 
+  /** The cached workspace declarations (#886 A1), or null when missing or written for another configuration. */
+  readDeclarations(): string | null {
+    if (!this.isValid()) return null;
+    try {
+      return fs.readFileSync(path.join(this.dir, DECLARATIONS_FILE), "utf-8");
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Write the given payloads, then the guard. A payload left out is kept when the
    * guard already matches, and deleted otherwise: a new guard must never bless a
@@ -179,6 +194,7 @@ export class IndexCache {
   save(payload: {
     reverseIndex?: { data: string; options: ReverseIndexOptions };
     callGraph?: Uint8Array;
+    declarations?: string;
   }): boolean {
     const fingerprint = this.currentFingerprint();
     if (!fingerprint) return false;
@@ -194,6 +210,10 @@ export class IndexCache {
 
       if (payload.callGraph) writeFileAtomic(this.callGraphPath, payload.callGraph);
       else if (!keepOthers) fs.rmSync(this.callGraphPath, { force: true });
+
+      const declarationsPath = path.join(this.dir, DECLARATIONS_FILE);
+      if (payload.declarations) writeFileAtomic(declarationsPath, payload.declarations);
+      else if (!keepOthers) fs.rmSync(declarationsPath, { force: true });
 
       const meta: IndexCacheMeta = {
         schema: INDEX_CACHE_SCHEMA,
@@ -228,7 +248,7 @@ export class IndexCache {
 
   /** Delete the cached payloads and guard. Leaves another process's lock in place. */
   clear(): void {
-    for (const file of [META_FILE, REVERSE_INDEX_FILE, CALLGRAPH_FILE, SYMBOLS_FILE]) {
+    for (const file of [META_FILE, REVERSE_INDEX_FILE, CALLGRAPH_FILE, DECLARATIONS_FILE, SYMBOLS_FILE]) {
       fs.rmSync(path.join(this.dir, file), { force: true });
     }
     fs.rmSync(path.join(this.dir, REVIEW_CACHE_DIR), { recursive: true, force: true });
@@ -358,6 +378,7 @@ export class IndexCache {
     };
     const unreadable = isUnparsable(META_FILE) ? [META_FILE] : [];
     if (unreadable.length === 0 && this.isValid() && isUnparsable(REVERSE_INDEX_FILE)) unreadable.push(REVERSE_INDEX_FILE);
+    if (unreadable.length === 0 && this.isValid() && isUnparsable(DECLARATIONS_FILE)) unreadable.push(DECLARATIONS_FILE);
     return unreadable;
   }
 
@@ -432,6 +453,9 @@ export async function restoreOrBuildIndex(
   const release = cache ? await cache.lock(options.onWait) : NO_LOCK;
   try {
     spider.useSymbolAnalysisCache(cache?.enabled ? cache.dir : null);
+    // Before the reverse index: re-analysing a changed file reads the declarations.
+    const declarations = cache?.readDeclarations() ?? null;
+    const declarationsUsable = declarations !== null && spider.restoreDeclarations(declarations);
     const cached = cache?.readReverseIndex(options.reverseIndexOptions);
     // enableReverseIndex() re-checks the index version and rootDir on its own.
     const restored = cached ? spider.enableReverseIndex(cached) : false;
@@ -440,6 +464,8 @@ export async function restoreOrBuildIndex(
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
     // Checked before the rebuild below overwrites the damaged file.
     const unreadable = restored || !cache ? [] : cache.unreadableFiles();
+    // A payload that parses but cannot be used (another schema, a malformed entry) is as unreadable as a truncated one.
+    if (declarations !== null && !declarationsUsable) pushOnce(unreadable, DECLARATIONS_FILE);
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
     if (unreadable.length > 0) {
       const names = unreadable.map((file) => ".graph-it/cache/" + file).join(", ");
@@ -447,13 +473,19 @@ export async function restoreOrBuildIndex(
     }
 
     const changed = !outcome.fromCache || outcome.filesAnalyzed > 0 || deleted > 0;
-    if (cache && changed && !outcome.cancelled) {
-      const data = spider.getSerializedReverseIndex();
-      if (data) cache.save({ reverseIndex: { data, options: options.reverseIndexOptions } });
-    }
+    if (cache && !outcome.cancelled) saveIndex(spider, cache, options, changed);
     return outcome;
   } finally {
     release();
+  }
+}
+
+/** Writes the reverse index when it changed, and the declarations whenever they differ from what was restored. */
+function saveIndex(spider: Spider, cache: IndexCache, options: RestoreOrBuildOptions, changed: boolean): void {
+  const data = spider.getSerializedReverseIndex();
+  const declarations = spider.getSerializedDeclarations() ?? undefined;
+  if (data && (changed || declarations)) {
+    cache.save({ reverseIndex: { data, options: options.reverseIndexOptions }, declarations });
   }
 }
 
