@@ -72,7 +72,7 @@ export function markdownText(text: string): string {
 
 /** Single-line text that cannot break a table: backslashes go first so `\|` stays an escaped pipe. */
 export function markdownCell(text: string): string {
-  return markdownText(text).replaceAll("\\", "\\\\").replaceAll("|", String.raw`\|`);
+  return markdownText(text).replaceAll("\\", "\\\\").replaceAll("|", String.raw`\|`).replaceAll("<", String.raw`\<`).replaceAll(">", String.raw`\>`);
 }
 
 function markupText(markup: unknown): string {
@@ -136,15 +136,18 @@ function unresolvedImports(value: unknown): string[] {
   const excluded = typeof report.excludedCount === "number" ? report.excludedCount : 0;
   const cases = typeof report.caseMismatchCount === "number" ? report.caseMismatchCount : 0;
   const notAnalyzed = typeof report.notAnalyzedCount === "number" ? report.notAnalyzedCount : 0;
-  if (count + excluded + cases + notAnalyzed === 0) return [];
+  const ambiguous = typeof report.ambiguousCount === "number" ? report.ambiguousCount : 0;
+  if (count + excluded + cases + notAnalyzed + ambiguous === 0) return [];
+  const ambiguousNote = ambiguous > 0 ? ", " + ambiguous + " naming a type declared in several places" : "";
   return [
-    `**Unresolved imports: ${count} resolving to no file, ${excluded} to a file excluded from the analysis, ${cases} differing only in letter case from a file, ${notAnalyzed} matching a file not analyzed.** ` +
+    `**Unresolved imports: ${count} resolving to no file, ${excluded} to a file excluded from the analysis, ${cases} differing only in letter case from a file, ${notAnalyzed} matching a file not analyzed${ambiguousNote}.** ` +
       `Files they would import may be listed as unused. ${text(report.next)}`,
     "",
     ...table("Unresolved import examples", report.examples, ["file", "specifier"]),
     ...table("Excluded import examples", report.excludedExamples, ["file", "specifier"]),
     ...table("Letter-case mismatch examples", report.caseMismatchExamples, ["file", "specifier", "existing"]),
     ...table("Not analyzed examples", report.notAnalyzedExamples, ["file", "specifier", "existing"]),
+    ...table("Ambiguous type examples", report.ambiguousExamples ?? [], ["file", "specifier", "name", "line", "candidates"]),
   ];
 }
 

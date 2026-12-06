@@ -33,6 +33,8 @@ export interface WarmupInfo {
   filesAnalyzed?: number;
   /** Whether the index was restored from disk rather than rebuilt. */
   fromCache?: boolean;
+  /** Set when an unreadable cache file forced a rebuild. */
+  cacheWarning?: string;
 }
 
 /**

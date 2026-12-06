@@ -55,6 +55,21 @@ describe("markdown views (#769)", () => {
     }
   });
 
+  it("reports ambiguous C# type names and escapes angle brackets in table cells (#886)", () => {
+    const text = renderToolMarkdown("graphitlive_get_index_status", {
+      scopePath: ".",
+      unresolvedImports: {
+        count: 0, examples: [], excludedCount: 0, excludedExamples: [],
+        ambiguousCount: 1,
+        ambiguousExamples: [{ file: "src/Use.cs", specifier: "MyApp.Repo<T> | A.U", name: "U", line: 4, candidates: ["A.U", "B.U"] }],
+        next: "Qualify the name.",
+      },
+    });
+    expect(text).toContain("1 naming a type declared in several places");
+    expect(text).toContain("## Ambiguous type examples (1)");
+    expect(text).toContain("| src/Use.cs | MyApp.Repo\\<T\\> \\| A.U | U | 4 |");
+  });
+
   it("sizes a code fence past the backtick runs of the markup", () => {
     const text = renderToolMarkdown("graphitlive_export_architecture_diagram", { format: "diagram-spec", markup: "```x```" });
     expect(text).toContain("````json\n```x```\n````");
