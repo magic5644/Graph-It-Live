@@ -120,6 +120,13 @@ export function chainRootsIn(node: Node): Node[] {
   return roots;
 }
 
+/** `using X = A.B.T;`: the alias is the `name` field; the target is the last child that is not it. */
+export function usingParts(node: Node): { alias: Node | null; target: Node | null } {
+  const alias = node.childForFieldName("name");
+  const target = node.namedChildren.findLast((child) => child.id !== alias?.id) ?? null;
+  return { alias, target };
+}
+
 /** The dotted name of a namespace declaration. */
 export function namespaceName(node: Node): string {
   const name = node.childForFieldName("name");
@@ -142,11 +149,8 @@ function modifiersOf(decl: Node): string[] {
   return decl.namedChildren.filter((child) => child.type === "modifier").map((child) => child.text);
 }
 
-/** This grammar reads `file class X` as an error node followed by the class. */
 function isFileLocal(decl: Node): boolean {
-  if (modifiersOf(decl).includes("file")) return true;
-  const before = decl.previousSibling;
-  return before?.type === "ERROR" && before.text.trim() === "file";
+  return modifiersOf(decl).includes("file");
 }
 
 function typeParameterNames(decl: Node): string[] {
@@ -162,11 +166,18 @@ function nameParts(decl: Node): { key: string; display: string } | null {
   return { key: `${name}\`${params.length}`, display: `${name}<${params.join(",")}>` };
 }
 
-/** `Attribute` suffix on the name, or on the first base type (the grammar's `bases` list is not walked further). */
+/** `Attribute` suffix on the name, or on the first base type (the base list is not walked further). */
 function isAttribute(decl: Node, name: string): boolean {
   if (name.endsWith("Attribute")) return true;
-  const bases = decl.childForFieldName("bases") ?? decl.namedChildren.find((child) => child.type === "base_list");
+  const bases = decl.namedChildren.find((child) => child.type === "base_list");
   return bases?.namedChild(0)?.text.endsWith("Attribute") ?? false;
+}
+
+/** A declaration the grammar could not read whole (inside an `ERROR` node, or with a missing part) is no fact: recovery guesses. */
+export function isBroken(node: Node): boolean {
+  if (node.isMissing || node.childForFieldName("name")?.isMissing) return true;
+  for (let up = node.parent; up; up = up.parent) if (up.type === "ERROR") return true;
+  return false;
 }
 
 function ancestorsOf(node: Node): Node[] {
@@ -174,7 +185,15 @@ function ancestorsOf(node: Node): Node[] {
   for (let up = node.parent; up; up = up.parent) {
     if (NAMESPACES.has(up.type) || TYPE_DECLARATIONS[up.type]) found.push(up);
   }
-  return found.reverse();
+  found.reverse();
+  // `namespace A;` holds nothing: it encloses the siblings that follow it.
+  const top = found[0] ?? node;
+  const scoped = top.parent?.type === "compilation_unit" && !NAMESPACES.has(top.type) ? fileScopedOf(top.parent) : null;
+  return scoped && scoped.startIndex < top.startIndex ? [scoped, ...found] : found;
+}
+
+export function fileScopedOf(unit: Node): Node | null {
+  return unit.namedChildren.find((child) => child.type === "file_scoped_namespace_declaration") ?? null;
 }
 
 /** The namespace, the enclosing types' keys and display names, and file-scope of one declaration. */
@@ -201,7 +220,7 @@ export function typeDeclarations(root: Node, isInactive: (index: number) => bool
   for (const node of root.descendantsOfType(TYPE_NODE_TYPES)) {
     const own = nameParts(node);
     const name = node.childForFieldName("name")?.text;
-    if (!own || !name || isInactive(node.startIndex)) continue;
+    if (!own || !name || isInactive(node.startIndex) || isBroken(node)) continue;
     const { ns, keys, displays, fileLocal } = enclosingOf(node);
     found.push({
       node,
@@ -220,7 +239,7 @@ export function typeDeclarations(root: Node, isInactive: (index: number) => bool
 export function namespaceNames(root: Node, isInactive: (index: number) => boolean): string[] {
   const names = new Set<string>();
   for (const node of root.descendantsOfType([...NAMESPACES])) {
-    if (isInactive(node.startIndex)) continue;
+    if (isInactive(node.startIndex) || isBroken(node)) continue;
     const parts = [...ancestorsOf(node).filter((ancestor) => NAMESPACES.has(ancestor.type)), node].map(namespaceName);
     names.add(parts.filter(Boolean).join("."));
   }
@@ -234,12 +253,12 @@ function conditionHolds(node: Node | null): boolean {
       return node.text === "true";
     case "parenthesized_expression":
       return conditionHolds(node.namedChild(0));
-    case "prefix_unary_expression":
+    case "unary_expression":
       return !conditionHolds(node.childForFieldName("argument") ?? node.namedChild(0));
     case "binary_expression": {
       const left = conditionHolds(node.childForFieldName("left"));
       const right = conditionHolds(node.childForFieldName("right"));
-      const operator = node.child(1)?.text;
+      const operator = node.childForFieldName("operator")?.text ?? node.child(1)?.text;
       if (operator === "&&") return left && right;
       if (operator === "||") return left || right;
       if (operator === "==") return left === right;
@@ -257,31 +276,43 @@ interface BranchState {
   active: boolean;
 }
 
+/** `preproc_if` and `preproc_elif` hold their condition; the text of a branch starts after it (after `#else` for `preproc_else`). */
+function branchHead(directive: Node): { condition: Node | null; end: number } {
+  const condition = directive.childForFieldName("condition");
+  return { condition, end: (condition ?? directive.child(0) ?? directive).endIndex };
+}
+
+/** Moves the stack of open `#if` groups past one directive. */
+function stepBranch(stack: BranchState[], directive: Node, condition: Node | null): void {
+  const top = stack.at(-1);
+  if (directive.type === "preproc_if") {
+    const parentActive = top?.active ?? true;
+    const holds = parentActive && conditionHolds(condition);
+    stack.push({ parentActive, taken: holds, active: holds });
+  } else if (top && directive.type === "preproc_elif") {
+    top.active = top.parentActive && !top.taken && conditionHolds(condition);
+    top.taken ||= top.active;
+  } else if (top && directive.type === "preproc_else") {
+    top.active = top.parentActive && !top.taken;
+    top.taken ||= top.active;
+  } else if (directive.type === "#endif") {
+    stack.pop();
+  }
+}
+
 /**
  * The `[start, end)` ranges of `#if` branches that do not compile when no symbol is defined: their text is not code.
  * The grammar keeps the nodes of every branch, so the ranges are what tells an active use from an inactive one.
  */
 export function inactiveRanges(root: Node): Array<[number, number]> {
-  const directives = root.descendantsOfType(["if_directive", "elif_directive", "else_directive", "endif_directive"]);
+  const directives = root.descendantsOfType(["preproc_if", "preproc_elif", "preproc_else", "#endif"]);
   const ranges: Array<[number, number]> = [];
   const stack: BranchState[] = [];
-  const isActive = () => stack.at(-1)?.active ?? true;
   for (const [i, directive] of directives.entries()) {
-    const top = stack.at(-1);
-    if (directive.type === "if_directive") {
-      const parentActive = isActive();
-      const holds = parentActive && conditionHolds(directive.namedChild(0));
-      stack.push({ parentActive, taken: holds, active: holds });
-    } else if (top && directive.type === "elif_directive") {
-      top.active = top.parentActive && !top.taken && conditionHolds(directive.namedChild(0));
-      top.taken ||= top.active;
-    } else if (top && directive.type === "else_directive") {
-      top.active = top.parentActive && !top.taken;
-      top.taken ||= top.active;
-    } else if (directive.type === "endif_directive") {
-      stack.pop();
-    }
-    if (!isActive()) ranges.push([directive.endIndex, directives[i + 1]?.startIndex ?? Number.MAX_SAFE_INTEGER]);
+    const { condition, end } = branchHead(directive);
+    stepBranch(stack, directive, condition);
+    if (stack.at(-1)?.active ?? true) continue;
+    ranges.push([directive.type === "#endif" ? directive.endIndex : end, directives[i + 1]?.startIndex ?? Number.MAX_SAFE_INTEGER]);
   }
   return ranges;
 }

@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import {
-  chainRootsIn, encodeChain, flattenChain, inactiveTest, isChainType, namespaceNames, typeDeclarations,
+  chainRootsIn, encodeChain, flattenChain, inactiveTest, isChainType, namespaceNames, typeDeclarations, usingParts,
   type CSharpGlobalUsing, type CSharpIndex,
 } from "./csharpSyntax";
 import {
@@ -41,8 +41,8 @@ function globalUsings(root: Node, isInactive: (index: number) => boolean, intern
   const facts: CSharpGlobalUsing[] = [];
   for (const node of root.descendantsOfType("using_directive")) {
     if (node.child(0)?.text !== "global" || isInactive(node.startIndex)) continue;
-    const aliasName = node.namedChildren.find((child) => child.type === "name_equals")?.namedChild(0)?.text;
-    const target = node.namedChildren.findLast((child) => child.type !== "name_equals");
+    const { alias, target } = usingParts(node);
+    const aliasName = alias?.text;
     if (!target) continue;
     const chains = chainRootsIn(target).flatMap((root) => encodedChain(root, intern));
     const kind = usingKind(node, aliasName);

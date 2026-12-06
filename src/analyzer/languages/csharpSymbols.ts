@@ -8,7 +8,6 @@ export const TYPE_DECLARATIONS: Readonly<Record<string, [kind: string, category:
   interface_declaration: ["Interface", "interface"],
   enum_declaration: ["Enum", "class"],
   record_declaration: ["Record", "class"],
-  record_struct_declaration: ["Record", "class"],
   delegate_declaration: ["Delegate", "type"],
 };
 
@@ -18,7 +17,7 @@ export const NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespa
 const DECLARATIONS = new Set([
   ...Object.keys(TYPE_DECLARATIONS), ...NAMESPACES, "method_declaration", "constructor_declaration", "destructor_declaration",
   "property_declaration", "event_declaration", "enum_member_declaration", "parameter", "local_function_statement", "type_parameter",
-  "catch_declaration", "for_each_statement", "declaration_pattern", "declaration_expression",
+  "catch_declaration", "foreach_statement", "declaration_pattern", "declaration_expression",
 ]);
 
 type Role = (parent: Node, field: string | null, index: number) => NameRole;
@@ -36,14 +35,14 @@ const ROLES: Readonly<Record<string, Role>> = {
   // `x.Get<T>()`: the name inside a generic name takes the role of the generic name.
   generic_name: (parent, _field, index) => (index === 0 && isAccessedMember(parent) ? "member" : "bare"),
   // A property pattern `{ Status: Open }` reads a member of the matched type.
-  expression_colon: ALWAYS_MEMBER,
+  subpattern: (parent, _field, index) => (index === 0 && parent.parent?.type === "property_pattern_clause" ? "member" : "bare"),
   // A qualified type or a `using` (`A.B.C`): the last part is a member and may also be a type written in full.
   qualified_name: LAST_IS_MEMBER,
   // A named attribute argument (`[Foo(Bar = 1)]`) sets a member; an alias or anonymous member only keeps it alive.
   name_equals: ALWAYS_MEMBER,
   // `new T { P = 1 }`, `x with { P = 1 }`: the left side sets a member of the created type.
   assignment_expression: (parent, field) => (field === "left" && parent.parent?.type === "initializer_expression" ? "member" : "bare"),
-  simple_assignment_expression: (parent, _field, index) => (index === 0 && parent.parent?.type === "with_initializer_expression" ? "member" : "bare"),
+  with_initializer: (_parent, _field, index) => (index === 0 ? "member" : "bare"),
   // `var x = ...`, a type parameter: declarations without a `name` field.
   variable_declarator: FIRST_IS_DECLARED,
   type_parameter: FIRST_IS_DECLARED,
@@ -53,7 +52,7 @@ const ROLES: Readonly<Record<string, Role>> = {
 
 function memberAccessRole(parent: Node, field: string | null): NameRole {
   if (field === "name") return "member";
-  return parent.parent?.type === "expression_colon" ? "both" : "bare";
+  return parent.parent?.type === "subpattern" && parent.parent.parent?.type === "property_pattern_clause" ? "both" : "bare";
 }
 
 /** `node` is the `name` of a member access: `x.Get<T>` for the generic name `Get<T>`. */
@@ -65,7 +64,7 @@ function isAccessedMember(node: Node): boolean {
 const CSHARP_RULES: NameRules = {
   names: new Set(["identifier"]),
   role(parent, field, index) {
-    const declares = field === "name" || (field === "left" && parent.type === "for_each_statement");
+    const declares = field === "name" || (field === "left" && parent.type === "foreach_statement");
     if (declares && DECLARATIONS.has(parent.type)) return "skip";
     return ROLES[parent.type]?.(parent, field, index) ?? "bare";
   },
@@ -98,7 +97,7 @@ function isFrameworkAttributed(declaration: Node): boolean {
 
 /** The simple names a `base_list` writes: `: Base, IThing<int>, A.B.C`. */
 function supertypeNames(declaration: Node): string[] {
-  const bases = declaration.childForFieldName("bases") ?? declaration.namedChildren.find((child) => child.type === "base_list");
+  const bases = declaration.namedChildren.find((child) => child.type === "base_list");
   return (bases?.namedChildren ?? []).flatMap((base) => {
     const simple = base.type === "qualified_name" ? base.namedChildren.at(-1) : base;
     const name = simple?.type === "generic_name" ? simple.namedChildren[0] : simple;

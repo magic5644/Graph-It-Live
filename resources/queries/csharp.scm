@@ -68,14 +68,9 @@
 ; INHERITS
 ; --------------------------------------------------------------------------
 
-; Primary constructor base type: record Foo(int X) : Bar(X)
-(base_list
-  (primary_constructor_base_type
-    (identifier) @inherit))
-
-; Simple base class / interface: class Foo : Bar, IFoo
-; In tree-sitter-c-sharp 0.20.x base_list directly contains _type nodes —
-; there is no 'simple_base_type' wrapper in this grammar version.
+; Base class / interface: class Foo : Bar, IFoo, record Foo(int X) : Bar(X)
+; base_list directly contains _type nodes (and the argument_list of a primary
+; constructor base call), with no wrapper node.
 (base_list (identifier) @inherit)
 (base_list (qualified_name) @inherit)
 
