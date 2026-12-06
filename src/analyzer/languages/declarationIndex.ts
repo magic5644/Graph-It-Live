@@ -11,7 +11,7 @@ import { createIgnoreMatcher, shouldSkipDirectory, type IgnoreMatcher } from "..
 const log = getLogger("DeclarationIndex");
 
 /** Layout of the persisted payload (#886 A1). Bump when `FileDeclarations` or its serialization changes. */
-export const DECLARATIONS_SCHEMA = 1;
+export const DECLARATIONS_SCHEMA = 2;
 
 /** Files read at once by the first scan. */
 const SCAN_CONCURRENCY = 16;
@@ -36,6 +36,9 @@ export interface WorkspaceFact {
 export interface FileDeclarations<W extends WorkspaceFact> {
   /** sha256 of the content read through FileReader */
   hash: string;
+  /** mtime (ms) and size seen before the read: a restored entry matching both is reused without reading (same rule as ReverseIndex.isFileStale). */
+  mtime?: number;
+  size?: number;
   declares: ReadonlyArray<{ scope: string; key: string; partial: boolean; attribute: boolean; display: string }>;
   /** Namespaces the file opens */
   scopes: readonly string[];
@@ -186,6 +189,8 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     const pool = (text: string) => this.intern(text);
     return {
       hash: entry.hash,
+      ...(entry.mtime === undefined ? {} : { mtime: entry.mtime }),
+      ...(entry.size === undefined ? {} : { size: entry.size }),
       declares: entry.declares.map((d) => ({ ...d, scope: pool(d.scope), key: pool(d.key), display: pool(d.display) })),
       scopes: entry.scopes.map(pool),
       names: entry.names.map(pool),
@@ -280,6 +285,11 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     };
     await mapWithConcurrency(files, SCAN_CONCURRENCY, async (file) => {
       const normalized = normalizePath(file);
+      // Taken before the read: an edit in between leaves a stale stamp, so the next run reads again.
+      const stamp = await fs.stat(file).then((stats) => ({ mtime: stats.mtimeMs, size: stats.size }), () => null);
+      const known = this.entries.get(normalized);
+      // shortcut: mtime and size only, an edit keeping both is missed until the hash guard reads it; hash every file if that bites.
+      if (baseline && stamp !== null && known?.mtime === stamp.mtime && known.size === stamp.size) return;
       let content: string;
       try {
         content = await this.deps.reader.readFile(file);
@@ -288,11 +298,18 @@ export class DeclarationIndex<W extends WorkspaceFact> {
         return;
       }
       const hash = createHash("sha256").update(content).digest("hex");
-      if (this.entries.get(normalized)?.hash === hash) return;
+      if (known?.hash === hash) {
+        // Touched but unchanged: refresh the stamp so the next run skips the read.
+        if (stamp && (known.mtime !== stamp.mtime || known.size !== stamp.size)) {
+          Object.assign(known, stamp);
+          this.dirty = true;
+        }
+        return;
+      }
       prepared ??= this.deps.prepare();
       await prepared;
       try {
-        this.replace(normalized, { hash, ...this.deps.extractor.extract(content, (text) => this.intern(text)) }, baseline);
+        this.replace(normalized, { hash, ...stamp, ...this.deps.extractor.extract(content, (text) => this.intern(text)) }, baseline);
       } catch {
         skip(file);
       }
@@ -436,6 +453,7 @@ const isStringArray = (value: unknown): value is string[] => Array.isArray(value
 function isFileDeclarations(value: unknown): value is FileDeclarations<WorkspaceFact> {
   const entry = value as Partial<FileDeclarations<WorkspaceFact>> | null;
   return typeof entry === "object" && entry !== null && typeof entry.hash === "string"
+    && (entry.mtime === undefined || typeof entry.mtime === "number") && (entry.size === undefined || typeof entry.size === "number")
     && isStringArray(entry.scopes) && isStringArray(entry.names)
     && Array.isArray(entry.declares) && entry.declares.every((d) => typeof d?.scope === "string" && typeof d.key === "string" && typeof d.display === "string" && typeof d.partial === "boolean" && typeof d.attribute === "boolean")
     && Array.isArray(entry.workspaceWide) && entry.workspaceWide.every((w) => typeof w?.key === "string" && isStringArray(w.identifiers));

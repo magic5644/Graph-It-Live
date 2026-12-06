@@ -134,7 +134,8 @@ export class BackgroundIndexingManager {
     const release = cache.tryLock();
     if (!release) return;
     try {
-      if (cache.save({ reverseIndex: { data: serialized, options: this.reverseIndexOptions() } })) {
+      const declarations = this.spider.getSerializedDeclarations() ?? undefined;
+      if (cache.save({ reverseIndex: { data: serialized, options: this.reverseIndexOptions() }, declarations })) {
         this.log.debug('Persisted reverse index to', cache.dir);
       }
     } finally {
@@ -266,6 +267,11 @@ export class BackgroundIndexingManager {
 
   private async restoreIndex(cache: IndexCache): Promise<void> {
     if (this.disposed) return;
+    // Before the reverse index: re-analysing a changed file reads the declarations.
+    const declarations = cache.readDeclarations();
+    if (declarations !== null && !this.spider.restoreDeclarations(declarations)) {
+      this.log.warn('Ignoring unreadable declarations.json, declarations will be rebuilt');
+    }
     const storedIndex = cache.readReverseIndex(this.reverseIndexOptions());
     if (!storedIndex) {
       this.log.info('No persisted index found, starting fresh indexing');
