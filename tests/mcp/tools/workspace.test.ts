@@ -146,6 +146,15 @@ describe("workspace tools", () => {
       expect((await executeGetIndexStatus()).unresolvedImports).toEqual(UNTRACKED_IMPORTS);
     });
 
+    it("surfaces the cache warning of warmup (#886)", async () => {
+      setupWorkerState(idleSpider);
+      workerState.warmupInfo = { completed: true, cacheWarning: "types.json unreadable (truncated?); the index was rebuilt" };
+
+      const result = await executeGetIndexStatus();
+
+      expect(result.warmup).toMatchObject({ cacheWarning: "types.json unreadable (truncated?); the index was rebuilt" });
+    });
+
     it("passes the cache provenance fields of warmup through", async () => {
       setupWorkerState(idleSpider);
       workerState.warmupInfo = {
