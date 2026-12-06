@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **C# file edges come from the types a file uses** (#886). A workspace declaration index resolves each type name in Roslyn order; the edge `module` is the full type name and there is one edge per declaring file (all `partial` parts). A `using` with no used type gives no edge. The `isFrameworkNamespace` prefix list is gone: your own `Serilog.*` namespaces now link. Editing, renaming or deleting a declaring file re-resolves its users in VS Code, the MCP watcher and the warm CLI.
+- **One-time cache rebuild.** The reverse index is version 10: every existing `.graph-it` cache rebuilds once.
+- Markdown tables escape `<` and `>` (C# generics).
+
+### Added
+
+- **Ambiguous C# type names are reported**: no edge, and `get_index_status` returns `ambiguousCount` and `ambiguousExamples` (`file`, `specifier`, `name`, `line`, `candidates`, `candidateFiles`) in `unresolvedImports`.
+- The CLI warns when a cache file is unreadable: `Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
+
+### Known limits
+
+Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file, class primary constructors and tuple aliases. Project boundaries (`.csproj`) come with #887.
+
 ## v1.26.3
 
 Patch release that fixes the edge numbers of the architecture delta diagram (`graph-it diagram --delta`, `graph-it review-pr --deltaSvg`).
