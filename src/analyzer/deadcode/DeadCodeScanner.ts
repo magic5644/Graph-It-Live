@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { Spider } from "../Spider";
 import { DEAD_CODE_EXTENSIONS } from "../../shared/constants";
-import { getRelativePath } from "../../shared/path";
+import { getRelativePath, normalizePath } from "../../shared/path";
 import { validateWorkspacePath } from "../../shared/pathSecurity";
 import { unresolvedImportsField, unresolvedImportsReaching, type UnresolvedImport, type UnresolvedImportsField } from "../utils/unresolvedImports";
 import { countByConfidence, meetsConfidence, type DeadCodeConfidence, type DeadCodeReason, type ExcludedExport, type UnreferencedFile, type UnusedSymbol } from "./deadCodeConfidence";
@@ -167,9 +167,11 @@ const LOWER: Readonly<Record<DeadCodeConfidence, DeadCodeConfidence>> = { high: 
 /** A file a missing or excluded file may import (#774): one level less sure, with the reason of each kind. */
 export function withUnresolvedImports<T extends UnreferencedFile>(file: T, imports: readonly UnresolvedImport[]): T {
   const reaching = unresolvedImportsReaching(file.filePath, imports);
-  if (reaching.length === 0) return file;
+  // An ambiguous use draws no edge to any candidate: none of them may look dead (#886).
+  const candidate = imports.some((item) => item.ambiguous?.candidateFiles.includes(normalizePath(file.filePath)));
+  if (reaching.length === 0 && !candidate) return file;
   const reasons: DeadCodeReason[] = [];
-  if (reaching.some((item) => !item.excluded)) reasons.push("unresolved-import-in-workspace");
+  if (candidate || reaching.some((item) => !item.excluded)) reasons.push("unresolved-import-in-workspace");
   if (reaching.some((item) => item.excluded)) reasons.push("excluded-importer-in-workspace");
   return { ...file, confidence: LOWER[file.confidence], reasons: [...file.reasons, ...reasons] };
 }

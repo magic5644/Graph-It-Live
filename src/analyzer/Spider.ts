@@ -31,7 +31,7 @@ import { PathResolver } from './utils/PathResolver';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 import { ReportReads } from './utils/ReportReads';
 import { resolveTargets } from './utils/resolveFileImports';
-import { caseVariantOf, sameCaseFileOf, locateUnfollowedImports, projectFolders, type UnfollowedImport, type UnresolvedImport } from './utils/unresolvedImports';
+import { attributeNameAt, caseVariantOf, sameCaseFileOf, locateUnfollowedImports, projectFolders, shownAmbiguous, writtenName, type UnfollowedImport, type UnresolvedImport } from './utils/unresolvedImports';
 
 const log = getLogger('Spider');
 
@@ -780,11 +780,19 @@ export class Spider {
     const reads = new ReportReads();
     // A file holds many imports: its analyzer is looked up once.
     const analyzers = new Map<string, ILanguageAnalyzer>();
+    const ambiguous: UnresolvedImport[] = [];
     const missing = await Promise.all(recorded.map(async ({ sourcePath, specifier }): Promise<UnfollowedImport[]> => {
       let analyzer = analyzers.get(sourcePath);
       if (!analyzer) {
         analyzer = this.languageService.getAnalyzer(sourcePath);
         analyzers.set(sourcePath, analyzer);
+      }
+      // A type name several files declare: reported apart, never as a missing file (#886).
+      const candidateFiles = await analyzer.ambiguityOf?.(sourcePath, specifier);
+      if (candidateFiles) {
+        const candidates = specifier.split(" | ");
+        ambiguous.push({ importer: sourcePath, specifier, ambiguous: { name: writtenName(candidates), line: 0, candidates, candidateFiles: candidateFiles.map(normalizePath) } });
+        return [];
       }
       const target = await (analyzer.localTargetOf ? analyzer.localTargetOf(sourcePath, specifier, reads) : this.resolver.localTargetOf(sourcePath, specifier));
       if (!target) return [];
@@ -802,7 +810,20 @@ export class Spider {
     });
     const root = normalizePath(path.resolve(this.config.rootDir));
     const projectOf = projectFolders(root);
-    return locateUnfollowedImports([...missing.flat(), ...excluded], root, indexedFiles, projectOf, reads);
+    const located = locateUnfollowedImports([...missing.flat(), ...excluded], root, indexedFiles, projectOf, reads);
+    return [...located, ...(await this.locateAmbiguous(ambiguous))];
+  }
+
+  /** The line and written name of the ambiguous imports the report shows: only those files are parsed again. */
+  private locateAmbiguous(ambiguous: UnresolvedImport[]): Promise<UnresolvedImport[]> {
+    const shown = new Set(shownAmbiguous(ambiguous));
+    return mapWithConcurrency(ambiguous, 4, async (item) => {
+      if (!shown.has(item) || !item.ambiguous) return item;
+      const analyzer = this.languageService.getAnalyzer(item.importer);
+      const line = (await analyzer.parseImports(item.importer)).find((dep) => dep.module === item.specifier)?.line ?? 0;
+      const name = await attributeNameAt(item.importer, line, item.ambiguous.name);
+      return { ...item, ambiguous: { ...item.ambiguous, line, name } };
+    });
   }
 
   /** Imports the workspace-root boundary dropped from the reverse index; null when it is off. */
