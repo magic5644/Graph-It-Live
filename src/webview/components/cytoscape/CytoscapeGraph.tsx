@@ -29,6 +29,7 @@ import type {
 } from "../../../shared/callgraph-types";
 import { buildCallGraphStylesheet } from "./CytoscapeTheme";
 import { GraphLegend } from "./GraphLegend";
+import { replaceElements } from "./replaceElements";
 import { LoadingState } from "../LoadingState";
 import { FrameworkBadges, frameworkName } from "../reactflow/LanguageIcon";
 import { isExtensionMessageOrigin } from "../../utils/messageOrigin";
@@ -490,11 +491,7 @@ export function CytoscapeGraph({ onReady, postMessage }: Readonly<CytoscapeGraph
     // Add nodes/compounds first (batch), then edges outside the batch so they
     // render on top of compound backgrounds (fixes invisible-edges-on-first-open).
     const { nodeElements, edgeElements } = buildElements(msg.nodes, msg.edges, msg.compounds);
-    cy.batch(() => {
-      cy.elements().remove();
-      cy.add(nodeElements);
-    });
-    cy.add(edgeElements);
+    replaceElements(cy, nodeElements, edgeElements);
 
     // Do NOT call ungrabify() on compound nodes — cy.autoungrabify(false) (set
     // at init) ensures all nodes including compounds are grabifiable so users
