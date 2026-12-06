@@ -1,0 +1,314 @@
+# ADR-886: C# file edges from a workspace index of declared types
+
+Status: proposed, round 2 (GATE-4, 2026-12-06). Date: 2026-12-06. Issue: #886 (1.27.0). Brief: `docs/specs/brief.md` (GATE-0 approved). Stories: `docs/specs/requirements/886-csharp-dependencies-by-type-stories.md`. Review: `.claude/aidd-state/886/marine-round1.md`. Reused by #878 (C# symbols), #889 (Go), #890 (Java).
+
+## Context
+
+`CSharpParser` emits one dependency per `using` directive and `resolvePath()` maps the namespace to a folder, then to the first `.cs` file of that folder. The edge is a guess. Types of the enclosing or a parent namespace give no edge. `isFrameworkNamespace()` drops 10 prefixes, so Serilog's own `using Serilog.*` give no edge.
+
+A C# name binds to a type through a lookup that reads the whole workspace: the namespaces every file declares, the `global using` of any file, and the `partial` parts in any file. A file's edges therefore change when another file changes. Today the reverse index caches a file's edges by the file's own `mtime`/size, and re-resolution after a change is keyed by file name (`ReverseIndex.getUnresolvedImportersOf`).
+
+Constraints taken from the code (checked 2026-12-06):
+
+- `LanguageService` caches one `CSharpParser` per `(rootDir, extensionPath)` in a static map, so one parser exists per JS realm (thread). `LanguageService.releaseWorkspace(root)` drops every parser of a root. Its only callers are `BranchWatchAnalyzer.ts:608` (tree copy) and `Spider.ts:565` (`reindexForResolverConfigs`). `Spider.dispose` does not call it today. `treeAnalyzer(this.root)` (review-pr head on the working tree) gets the main thread's parser.
+- `ILanguageAnalyzer.resolvePath(fromFile, specifier)` returns one path. Its file-edge call sites are `utils/resolveFileImports.ts:33` (`resolveFileImports`), `Spider.ts:800` (`getReadOnlyDependencyGraph`) and `spider/SpiderSymbolService.ts:1170` (`resolvedImports`, used by `sideEffectTargets` and the deletable-test check at `:1424`). `SpiderSymbolService.ts:268` (`resolveDependencyTarget`) resolves symbol-graph dependencies, and that graph is empty for C# (ADR-699). `SpiderSymbolService.ts:975` (`resolveModuleSpecifierNow`) calls the analyzer for Python and Rust only and sends C# to the TS `PathResolver`.
+- Re-resolution paths: `ExtensionEventHub.ts:210` and `mcp/worker/fileWatcher.ts:328` call `Spider.reanalyzeUnresolvedImporters`, on create only. It runs `Promise.all` over every importer, unbounded (`Spider.ts:517`). `FileChangeScheduler` debounces per file, so events of different files run concurrently. The MCP call is fire-and-forget. Warm runs (`IndexCache.reindexChanged` for the CLI and MCP, `BackgroundIndexingManager` for the extension) call `handleFileDeleted` for each missing file, then `reindexStaleFiles(staleFiles)`.
+- `SpiderWorkerManager.importWorkerResult` (`:109-120`) writes every file of the worker's cold build into the reverse index in one loop, after the build ends. A main-thread re-analysis made during the build is overwritten.
+- Watchers filter differently from the indexer. The MCP watcher applies `IGNORED_DIRECTORIES` and `createIgnoreMatcher`, not `shouldSkipDirectory`. The extension watcher (`SourceFileWatcher.ts`) applies a 7-name directory list only. A git-ignored `obj/*.GlobalUsings.g.cs` therefore reaches `ExtensionEventHub`, while `SourceFileCollector` never indexes it.
+- `markdownCell` already applies `markdownText` first (`markdownViews.ts:74-76`). Neither escapes `<` or `>`. `cli/formatter.ts` `escapeMermaidLabel` keeps `<` and `>`; `wiki/DiagramBuilder.ts` `mermaidLabel` drops them.
+- `graphit.architecture.json` has one `analyzer` element (`src/analyzer/`) that may import only `shared`. New files in `src/analyzer/languages/` stay compliant, and no config change is needed.
+
+## Decisions
+
+### D1. The index lives in `src/analyzer/languages/declarationIndex.ts` (language-neutral lifecycle). C# extraction and binding live in `csharpTypeIndex.ts`.
+
+| Option | For | Against |
+| --- | --- | --- |
+| A. Private maps inside `CSharpParser` | Smallest diff today | #889 and #890 copy the scan, refresh, diff and invalidation logic. That logic is the hard part. |
+| **B. Generic `DeclarationIndex<W>` (file lifecycle, scope → key → sites, affected files), plus a C# extractor and binder** | Go and Java add only an extractor and a binder. Incremental rules are tested once. | One new generic class |
+| C. Index in the call-graph SQLite DB | Already persisted | `Spider` has no access to it in the CLI `check` path (ADR-699). It is a separate pipeline, and GATE-0 refused new persistence. |
+
+The shape is the contract that #878, #889 and #890 rely on:
+
+```ts
+interface DeclarationSite { file: string; partial: boolean; attribute: boolean }
+interface FileDeclarations<W> {
+  hash: string;                                   // sha256 of the content read through FileReader
+  declares: Array<{ scope: string; key: string; partial: boolean; attribute: boolean }>;
+  scopes: readonly string[];                      // namespaces (C#), packages (Go, Java) the file opens
+  names: readonly string[];                       // every simple identifier the file writes, plus `FooAttribute` for each `[Foo]`
+  workspaceWide: readonly W[];                    // facts every file sees: C# global usings; [] elsewhere
+}
+class DeclarationIndex<W> {
+  ready(): Promise<void>;                         // D3
+  lookup(scope: string, key: string): readonly DeclarationSite[];
+  hasScope(scope: string): boolean;               // a namespace is known when any file opens it or a child of it
+  workspaceWide(): readonly W[];
+  factsFor(file: string, content: string): FileDeclarations<W> | null;  // null when the path is not accepted (D7.6)
+  affectedBy(file: string): Promise<string[]>;    // D7
+}
+```
+
+- No `uses` field: the scan keeps no binding payload (D3 option A).
+- `key` is the simple name plus the generic arity (`Repo`1`). For a nested type, `scope` is the enclosing type's full name with arity keys (`MyApp.Outer`1`). The global namespace is `""`.
+- `hasScope` counts namespace scopes only (`scopes` and their prefixes), never type scopes. It is a reference count per prefix.
+- `attribute` is true when the name ends with `Attribute` or the first base-list entry ends with `Attribute`. The base list is not walked further (documented limit, D5.10).
+- No per-site member list: an expression-position member check reads the current file's tree only (D5.1).
+- Every string the index keeps (`scope`, `key`, `names`, `workspaceWide`) is interned (D3).
+
+### D2. One index per parser instance: one per thread per root, built lazily, released with the root
+
+| Option | For | Against |
+| --- | --- | --- |
+| **A. Field of the cached `CSharpParser` (per realm, per `(root, extensionPath)`)** | No new ownership. The main thread, `treeAnalyzer(root)` and BranchWatch head share one index. A tree copy gets its own index from its own root, released by `releaseWorkspace`. | The extension's `IndexerWorker` and main thread each scan once (the worker's index dies with the worker). |
+| B. Module-level registry keyed by root | One place | Duplicates `LanguageService`'s cache. Workers still need their own (separate realm). |
+| C. Worker builds, main thread receives a transfer | One scan in the extension | New worker message, a clone of every file's facts, and an order race with watcher events. Not justified before measuring (AC22). |
+
+- **Release**: `Spider.disposeResources` calls `LanguageService.releaseWorkspace(this.config.rootDir)` after `drainIndexingOperations`. A disposed workspace (folder removed, MCP worker restart in the same realm) then frees its index. A later Spider on the same root rebuilds the index lazily.
+- **Resolver-config change**: `reindexForResolverConfigs` (`Spider.ts:565`) already releases every parser of the root, the C# parser included. The next C# resolution rescans. That run re-indexes every indexed file anyway, so the rescan adds one parse per C# file and the untrusted baseline (D7.4) adds no file. Documented, not changed.
+- Every surface builds its own `LanguageService`, so the brief's process parity follows by construction (AC21.1).
+
+### D3. Build: one lazy scan of `.cs` files, two parses per file when cold
+
+- **Trigger**: the first `parseImports`, `resolvePaths`, `ambiguityOf` or `affectedBy` awaits one memoized `ready()` promise. `ready()` first awaits the parser's `ensureInitialized()` (WASM and language), then scans. The promise resets on failure, as `ensureInitialized` does. No C# file means no scan, so other languages pay nothing.
+- **File list**: `new SourceFileCollector({ excludeNodeModules: true }).collectFiles(root, isCSharpSource)`. This is the existing walker with the same ignore rules as indexing (`.gitignore`, `.graphitignore`, `shouldSkipDirectory`). `isCSharpSource(name)` is `path.extname(name).toLowerCase() === ".cs"`, the predicate `detectLanguage` applies (so `Foo.CS` is included and `.csproj` is not). A type declared only in an excluded file is external.
+- **Read and extract**: through the parser's `FileReader` (same size limits as `parseImports`), with `mapWithConcurrency`. Extraction uses `descendantsOfType` over namespace, type, `using` and identifier nodes: no recursion in JS. The tree is deleted right after extraction.
+- **Failure isolation**: the per-file callback catches. A file the reader rejects, or whose extraction throws, is left out of the index and counted (`skippedFiles`). The scan logs one warning with the count and the first path. `mapWithConcurrency` stops on the first rejection, so the catch is required. The skipped file's own `parseImports` fails through the existing path and is counted as skipped there, so the failure is never silent (AC18.4).
+- **Parse reuse (options)**:
+  - **A (chosen)**: the scan extracts declarations, scopes, names and global usings only. `parseImports` parses again to bind. Two parses per file when cold (AC16.5). Steady memory = declarations + `names`.
+  - B: keep every file's uses for the whole process. One parse, but memory grows with every identifier of the workspace.
+  - C: extract uses in the scan and keep them until `parseImports` consumes them once. One parse, but a payload with a lifetime in the contract, and a re-resolution parses again anyway. Taken only if AC22 shows cold time over the 10 % threshold.
+- **String interning**: a web-tree-sitter `node.text` is a slice of the whole source string, and V8 keeps the parent alive through the slice (measured: 50 MB kept against 1 MB). `DeclarationIndex.intern(text)` returns the pooled copy, created once with `Buffer.from(text, "utf8").toString("utf8")`. The pool is a `Map` per index, released with the index.
+- **Binding walk** (`parseImports`): an iterative `TreeCursor` loop with an explicit scope stack, so deep nesting cannot overflow the JS stack.
+- **Freshness**: `factsFor(file, content)` compares the sha256 of the content `parseImports` already read with the stored hash. A mismatch means a new extraction and an entry replacement, and the declaration diff is queued (D7). `.csproj` (mapped to C# by `detectLanguage`) returns no facts and no dependency until #887.
+
+### D4. N declaring files pass through one optional method and one helper
+
+| Option | For | Against |
+| --- | --- | --- |
+| **A. Optional `resolvePaths?(fromFile, specifier): Promise<string[]>` plus `resolveTargets(analyzer, fromFile, specifier)` in `utils/resolveFileImports.ts`** | Other analyzers unchanged. The file-edge call sites switch to the helper. | `resolvePath()` stays on C# and returns the first file only. A forgotten call site would drop parts silently: the guard below catches it. |
+| B. `resolvePath()` returns `string[]` for every analyzer | Type-checked everywhere | Six analyzers, `PathResolver`, Python's internal calls and their tests change for one language |
+| C. C# `parseImports` returns pre-resolved targets in `Dependency.path` | No resolve step | `Dependency.path` changes meaning per language. Every call site still has to branch. |
+
+- **Helper**: `resolveTargets` returns `analyzer.resolvePaths` when it exists. Otherwise it returns the existing `resolveImport` or `resolvePath`, wrapped in an array. `resolveFileImports` applies `isWithinWorkspace` to each path (`applyBoundary`) and dedups by target path.
+- **Call-site switches**: `Spider.getReadOnlyDependencyGraph` (`Spider.ts:800`) and `SpiderSymbolService.resolvedImports` (`:1170`, `flatMap`) move to `resolveTargets`.
+- **Side-effect imports**: `SpiderSymbolService.sideEffectTargets` (`:1162`) returns an empty set for a C# source before `parseImports`. C# emits no `side-effect` dependency, and the call would otherwise trigger the scan and a parse.
+- **C# `resolvePath`**: documented as "first declaring file; use `resolveTargets`".
+- **Guard**: a source-scan test lists every `.resolvePath(` call in `src/` with its enclosing function name, read with the TypeScript compiler API (not line numbers). Allowed: any function in `src/analyzer/languages/**` and `PathResolver.ts`, `resolveFileImports.ts#resolveTargets`, `SpiderSymbolService.ts#resolveDependencyTarget` (symbol graph, #878 must switch it) and `SpiderSymbolService.ts#resolveModuleSpecifierNow` (Python and Rust only). Any other caller fails the test.
+
+### D5. C# binding order (in `parseImports`), resolution by full name (in `resolvePaths`)
+
+`parseImports` holds the tree, so it binds each use in its context to a full type name. `resolvePaths(fromFile, fullName)` is a context-free lookup in the index (D6). Binding of one use, name `I` with arity `K`:
+
+1. **Contextual exclusions**:
+   - Type parameters of the enclosing types and methods never bind (AC5.3).
+   - In **expression position**, the following bind first and give no edge: a local, a parameter, a pattern or `foreach`/`catch` designation of the enclosing member, then a member of the enclosing types **declared in the current file** (fields, properties, methods, events of every part of the type that this file writes). This applies to an identifier, the head of a member-access chain, or a `nameof` argument (AC7.3, "Color Color"). Members of parts in other files are not read.
+   - **Type position** skips this step: a `type` field, a type argument, a base list, the `new`/`typeof`/`default`/cast/`is`/`as` operand, an attribute name, a `catch` type, a `using` target. Node names are probed in implementation, and fixtures pin the rule.
+2. **Enclosing types, innermost outward**: the nested types of each type (`lookup(typeFullName, key)`).
+3. **Each enclosing namespace level `N`, innermost outward, ending with the global namespace**:
+   1. Namespace `N.I` exists (`hasScope`, `K = 0`): the name is a namespace. This only matters as the head of a qualified name.
+   2. A type `N.I` with arity `K` is declared: bind. Types of `N` come before the directives of `N` (Roslyn order, AC3.4).
+   3. A `using` alias `I` attached to level `N` binds to its namespace or type.
+   4. The candidates = the types `I`/`K` in the namespaces imported by the `using` directives attached to level `N`, plus the nested types `I`/`K` of the `using static` targets attached to level `N`. Both kinds are one step: two or more distinct full names make the use **ambiguous** (C# CS0104), whatever their kind. One full name binds.
+4. **Directive attachment levels**:
+   - `namespace A { using X; namespace B { } }`: `X` attaches to level `A`. It is in effect for bodies of `A` and `A.B` at the `A` step.
+   - `namespace A.B { using X; }` (dotted): `X` attaches to level `A.B` only, as if written in `namespace A { namespace B { using X; } }`. At the `A` step it is not in effect.
+   - File-scoped `namespace A.B;`: directives written after it attach to `A.B`. Directives written before it attach to the compilation unit.
+   - Compilation-unit directives of the file, and every `global using` / `global using static` / global alias of the workspace (`workspaceWide`), attach to the global level.
+5. **Qualified names**: the head binds by steps 1–3. Each next segment binds in the scope reached: a namespace scope or a type's nested types. Every **type** segment of the chain is a use, so `Outer.Inner` uses both `Outer` and `Inner` (AC5.1). `Helpers.Do()` uses `Helpers` (AC6.5). Namespace segments are never uses.
+6. **`global::A.B.T`** starts at the global namespace and skips aliases and usings. **`X::A.T`** binds `X` as a namespace alias, then descends.
+7. **`using` targets**: a directive attached to level `L` binds its target by step 3, starting at level `L` and going outward. Steps 3.3 and 3.4 are skipped at level `L` only: the directives of the same level do not see each other, as in C#, so alias chains cannot loop. Directives of outer levels and of the compilation unit stay in effect. Example: `using MyApp.Models; namespace MyApp.Web { using U = User; }` binds `U` to `MyApp.Models.User` through the compilation-unit directive. A compilation-unit directive skips the global level's directives, so it binds against declared namespaces and types only.
+   - `using static T` and `using U = T` (with `T` a type) count as a use of `T` at the directive's line (AC4.3, AC4.5). `using A.B;` alone gives no edge.
+   - A bare member call (`Do()`) is never bound to a `using static` target. A local `using static A.U;` already gives the edge at its line. A `global using static` declared in another file gives no edge to a file that only calls `U` members bare (documented limit, AC4.3).
+8. **Attributes**: `[Foo]` looks up `FooAttribute` and `Foo` at each step. If both are found at the same step, the one with `attribute = true` wins. If both or neither have it, the use is ambiguous (C# CS1614, AC6.1). `[FooAttribute]` looks up that name only.
+9. **Duplicate full name**: several sites, not all `partial` (two projects, or a duplicate file), make `resolvePaths` return `[]`. The use is ambiguous (AC9.2, AC9.3 until #887). When every site is `partial`, all files are targets.
+10. **Not found anywhere**: external. No dependency is emitted and nothing is reported (AC10).
+11. **Known limits**:
+    - Members and nested types inherited from base types are not walked, so a type named like an inherited member can give an extra edge. `attribute` reads the first base-list entry only.
+    - Members of `partial` parts in other files are not seen by step 1.
+    - Bare member calls through a `global using static` in another file give no edge (7).
+    - `extern alias` is ignored.
+    - Global usings generated under a git-ignored `obj/` (SDK implicit usings, `<Using Include>`) are not read until #887.
+    - The contextual keywords `var`, `dynamic`, `nameof` never bind.
+
+Comments and strings are not identifier nodes, so they never count. Interpolation holes are expressions, so they do count (AC7.1, AC7.2).
+
+### D6. What `parseImports` emits, and how `resolvePaths` reads it
+
+- **Bound use**: one `Dependency` per full type name, with `type: "import"`, `line` = first use, and `module` = full name. Generic types carry their declared parameter names (`MyApp.Repo<T>`, `MyApp.Map<TKey,TValue>`, no space): C# requires the same names on every `partial` part. Nested types are dotted (`MyApp.Outer<T>.Inner<U>`).
+- **Full-name parsing** (`resolvePaths`): a specifier containing `" | "` returns `[]` (ambiguous). Otherwise it is split on `.` outside `<…>`. Each segment `Name<A,B>` becomes the arity key `Name`2`, and a segment without `<…>` stays as written. The last key is `key` and the others, joined by `.`, are `scope`. `MyApp.Repo<T>` gives `("MyApp", "Repo`1")`; `MyApp.Outer<T>.Inner<U>` gives `("MyApp.Outer`1", "Inner`1")`; `User` gives `("", "User")`.
+- **Order and merge**: dependencies are sorted by line. `resolveFileImports` dedups by target path, so a target file keeps the module and line of its first use (AC12.1). A use of the file's own types resolves to the file itself and is dropped (AC1.4).
+- **Ambiguous use**: `module` = the sorted candidate full names joined by `" | "` (`A.Models.User | A.Other.User`). A duplicate full name has a single entry. `resolvePaths` returns `[]` for it, so `resolveFileImports` records it in `unresolvedImports`. The specifier is self-describing for reports and for re-resolution after a warm start (AC9.5).
+- **Rendering**: `markdownCell` also escapes `<` as `\<` and `>` as `\>`, so `MyApp.Repo<T>` is not read as an HTML tag in a table. `escapeMermaidLabel` maps `<` to `#lt;` and `>` to `#gt;` after its length cut, so an entity is never split. `DiagramBuilder.mermaidLabel` already drops both. TOON quotes commas.
+- **External uses**: never emitted.
+
+### D7. Incremental: re-resolution keyed by declared names, one coalesced drain for every path
+
+New optional `ILanguageAnalyzer.affectedBy?(filePath): Promise<string[]>`: "files whose edges may change because `filePath` was created, changed or deleted, beyond its importers". C# delegates to `DeclarationIndex.affectedBy`:
+
+1. **Refresh the entry**. If the path is not accepted (6), return `[]` without any read. If the exact-case file name is absent from `readdir(dirname)`, the entry is removed. A plain `stat` succeeds case-insensitively on macOS and Windows, which would keep both keys after a case-only rename (AC13.2). Otherwise `factsFor` re-reads the file.
+2. **Diff whole sites**, recorded by every entry replacement (`factsFor`, removal) and drained here, including those `parseImports` recorded first. For each `(scope, key)` in the old or new entry, the file's site is compared whole: presence, `partial` and `attribute`. A change adds the key's simple name to `changed`. `class User` becoming `partial class User` turns a duplicate into parts, so files writing `User` re-resolve.
+3. **Namespace flips**: `hasScope` is read for every prefix of the old and new `scopes` of the file, before and after the replacement. Only a prefix whose `hasScope` value flipped adds its **last segment** to `changed`. Creating the first file of `MyApp.Feature` adds `Feature` only, not `MyApp`, so files that write `MyApp` alone are not re-resolved.
+4. **Attribute names**: `names` holds `FooAttribute` for each `[Foo]` written (`[A.Foo]` adds `A`, `Foo` and `FooAttribute`). Declaring or deleting `FooAttribute` therefore reaches files that write `[Foo]`.
+5. **Result**: `allFiles` = the file's `workspaceWide` facts changed. Return `allFiles ? every indexed file : files whose names ∩ changed ≠ ∅`, excluding `filePath`. The caller re-analyses `filePath` itself.
+6. **Accepted paths (watcher parity)**: `factsFor` and `affectedBy` first `normalizePath` the path, then accept it only when it is inside the root (relative path neither empty, `..`-prefixed nor absolute), passes `isCSharpSource`, no directory segment matches `shouldSkipDirectory(segment, true)`, and `createIgnoreMatcher(root)` does not ignore it. These are the rules `SourceFileCollector` applied to the scan. The matcher is built with the index, so an ignore-file edit takes effect at the next scan. A rejected path never enters the index: an `obj/X.GlobalUsings.g.cs` sent by the extension watcher is still analysed for its own edges, but adds no global using.
+7. **Untrusted baseline**: on the first `affectedBy` after a scan, the scan may have read the changed file's new content, so its old declarations are unknown. It returns every indexed file once and then trusts the index. The coalesced drain (below) turns this into one re-resolution of each C# file, whatever the number of concurrent events (GATE-0 Q2).
+
+**Callers: one coalesced drain in `Spider`.** `Spider.reanalyzeUnresolvedImporters(created)` becomes `Spider.reanalyzeDependentsOf(filePath, event)`:
+
+- It adds to one `pendingDependents: Set<string>`: on `create`, the existing `getUnresolvedImportersOf` files, as today; on every event, `affectedBy(filePath)`. TS files keep today's create-only behaviour, since their analyzer has no `affectedBy`.
+- One drain runs at a time. It takes a snapshot of the set, clears it, and re-analyses the snapshot with `mapWithConcurrency(snapshot, indexingConcurrency, reanalyzeFile)`, each call catching and logging its own failure. It loops until the set is empty. Every caller gets the current drain's promise. This replaces the unbounded `Promise.all` at `Spider.ts:517`.
+- **Cold worker build**: `buildFullIndexInWorker` stores its promise. While it is pending, `reanalyzeDependentsOf` also adds `filePath` to the set, and the drain awaits the build (and `importWorkerResult`) before it starts. An edit made during the cold build is re-analysed after the worker snapshot is written, never before.
+- **Extension**: `ExtensionEventHub` awaits it on create, change and delete, after `reanalyzeFile` / `handleFileDeleted`, then refreshes the view.
+- **MCP**: `mcp/worker/fileWatcher` calls it on add, change and unlink, eagerly (a hash-cached reverse-index entry would otherwise serve stale edges). It stays fire-and-forget with a logged warning, as today; the drain bounds the work.
+- **Warm start**: `reindexStaleFiles(staleFiles, progressCallback?, deletedFiles = [])` appends `affectedBy` of stale and deleted files, deduped, before re-analysing with its existing concurrency. `IndexCache.reindexChanged` and `BackgroundIndexingManager` pass their `missingFiles`.
+
+Options rejected:
+
+| Option | Why rejected |
+| --- | --- |
+| Re-resolve every C# file on any declaration change | Simplest, but violates AC14.9 |
+| Name lookup through the reverse index (edges into the file + unresolved specifiers) | Misses an external name that becomes declared: those users recorded nothing |
+| Persist each file's declarations in the reverse index | GATE-0 answer 3: no new persistence unless AC22 exceeds 10 % on the warm CLI |
+| One drain per event (today's shape) | N concurrent events of an untrusted baseline re-resolve the workspace N times, unbounded |
+
+**`INDEX_VERSION` 9 → 10** in `ReverseIndex.ts`. A persisted 1.26.x index holds folder-guessed C# edges and is rebuilt once, for every language (no per-language invalidation exists). CLI caches already drop on `ANALYZER_VERSION`. No new cache file is written (AC16.3, AC16.5).
+
+### D8. Reporting: ambiguous names get their own bucket, external names stay silent
+
+| Option | Why |
+| --- | --- |
+| Put them in `count` through `localTargetOf` | Rejected. `count` means "names a missing file" and its `next` says to run codegen. A candidate file exists and is indexed, so `sameCaseFileOf` would also classify it as `notAnalyzed`. |
+| **Additive `ambiguousCount` + `ambiguousExamples` (`file`, `specifier`, `name`, `line`, `candidates`) and `AMBIGUOUS_TYPES_NEXT`** | Chosen. No existing field changes meaning. |
+
+- **Analyzer side**: `CSharpParser.localTargetOf` keeps returning `null`. New optional `ILanguageAnalyzer.ambiguityOf?(fromFile, specifier): Promise<string[] | null>` returns the candidate files, or `null` when the specifier is not ambiguous. It parses nothing: it splits the self-describing specifier on `" | "`, reads each full name as in D6, and maps it to its sites' files with `lookup`. A single full name is ambiguous only when its sites are several and not all `partial`.
+- **Line**: only the at most 5 (`EXAMPLES`) chosen examples get a line. `Spider` calls `parseImports(file)` again for those files and takes the `line` of the first dependency whose `module` equals the specifier. No other file is parsed for the report.
+- **Spider**: `Spider.collectUnresolvedImports` routes these entries apart from `localTargetOf`.
+- **Next text**: "The workspace declares this type name in several namespaces the file imports, or in several projects: no edge is drawn. Qualify the name or add a using alias."
+- **Dead code**: `withUnresolvedImports` also lowers the confidence of a file listed in the candidates, with reason `unresolved-import-in-workspace`. An ambiguous use must not make its candidates look dead.
+- **Contract updates**: `toolDescriptions.ts` (`get_index_status` MCP + LM, the UNRESOLVED IMPORTS block, where the sentence "C# namespaces … are not counted" changes) and `markdownViews.ts`. This follows `.claude/rules/user-contract.md`.
+
+### D9. Security and paths
+
+- **Paths inside the root**: scan paths come from `SourceFileCollector`, which joins entries under `root` and never follows symlinked directories or files (`Dirent` reports them as symlinks). Watcher and MCP paths pass D7.6 (normalized, inside the root, not ignored) before any `readdir` or `factsFor`. `resolveFileImports` still applies `isWithinWorkspace` to each target. Index keys and site files are `normalizePath`d (Windows separators and drive case).
+- **Bounded input**: content goes through `FileReader` (size limit), and tree-sitter is bounded. The binding walk is iterative (D3). Binding loops are bounded by the written segments: no base-type walk, and directives of one level do not see each other.
+- **Untrusted text**: specifiers come from identifiers, so they contain no newline. Report tables render them through `markdownCell` (control characters, then `\`, `|`, `<`, `>`, D6). Mermaid labels go through `escapeMermaidLabel` or `mermaidLabel`.
+- **Case-only renames**: see D7 step 1.
+- **Lifetime**: memory is bounded by the workspace's C# declarations and names, interned. Tree copies and disposed Spiders release their index through `releaseWorkspace` (D2).
+
+### D10. Go (#889) and Java (#890)
+
+Each adds an extractor and a binder over `DeclarationIndex`, and inherits D3, D4 and D7 unchanged:
+
+- **Go**: scope = import path (`go.mod` module + folder), key = identifier, uses = `pkg.Name` selectors and same-package bare names, `workspaceWide = []`. `GoParser.findFirstGoFile` is deleted. One edge per declaring file.
+- **Java**: scope = package, key = class (with nesting as in C#). Uses bind through the same package, single-type imports, then wildcard imports.
+
+## Interface contracts changed
+
+| Contract | Change |
+| --- | --- |
+| `ILanguageAnalyzer` (`src/analyzer/types.ts`) | Adds optional `resolvePaths?`, `affectedBy?` and `ambiguityOf?` (returns candidate files). Existing members unchanged. |
+| `DeclarationIndex<W>` / `FileDeclarations<W>` (new) | As in D1: no `uses`, no per-site `members` |
+| `utils/resolveFileImports.ts` | New export `resolveTargets()`. `resolveFileImports` maps one import to N targets. |
+| `Spider` | `reanalyzeUnresolvedImporters(created)` becomes `reanalyzeDependentsOf(filePath, event)` (coalesced bounded drain), with its two callers and tests. `reindexStaleFiles` gains `deletedFiles`. `dispose` releases the root's parsers. |
+| `UnresolvedImportsReport` (MCP `get_index_status`, LM tool, CLI) | Additive `ambiguousCount` and `ambiguousExamples` |
+| C# `Dependency.module` | A full type name (`MyApp.Repo<T>`), or ambiguous candidates joined by `" \| "`. It is no longer a `using` namespace. |
+| `markdownCell`, `escapeMermaidLabel` | Also escape `<` and `>` |
+| `ReverseIndex` `INDEX_VERSION` | 10 |
+| Deleted | `CSharpParser.isFrameworkNamespace`, `resolveViaSuffix`, `resolveViaLastSegment`, `findFirstCsFile`, `findDirectory`, `isTraversableDir`, `isUnsafeSegment` |
+
+## Impact per layer
+
+- **analyzer**:
+  - New `languages/declarationIndex.ts` and `languages/csharpTypeIndex.ts`.
+  - `CSharpParser` rewritten around them.
+  - `csharpSymbols.ts` exports `TYPE_DECLARATIONS` and `NAMESPACES` for reuse.
+  - `qualifiedCalls.ts` is untouched: its file-wide alias map is coarser than D5 and serves the call graph. #878 may converge it.
+  - `types.ts`, `resolveFileImports.ts`, `Spider.ts`, `SpiderIndexingService.ts`, `SpiderSymbolService.ts`, `unresolvedImports.ts`, `deadcode/DeadCodeScanner.ts` and `ReverseIndex.ts` change as described above.
+  - `cache/IndexCache.ts` passes `missingFiles`.
+- **mcp**: `worker/fileWatcher.ts` (hook on add, change and unlink), `toolDescriptions.ts`, `markdownViews.ts` (`markdownCell`). No new tool.
+- **cli**: renders the new report fields through the shared views. `formatter.ts` `escapeMermaidLabel` escapes `<` and `>`. No command or option change.
+- **extension**: `ExtensionEventHub.ts` (hook on every event kind) and `BackgroundIndexingManager.ts` (pass `missingFiles`). `SourceFileWatcher` is unchanged: the index filters (D7.6). No new setting, command or message, so `src/shared/types.ts` is unchanged.
+- **webview**: none. The graph, Architecture view and matrix read file edges as before.
+- **`graphit.architecture.json`**: unchanged. New files sit in `src/analyzer/` and import only `analyzer` and `shared`.
+
+## Test matrix
+
+| Decision | Tests (new unless marked) |
+| --- | --- |
+| D1, D3 | `tests/analyzer/languages/declarationIndex.test.ts`: one scan under concurrent callers; `ready()` awaits `ensureInitialized` (scan on a parser never initialized); failure resets the promise; ignore rules honoured; `Foo.CS` included, `.csproj` excluded; oversize file and a throwing extraction both skipped and counted, others indexed, one warning; hash refresh; two parses per file when cold (spy); Windows-style root keys; interning (below); a 5 000-level nested expression binds without `RangeError` |
+| D3 interning | Same file: 200 synthetic files of 200 KB, mostly comments, one type each. After a forced GC (`v8.setFlagsFromString("--expose-gc")` + `vm.runInNewContext("gc")`), retained heap growth stays under 10 MB, against about 40 MB without interning. Equal names share one pooled string. |
+| D2 | Parity test: `Spider`, `IndexerWorker` `analyzeFile`, and `treeAnalyzer` on a copy of `csharp-types/*` give the same edges (AC21.1). `BranchWatchAnalyzer` releases the copy's index. `Spider.test.ts`: after `dispose`, `LanguageService.getAnalyzer("x.cs", root)` is a new instance; after a resolver-config re-index, the next C# resolution scans again. |
+| D4 | `tests/analyzer/utils/resolveFileImports.test.ts` (extend): N targets, dedup by path, boundary per path. `Spider.test.ts`: `getReadOnlyDependencyGraph` on `partial`. `SpiderDeadCodeScan.test.ts`: deletable test with a partial target. `SpiderSymbolService` test: `sideEffectTargets` on a `.cs` source calls no `parseImports`. Source-scan test of `.resolvePath(` callers by enclosing function name, with a planted caller that fails it. |
+| D5 | `tests/analyzer/languages/csharpTypeIndex.test.ts` on `tests/analyzer/fixtures/csharp-types/<case>/`, one case per story fixture (S1–S12), plus `directive-levels` (dotted vs nested `namespace`, file-scoped with directives before and after), `directive-context` (`using MyApp.Models; namespace MyApp.Web { using U = User; }` binds `MyApp.Models.User`), `ambiguous-static-nested` (a `using` namespace type and a `using static` nested type of the same name: ambiguous), `color-color` (member of a part in this file wins; of a part in another file does not). |
+| D6 | Full-name parsing: `MyApp.Repo<T>`, `MyApp.Map<TKey,TValue>`, `MyApp.Outer<T>.Inner<U>`, `User`, a `" \| "` specifier. `CSharpParser.test.ts` (extend): no `isFrameworkNamespace`, `.csproj` gives `[]`, regression on `tests/fixtures/csharp-project` with exact edge sets (S17). `markdownViews` test: `MyApp.Repo<T> \| A.U` renders as `MyApp.Repo\<T\> \| A.U`. `formatter` test: a 60-character label ending in `<T>` never splits `#lt;`. |
+| D7 | `declarationIndex.test.ts`: names diff; `class User` → `partial class User` re-resolves `User` writers (whole-site diff); creating the first `MyApp.Feature` file returns only files writing `Feature` (count asserted); declaring `FooAttribute` returns a file writing only `[Foo]`; global-using change gives all files; exact-case delete; untrusted baseline gives all files once; an out-of-root, a `.git/`-segment and a git-ignored `obj/X.GlobalUsings.g.cs` path return `[]` with no `readdir` and leave `workspaceWide` unchanged; affected count (AC14.9). `Spider.test.ts`: 10 concurrent change events under an untrusted baseline re-analyse each file once, with at most `indexingConcurrency` in flight; an edit during a stubbed cold worker build ends with the edges of a fresh analysis, for the edited file and its dependents. `tests/extension/ExtensionEventHub.test.ts` and `tests/mcp/fileWatcher.test.ts`: hook on create, change and delete. `tests/analyzer/spider/SpiderIndexingService.test.ts`: `deletedFiles`. `tests/analyzer/ReverseIndex.test.ts`: version 10 rejects 9. CLI warm equals `--reindex` (AC16.1, AC16.2). E2E for AC14.6. |
+| D8 | `tests/analyzer/utils/unresolvedImports.test.ts` (extend): ambiguous bucket, `next`, examples with line and candidates. `ambiguityOf` parses nothing (spy); the report parses at most 5 files for lines. `SpiderDeadCodeScan.test.ts`: candidates lowered. MCP `get_index_status` test, and markdown with the pipe separator escaped. |
+| D9 | Symlinked directory under the root is not scanned. Path variants (`C:\` vs `c:/`) map to one entry. Windows paths (AC13.1) on the 3-OS CI. Case-only rename (AC13.2). |
+| Perf (AC22) | `scripts/bench-e2e.mjs` A/B against `main`, runs interleaved: Serilog clone (AC22.1) and a deterministic synthetic corpus of at least 3 000 `.cs` files generated by a script (AC22.2). Measured: cold index time, first-change latency (one `.cs` edit to updated edges, untrusted baseline included) and peak memory, on the extension host path and the warm CLI. Threshold 10 % (AC22.3). |
+
+## Risks and mitigation
+
+| Risk | Mitigation |
+| --- | --- |
+| First C# change of a session re-resolves every C# file, and the main-thread scan parses every C# file in the extension host | One coalesced bounded drain (D7). Measured on the synthetic corpus (AC22.2). Over 10 %: build the main-thread index right after the background index completes, or D2 option C. |
+| Two parses per C# file when cold | Accepted (AC16.5). Over 10 % cold time: D3 option C. |
+| Warm CLI parses every C# file on each run with a C# change (no persisted index) | Persist `FileDeclarations` only if AC22 exceeds 10 % on the warm CLI (GATE-0 answer 3) |
+| Retained source text through tree-sitter string slices | Interning (D3), pinned by the heap test |
+| Whole-workspace scope makes cross-project namesakes ambiguous (missing edges, `ambiguousCount` noise) until #887 | Documented in `next`. #887 narrows the scope per project. Candidates are kept out of high-confidence dead-file results (D8). |
+| Name-based binding without semantic info (inherited members, members of parts in other files) | Rules D5.1 and D5.7. Limits listed in D5.11 and pinned by fixtures. A wrong edge always points to a real same-named type. |
+| A future call site uses `resolvePath` on C# and silently gets one part | Source-scan guard by function name (D4). #878 must switch `resolveDependencyTarget`. |
+| Main thread and worker each hold an index during the extension's cold build | Worker index is freed when the worker terminates. Peak memory measured (AC22). |
+| A second Spider on the same root, disposed while the first lives, releases the shared parser | Correct but costly: the live Spider rescans once (untrusted baseline). No such pair exists today (`SpiderBuilder` callers: extension container, CLI runtime, MCP worker). |
+| `INDEX_VERSION` bump re-indexes every language once after upgrade | Expected and announced in the CHANGELOG |
+
+## Story amendments
+
+Applied by the requirements analyst in the stories' round 2: AC6.1 (attribute class wins, else ambiguous), AC9.5 (`ambiguousCount` bucket, `localTargetOf` stays `null`), AC4.3 (edge at the `using static` line; no per-site member binding; `global using static` bare calls are a limit), AC16.5 (two parses cold). Nothing further is requested.
+
+## Round 2 changes
+
+Response to `.claude/aidd-state/886/marine-round1.md`.
+
+| Item | Change | Test |
+| --- | --- | --- |
+| D1 | `uses?` removed from the contract; `members` removed from sites; `names` holds `FooAttribute` for each `[Foo]` | D7 `FooAttribute` case |
+| D2 | `Spider.dispose` calls `releaseWorkspace`; the false claim about existing callers is corrected; rescan on resolver-config change documented; AC22.2 synthetic corpus with first-change latency and peak memory on the extension host | D2 dispose and rescan cases; Perf row |
+| D3 | Option A (two parses cold), option C kept as the AC22 fallback | Two-parses spy |
+| D3 | String interning | Heap test |
+| D3 | Per-file failure isolation (skip, count, one warning) | Throwing-extraction case |
+| D3 | Iterative extraction (`descendantsOfType`) and binding walk (`TreeCursor`) | 5 000-level nesting case |
+| D3 | `ready()` awaits `ensureInitialized`; `isCSharpSource` = `detectLanguage`'s `.cs` predicate | Uninitialized-parser and `Foo.CS` cases |
+| D4 | Guard by enclosing function name; `sideEffectTargets` skips C# | Planted-caller and no-`parseImports` cases |
+| D5 | Directive attachment levels (dotted, nested, file-scoped, compilation unit) | `directive-levels` |
+| D5 | Rule 6 corrected: a directive binds with outer levels' and the compilation unit's directives in effect, its own level's ignored | `directive-context` |
+| D5 | `using` namespace types and `using static` nested types in one step (CS0104) | `ambiguous-static-nested` |
+| D5 | Rule 3.5 removed; members of the current file's parts only | `color-color`, `using-static` |
+| D6 | Full-name parsing to arity keys; `<`/`>` escaped in markdown and Mermaid | D6 parsing, `markdownViews` and `formatter` cases |
+| D7 | Whole-site diff (presence, `partial`, `attribute`) | `class` → `partial class` case |
+| D7 | Namespace flips add the last segment of flipped prefixes only | `MyApp.Feature` count case |
+| D7 | One pending set, one bounded drain (`mapWithConcurrency`, `indexingConcurrency`) | 10 concurrent events case |
+| D7 | Edits during a cold worker build queued until after `importWorkerResult` | Edit-during-cold-build case |
+| D7 | Accepted paths match the scan's rules (root, `.cs`, `shouldSkipDirectory`, `createIgnoreMatcher`) | `obj/`, `.git/` and out-of-root cases |
+| D8 | Bucket kept; `ambiguityOf` reads the specifier and the index only; lines for the 5 examples only | No-parse spy, at most 5 parses |
+| D9 | Normalized, in-root check before `readdir` / `factsFor`; `markdownCell` (which applies `markdownText` first) plus `<`/`>` | Path-variant and out-of-root cases |
+
+## Consequences
+
+- C# edges follow C# lookup. Folder layout and namespace prefixes no longer matter, and Serilog-style self namespaces give edges.
+- `module` of a C# edge is a type, not a namespace. Tools that print `module` show `MyApp.Models.User`.
+- Watcher-driven re-resolution is bounded by `indexingConcurrency` for every language, and an edit during the extension's cold build is no longer overwritten by the worker snapshot.
+- Go and Java fix their package edges by adding an extractor and a binder, not a pipeline.
+
+## Round 3 changes (orchestrator, after devil round 2, 2026-12-06)
+
+Devil round 2 verified every round-1 fix and raised one blocker (N1) plus wording conflicts. The gate's round bound was reached, so the orchestrator applied these fixes directly. Each one overrides any earlier text in this ADR.
+
+| Item | Change | Test |
+| --- | --- | --- |
+| D7, N1 | `affectedBy` expands `changed` before matching `names`: for every type alias in the workspace-wide facts (`global using U = A.User;`, `global using L = List<User>;`) whose target identifiers meet `changed`, the alias name (`U`, `L`) is added to `changed`. Global aliases do not see each other, so one pass is enough. | `declarationIndex.test.ts`: `G.cs` holds `global using U = A.User;`, `F.cs` writes only `U`; move `User` to namespace `B`, then delete `User.cs`: F is re-resolved each time and the warm edges equal a cold run. |
+| D7, drain | The drain awaits the pending cold build inside a `try`/`catch`: a cancelled or failed build still drains the queue, and no caller rejects. | `Spider` test: the cold build rejects, then the queued edit is still re-analysed. |
+| D8 | `ambiguousExamples[]` items are `{ file, specifier, name, line, candidates }`. `name` is the written name, computed from the specifier: the last segment of a candidate with its `<…>` stripped, and `Foo` for `FooAttribute` when the source wrote `[Foo]` (read from the re-parse that computes `line`). `ambiguousCount` counts ambiguous uses: one per (file, specifier). | `unresolvedImports.test.ts` example row; count with two files sharing one ambiguous name = 2. |
+| D5.8 | Known limit added to D5.11: `Foo` and `FooAttribute` are looked up per step, while Roslyn looks each one up fully and then keeps the viable attribute type. A non-attribute `Foo` at an inner level wins over `FooAttribute` at an outer level, which gives an edge to that real namesake. | Fixture `attribute`, case `attribute-levels`, pinning the documented edge. |
+| Story numbers | Every re-resolution-count reference reads AC14.9 (AC14.5 is "type moves between files"). | — |
+
