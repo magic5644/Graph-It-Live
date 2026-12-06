@@ -312,3 +312,19 @@ Devil round 2 verified every round-1 fix and raised one blocker (N1) plus wordin
 | D5.8 | Known limit added to D5.11: `Foo` and `FooAttribute` are looked up per step, while Roslyn looks each one up fully and then keeps the viable attribute type. A non-attribute `Foo` at an inner level wins over `FooAttribute` at an outer level, which gives an edge to that real namesake. | Fixture `attribute`, case `attribute-levels`, pinning the documented edge. |
 | Story numbers | Every re-resolution-count reference reads AC14.9 (AC14.5 is "type moves between files"). | — |
 
+
+## Addendum A1: persisted declaration index (2026-12-06, after the A/B bench)
+
+Trigger, recorded per GATE-0 question 3 and AC22.4: `scripts/bench-e2e.mjs`, 5 interleaved runs, `main` against the branch.
+- `csharp` (Serilog v4.2.0, 281 files): `scan.cold` 703 to 1408 ms (+100 %), `scan.warm` 505 to 864 ms (+71 %), `scan.afterEdit` 517 to 1430 ms (+177 %), RSS +6 to +16 %.
+- `csharp-generated` (3063 files): cold −37 %, warm −1 %, `scan.afterEdit` 541 to 2020 ms (+273 %), so above the cold time; RSS up to +28 %.
+- Every other corpus is within ±4 %.
+
+The warm and first-change regressions come from the lazy index (D3): a warm process rebuilds the whole declaration index, which costs two parses per `.cs` file, as soon as it needs one name, and the untrusted baseline (D7.7) re-resolves every C# file on the first change. A warm run that redoes the full work is a defect (`user-contract.md`).
+
+Decision (replaces D3 "no persisted index" and D7.7):
+1. The per-file `FileDeclarations` (hash, declares, scopes, names, workspaceWide) are persisted under `.graph-it/cache/` next to the reverse index. The write is atomic, and the reverse index version is folded into the guard. A corrupt, truncated or version-mismatched file is ignored, with the D7/AC16.4 warning, and the index is rebuilt.
+2. On restore, entries are loaded without parsing. Only files whose hash changed or that are missing are re-extracted. The restored entries are a trusted baseline: no "first change re-resolves everything" step remains. The diff against the restored entry drives `affectedBy` as in D7 steps 1–6.
+3. A warm run with no change parses no `.cs` file for the index.
+4. One file per workspace, keyed like the reverse index. Language-neutral (`DeclarationIndex<W>` serializes `W` as JSON), so Go and Java reuse it.
+5. Acceptance: `scan.warm` and `init.warm` within 10 % of `main`, `scan.afterEdit` within 10 % of `main` on both C# corpora, and `scan.cold` stays below `main` on `csharp-generated`. On Serilog, `scan.cold` grows because resolution is now correct (two parses per file). That cost is accepted if it stays below +100 %, and the number is reported in the PR.
