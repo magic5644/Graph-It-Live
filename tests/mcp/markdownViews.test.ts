@@ -70,6 +70,16 @@ describe("markdown views (#769)", () => {
     expect(text).toContain("| src/Use.cs | MyApp.Repo\\<T\\> \\| A.U | U | 4 |");
   });
 
+  it("names the declaring files of one full name, and keeps old reports as they were (#886)", () => {
+    const render = (example: object) => renderToolMarkdown("graphitlive_get_index_status", {
+      scopePath: ".",
+      unresolvedImports: { count: 0, examples: [], excludedCount: 0, excludedExamples: [], ambiguousCount: 1, ambiguousExamples: [example], next: "x" },
+    });
+    const base = { file: "UseD.cs", specifier: "D.Dup", name: "Dup", line: 1, candidates: ["D.Dup"] };
+    expect(render({ ...base, candidateFiles: ["D1.cs", "D2.cs"] })).toContain("| UseD.cs | D.Dup | Dup | 1 | D.Dup in D1.cs, D2.cs |");
+    expect(render(base)).toContain("| UseD.cs | D.Dup | Dup | 1 | D.Dup |");
+  });
+
   it("sizes a code fence past the backtick runs of the markup", () => {
     const text = renderToolMarkdown("graphitlive_export_architecture_diagram", { format: "diagram-spec", markup: "```x```" });
     expect(text).toContain("````json\n```x```\n````");

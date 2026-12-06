@@ -6,6 +6,7 @@
  * CRITICAL ARCHITECTURE RULE: no vscode import.
  */
 
+import { declaredIn } from "../analyzer/utils/unresolvedImports";
 import type { ArchitectureUnit, BridgingFile, FilePair, UnitRuleCheck } from "../shared/architecture-model";
 
 type Data = Record<string, unknown>;
@@ -128,6 +129,14 @@ function bullets(entries: Array<[string, unknown]>): string[] {
   return shown.length === 0 ? [] : [...shown.map(([label, value]) => `- ${label}: ${markdownText(text(value))}`), ""];
 }
 
+/** Ambiguous examples with `candidates` naming the declaring files when one full name sits in several (old reports: as is). */
+function ambiguousRows(items: unknown): Data[] {
+  return rows(items).map((row) => {
+    const { candidates, candidateFiles } = row as { candidates?: string[]; candidateFiles?: string[] };
+    return Array.isArray(candidates) ? { ...row, candidates: declaredIn({ candidates, candidateFiles }) } : row;
+  });
+}
+
 /** Imports resolving to no file or to an excluded file (#774): the counts, what to do and a few examples; nothing at 0. */
 function unresolvedImports(value: unknown): string[] {
   const report = (value ?? {}) as Data;
@@ -147,7 +156,7 @@ function unresolvedImports(value: unknown): string[] {
     ...table("Excluded import examples", report.excludedExamples, ["file", "specifier"]),
     ...table("Letter-case mismatch examples", report.caseMismatchExamples, ["file", "specifier", "existing"]),
     ...table("Not analyzed examples", report.notAnalyzedExamples, ["file", "specifier", "existing"]),
-    ...table("Ambiguous type examples", report.ambiguousExamples ?? [], ["file", "specifier", "name", "line", "candidates"]),
+    ...table("Ambiguous type examples", ambiguousRows(report.ambiguousExamples), ["file", "specifier", "name", "line", "candidates"]),
   ];
 }
 

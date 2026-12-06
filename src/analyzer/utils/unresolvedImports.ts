@@ -126,6 +126,8 @@ export interface AmbiguousExample {
   name: string;
   line: number;
   candidates: string[];
+  /** Workspace-relative files declaring the name, sorted; absent in a report written before they were listed */
+  candidateFiles?: string[];
 }
 
 type Example = { file: string; specifier: string; existing?: string };
@@ -278,12 +280,13 @@ export function reportUnresolvedImports(imports: readonly UnresolvedImport[], ro
     notAnalyzedCount: notAnalyzed.length,
     notAnalyzedExamples: examplesOf(notAnalyzed, rootDir),
     ambiguousCount: ambiguous.length,
-    ambiguousExamples: shownAmbiguous(imports).map(({ importer, specifier, ambiguous: { name, line, candidates } = { name: "", line: 0, candidates: [] } }) => ({
+    ambiguousExamples: shownAmbiguous(imports).map(({ importer, specifier, ambiguous: { name, line, candidates, candidateFiles } = { name: "", line: 0, candidates: [], candidateFiles: [] } }) => ({
       file: getRelativePath(importer, rootDir),
       specifier,
       name,
       line,
       candidates,
+      candidateFiles: candidateFiles.map((file) => getRelativePath(file, rootDir)).sort(byCodeUnit),
     })),
     ...(next ? { next } : {}),
   };
@@ -293,6 +296,12 @@ export function reportUnresolvedImports(imports: readonly UnresolvedImport[], ro
 export function unresolvedImportsField(imports: readonly UnresolvedImport[] | null, rootDir: string): { unresolvedImports: UnresolvedImportsField } {
   return { unresolvedImports: imports ? reportUnresolvedImports(imports, rootDir) : UNTRACKED_IMPORTS };
 }
+
+const byCodeUnit = (a: string, b: string) => Number(a > b) - Number(a < b);
+
+/** Where a name is declared: the files, when one full name sits in several of them (else the full names tell it). */
+export const declaredIn = ({ candidates, candidateFiles = [] }: Pick<AmbiguousExample, "candidates" | "candidateFiles">): string =>
+  candidates.length === 1 && candidateFiles.length > 1 ? `${candidates[0]} in ${candidateFiles.join(", ")}` : candidates.join(", ");
 
 const listed = (examples: readonly Example[]) => examples.map(({ file, specifier }) => `${file} imports ${specifier}`).join(", ");
 
@@ -306,7 +315,7 @@ export function describeUnresolvedImports(field: UnresolvedImportsField): string
   // `?? 0` / `?? []`: a report written before excluded, case and not-analyzed files were counted.
   const cases = (report.caseMismatchExamples ?? []).map(({ file, specifier, existing }) => `${file} imports ${specifier}, which differs only in letter case from ${existing}`).join("; ");
   const notAnalyzed = (report.notAnalyzedExamples ?? []).map(({ file, specifier, existing }) => `${file} imports ${specifier}, which matches ${existing}, which is not analyzed`).join("; ");
-  const ambiguous = (report.ambiguousExamples ?? []).map(({ file, name, line, candidates }) => `${file}:${line} uses ${name}, declared as ${candidates.join(", ")}`).join("; ");
+  const ambiguous = (report.ambiguousExamples ?? []).map(({ file, name, line, candidates, candidateFiles }) => `${file}:${line} uses ${name}, declared as ${declaredIn({ candidates, candidateFiles })}`).join("; ");
   const parts: [number, string][] = [
     [report.count, `${counted(report.count, "import of workspace files resolves", "imports of workspace files resolve")} to no file (e.g. ${listed(report.examples)}).`],
     [report.excludedCount ?? 0, `${counted(report.excludedCount ?? 0, "import resolves", "imports resolve")} to a file excluded from the analysis (.gitignore, .graphitignore or a default exclusion), whose own imports are not followed (e.g. ${listed(report.excludedExamples ?? [])}).`],

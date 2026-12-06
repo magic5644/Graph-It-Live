@@ -90,8 +90,8 @@ describe("Spider ambiguous C# type names (#886 S9)", { timeout: 60_000 }, () => 
     expect(report.count).toBe(0);
     expect(report.ambiguousCount).toBe(2);
     expect(report.ambiguousExamples).toEqual([
-      { file: "Use.cs", specifier: "A.User | B.User", name: "User", line: 4, candidates: ["A.User", "B.User"] },
-      { file: "UseD.cs", specifier: "D.Dup", name: "Dup", line: 1, candidates: ["D.Dup"] },
+      { file: "Use.cs", specifier: "A.User | B.User", name: "User", line: 4, candidates: ["A.User", "B.User"], candidateFiles: ["A/User.cs", "B/User.cs"] },
+      { file: "UseD.cs", specifier: "D.Dup", name: "Dup", line: 1, candidates: ["D.Dup"], candidateFiles: ["D1.cs", "D2.cs"] },
     ]);
     expect(report.next).toBe(AMBIGUOUS_TYPES_NEXT);
   });
