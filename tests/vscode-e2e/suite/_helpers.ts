@@ -97,6 +97,9 @@ export async function openGraphFor(
   // `showGraph` only focuses the view: VS Code resolves the webview later, and until then the
   // view-mode commands return without switching (`viewMode` may already read `file`).
   await waitForGraphViewResolved();
+  // A previous suite may have left the view hidden, or in symbol or architecture mode.
+  await vscode.commands.executeCommand('graph-it-live.graphView.focus');
+  await vscode.commands.executeCommand('graph-it-live.setViewModeFile');
   await waitForViewMode('file');
 
   return doc;

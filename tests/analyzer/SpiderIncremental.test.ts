@@ -198,7 +198,7 @@ describe("Spider incremental C# re-resolution", { timeout: 60_000 }, () => {
 
   it("the deprecated alias queues like a create event", async () => {
     write("Widgets/Widget.cs", "namespace App.Services;\npublic class Widget { }\n");
-    expect((await spider.reanalyzeUnresolvedImporters(abs("Widgets/Widget.cs"))).map(rel)).toContain("Services/Svc.cs");
+    expect((await spider.reanalyzeDependentsOf(abs("Widgets/Widget.cs"), 'create')).map(rel)).toContain("Services/Svc.cs");
   });
 
   it("dispose releases the root; a second Spider on it still gives the cold edges", async () => {

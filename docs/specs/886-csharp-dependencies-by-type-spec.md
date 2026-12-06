@@ -204,7 +204,7 @@ Convention: `it("AC<n.m> ...")`. Fixtures under `tests/analyzer/fixtures/csharp-
 | S12 AC12.1 / 12.2 / 12.3 | TI (`edge-label`) / CLI + MCP black-box tests, `tests/extension` label data / docs diff | `edge-label` |
 | S13 AC13.1 / 13.2 / 13.3 | DI+TI (injected `C:\Repo\...` and `c:/` keys, runs on every OS) / DI (both event orders, `readdir` exact-case) / TI | `declared-target`, `rename`, `crlf-bom` |
 | S14 AC14.1-14.9 | SP + DI (settled warm == cold after each case; unrelated files count 0 via `reanalyzeDependentsOf` return value; first change after scan = all files once) | `incremental`, `rename` |
-| S14 AC14.10-14.11 | `tests/vscode-e2e/suite/` new `csharpDependencies.e2e.test.ts` (edit, rename, delete, create; file graph and Architecture view) | fixture copy of `incremental` under `tests/vscode-e2e/fixtures/` |
+| S14 AC14.10-14.11 | `tests/vscode-e2e/suite/` new `csharpDependencies.test.ts` (edit, rename, delete, create; file graph and Architecture view) | fixture copy of `incremental` under `tests/vscode-e2e/fixtures/` |
 | S14 hooks | `tests/extension/ExtensionEventHub.test.ts`: `reanalyzeDependentsOf` called on create, change, delete (delete after `handleFileDeleted`) | |
 | S15 AC15.1-15.2 | `tests/mcp/fileWatcher.test.ts` (hook on add/change/unlink, warning on rejection), MCP integration test through `analyze_dependencies`/`find_referencing_files`/`get_index_status` after events ; edit F to use X then `find_referencing_files(X)` lists F with no prior query of F | `incremental`, `rename`, `ambiguous` |
 | S16 AC16.1-16.2 | CLI test: run, edit/rename/delete/create, run again equals `--reindex` | `incremental` |

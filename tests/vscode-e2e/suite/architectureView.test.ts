@@ -64,9 +64,9 @@ const EXPECTED = {
   },
   // node dist/graph-it.js architecture --level units --matrix --format json -w tests/fixtures (and --folder bench-permanent, --communities louvain).
   matrix: {
-    units: { rows: 28, cells: 29, fileEdges: 212, upwardCells: 1, cycles: 1 },
+    units: { rows: 28, cells: 29, fileEdges: 214, upwardCells: 1, cycles: 1 },
     bench: { rows: 3, cells: 5, fileEdges: 118, upwardCells: 1, cycles: 1 },
-    louvain: { rows: 26, cells: 26, fileEdges: 212, upwardCells: 0, cycles: 0 },
+    louvain: { rows: 26, cells: 26, fileEdges: 214, upwardCells: 0, cycles: 0 },
   },
   // RULES_CONFIG written at the workspace root, then:
   //   node dist/graph-it.js check-architecture --format json -w tests/fixtures

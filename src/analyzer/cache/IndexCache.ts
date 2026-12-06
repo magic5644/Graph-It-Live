@@ -342,6 +342,25 @@ export class IndexCache {
     return Date.now() - holder.acquiredAt > LOCK_STALE_MS || !isProcessAlive(holder.pid);
   }
 
+  /**
+   * Cache files present but not valid JSON (a write cut short): readers treat them as absent, so the
+   * caller must say why the index was rebuilt. The reverse index is parsed only when the guard matches,
+   * the one case where a reader would have used it.
+   */
+  unreadableFiles(): string[] {
+    const isUnparsable = (file: string): boolean => {
+      try {
+        JSON.parse(fs.readFileSync(path.join(this.dir, file), "utf-8"));
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== "ENOENT";
+      }
+    };
+    const unreadable = isUnparsable(META_FILE) ? [META_FILE] : [];
+    if (unreadable.length === 0 && this.isValid() && isUnparsable(REVERSE_INDEX_FILE)) unreadable.push(REVERSE_INDEX_FILE);
+    return unreadable;
+  }
+
   private readMeta(): IndexCacheMeta | undefined {
     try {
       return JSON.parse(fs.readFileSync(path.join(this.dir, META_FILE), "utf-8")) as IndexCacheMeta;
@@ -383,6 +402,8 @@ export interface CachedIndexOutcome {
   /** Whether the index was restored from the cache rather than rebuilt. */
   fromCache: boolean;
   cancelled: boolean;
+  /** Set when a cache file could not be read and the index was rebuilt instead. */
+  cacheWarning?: string;
 }
 
 /** One run's outcome, plus the deleted files it dropped from a restored index. */
@@ -417,7 +438,13 @@ export async function restoreOrBuildIndex(
     if (restored) log.info("Restored reverse index from cache");
 
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
+    // Checked before the rebuild below overwrites the damaged file.
+    const unreadable = restored || !cache ? [] : cache.unreadableFiles();
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
+    if (unreadable.length > 0) {
+      const names = unreadable.map((file) => ".graph-it/cache/" + file).join(", ");
+      outcome.cacheWarning = `${names} unreadable (truncated?); the index was rebuilt`;
+    }
 
     const changed = !outcome.fromCache || outcome.filesAnalyzed > 0 || deleted > 0;
     if (cache && changed && !outcome.cancelled) {

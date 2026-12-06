@@ -386,6 +386,24 @@ describe("IndexCache", () => {
       expect(fs.existsSync(lockPath)).toBe(false);
     });
 
+    // #886 AC16.4: a cache cut short is rebuilt, and the run says so.
+    it.each(["meta.json", "reverse-index.json"])("warns, naming the cache, when %s is truncated", async (file) => {
+      open().save({ reverseIndex: { data: '{"a":1}', options: OPTIONS } });
+      fs.writeFileSync(path.join(cacheDir, file), '{"trunc');
+
+      const outcome = await run(createSpider({ enableReverseIndex: vi.fn(() => false) }), open());
+
+      expect(outcome.cacheWarning).toContain(`.graph-it/cache/${file}`);
+      expect(outcome.fromCache).toBe(false);
+    });
+
+    it("does not warn on a cold start or a healthy cache", async () => {
+      const spider = () => createSpider({ getSerializedReverseIndex: vi.fn(() => "{}") });
+      expect((await run(spider(), open())).cacheWarning).toBeUndefined();
+      expect((await run(spider(), open())).cacheWarning).toBeUndefined();
+      expect(open().unreadableFiles()).toEqual([]);
+    });
+
     it("writes the built index, then releases the lock", async () => {
       await run(createSpider(), open());
 

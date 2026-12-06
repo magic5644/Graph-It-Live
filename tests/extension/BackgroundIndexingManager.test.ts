@@ -212,7 +212,7 @@ describe('BackgroundIndexingManager', () => {
 
         await restore();
 
-        expect(spider.reindexStaleFiles).toHaveBeenCalledWith(['/w/a.ts']);
+        expect(spider.reindexStaleFiles).toHaveBeenCalledWith(['/w/a.ts'], undefined, []);
         expect(spider.buildFullIndexInWorker).not.toHaveBeenCalled();
         expect(cachedIndex()).toBe('SERIALIZED');
     });
@@ -504,7 +504,7 @@ describe('BackgroundIndexingManager', () => {
 
         await restore();
 
-        expect(spider.reindexStaleFiles).toHaveBeenCalledWith(['/w/new.ts']);
+        expect(spider.reindexStaleFiles).toHaveBeenCalledWith(['/w/new.ts'], undefined, []);
         expect(spider.buildFullIndexInWorker).not.toHaveBeenCalled();
         expect(cachedIndex()).toBe('SERIALIZED');
     });

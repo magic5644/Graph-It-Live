@@ -623,11 +623,6 @@ export class Spider {
     return this.drainPendingDependents();
   }
 
-  /** @deprecated Use {@link reanalyzeDependentsOf}; kept until the extension and MCP watcher call it. */
-  reanalyzeUnresolvedImporters(createdFilePath: string): Promise<string[]> {
-    return this.reanalyzeDependentsOf(createdFilePath, 'create');
-  }
-
   /**
    * A tsconfig / package.json changed: any import may resolve elsewhere while no importer's mtime moves,
    * so drop the resolver caches and re-index every indexed file. The reverse index is kept meanwhile:

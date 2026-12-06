@@ -278,6 +278,13 @@ function reindexForResolverConfig(spider: NonNullable<typeof workerState.spider>
   });
 }
 
+/** Re-resolve the files using what this file declares (C# edges follow declared types, #886). */
+function reanalyzeDependents(filePath: string, kind: "create" | "change" | "delete"): void {
+  workerState.spider?.reanalyzeDependentsOf(filePath, kind).catch((error: unknown) => {
+    log.warn("Could not re-analyse dependents of", kind + "d file:", error instanceof Error ? error.message : String(error));
+  });
+}
+
 /**
  * Actually perform the file invalidation after debounce
  */
@@ -323,12 +330,7 @@ function performFileInvalidation(
         workerState.symbolReverseIndex.removeDependenciesFromSource(filePath);
       }
 
-      // Importers waiting on this file never change themselves, so re-resolve them now.
-      if (event === "add") {
-        workerState.spider.reanalyzeUnresolvedImporters(filePath).catch((error: unknown) => {
-          log.warn("Could not re-analyse importers of created file:", error instanceof Error ? error.message : String(error));
-        });
-      }
+      reanalyzeDependents(filePath, event === "add" ? "create" : "change");
       break;
 
     case "unlink":
@@ -339,6 +341,7 @@ function performFileInvalidation(
       if (workerState.symbolReverseIndex) {
         workerState.symbolReverseIndex.removeDependenciesFromSource(filePath);
       }
+      reanalyzeDependents(filePath, "delete");
       break;
   }
 
