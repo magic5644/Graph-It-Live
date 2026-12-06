@@ -328,3 +328,10 @@ Decision (replaces D3 "no persisted index" and D7.7):
 3. A warm run with no change parses no `.cs` file for the index.
 4. One file per workspace, keyed like the reverse index. Language-neutral (`DeclarationIndex<W>` serializes `W` as JSON), so Go and Java reuse it.
 5. Acceptance: `scan.warm` and `init.warm` within 10 % of `main`, `scan.afterEdit` within 10 % of `main` on both C# corpora, and `scan.cold` stays below `main` on `csharp-generated`. On Serilog, `scan.cold` grows because resolution is now correct (two parses per file). That cost is accepted if it stays below +100 %, and the number is reported in the PR.
+
+### A1 follow-up (2026-12-06, after the second A/B)
+
+Measured with A1 (two interleaved runs): Serilog `scan.warm` +10 %, `scan.afterEdit` +14 %, `init.warm` +5 %, `scan.cold` +102 %; csharp-generated `scan.cold` −39 %, `scan.warm` +6 %, `scan.afterEdit` +18 %, `init.warm` +21 %. The remaining warm cost is reading and hashing every `.cs` file (20–60 ms).
+- Each entry also stores `mtime` and `size`. When both match the file on disk, the entry is reused without a read, the same staleness rule as `ReverseIndex.isFileStale` (an edit keeping both is a known limit shared with the reverse index). The hash stays the guard once a file is read.
+- The VS Code extension restores and saves `declarations.json` through the same `IndexCache` path as the CLI and MCP (`BackgroundIndexingManager`).
+- The acceptance of point 5 is unchanged. Whatever remains above it after this follow-up is reported to the human with the numbers.
