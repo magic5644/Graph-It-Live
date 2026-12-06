@@ -306,7 +306,7 @@ describe('Spider - File Invalidation', () => {
 });
 
 // #387: an importer whose target did not exist yet gets its edge once the target is created.
-describe('Spider - reanalyzeUnresolvedImporters', () => {
+describe('Spider - reanalyzeDependentsOf on create', () => {
   let tmpDir: string;
   let spider: Spider;
 
@@ -328,20 +328,20 @@ describe('Spider - reanalyzeUnresolvedImporters', () => {
     // The importer is unchanged, so the architecture view reads it from the index.
     expect(await spider.analyzeFromIndex(app)).toEqual([]);
 
-    expect(await spider.reanalyzeUnresolvedImporters(later)).toEqual([np(app)]);
+    expect(await spider.reanalyzeDependentsOf(later, 'create')).toEqual([np(app)]);
     expect((await spider.analyzeFromIndex(app)).map((d) => d.path)).toEqual([np(later)]);
     expect((await spider.findReferencingFiles(later)).map((d) => d.path)).toEqual([np(app)]);
 
     const restored = new SpiderBuilder().withRootDir(tmpDir).withReverseIndex(true).build();
     restored.enableReverseIndex(spider.getSerializedReverseIndex()!);
-    expect(await restored.reanalyzeUnresolvedImporters(path.join(tmpDir, 'other.ts'))).toEqual([np(path.join(tmpDir, 'app.ts'))]);
+    expect(await restored.reanalyzeDependentsOf(path.join(tmpDir, 'other.ts'), 'create')).toEqual([np(path.join(tmpDir, 'app.ts'))]);
   });
 
   it('re-analyses nothing for a file no unresolved import names, or without a reverse index', async () => {
-    expect(await spider.reanalyzeUnresolvedImporters(path.join(tmpDir, 'unrelated.ts'))).toEqual([]);
+    expect(await spider.reanalyzeDependentsOf(path.join(tmpDir, 'unrelated.ts'), 'create')).toEqual([]);
 
     spider.disableReverseIndex();
-    expect(await spider.reanalyzeUnresolvedImporters(path.join(tmpDir, 'later.ts'))).toEqual([]);
+    expect(await spider.reanalyzeDependentsOf(path.join(tmpDir, 'later.ts'), 'create')).toEqual([]);
   });
 
   it('lists the unresolved importers of a file without re-analysing them', () => {

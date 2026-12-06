@@ -207,12 +207,13 @@ export class ExtensionEventHub {
           if (!fs.existsSync(filePath)) return;
           throw new Error(`Dependency index could not analyze changed file: ${filePath}`);
         }
-        if (eventType === "create") await this.spider.reanalyzeUnresolvedImporters(filePath);
+        await this.spider.reanalyzeDependentsOf(filePath, eventType);
         await this.refreshByCurrentView();
         break;
 
       case "delete":
         this.spider.handleFileDeleted(filePath);
+        await this.spider.reanalyzeDependentsOf(filePath, "delete");
         await this.handleDeletedFileRefresh(filePath);
         break;
     }

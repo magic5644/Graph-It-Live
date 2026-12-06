@@ -14,7 +14,7 @@ const fileDocument = (fsPath: string, scheme = "file") => ({ uri: { scheme, fsPa
 function createOptions(overrides: Partial<EventHubOptions> = {}): EventHubOptions {
   const spider = {
     reanalyzeFile: vi.fn(),
-    reanalyzeUnresolvedImporters: vi.fn(),
+    reanalyzeDependentsOf: vi.fn(async () => []),
     handleResolverConfigChange: vi.fn(),
     isResolverConfig: vi.fn((file: string) => /(?:package|tsconfig[^\\/]*)\.json$/.test(file) || file.endsWith("base.json")),
     handleFileDeleted: vi.fn(),
@@ -69,7 +69,18 @@ describe("ExtensionEventHub", () => {
     await hub.handleFileChange("/workspace/src/index.ts", "change" as EventType);
 
     expect(options.spider?.reanalyzeFile).toHaveBeenCalled();
-    expect(options.spider?.reanalyzeUnresolvedImporters).not.toHaveBeenCalled();
+    expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith("/workspace/src/index.ts", "change");
+  });
+
+  // #886: the users of a deleted declaration lose their edge to it.
+  it("re-analyses the dependents of a deleted file after dropping it from the index", async () => {
+    const options = createOptions();
+    const hub = new ExtensionEventHub(options);
+
+    await hub.handleFileChange("/workspace/src/old.ts", "delete" as EventType);
+
+    expect(options.spider?.handleFileDeleted).toHaveBeenCalledWith("/workspace/src/old.ts");
+    expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith("/workspace/src/old.ts", "delete");
   });
 
   // #387: importers of a file that did not exist yet never change themselves.
@@ -80,7 +91,7 @@ describe("ExtensionEventHub", () => {
     await hub.handleFileChange("/workspace/src/new.ts", "create" as EventType);
 
     expect(options.spider?.reanalyzeFile).toHaveBeenCalledWith("/workspace/src/new.ts");
-    expect(options.spider?.reanalyzeUnresolvedImporters).toHaveBeenCalledWith("/workspace/src/new.ts");
+    expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith("/workspace/src/new.ts", "create");
   });
 
   // #419: a tsconfig / package.json change moves no importer's mtime.
@@ -165,7 +176,7 @@ describe("ExtensionEventHub", () => {
 
     await expect(hub.handleFileChange("/workspace/src/gone.ts", eventType as EventType)).resolves.toBeUndefined();
 
-    expect(options.spider?.reanalyzeUnresolvedImporters).not.toHaveBeenCalled();
+    expect(options.spider?.reanalyzeDependentsOf).not.toHaveBeenCalled();
     expect(options.updateGraph).not.toHaveBeenCalled();
   });
 

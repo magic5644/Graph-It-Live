@@ -312,7 +312,7 @@ export class BackgroundIndexingManager {
         for (const deleted of missingFiles) {
           this.spider.handleFileDeleted(deleted);
         }
-        await this.spider.reindexStaleFiles(staleFiles);
+        await this.spider.reindexStaleFiles(staleFiles, undefined, missingFiles);
         if (this.disposed) return;
         this.indexComplete = true;
         await this.persistIndex();

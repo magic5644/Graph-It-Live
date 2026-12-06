@@ -75,6 +75,17 @@ describe.skipIf(!distExists)("CLI index cache flags (E2E)", { timeout: SUBPROCES
     expect(second).toContain("from cache");
   });
 
+  // #886 AC16.4
+  it("rebuilds a truncated cache file, exits 0 and warns on stderr", () => {
+    cli("summary");
+    fs.writeFileSync(path.join(cacheDir, "reverse-index.json"), '{"trunc');
+
+    const stderr = cliStderr("summary");
+
+    expect(stderr).toMatch(/Warning: .*\.graph-it\/cache\/reverse-index\.json unreadable/);
+    expect(cliStderr("summary")).not.toContain("unreadable");
+  });
+
   it("produces the same analysis warm as with --no-cache", () => {
     cli("summary");
 

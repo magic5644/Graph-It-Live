@@ -325,6 +325,7 @@ export class CliRuntime {
         this.progress.line(this.describeOutcome(result));
         const warning = this.describeOutOfRootImports();
         if (warning) process.stderr.write(`  Warning: ${warning}\n`);
+        if (result.cacheWarning) process.stderr.write(`  Warning: ${result.cacheWarning}\n`);
       }
       log.info(
         `${result.fromCache ? "Cache" : "Index"}: ${result.filesIndexed} files,`,

@@ -122,6 +122,7 @@ vi.mock("../../src/analyzer/Spider", () => {
       invalidateFile: vi.fn().mockReturnValue(true),
       invalidateFiles: vi.fn().mockReturnValue(0),
       reanalyzeFile: vi.fn().mockResolvedValue([]),
+      reanalyzeDependentsOf: vi.fn().mockResolvedValue([]),
       handleFileDeleted: vi.fn(),
       isResolverConfig: vi.fn().mockReturnValue(false),
       // IndexerStatus subscription
