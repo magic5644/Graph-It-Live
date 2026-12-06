@@ -164,6 +164,7 @@ three:
 |------|----------|
 | `meta.json` | Guard: cache layout version, Graph-It-Live version, workspace root, resolver config fingerprint |
 | `reverse-index.json` | File-level dependency / reverse-dependency index |
+| `declarations.json` | C# declaration index: what each `.cs` file declares and writes, so a warm run parses no unchanged file (written by the CLI and the MCP server) |
 | `callgraph.db` | SQLite call graph (written by `context`, `query`, `wiki`, the MCP server and the extension) |
 | `index.lock` | Held while a process indexes; the others wait, then load its result |
 | `review/` | `review-pr` results (see [Review cache](#review-cache)) |

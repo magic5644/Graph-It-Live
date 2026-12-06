@@ -248,7 +248,10 @@ function persistReverseIndex(): void {
   const release = cache.tryLock();
   if (!release) return;
   try {
-    cache.save({ reverseIndex: { data, options: reverseIndexOptions(config) } });
+    cache.save({
+      reverseIndex: { data, options: reverseIndexOptions(config) },
+      declarations: workerState.spider?.getSerializedDeclarations() ?? undefined,
+    });
   } finally {
     release();
   }

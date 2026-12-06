@@ -145,4 +145,44 @@ describe("CSharpParser", { timeout: 30_000 }, () => {
       expect(await parser.resolvePath(path.join(fixturesDir, "Program.cs"), "System.Linq")).toBeNull();
     });
   });
+  describe("persisted declarations (#886 A1)", () => {
+    type Internals = { ensureInitialized(): Promise<void>; parser: { parse(content: string): unknown } };
+    const parsesDuring = async (parser: CSharpParser, work: () => Promise<unknown>): Promise<number> => {
+      const internals = parser as unknown as Internals;
+      await internals.ensureInitialized();
+      const spy = vi.spyOn(internals.parser, "parse");
+      await work();
+      const count = spy.mock.calls.length;
+      spy.mockRestore();
+      return count;
+    };
+
+    it("rebuilds the index without parsing a single file from the persisted payload, and gives the same answers", async () => {
+      const first = new CSharpParser(fixturesDir, process.cwd());
+      const cold = await parsesDuring(first, () => first.affectedBy(path.join(fixturesDir, "Program.cs")));
+      const payload = first.serializeDeclarations();
+      expect(cold).toBeGreaterThan(0);
+      expect(payload).not.toBeNull();
+
+      const second = new CSharpParser(fixturesDir, process.cwd());
+      expect(second.restoreDeclarations(payload as string)).toBe(true);
+      const warm = await parsesDuring(second, () => second.affectedBy(path.join(fixturesDir, "Program.cs")));
+
+      expect(warm).toBe(0);
+      expect(second.serializeDeclarations()).toBeNull();
+      const user = await second.resolvePath(path.join(fixturesDir, "Program.cs"), "MyApp.Models.User");
+      expect(user?.endsWith("Models/User.cs")).toBe(true);
+    });
+
+    it("refuses a corrupt payload and still analyzes", async () => {
+      const parser = new CSharpParser(fixturesDir, process.cwd());
+      expect(parser.restoreDeclarations("{")).toBe(false);
+      const user = await parser.resolvePath(path.join(fixturesDir, "Program.cs"), "MyApp.Models.User");
+      expect(user?.endsWith("Models/User.cs")).toBe(true);
+    });
+
+    it("has nothing to persist before the first scan", () => {
+      expect(new CSharpParser(fixturesDir, process.cwd()).serializeDeclarations()).toBeNull();
+    });
+  });
 });

@@ -101,6 +101,8 @@ export class CSharpParser implements ILanguageAnalyzer {
 
     const index = this.getIndex();
     await index.ready();
+    // A restored index scans without the grammar (#886 A1).
+    await this.ensureInitialized();
     if (!this.parser) return [];
     index.factsFor(actualPath, content);
 
@@ -148,6 +150,16 @@ export class CSharpParser implements ILanguageAnalyzer {
   /** Files whose names may bind differently now that `filePath` changed (#886 D7). */
   affectedBy(filePath: string): Promise<string[]> {
     return this.getIndex().affectedBy(normalizePath(filePath));
+  }
+
+  /** Loads the persisted declarations as the baseline of the first scan (#886 A1); false when they cannot be used. */
+  restoreDeclarations(data: string): boolean {
+    return this.getIndex().restore(data);
+  }
+
+  /** The declarations to persist, or null when the index was never built or is as restored (#886 A1). */
+  serializeDeclarations(): string | null {
+    return this.index?.serialize() ?? null;
   }
 
   /** Bumped when the declarations change: part of the unresolved-report cache key. */

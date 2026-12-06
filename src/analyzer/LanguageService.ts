@@ -53,6 +53,21 @@ export class LanguageService {
     return (await this.getAnalyzer(filePath).affectedBy?.(filePath)) ?? [];
   }
 
+  /** Gives the persisted declarations to the analyzer that owns them (C# only); false when unused or unusable (#886 A1). */
+  restoreDeclarations(data: string): boolean {
+    const probe = path.join(this.rootDir ?? process.cwd(), "declarations.cs");
+    return this.getAnalyzer(probe).restoreDeclarations?.(data) ?? false;
+  }
+
+  /** What the analyzers already created for this workspace want persisted, or null. Creates none. */
+  serializeDeclarations(): string | null {
+    const prefix = `${this.rootDir ?? ""}\u0000`;
+    for (const [key, parser] of LanguageService.csharpParsers) {
+      if (key.startsWith(prefix)) return parser.serializeDeclarations();
+    }
+    return null;
+  }
+
   /**
    * `indexRevision()` of every analyzer already created for this workspace, in a fixed language order:
    * part of the unresolved-report cache key, since a declaration index changes without any reverse-index entry moving.
