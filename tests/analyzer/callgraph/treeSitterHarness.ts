@@ -42,6 +42,11 @@ const GRAMMARS = [["typescript", "typescript"], ["tsx", "tsx"], ["python", "pyth
  * A temporary workspace with every tree-sitter grammar, where `index(files)` writes the files and indexes
  * them in a fresh call graph, the way the MCP server does (extract, index, resolve cross-file edges).
  */
+/** Source of a grammar WASM: C# comes from tree-sitter-c-sharp (C# 12), the rest from tree-sitter-wasms. */
+export function grammarWasm(grammar: string): string {
+  return grammar === "c_sharp" ? "node_modules/tree-sitter-c-sharp/tree-sitter-c_sharp.wasm" : `node_modules/tree-sitter-wasms/out/tree-sitter-${grammar}.wasm`;
+}
+
 export async function createTreeSitterHarness(prefix: string) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
   const wasm = path.join(root, "dist/wasm");
@@ -50,7 +55,7 @@ export async function createTreeSitterHarness(prefix: string) {
   await fs.mkdir(queries, { recursive: true });
   await fs.copyFile("node_modules/web-tree-sitter/web-tree-sitter.wasm", path.join(wasm, "tree-sitter.wasm"));
   await Promise.all(GRAMMARS.flatMap(([grammar, query]) => [
-    fs.copyFile(`node_modules/tree-sitter-wasms/out/tree-sitter-${grammar}.wasm`, path.join(wasm, `tree-sitter-${grammar}.wasm`)),
+    fs.copyFile(grammarWasm(grammar), path.join(wasm, `tree-sitter-${grammar}.wasm`)),
     fs.copyFile(`resources/queries/${query}.scm`, path.join(queries, `${query}.scm`)),
   ]));
   const extractor = new GraphExtractor({ extensionPath: root, workspaceRoot: root });

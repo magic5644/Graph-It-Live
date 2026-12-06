@@ -31,7 +31,7 @@ const VARIABLE_DECLARATIONS = [
   "lambda_expression", // Java, C#
   "for_statement", "for_in_clause", "parameters", "lambda_parameters", "default_parameter", // Python
   "enhanced_for_statement", "catch_formal_parameter", "inferred_parameters", // Java
-  "for_each_statement", "catch_declaration", // C#
+  "foreach_statement", "catch_declaration", // C#
   "range_clause", // Go
   "for_expression", "closure_parameters", // Rust
   "assignment_expression", "assignment_statement", // a rebinding (`b = other`): TS/JS, Java, C#, Rust; Go
@@ -40,7 +40,7 @@ const VARIABLE_DECLARATIONS = [
 /** Bindings whose value is not the variable's own (`for (b of items)`, `catch (e)`): only a declared type types them. */
 const NO_VALUE = new Set([
   "for_in_statement", "catch_clause", "for_statement", "for_in_clause", "enhanced_for_statement", "catch_formal_parameter",
-  "for_each_statement", "catch_declaration", "range_clause", "for_expression",
+  "foreach_statement", "catch_declaration", "range_clause", "for_expression",
 ]);
 
 /** Single-parameter lambdas (`b => ...`, `b -> ...`): their parameter has no type. */
@@ -127,7 +127,7 @@ function declaredBindings(declaration: TreeNode, wanted?: ReadonlySet<string>): 
   const names = ["name", "pattern", "left"].flatMap(field => declaration.childrenForFieldName(field)).flatMap(itemsOf);
   // C# variable_declarator and Python typed_parameter name no field: their first child is the identifier.
   const first = declaration.firstNamedChild;
-  if (names.length === 0 && first?.type === "identifier") names.push(first);
+  if (names.length === 0 && (first?.type === "identifier" || first?.type === "implicit_parameter")) names.push(first);
   if (names.length === 0) return [];
   const texts = names.map(node => node.text.replace(/^mut\s+/, ""));
   if (wanted && !texts.some(name => wanted.has(name))) return [];
@@ -137,7 +137,9 @@ function declaredBindings(declaration: TreeNode, wanted?: ReadonlySet<string>): 
   if (declared && declared !== "var") return texts.map(name => [name, declared]);
   if (NO_VALUE.has(declaration.type)) return texts.map(name => [name, null]);
   const values = itemsOf(declaration.childForFieldName("value") ?? declaration.childForFieldName("right")
-    ?? declaration.namedChildren.find(child => child?.type === "equals_value_clause"));
+    ?? declaration.namedChildren.find(child => child?.type === "equals_value_clause")
+    // C#: the initial value of a declarator follows its name with no field.
+    ?? (declaration.type === "variable_declarator" ? declaration.namedChildren[1] : undefined));
   return texts.map((name, index) => [name, typeNameOf(values.length === names.length ? values[index] : values[0])]);
 }
 

@@ -8,6 +8,7 @@ import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidate
 import type { SupportedLang } from "@/shared/callgraph-types";
 import { normalizePath } from "@/shared/path";
 import { NO_DECORATORS } from "../../testUtils";
+import { grammarWasm } from "./treeSitterHarness";
 
 const LANG_OF_EXT: Record<string, SupportedLang> = {
   ".go": "go", ".rs": "rust", ".java": "java", ".cs": "csharp", ".py": "python", ".ts": "typescript", ".js": "javascript",
@@ -32,7 +33,7 @@ describe("qualified calls (#507)", () => {
     await fs.mkdir(queries, { recursive: true });
     await fs.copyFile("node_modules/web-tree-sitter/web-tree-sitter.wasm", path.join(wasm, "tree-sitter.wasm"));
     for (const name of WASMS) {
-      await fs.copyFile(`node_modules/tree-sitter-wasms/out/tree-sitter-${name}.wasm`, path.join(wasm, `tree-sitter-${name}.wasm`));
+      await fs.copyFile(grammarWasm(name), path.join(wasm, `tree-sitter-${name}.wasm`));
     }
     for (const lang of QUERIES) await fs.copyFile(`resources/queries/${lang}.scm`, path.join(queries, `${lang}.scm`));
   });

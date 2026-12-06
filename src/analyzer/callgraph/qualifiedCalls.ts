@@ -106,10 +106,9 @@ interface CsharpAlias { name: string; owners: string[] }
 function csharpUsingAliases(root: TreeNode): Map<string, CsharpAlias> {
   const aliases = new Map<string, CsharpAlias>();
   for (const using of root.descendantsOfType("using_directive")) {
-    const [equals, type] = using.namedChildren;
-    // The C# grammar names no field of `qualified_name` / `global::T`: their last child is the type.
+    const alias = using.childForFieldName("name");
+    const type = using.namedChildren.findLast(child => child.id !== alias?.id);
     const original = type?.type === "qualified_name" || type?.type === "alias_qualified_name" ? type.lastNamedChild : type;
-    const alias = equals?.type === "name_equals" ? equals.namedChildren[0] : null;
     if (!alias || original?.type !== "identifier" || !type) continue;
     const written = type.text.replaceAll(/\s/g, "");
     const qualifier = written.replace(/^global::/, "").slice(0, -original.text.length).replace(/\.$/, "");
@@ -182,7 +181,7 @@ function typeTargets(root: TreeNode, calls: TreeNode[], lang: "java" | "csharp")
     root,
     java
       ? ["variable_declarator", "formal_parameter", "spread_parameter", "catch_formal_parameter", "enhanced_for_statement"]
-      : ["variable_declarator", "parameter", "property_declaration", "for_each_statement"],
+      : ["variable_declarator", "parameter", "property_declaration", "foreach_statement"],
     ["name", "left"],
   );
   let localTypes: Set<string> | undefined;

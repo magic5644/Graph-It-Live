@@ -3,7 +3,7 @@ import { normalizePath } from "../../shared/path";
 import type { Dependency } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
 import {
-  chainRootsIn, decodeChain, flattenChain, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations,
+  chainRootsIn, decodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
   type Chain, type CSharpIndex, type Seg,
 } from "./csharpSyntax";
 
@@ -73,6 +73,12 @@ interface ParentEntry {
   undo: (() => void) | null;
 }
 
+function followingSiblings(node: Node): Node[] {
+  const found: Node[] = [];
+  for (let next = node.nextNamedSibling; next; next = next.nextNamedSibling) found.push(next);
+  return found;
+}
+
 const joinName = (scope: string, name: string): string => (scope ? `${scope}.${name}` : name);
 
 const byCodeUnit = (a: string, b: string): number => {
@@ -86,23 +92,25 @@ const SKIPPED_SUBTREES = new Set([
   "name_equals", "name_colon", "attribute_target_specifier",
 ]);
 
+const CONDITIONAL = new Set(["preproc_if", "preproc_elif", "preproc_else"]);
+
 /** Parents whose `name` field declares that name. */
 const DECLARING_PARENTS = new Set([
   ...Object.keys(TYPE_DECLARATIONS), ...NAMESPACES, "method_declaration", "constructor_declaration", "destructor_declaration",
   "property_declaration", "event_declaration", "enum_member_declaration", "parameter", "local_function_statement", "type_parameter",
-  "catch_declaration", "declaration_pattern", "declaration_expression", "tuple_element", "variable_declarator",
+  "catch_declaration", "declaration_pattern", "declaration_expression", "tuple_element", "variable_declarator", "using_directive",
 ]);
 
 /** Parents of a name that can only be a type. */
 const TYPE_PARENTS = new Set([
   "type_argument_list", "base_list", "type_constraint", "array_type", "nullable_type", "pointer_type", "ref_type", "tuple_element",
-  "type_of_expression", "default_expression", "using_directive", "explicit_interface_specifier", "recursive_pattern",
-  "sizeof_expression", "type_pattern", "scoped_type", "primary_constructor_base_type", "declaration_pattern", "attribute",
+  "typeof_expression", "default_expression", "using_directive", "explicit_interface_specifier", "recursive_pattern",
+  "sizeof_expression", "type_pattern", "scoped_type", "declaration_pattern", "attribute",
 ]);
 
 const MEMBERS_WITH_NAME = new Set(["method_declaration", "property_declaration", "event_declaration", "enum_member_declaration"]);
 const DECLARING_NODES = [
-  "variable_declarator", "parameter", "declaration_pattern", "declaration_expression", "catch_declaration", "for_each_statement",
+  "variable_declarator", "parameter", "declaration_pattern", "declaration_expression", "catch_declaration", "foreach_statement",
   "local_function_statement", "var_pattern",
 ];
 const CONTEXTUAL_KEYWORDS = new Set(["var", "dynamic"]);
@@ -123,7 +131,7 @@ function declaredNames(node: Node): Set<string> {
   const names = new Set<string>();
   for (const declaring of node.descendantsOfType(DECLARING_NODES)) {
     const own = declaring.childForFieldName("name");
-    if (declaring.type === "for_each_statement") identifiersIn(declaring.childForFieldName("left")).forEach((name) => names.add(name));
+    if (declaring.type === "foreach_statement") identifiersIn(declaring.childForFieldName("left")).forEach((name) => names.add(name));
     else if (declaring.type === "var_pattern") identifiersIn(declaring).forEach((name) => names.add(name));
     else if (declaring.type === "variable_declarator") identifiersIn(declaring.namedChild(0)).forEach((name) => names.add(name));
     else if (own) names.add(own.text);
@@ -142,7 +150,9 @@ function memberNamesOf(decl: Node): Set<string> {
       for (const declarator of member.descendantsOfType("variable_declarator")) identifiersIn(declarator.namedChild(0)).forEach((name) => names.add(name));
     }
   }
-  for (const parameter of decl.childForFieldName("parameters")?.namedChildren ?? []) {
+  // Primary constructor parameters (`class R(Db db)`, `record P(int X)`) read as members of the type.
+  const primary = decl.namedChildren.find((child) => child.type === "parameter_list");
+  for (const parameter of primary?.namedChildren ?? []) {
     const name = parameter.childForFieldName("name");
     if (name) names.add(name.text);
   }
@@ -156,10 +166,9 @@ interface UsingDirective {
 }
 
 function readUsing(node: Node): UsingDirective | null {
-  const aliasNode = node.namedChildren.find((child) => child.type === "name_equals");
-  const target = node.namedChildren.findLast((child) => child.type !== "name_equals");
+  const { alias, target } = usingParts(node);
   if (!target) return null;
-  if (aliasNode) return { kind: "alias", alias: aliasNode.namedChild(0)?.text ?? null, target };
+  if (alias) return { kind: "alias", alias: alias.text, target };
   return { kind: node.children.some((child) => child.type === "static") ? "static" : "namespace", alias: null, target };
 }
 
@@ -191,8 +200,7 @@ function workspaceDirectives(index: CSharpIndex, into: Directives): void {
 
 /**
  * Binds every use of one tree to the full name of the type it names (ADR-886 D5), in the order C# looks names up. A name no
- * workspace file declares binds to nothing: an external type gives no use. Tree-sitter-c-sharp parses neither a class
- * primary constructor nor a tuple alias, so types named there give no use.
+ * workspace file declares binds to nothing: an external type gives no use. Nothing inside an `ERROR` or missing node binds.
  */
 class Binder {
   private readonly uses: Use[] = [];
@@ -208,7 +216,9 @@ class Binder {
 
   constructor(private readonly root: Node, private readonly index: CSharpIndex) {
     this.isInactive = inactiveTest(root);
-    const global = directivesOf(this.activeUsings(root.namedChildren));
+    // `namespace A;` takes the directives written after it.
+    const scoped = fileScopedOf(root);
+    const global = directivesOf(this.activeUsings(root.namedChildren.filter((child) => !scoped || child.startIndex < scoped.startIndex)));
     workspaceDirectives(index, global);
     this.frames = [{ ns: "", dirs: global, depth: 0 }];
     for (const decl of typeDeclarations(root, this.isInactive)) {
@@ -262,7 +272,11 @@ class Binder {
     const entry: ParentEntry = { type: node.type, start: node.startIndex, undo: null };
     this.parents.push(entry);
     if (this.isSkipped(node, parent, field)) return false;
-    if (NAMESPACES.has(node.type)) entry.undo = this.pushNamespace(node);
+    if (NAMESPACES.has(node.type)) {
+      const undo = this.pushNamespace(node);
+      if (node.type === "file_scoped_namespace_declaration") this.undoWithParent(undo);
+      else entry.undo = undo;
+    }
     else if (TYPE_DECLARATIONS[node.type]) entry.undo = this.pushType(node);
     else if (node.type === "using_directive") entry.undo = this.pushDirective();
     else if (parent?.type === "declaration_list" && this.typeFulls.length > 0) entry.undo = this.pushMember(node);
@@ -271,8 +285,22 @@ class Binder {
     return true;
   }
 
+  /** A file-scoped namespace stays in effect until its parent (the file) ends. */
+  private undoWithParent(undo: () => void): void {
+    const parent = this.parents.at(-2);
+    if (!parent) return;
+    const before = parent.undo;
+    parent.undo = () => {
+      undo();
+      before?.();
+    };
+  }
+
   private isSkipped(node: Node, parent: ParentEntry | undefined, field: string | null): boolean {
     if (SKIPPED_SUBTREES.has(node.type) || (node.type.endsWith("_directive") && node.type !== "using_directive")) return true;
+    // Recovery guesses inside an error node; a condition symbol or a region title is no name.
+    if (node.type === "ERROR" || node.isMissing || (node.type.startsWith("preproc_") && !CONDITIONAL.has(node.type))) return true;
+    if (field === "condition" && parent && CONDITIONAL.has(parent.type)) return true;
     if (field === "name" && parent && NAMESPACES.has(parent.type)) return true;
     return this.isInactive(node.startIndex);
   }
@@ -286,8 +314,9 @@ class Binder {
 
   private pushNamespace(node: Node): () => void {
     const written = namespaceName(node);
-    const body = node.childForFieldName("body") ?? node;
-    const dirs = directivesOf(this.activeUsings(body.namedChildren));
+    const body = node.childForFieldName("body");
+    const members = body ? body.namedChildren : followingSiblings(node);
+    const dirs = directivesOf(this.activeUsings(members));
     const segments = written ? written.split(".") : [];
     let ns = this.frames.at(-1)?.ns ?? "";
     for (const [i, segment] of segments.entries()) {
@@ -323,7 +352,7 @@ class Binder {
   }
 
   private typeParameterNames(node: Node): string[] {
-    const list = node.childForFieldName("type_parameters");
+    const list = node.childForFieldName("type_parameters") ?? node.namedChildren.find((child) => child.type === "type_parameter_list");
     return (list?.namedChildren ?? []).filter((child) => child.type === "type_parameter").map((child) => child.childForFieldName("name")?.text ?? child.text);
   }
 
@@ -363,11 +392,16 @@ class Binder {
     const type = parent?.type;
     if (!parent || !type) return false;
     if (field === "name" && DECLARING_PARENTS.has(type)) return true;
-    if (field === "target" || (field === "left" && type === "for_each_statement") || (field === "parameters" && type === "lambda_expression")) return true;
+    if (field === "target" || (field === "left" && type === "foreach_statement") || (field === "parameters" && type === "lambda_expression")) return true;
     if (type === "variable_declarator") return node.startIndex === parent.start;
     if (type === "invocation_expression" && field === "function") return node.type !== "member_access_expression";
     if (type === "assignment_expression" && field === "left") return this.parents.at(-3)?.type === "initializer_expression" && node.type === "identifier";
-    return type === "tuple_pattern" || type === "labeled_statement" || type === "goto_statement" || type === "expression_colon";
+    return type === "tuple_pattern" || type === "labeled_statement" || type === "goto_statement" || this.isPropertyName(node, parent) || (type === "with_initializer" && node.startIndex === parent.start);
+  }
+
+  /** `{ Status: Open }`, `{ A.B: 1 }`: the first part of a property pattern names members. */
+  private isPropertyName(node: Node, parent: ParentEntry): boolean {
+    return parent.type === "subpattern" && this.parents.at(-3)?.type === "property_pattern_clause" && node.startIndex === parent.start;
   }
 
   private isTypePosition(nodeType: string, field: string | null, parentType: string | undefined): boolean {

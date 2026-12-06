@@ -115,7 +115,8 @@ function copyWasmFiles() {
       fileName: 'tree-sitter-rust.wasm',
     },
     {
-      src: 'node_modules/tree-sitter-wasms/out/tree-sitter-c_sharp.wasm',
+      // Newer than tree-sitter-wasms' 0.20 build: parses C# 12 primary constructors.
+      src: 'node_modules/tree-sitter-c-sharp/tree-sitter-c_sharp.wasm',
       fileName: 'tree-sitter-c_sharp.wasm',
     },
     {

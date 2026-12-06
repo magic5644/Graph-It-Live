@@ -7,6 +7,7 @@
 - **C# file edges come from the types a file uses** (#886). A workspace declaration index resolves each type name in Roslyn order; the edge `module` is the full type name and there is one edge per declaring file (all `partial` parts). A `using` with no used type gives no edge. The `isFrameworkNamespace` prefix list is gone: your own `Serilog.*` namespaces now link. Editing, renaming or deleting a declaring file re-resolves its users in VS Code, the MCP watcher and the warm CLI.
 - **One-time cache rebuild.** The reverse index is version 10: every existing `.graph-it` cache rebuilds once.
 - Markdown tables escape `<` and `>` (C# generics).
+- **C# 12 syntax parses** (#886). The C# grammar is `tree-sitter-c-sharp` 0.24 (was 0.20): class primary constructors (`class R(Db db, IOptions<Opts> o)`) and tuple aliases give edges, and a type is never declared from the recovery of a syntax error. Other languages keep `tree-sitter-wasms`. A declaration or use inside a syntax error gives no edge.
 
 ### Added
 
@@ -15,7 +16,7 @@
 
 ### Known limits
 
-Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file, class primary constructors and tuple aliases. Project boundaries (`.csproj`) come with #887.
+Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file. Project boundaries (`.csproj`) come with #887.
 
 ## v1.26.3
 
