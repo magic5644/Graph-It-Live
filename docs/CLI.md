@@ -172,6 +172,11 @@ A process that finds `index.lock` held waits for it (the CLI prints
 `Waiting for the index being built by process N...`). A lock whose process is
 gone, or older than 10 minutes, is taken over.
 
+A cache file that cannot be read (truncated) is rebuilt, and the CLI prints
+`Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
+The reverse index layout changed in 1.27.0 (version 10, C# edges by type): the
+first run after the upgrade rebuilds every existing cache once.
+
 Indexing progress (`Indexing: n/m files...`) redraws in place only when stderr
 is a terminal. Piped or redirected stderr (agents, CI logs) gets a single
 summary line, such as `Indexed n/m files`.
@@ -1563,7 +1568,7 @@ Left out, and listed as `excluded` with `--verbose`:
 | `unresolved-import-in-workspace` | A workspace import resolves to no file (a generated file not built yet), and this file lies in the folder that import would load: one confidence level lower |
 | `excluded-importer-in-workspace` | A workspace import resolves to a file the analysis leaves out (.gitignore, .graphitignore, default exclusion), whose own imports are not followed, and this file lies in its folder: one confidence level lower |
 
-**Unresolved imports.** `check --unreferencedFiles`, `summary`, `init` (and the `scan_dead_code` / `get_index_status` MCP tools and the VS Code indexing status) report, in one `unresolvedImports` block, the imports that follow no file: `count` (resolve to no file: TS/JS relative and alias paths, Python relative imports and workspace submodules, Go imports under the `go.mod` module, Rust `mod` declarations, Java classes of a workspace package), `excludedCount` (resolve to an excluded file), `caseMismatchCount` (differ only in letter case from an existing file: broken on Linux, the same report on every OS) and `notAnalyzedCount` (match only a file the analysis does not read, such as `./settings` with `settings.json`), each with examples naming the importing file, and what to do. Packages, C# namespaces and Rust `use` paths are not counted. Without a reverse index the block is `{ tracked: false, warning }`, never absent.
+**Unresolved imports.** `check --unreferencedFiles`, `summary`, `init` (and the `scan_dead_code` / `get_index_status` MCP tools and the VS Code indexing status) report, in one `unresolvedImports` block, the imports that follow no file: `count` (resolve to no file: TS/JS relative and alias paths, Python relative imports and workspace submodules, Go imports under the `go.mod` module, Rust `mod` declarations, Java classes of a workspace package), `excludedCount` (resolve to an excluded file), `caseMismatchCount` (differ only in letter case from an existing file: broken on Linux, the same report on every OS) and `notAnalyzedCount` (match only a file the analysis does not read, such as `./settings` with `settings.json`), each with examples naming the importing file, and what to do. `ambiguousCount` (C#: a type name declared in several files, none of which the file's usings or namespace pick; no edge is drawn; `ambiguousExamples` hold `file`, `specifier`, `name`, `line`, `candidates` and `candidateFiles`). Packages, C# namespaces and external C# types (`List`, `ILogger`) and Rust `use` paths are not counted. Without a reverse index the block is `{ tracked: false, warning }`, never absent.
 
 | `gitignored` | Files the `.gitignore` of a folder below the root ignores: a package's build output or generated code. They stay indexed, so a git-ignored generated file that imports source files still counts as their importer |
 | `convention:package-init` | A Python `__init__.py` next to other modules: Python runs it whenever one of them is imported |

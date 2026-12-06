@@ -43,6 +43,8 @@ const TARGETS = {
   self: { edit: 'src/shared/path.ts', file: 'src/shared/path.ts', symbol: 'normalizePath' },
   // matrixUnit: the unit whose Matrix view is timed, one row per 100 generated modules.
   generated: { edit: 'src/d0/m1.ts', file: 'src/hub.ts', symbol: 'hub', matrixUnit: 'src' },
+  // #886: C# edges come from the workspace declaration index; the edit hits a type that other files use.
+  'csharp-generated': { edit: 'src/d0/C1.cs', file: 'src/Core/Hub.cs', symbol: 'Hub' },
   ...OSS_CORPORA,
 };
 
@@ -91,16 +93,20 @@ export function summarize(samples) {
   };
 }
 
+function writerAt(root) {
+  return (relPath, content) => {
+    mkdirSync(path.dirname(path.join(root, relPath)), { recursive: true });
+    writeFileSync(path.join(root, relPath), content);
+  };
+}
+
 /**
  * Neutral TypeScript workspace of `files` modules plus a hub, 100 per directory.
  * Every module imports the hub, its predecessor (relative) and one far module
  * through the `@/` alias. Deterministic: the same count gives the same files.
  */
 export function generateCorpus(root, files) {
-  const write = (relPath, content) => {
-    mkdirSync(path.dirname(path.join(root, relPath)), { recursive: true });
-    writeFileSync(path.join(root, relPath), content);
-  };
+  const write = writerAt(root);
   write('package.json', '{}\n');
   write('tsconfig.json', `${JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } })}\n`);
   write('src/hub.ts', 'export function hub() { return 0; }\n');
@@ -145,6 +151,41 @@ export function fetchCorpusGit(name, corpus, corporaDir) {
 /** Extracts an open-source corpus at its pinned commit. */
 export function fetchCorpus(name, corpus, corporaDir, root) {
   extract(root, fetchCorpusGit(name, corpus, corporaDir), corpus.commit);
+}
+
+/**
+ * Neutral C# workspace of `files` classes plus a hub, 100 per folder and namespace (`Corpus.D<k>`).
+ * Each class uses the hub (through `using`, or the global using for every 10th), its predecessor
+ * (same namespace, no using) and one far class (`using` of its namespace). Every 7th class is generic,
+ * every 5th has a nested class, and the third class of a folder uses a `partial` type declared in two
+ * files. Deterministic: the same count gives the same files.
+ */
+export function generateCsharpCorpus(root, files) {
+  const write = writerAt(root);
+  write('Corpus.csproj', '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
+  write('GlobalUsings.cs', 'global using Corpus.Core;\n');
+  write('src/Core/Hub.cs', 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n');
+  const type = (i) => (i % 7 === 0 ? `C${i}<int>` : `C${i}`);
+  for (let folder = 0; folder * 100 < files; folder++) {
+    write(`src/d${folder}/Shared${folder}.A.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int A() => 1;\n}\n`);
+    write(`src/d${folder}/Shared${folder}.B.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int B() => 2;\n}\n`);
+  }
+  for (let i = 0; i < files; i++) {
+    const folder = Math.floor(i / 100);
+    const far = (i * 13 + 5) % files;
+    const farFolder = Math.floor(far / 100);
+    const lines = [];
+    if (i % 10 !== 0) lines.push('using Corpus.Core;');
+    if (farFolder !== folder) lines.push(`using Corpus.D${farFolder};`);
+    lines.push(`namespace Corpus.D${folder};`, '');
+    const uses = ['new Hub().Value()', `new ${type(far)}().Run()`];
+    if (i % 100 > 0) uses.push(`new ${type(i - 1)}().Run()`);
+    if (i % 100 === 2) uses.push(`new Shared${folder}().A() + new Shared${folder}().B()`);
+    lines.push(`public class ${i % 7 === 0 ? `C${i}<T>` : `C${i}`}`, '{');
+    if (i % 5 === 0) lines.push('    public class Inner { }');
+    lines.push(`    public int Run() => ${uses.join(' + ')};`, '}', '');
+    write(`src/d${folder}/C${i}.cs`, lines.join('\n'));
+  }
 }
 
 /** Label of a corpus in the report: the tag of this repository or of the open-source project. */
@@ -390,6 +431,7 @@ async function benchCorpus(name, options, scratch) {
   // This repository at a fixed tag: a real, public, multi-language workspace.
   if (name === 'self') extract(workspace, REPO_ROOT, SELF_REF);
   else if (name === 'generated') generateCorpus(workspace, options.files);
+  else if (name === 'csharp-generated') generateCsharpCorpus(workspace, options.files);
   else fetchCorpus(name, OSS_CORPORA[name], options.corporaDir, workspace);
   const files = countFiles(workspace);
   const target = TARGETS[name];

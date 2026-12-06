@@ -62,6 +62,7 @@ export function fetchCorpus(name: string, corpus: OssCorpus, corporaDir: string,
 export function percentile(values: number[], p: number): number;
 export function summarize(samples: Array<{ wallMs: number; rssMB?: number }>): MetricSummary;
 export function generateCorpus(root: string, files: number): void;
+export function generateCsharpCorpus(root: string, files: number): void;
 export function readPeakRss(dir: string): number | undefined;
 export function queueWaits(latencies: number[]): number[];
 export function readHeapProbe(dir: string, cycle: number): HeapProbe;

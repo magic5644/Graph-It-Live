@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Spider } from '@/analyzer/Spider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   OSS_CORPORA,
@@ -17,6 +18,7 @@ import {
   fetchCorpus,
   fetchCorpusGit,
   generateCorpus,
+  generateCsharpCorpus,
   main,
   parseOptions,
   percentile,
@@ -98,6 +100,53 @@ describe('generateCorpus', () => {
     generateCorpus(b, 120);
     for (const relPath of ['src/d0/m42.ts', 'src/d1/m119.ts', 'tsconfig.json']) {
       expect(read(b, relPath)).toBe(read(a, relPath));
+    }
+  });
+});
+
+describe('generateCsharpCorpus', () => {
+  const read = (root: string, relPath: string) => readFileSync(path.join(root, relPath), 'utf8');
+  const list = (root: string) => readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort((a, b) => a.localeCompare(b));
+
+  it('writes at least 3000 .cs files for 3000 classes', () => {
+    const root = tempDir();
+    generateCsharpCorpus(root, 3000);
+    expect(list(root).filter((file) => file.endsWith('.cs')).length).toBeGreaterThanOrEqual(3000);
+  });
+
+  it('covers namespaces, usings, global usings, partials, nested and generic types', () => {
+    const root = tempDir();
+    generateCsharpCorpus(root, 150);
+    expect(read(root, 'GlobalUsings.cs')).toContain('global using Corpus.Core;');
+    expect(read(root, 'src/d1/C101.cs')).toContain('namespace Corpus.D1;');
+    expect(read(root, 'src/d1/C101.cs')).toContain('using Corpus.Core;');
+    expect(read(root, 'src/d1/C100.cs')).not.toContain('using Corpus.Core;');
+    expect(read(root, 'src/d1/C105.cs')).toContain('class Inner');
+    expect(read(root, 'src/d0/C7.cs')).toContain('class C7<T>');
+    expect(read(root, 'src/d0/Shared0.A.cs')).toContain('partial class Shared0');
+    expect(read(root, 'src/d0/Shared0.B.cs')).toContain('partial class Shared0');
+  });
+
+  it('produces the same files for the same count', () => {
+    const [a, b] = [tempDir(), tempDir()];
+    generateCsharpCorpus(a, 120);
+    generateCsharpCorpus(b, 120);
+    const [la, lb] = [list(a), list(b)];
+    expect(lb.map((file) => path.relative(b, file))).toEqual(la.map((file) => path.relative(a, file)));
+    for (const [i, file] of la.entries()) expect(readFileSync(lb[i], 'utf8')).toBe(readFileSync(file, 'utf8'));
+  });
+
+  it('gives the analyzer the expected edges on a sample', { timeout: 60_000 }, async () => {
+    const root = tempDir();
+    generateCsharpCorpus(root, 150);
+    const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: false });
+    try {
+      const rel = (file: string) => path.relative(root, file).replaceAll('\\', '/');
+      // C102: hub (using), far C131 ((102*13+5) % 150, same folder, no using), previous C101, partial Shared1.
+      const targets = (await spider.analyze(path.join(root, 'src/d1/C102.cs'))).map((dep) => rel(dep.path));
+      expect(targets).toEqual(expect.arrayContaining(['src/Core/Hub.cs', 'src/d1/C131.cs', 'src/d1/C101.cs', 'src/d1/Shared1.A.cs', 'src/d1/Shared1.B.cs']));
+    } finally {
+      await spider.dispose();
     }
   });
 });
@@ -298,7 +347,7 @@ describe('renderReport', () => {
 describe('parseOptions', () => {
   it('defaults to five runs on every corpus with 10,000 generated files', () => {
     expect(parseOptions([])).toEqual({
-      runs: 5, files: 10_000, cycles: 20, corpora: ['self', 'generated', ...Object.keys(OSS_CORPORA)], vscode: true,
+      runs: 5, files: 10_000, cycles: 20, corpora: ['self', 'generated', 'csharp-generated', ...Object.keys(OSS_CORPORA)], vscode: true,
       corporaDir: path.join(REPO_ROOT, '.reports', 'bench-e2e', 'corpora'), out: path.join(REPO_ROOT, '.reports', 'bench-e2e', 'latest'),
     });
   });
