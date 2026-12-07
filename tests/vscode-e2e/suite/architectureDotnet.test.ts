@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, settleFileEvents, sleep, waitForViewMode } from './_helpers';
+import { getContextKey, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
 
 /** What the view drew (the fields of the `architectureRendered` report this suite reads). */
 interface Rendered {
@@ -15,8 +15,8 @@ interface Rendered {
 
 const NOTE = 'Dotted edge "ref": declared ProjectReference, not seen in code';
 const SDK = 'Microsoft.NET.Sdk';
-const csproj = (...refs: string[]) =>
-  `<Project Sdk="${SDK}">\n${refs.map(ref => `  <ItemGroup><ProjectReference Include="${ref}" /></ItemGroup>\n`).join('')}</Project>\n`;
+const group = (ref: string) => `  <ItemGroup><ProjectReference Include="${ref}" /></ItemGroup>\n`;
+const csproj = (...refs: string[]) => `<Project Sdk="${SDK}">\n${refs.map(group).join('')}</Project>\n`;
 const project = (name: string, ...refs: string[]): Record<string, string> => ({
   [`zz-net/${name}/${name}.csproj`]: csproj(...refs),
   [`zz-net/${name}/${name}.cs`]: `namespace ${name};\npublic class C {}\n`,
@@ -38,30 +38,31 @@ const solution = (folderOf: Record<string, string>) => {
 const root = () => vscode.workspace.workspaceFolders![0].uri;
 const uri = (relative: string) => vscode.Uri.joinPath(root(), relative);
 const write = (files: Record<string, string>) => async () => {
-  for (const [relative, content] of Object.entries(files)) await vscode.workspace.fs.writeFile(uri(relative), Buffer.from(content));
+  await Promise.all(Object.entries(files).map(([relative, content]) => vscode.workspace.fs.writeFile(uri(relative), Buffer.from(content))));
 };
 const renderCount = async () => (await getContextKey<number>('graph-it-live.architectureRenderCount')) ?? 0;
 const rendered = async () => (await getContextKey<Rendered>('graph-it-live.architectureRendered')) ?? {};
 
 async function waitForRendered(description: string, after: number, predicate: (report: Rendered) => boolean): Promise<Rendered> {
-  const start = Date.now();
   let report: Rendered = {};
-  while (Date.now() - start < 90000) {
-    report = await rendered();
-    if ((await renderCount()) > after && !(await getContextKey<boolean>('graph-it-live.architectureStale')) && predicate(report)) return report;
-    await sleep(250);
+  try {
+    await waitUntil(async () => {
+      report = await rendered();
+      return (await renderCount()) > after && !(await getContextKey<boolean>('graph-it-live.architectureStale')) && predicate(report);
+    }, description, 90_000);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}. Last report: ${JSON.stringify(report)}`, { cause: error });
   }
-  return assert.fail(`Timed out waiting for ${description}. Last report: ${JSON.stringify(report)}`);
+  return report;
 }
 
 /** Opens the Architecture mode and Refreshes it: the files written above are read by the build. */
 async function openFresh(description: string, predicate: (report: Rendered) => boolean): Promise<Rendered> {
-  const start = Date.now();
-  do {
+  // The command is retried until the mode switches; waitForViewMode below reports a timeout.
+  await waitUntil(async () => {
     await vscode.commands.executeCommand('graph-it-live.setViewModeArchitecture');
-    if (await getContextKey('graph-it-live.viewMode') === 'architecture') break;
-    await sleep(250);
-  } while (Date.now() - start < 15000);
+    return await getContextKey('graph-it-live.viewMode') === 'architecture';
+  }, 'the Architecture mode', 15_000).catch(() => undefined);
   await waitForViewMode('architecture');
   await sleep(500);
   return refresh(description, predicate);
@@ -118,15 +119,8 @@ suite('Architecture view: .NET project graph (#894)', () => {
       const app = uri('zz-net/App/App.csproj');
       const staleBefore = await renderCount();
       await settleFileEvents([app], () => vscode.workspace.fs.writeFile(app, Buffer.from(csproj('../Domain/Domain.csproj'))));
-      const stale = await (async () => {
-        const start = Date.now();
-        while (Date.now() - start < 30000) {
-          if (await getContextKey<boolean>('graph-it-live.architectureStale') && (await renderCount()) > staleBefore) return true;
-          await sleep(250);
-        }
-        return false;
-      })();
-      assert.ok(stale, 'a .csproj edit marks the view stale');
+      await waitUntil(async () => Boolean(await getContextKey<boolean>('graph-it-live.architectureStale')) && (await renderCount()) > staleBefore,
+        'a .csproj edit marking the view stale');
       const edited = await refresh('the view without the App → Core reference', report => report.unitLevel?.declaredEdges === 2);
       assert.strictEqual(edited.unitLevel?.declaredEdges, 2);
 

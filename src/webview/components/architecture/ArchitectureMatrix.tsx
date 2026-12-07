@@ -111,6 +111,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
     return cells;
   }, [matrix]);
   const declaredOnly = useMemo(() => matrix.cells.filter(isDeclaredOnly).length, [matrix]);
+  const declaredSuffix = declaredOnly > 0 ? `, ${declaredOnly} declared only` : "";
   const max = useMemo(() => Math.max(1, ...matrix.cells.map((cell) => cell.fileEdgeCount)), [matrix]);
 
   useLayoutEffect(() => {
@@ -284,7 +285,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
         </span>
       </div>
       <section
-        aria-label={`Dependency structure matrix: ${count} rows, ${matrix.totals.cells} non-empty cells${declaredOnly > 0 ? `, ${declaredOnly} declared only` : ""}`}
+        aria-label={`Dependency structure matrix: ${count} rows, ${matrix.totals.cells} non-empty cells${declaredSuffix}`}
         ref={scrollRef}
         onScroll={onScroll}
         style={{ flex: 1, minHeight: 0, overflow: "auto", position: "relative" }}

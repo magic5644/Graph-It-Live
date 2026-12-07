@@ -14,8 +14,9 @@ function write(relative: string, content = ""): void {
   fs.writeFileSync(file, content);
 }
 
+const reference = (ref: string) => `<ProjectReference Include="${ref}" />`;
 const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}" />`).join("")}</ItemGroup></Project>`;
+  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map(reference).join("")}</ItemGroup></Project>`;
 
 const units = (params: Record<string, unknown> = {}) => executeExploreArchitecture({ level: "units", ...params } as never) as Promise<Record<string, any>>;
 
@@ -23,7 +24,7 @@ beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-mcp-dotnet-")));
   workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 3 };
   // No C# file imports another: every edge below is declared by a ProjectReference only.
-  vi.spyOn(workerState, "getSpider").mockReturnValue({ analyzeFromIndex: async () => [] } as never);
+  vi.spyOn(workerState, "getSpider").mockReturnValue({ analyzeFromIndex: () => Promise.resolve([]) } as never);
 });
 
 afterEach(() => {

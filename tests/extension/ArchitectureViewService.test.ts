@@ -303,7 +303,8 @@ describe("ArchitectureViewService", () => {
   });
 
   describe(".NET project graph (#894)", () => {
-    const csproj = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk">${refs.map(ref => `<ItemGroup><ProjectReference Include="${ref}" /></ItemGroup>`).join("")}</Project>`;
+    const group = (ref: string) => `<ItemGroup><ProjectReference Include="${ref}" /></ItemGroup>`;
+    const csproj = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk">${refs.map(group).join("")}</Project>`;
     const write = async (relative: string, text: string) => {
       await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
       await fs.writeFile(path.join(root, relative), text);
@@ -344,8 +345,8 @@ describe("ArchitectureViewService", () => {
       const service = createService();
       await service.build();
       await write("App.sln", [
-        'Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "B", "B\\B.csproj", "{22222222-2222-2222-2222-222222222222}"', "EndProject",
-        'Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "A", "A\\A.csproj", "{11111111-1111-1111-1111-111111111111}"', "EndProject", "",
+        String.raw`Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "B", "B\B.csproj", "{22222222-2222-2222-2222-222222222222}"`, "EndProject",
+        String.raw`Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "A", "A\A.csproj", "{11111111-1111-1111-1111-111111111111}"`, "EndProject", "",
       ].join("\n"));
       service.markStale(path.join(root, "App.sln"), "create");
       expect(summaries().at(-1)?.stale).toBe(true);

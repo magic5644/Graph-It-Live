@@ -135,7 +135,7 @@ describe("check-architecture project file warnings (#894)", () => {
   it("renders the markdown section on one line per warning", () => {
     const markdown = renderCheckArchitectureMarkdown(warned());
     expect(markdown).toContain("### Project file warnings");
-    expect(markdown).toContain("- S.sln: project B\\B.csproj not found; no unit is drawn for it. Fix the path.");
+    expect(markdown).toContain(String.raw`- S.sln: project B\B.csproj not found; no unit is drawn for it. Fix the path.`);
   });
 
   it("prints nothing about them when there is none: output identical to a check without the field", () => {

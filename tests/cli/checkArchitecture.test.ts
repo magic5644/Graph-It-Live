@@ -48,12 +48,13 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     return root;
   };
 
-  const project = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}"/>`).join("")}</ItemGroup></Project>`;
+  const reference = (ref: string) => `<ProjectReference Include="${ref}"/>`;
+  const project = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map(reference).join("")}</ItemGroup></Project>`;
   const PAIR = { "A/A.csproj": project("../B/B.csproj"), "A/A.cs": "class A {}", "B/B.csproj": project(), "B/B.cs": "class B {}" };
 
   it("fails with the report printed first when an error violation is not in the baseline", async () => {
     const root = rules();
-    const error = await run([], runtimeOf(root), "text").catch((caught: CliError) => caught);
+    const error = await run([], runtimeOf(root), "text").catch((error_: CliError) => error_);
     expect(error).toMatchObject({ exitCode: 1 });
     expect((error as CliError).output).toMatch(/^FAILED: /);
     expect((error as CliError).message).toContain("error violation(s) of the architecture rules not in the baseline");
@@ -68,7 +69,7 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
 
   it("renders sarif and refuses csv", async () => {
     const root = rules();
-    const error = await run(["--format", "sarif"], runtimeOf(root), "sarif").catch((caught: CliError) => caught);
+    const error = await run(["--format", "sarif"], runtimeOf(root), "sarif").catch((error_: CliError) => error_);
     expect(JSON.parse((error as CliError).output ?? "{}").version).toBe("2.1.0");
     await expect(run([], runtimeOf(root), "csv")).rejects.toMatchObject({ exitCode: 4 });
     expect(JSON.parse(toSarif({ configFile: "c.json", rules: [], violations: [] })).runs[0].results).toEqual([]);
@@ -92,7 +93,7 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
 
   it("exits 1 with the actionable message when project files exist and none can be drawn", async () => {
     const root = dotnet({ "Bad.sln": `Microsoft Visual Studio Solution File, Format Version 12.00\nProject("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A", "A\\A.cs` });
-    const error = await run([], runtimeOf(root), "text").catch((caught: CliError) => caught);
+    const error = await run([], runtimeOf(root), "text").catch((error_: CliError) => error_);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("No readable .NET project in Bad.sln: malformed .sln");
     expect(path.isAbsolute((error as Error).message)).toBe(false);
