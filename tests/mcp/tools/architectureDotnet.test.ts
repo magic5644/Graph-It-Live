@@ -108,7 +108,7 @@ describe("explore_architecture when nothing is drawable", () => {
   it("fails with an actionable message naming the file", async () => {
     // A .csproj is itself a graph file, so only a solution with no readable project and no source leaves nothing to draw.
     write("App.slnx", "<Solution>");
-    await expect(units()).rejects.toThrow(/No readable \.NET project in App\.slnx.*Fix the file or remove it\./);
+    await expect(units()).rejects.toThrow(/No readable \.NET project in App\.slnx.*Fix the XML\.$/);
   });
 });
 
