@@ -181,7 +181,8 @@ export function generateCsharpCorpus(root, files) {
     const uses = ['new Hub().Value()', `new ${type(far)}().Run()`];
     if (i % 100 > 0) uses.push(`new ${type(i - 1)}().Run()`);
     if (i % 100 === 2) uses.push(`new Shared${folder}().A() + new Shared${folder}().B()`);
-    lines.push(`public class ${i % 7 === 0 ? `C${i}<T>` : `C${i}`}`, '{');
+    const className = i % 7 === 0 ? `C${i}<T>` : `C${i}`;
+    lines.push(`public class ${className}`, '{');
     if (i % 5 === 0) lines.push('    public class Inner { }');
     lines.push(`    public int Run() => ${uses.join(' + ')};`, '}', '');
     write(`src/d${folder}/C${i}.cs`, lines.join('\n'));
