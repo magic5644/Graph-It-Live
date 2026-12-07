@@ -81,25 +81,37 @@ function extractFacts(root: Node, intern: (text: string) => string): Facts {
   };
 }
 
-/** Reads declarations, namespaces, written names and global usings off a parse. The tree is freed right after. */
-export function createCSharpExtractor(parse: (content: string) => Tree | null): DeclarationExtractor<CSharpGlobalUsing> {
+/**
+ * Reads declarations, namespaces, written names and global usings off a parse. The tree is freed right after, unless
+ * `keep` takes it (the caller then owns it and must delete it): binding the file reuses it instead of parsing again.
+ */
+export function createCSharpExtractor(
+  parse: (content: string) => Tree | null,
+  keep?: (content: string, tree: Tree) => boolean,
+): DeclarationExtractor<CSharpGlobalUsing> {
   return {
     extract(content, intern) {
       const tree = parse(content);
       if (!tree) throw new Error("The C# grammar returned no tree");
+      let kept = false;
       try {
-        return extractFacts(tree.rootNode, intern);
+        const facts = extractFacts(tree.rootNode, intern);
+        kept = keep?.(content, tree) ?? false;
+        return facts;
       } finally {
-        tree.delete();
+        if (!kept) tree.delete();
       }
     },
   };
 }
 
 export function createCSharpIndex(
-  deps: Omit<DeclarationIndexDeps<CSharpGlobalUsing>, "extractor"> & { parse: (content: string) => Tree | null },
+  deps: Omit<DeclarationIndexDeps<CSharpGlobalUsing>, "extractor"> & {
+    parse: (content: string) => Tree | null;
+    keep?: (content: string, tree: Tree) => boolean;
+  },
 ): CSharpIndex {
-  return new DeclarationIndex<CSharpGlobalUsing>({ ...deps, extractor: createCSharpExtractor(deps.parse) });
+  return new DeclarationIndex<CSharpGlobalUsing>({ ...deps, extractor: createCSharpExtractor(deps.parse, deps.keep) });
 }
 
 export interface FullName {

@@ -52,6 +52,17 @@ interface ArchitectureAccumulator {
   edgesByKey: Map<string, ArchitectureEdge>;
   dependencyCount: Map<string, number>;
   dependentCount: Map<string, number>;
+  /** Workspace-relative form of each normalized path met in this build (a hub is the end of many edges). */
+  relativeByPath: Map<string, string>;
+}
+
+function relativeOf(acc: ArchitectureAccumulator, workspaceRoot: string, normalizedPath: string): string {
+  let relative = acc.relativeByPath.get(normalizedPath);
+  if (relative === undefined) {
+    relative = normalizePath(path.relative(workspaceRoot, normalizedPath));
+    acc.relativeByPath.set(normalizedPath, relative);
+  }
+  return relative;
 }
 
 export interface FailedArchitectureFile {
@@ -87,6 +98,7 @@ function initializeAccumulator(): ArchitectureAccumulator {
     edgesByKey: new Map<string, ArchitectureEdge>(),
     dependencyCount: new Map<string, number>(),
     dependentCount: new Map<string, number>(),
+    relativeByPath: new Map<string, string>(),
   };
 }
 
@@ -96,7 +108,7 @@ function registerNode(
   filePath: string,
 ): void {
   const normalizedPath = normalizePath(filePath);
-  const relativePath = normalizePath(path.relative(workspaceRoot, normalizedPath));
+  const relativePath = relativeOf(acc, workspaceRoot, normalizedPath);
   acc.nodesByPath.set(normalizedPath, {
     id: normalizedPath,
     path: normalizedPath,
@@ -133,8 +145,8 @@ function registerEdge(
   acc.edgesByKey.set(edgeKey, {
     source: normalizedSource,
     target: normalizedTarget,
-    sourceRelative: normalizePath(path.relative(workspaceRoot, normalizedSource)),
-    targetRelative: normalizePath(path.relative(workspaceRoot, normalizedTarget)),
+    sourceRelative: relativeOf(acc, workspaceRoot, normalizedSource),
+    targetRelative: relativeOf(acc, workspaceRoot, normalizedTarget),
     ...(line ? { line } : {}),
     ...(typeOnly ? { typeOnly } : {}),
     ...(dynamic ? { dynamic } : {}),

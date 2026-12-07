@@ -123,8 +123,9 @@ export function packageFrameworks(packageJson: string): number[] {
  */
 export function isFrameworkRoute(filePath: string, frameworksByPackage: ReadonlyMap<string, readonly number[]>): boolean {
   for (let dir = path.posix.dirname(filePath); ; dir = path.posix.dirname(dir)) {
-    const relative = path.posix.relative(dir, filePath);
     const frameworks = frameworksByPackage.get(dir) ?? [];
+    // Relative path only for a folder with a framework: most folders have none.
+    const relative = frameworks.length > 0 ? path.posix.relative(dir, filePath) : "";
     if (frameworks.some((index) => FRAMEWORKS[index].files.some((pattern) => pattern.test(relative)))) return true;
     if (path.posix.dirname(dir) === dir) return false;
   }

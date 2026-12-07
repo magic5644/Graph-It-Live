@@ -293,6 +293,7 @@ export class LanguageService {
   /** Release parsers owned by an ephemeral workspace without disturbing active projects. */
   static releaseWorkspace(rootDir: string): void {
     const prefix = `${rootDir}\u0000`;
+    for (const [key, parser] of this.csharpParsers) if (key.startsWith(prefix)) parser.releaseKeptTrees();
     for (const cache of [this.typeScriptParsers, this.typeScriptSymbolAnalyzers, this.pythonParsers,
       this.pythonSymbolAnalyzers, this.rustParsers, this.rustSymbolAnalyzers, this.csharpParsers,
       this.goParsers, this.javaParsers]) {

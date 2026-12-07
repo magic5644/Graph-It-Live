@@ -53,6 +53,20 @@ describe("buildArchitectureGraph", () => {
     expect(graph.context).toMatchObject({ communityMode: "path", indexedAt: "2026-10-15T00:00:00Z", truncated: false, maxFiles: undefined });
   });
 
+  it("gives a hub the same relative path on its node and on every edge, and no state outlives a build", async () => {
+    const fileC = path.join(root, "src", "api", "c.ts");
+    await fs.writeFile(fileC, "");
+    const analyze = vi.fn(async (filePath: string) => (filePath === normalizePath(fileB) ? [] : [dependency(fileB)]));
+    const first = await buildArchitectureGraph(root, analyze, { indexedAt: "2026-10-15T00:00:00Z" });
+    expect(first.edges.map((edge) => [edge.sourceRelative, edge.targetRelative])).toEqual([
+      ["src/api/a.ts", "src/db/b.ts"], ["src/api/c.ts", "src/db/b.ts"],
+    ]);
+    expect(first.nodes.find((node) => node.path === normalizePath(fileB))?.relativePath).toBe("src/db/b.ts");
+    await fs.rm(fileC);
+    const second = await buildArchitectureGraph(root, analyze, { indexedAt: "2026-10-15T00:00:00Z" });
+    expect(second.edges.map((edge) => edge.sourceRelative)).toEqual(["src/api/a.ts"]);
+  });
+
   it("applies every exclusion its context announces (#300: scope and exclusions applied where announced)", async () => {
     const excluded = ["node_modules/pkg/index.ts", "dist/out.ts", ".cache/c.ts", "ignored-by-git/g.ts", "ignored-by-graphit/h.ts"];
     for (const file of excluded) {
