@@ -53,7 +53,7 @@ import {
   findGroups,
   fitReadable,
   declaredEdgeCounts,
-hiddenUnitEdgeCount,
+  hiddenUnitEdgeCount,
   focusGroup,
   highlightFocus,
   type LayerBand,
@@ -517,6 +517,21 @@ function unitsByGroup(units: readonly ArchitectureUnit[]) {
     groups.set(group, [...(groups.get(group) ?? []), { unit, index }]);
   });
   return [...groups].filter(([, entries]) => entries.length > 0).map(([group, entries]) => ({ group, entries }));
+}
+
+/** The project file name of a unit (`A.csproj`), or the unit's name when it has none. */
+function projectFileName(units: readonly ArchitectureUnit[], key: string, name: string): string {
+  return units.find((unit) => unit.key === key)?.projectFile?.split("/").at(-1) ?? name;
+}
+
+/** The declared row the Evidence region shows, read from the DOM. */
+function renderedDeclaredRow(): string | undefined {
+  return document.querySelector('section[aria-label="Evidence"] [data-declared-row]')?.textContent ?? undefined;
+}
+
+/** Declared-only edge counts of the units drawn under the cap; undefined without a units level. */
+function capDeclaredCounts(summary: ArchitectureSummaryMessage) {
+  return summary.units && summary.unitCap ? declaredEdgeCounts(summary.units, summary.unitCap.drawnUnits) : undefined;
 }
 
 /** The units' colours and roles, over the canvas: collapsible, scrolling past 40% of its height; a click selects the unit. */
@@ -1434,13 +1449,12 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
   /** A declared-only unit edge has no file pair to list: the panel shows its one declared row, and nothing is asked. */
   const openDeclared = (from: string, to: string, fromName: string, toName: string) => {
     const units = summaryRef.current?.units?.units ?? [];
-    const project = (key: string, name: string) => units.find((unit) => unit.key === key)?.projectFile?.split("/").at(-1) ?? name;
     setPanel("evidence");
     updateEvidence({
       ends: { from, to },
       title: `${fromName} → ${toName}: declared ProjectReference, 0 observed file pairs`,
       edgeCount: 0, pairs: [], total: 0,
-      declaredRow: `${project(from, fromName)} → ${project(to, toName)}`,
+      declaredRow: `${projectFileName(units, from, fromName)} → ${projectFileName(units, to, toName)}`,
     });
   };
   /** Opens the evidence panel on a declared rule's violating file pairs. */
@@ -2322,7 +2336,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
         ? undefined
         : {
           edgeCount: evidence.edgeCount, total: evidence.total, shown: evidence.pairs.length, firstSource: evidence.pairs[0]?.source,
-          declaredRow: document.querySelector('section[aria-label="Evidence"] [data-declared-row]')?.textContent ?? undefined,
+          declaredRow: renderedDeclaredRow(),
           // The pairs the Evidence region shows, read from the DOM this render committed: each source under its target's heading.
           title: evidence.title,
           pairs: Array.from(document.querySelectorAll('section[aria-label="Evidence"] li li'), (row) =>
@@ -2496,7 +2510,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
             />}
           />
           {showsUnitCap(tab, unit, summary) && summary.unitCap && (
-            <UnitCapBanner unitCap={summary.unitCap} declared={summary.units ? declaredEdgeCounts(summary.units, summary.unitCap.drawnUnits) : undefined} cycle={largeUnitCycle(summary)} onMatrix={() => actionsRef.current.selectTab("matrix")} onList={showUnitList} />
+            <UnitCapBanner unitCap={summary.unitCap} declared={capDeclaredCounts(summary)} cycle={largeUnitCycle(summary)} onMatrix={() => actionsRef.current.selectTab("matrix")} onList={showUnitList} />
           )}
         </>
       )}

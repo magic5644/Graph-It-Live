@@ -26,8 +26,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
+const reference = (ref: string) => `<ProjectReference Include="${ref}" />`;
 const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}" />`).join("")}</ItemGroup></Project>\n`;
+  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map(reference).join("")}</ItemGroup></Project>\n`;
 const SLN_HEAD = "Microsoft Visual Studio Solution File, Format Version 12.00\n";
 const entry = (name: string, file: string, guid: string) =>
   `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "${name}", "${file}", "{${guid}}"\nEndProject\n`;
@@ -132,7 +133,7 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("CLI on .NET projects (#894)", { tim
   });
 
   it.each([
-    ["a truncated .sln", { "Bad.sln": `${SLN_HEAD}Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A", "A\\A.cs` }, "malformed .sln"],
+    ["a truncated .sln", { "Bad.sln": String.raw`${SLN_HEAD}Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "A", "A\A.cs` }, "malformed .sln"],
     ["an empty solution", { "E.sln": SLN_HEAD }, "lists no project"],
   ])("exits 1 with an actionable message and no table when %s is all there is", (_name, files, reason) => {
     const root = workspace(files);
@@ -148,9 +149,9 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("CLI on .NET projects (#894)", { tim
 
   it("shows a ProjectReference added between two commits as a declared edge, never `0 pairs`", () => {
     const root = solution({ "src/Core/Core.csproj": csproj() });
-    spawnSync("git", ["init", "-q", "--initial-branch=main"], { cwd: root });
+    spawnSync("git", ["init", "-q", "--initial-branch=main"], { cwd: root }); // NOSONAR S4036 test fixture: git from the developer's PATH
     commit(root, "base");
-    spawnSync("git", ["checkout", "-q", "-b", "head"], { cwd: root });
+    spawnSync("git", ["checkout", "-q", "-b", "head"], { cwd: root }); // NOSONAR S4036 test fixture: git from the developer's PATH
     addFiles(root, { "src/Core/Core.csproj": csproj(String.raw`..\Data\Data.csproj`) });
     commit(root, "ref");
     const { status, stdout } = cli(root, "--no-cache", "review-pr", "--base", "main", "--format", "markdown");
