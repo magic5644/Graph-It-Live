@@ -84,17 +84,23 @@ export function maskXml(text: string): string {
   while (comment >= 0 || cdata >= 0) {
     const isComment = cdata < 0 || (comment >= 0 && comment < cdata);
     const start = isComment ? comment : cdata;
-    const closer = isComment ? "-->" : "]]>";
-    const stop = text.indexOf(closer, start + (isComment ? 4 : 9));
-    if (stop < 0) break;
-    const end = stop + closer.length;
+    const end = blockEnd(text, start, isComment);
+    if (end < 0) break;
     out.push(text.slice(from, start), blank(text.slice(start, end)));
     from = end;
+    // An absent opener (-1) is not searched again: that would rescan the text for every block.
     if (comment >= 0 && comment < end) comment = text.indexOf("<!--", end);
     if (cdata >= 0 && cdata < end) cdata = text.indexOf("<![CDATA[", end);
   }
   out.push(text.slice(from));
   return out.join("");
+}
+
+/** Index after the closer of the comment or CDATA block opening at `start`, -1 when it has none. */
+function blockEnd(text: string, start: number, isComment: boolean): number {
+  const closer = isComment ? "-->" : "]]>";
+  const stop = text.indexOf(closer, start + (isComment ? 4 : 9));
+  return stop < 0 ? -1 : stop + closer.length;
 }
 
 interface Tag {
@@ -195,7 +201,8 @@ function readProjectText(root: string, rel: string, skipped: string, budget: Bud
     return text.includes("\0") ? { reason: `binary file (NUL byte); ${skipped}.` } : { text };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return { reason: `cannot read file${typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : ""}; ${skipped}. Check the file exists and is readable.` };
+    const named = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : "";
+    return { reason: `cannot read file${named}; ${skipped}. Check the file exists and is readable.` };
   }
 }
 
