@@ -30,8 +30,9 @@ async function graphOf(root: string): Promise<Record<string, Edges>> {
   const parser = new CSharpParser(root, process.cwd());
   const graph: Record<string, Edges> = {};
   for (const file of filesOf(root).sort((a, b) => a.localeCompare(b))) {
-    const deps = await parser.parseImports(file);
-    const resolved = await resolveFileImports(parser, file, deps, () => true);
+    // One parser instance, file after file, like the Spider's cold scan.
+    const deps = await parser.parseImports(file); // NOSONAR S9382: sequential on purpose (one parser)
+    const resolved = await resolveFileImports(parser, file, deps, () => true); // NOSONAR S9382: same reason
     graph[path.relative(root, file).replaceAll("\\", "/")] = {
       edges: resolved.dependencies.map((d) => `${path.relative(root, d.path).replaceAll("\\", "/")}[${d.module}@${d.line}]`),
       unresolved: resolved.unresolvedImports,
