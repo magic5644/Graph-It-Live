@@ -150,3 +150,47 @@ describe("cellLabel", () => {
   });
 });
 
+
+describe("declared .NET project references (#894)", () => {
+  afterEach(cleanup);
+  // g001 -> g000 observed (4 pairs); g002 -> g001 declared only; g000 -> g002 declared only (closes a cycle, above the diagonal).
+  const declared = buildMatrix(nodes.slice(0, 3), [
+    { from: 1, to: 0, fileEdgeCount: 4 },
+    { from: 2, to: 1, fileEdgeCount: 0, origin: "declared" },
+  ]);
+
+  it("gives a declared-only edge its own cell: `ref` once zoomed in, the declared wording, 0 observed pairs", () => {
+    setup(declared);
+    const cell = screen.getByRole("button", { name: "g002 → g001: declared ProjectReference, 0 observed file pairs" });
+    expect(cell.textContent).toBe("");
+    fireEvent.change(screen.getByRole("slider", { name: "Zoom" }), { target: { value: "3" } });
+    expect(cell.textContent).toBe("ref");
+    expect(screen.getByRole("button", { name: "g001 imports g000: 4 file pairs" }).textContent).toBe("4");
+  });
+
+  it("counts the declared-only cells in the matrix label, and not when there are none", () => {
+    setup(declared);
+    expect(screen.getByRole("region", { name: /1 declared only$/ })).toBeTruthy();
+    cleanup();
+    setup(small);
+    expect(screen.getByRole("region", { name: /Dependency structure matrix: 3 rows, 3 non-empty cells$/ })).toBeTruthy();
+  });
+
+  it("marks an upward declared-only cell as a cycle, and a `both` cell as declared", () => {
+    const cycle = buildMatrix(nodes.slice(0, 2), [
+      { from: 1, to: 0, fileEdgeCount: 2, origin: "both" },
+      { from: 0, to: 1, fileEdgeCount: 0, origin: "declared" },
+    ]);
+    setup(cycle);
+    const upward = cycle.cells.find((cell) => cell.upward)!;
+    expect(upward).toMatchObject({ origin: "declared", fileEdgeCount: 0 });
+    expect(screen.getByRole("button", { name: "g000 → g001: declared ProjectReference, 0 observed file pairs" }).title).toContain("above the diagonal: cycle");
+    expect(screen.getByRole("button", { name: "g001 imports g000: 2 file pairs, declared" })).toBeTruthy();
+  });
+
+  it("selects a declared-only cell like any other", () => {
+    const { onCell } = setup(declared);
+    fireEvent.click(screen.getByRole("button", { name: /declared ProjectReference/ }));
+    expect(onCell).toHaveBeenCalledWith(expect.objectContaining({ key: "g002" }), expect.objectContaining({ key: "g001" }), expect.objectContaining({ origin: "declared" }));
+  });
+});

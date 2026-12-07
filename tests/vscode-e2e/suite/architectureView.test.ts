@@ -21,7 +21,7 @@ interface ArchitectureRender {
     units: number; colors: number; redEdges: number; edgesNotDown: number; routedEdges: number; hiddenEdges: number; minLabelPx: number;
     roleBadges: number; roleTooltips: number; shownUnits: number;
     layerBands: number; unitsOutsideBand: number; cycleBlocks: number; cycleMembersOutside: number;
-    minLabelContrast?: number; labelledRedEdges: number; inferredRoleBorders: number; ruledEdges: number;
+    minLabelContrast?: number; labelledRedEdges: number; inferredRoleBorders: number; ruledEdges: number; declaredEdges: number;
   };
   /** Drawn edges breaking a declared rule, and the Rules panel as `name=count`. */
   violationEdges: number;
@@ -471,6 +471,8 @@ suite('Architecture view mode', () => {
       // No config: every role is inferred, so every unit has a dashed border; no rule sits on an edge.
       inferredRoleBorders: EXPECTED.units.groups,
       ruledEdges: 0,
+      // No .NET project in the fixtures: no ProjectReference, no dotted `ref` edge.
+      declaredEdges: 0,
     }, 'one colour and role badge per unit, red cycle edges, every other edge drawn downwards, none hidden');
     assert.ok((byFolder.unitLevel?.minLabelContrast ?? 0) >= 4.5, `unit labels readable on their fill: ${byFolder.unitLevel?.minLabelContrast}:1`);
     assert.ok((byFolder.unitLevel?.minLabelPx ?? 0) >= 8, `labels readable after the fit: ${byFolder.unitLevel?.minLabelPx}px`);

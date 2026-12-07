@@ -88,8 +88,10 @@ export function largeUnitCycle(summary: Pick<ArchitectureSummaryMessage, "unitCa
 }
 
 /** Units level past the diagram cap: says how many are drawn (or that a cycle is too large to draw) and offers the complete views. */
-export function UnitCapBanner({ unitCap, cycle, onMatrix, onList }: Readonly<{
+export function UnitCapBanner({ unitCap, declared, cycle, onMatrix, onList }: Readonly<{
   unitCap: NonNullable<ArchitectureSummaryMessage["unitCap"]>;
+  /** Declared (ProjectReference) edges drawn of all: they obey the same cap, so the message counts them. */
+  declared?: { drawn: number; total: number };
   /** Members of a cycle past the cap (largeUnitCycle), 0 when none. */
   cycle: number;
   onMatrix: () => void;
@@ -98,7 +100,8 @@ export function UnitCapBanner({ unitCap, cycle, onMatrix, onList }: Readonly<{
   return (
     <output data-unit-cap style={{ display: "block", fontSize: 12, padding: "2px 10px" }}>
       {cycle > 0 && `This level has a cycle of ${cycle} members: drawn as a matrix. `}
-      Showing {unitCap.drawnUnits.length} of {unitCap.totalUnits} units.{" "}
+      Showing {unitCap.drawnUnits.length} of {unitCap.totalUnits} units.
+      {declared !== undefined && declared.total > 0 && ` ${declared.drawn} of ${declared.total} declared edges drawn.`}{" "}
       <button type="button" className={DIAGRAM_FOCUS_CLASS} onClick={onMatrix}>Open matrix</button>{" "}
       <button type="button" className={DIAGRAM_FOCUS_CLASS} onClick={onList}>Show list</button>
     </output>

@@ -1,5 +1,5 @@
 import type { Collection, Core, LayoutOptions, NodeSingular, Position } from "cytoscape";
-import type { ArchitectureUnit, ArchitectureUnitEdgeKind, UnitRuleCheck } from "../../../shared/architecture-model";
+import type { ArchitectureUnit, ArchitectureUnitEdge, ArchitectureUnitEdgeKind, UnitRuleCheck } from "../../../shared/architecture-model";
 import type {
   ArchitectureGroupDetailMessage,
   ArchitectureRulesView,
@@ -421,8 +421,9 @@ export function applyMinImports(cy: Core, minImports: number): number {
     cy.edges().forEach((edge) => {
       // A file edge stands for one file: the filter is about weak group relations. Without a
       // threshold, unit edges beyond the cap (`capped`) are the weak ones.
+      // A declared edge has no count: the filter and the cap never hide it.
       const weak = minImports > 1 ? edge.data("fileEdgeCount") < minImports : edge.data("capped") === true;
-      edge.toggleClass("weak", !edge.data("fileEdge") && weak);
+      edge.toggleClass("weak", !edge.data("fileEdge") && edge.data("declared") !== true && weak);
     });
   });
   return cy.edges().filter((edge) => !edge.data("fileEdge") && !edge.hasClass("weak") && !edge.hasClass("hidden")).length;
@@ -533,6 +534,17 @@ interface RankedEdge {
   key: string;
   fileEdgeCount: number;
   kind?: ArchitectureUnitEdgeKind;
+  origin?: ArchitectureUnitEdge["origin"];
+}
+
+/** A ProjectReference with no observed use: no count, so no filter or cap applies. */
+export const isDeclaredOnly = (edge: Pick<ArchitectureUnitEdge, "origin">) => edge.origin === "declared";
+
+/** Declared-only edges of a level, and how many of them join two of `drawn` (every unit when undefined). */
+export function declaredEdgeCounts(level: ArchitectureUnitLevel, drawn?: readonly string[]) {
+  const declared = level.unitEdges.filter(isDeclaredOnly);
+  const kept = drawn && new Set(drawn);
+  return { total: declared.length, drawn: kept ? declared.filter((edge) => kept.has(edge.from) && kept.has(edge.to)).length : declared.length };
 }
 
 /** Keys of the down edges beyond the UNIT_EDGES_PER_UNIT × nodes strongest; upward and cycle edges are never capped. */
@@ -540,7 +552,7 @@ function cappedKeys(edges: readonly RankedEdge[], nodes: number): Set<string> {
   const cap = UNIT_EDGES_PER_UNIT * nodes;
   return new Set(edges
     .toSorted((left, right) => right.fileEdgeCount - left.fileEdgeCount)
-    .filter((edge, rank) => rank >= cap && edge.kind === "down")
+    .filter((edge, rank) => rank >= cap && edge.kind === "down" && !isDeclaredOnly(edge))
     .map((edge) => edge.key));
 }
 
@@ -725,6 +737,14 @@ function cycleBlocks(level: ArchitectureUnitLevel): { blocks: ArchitectureElemen
 /** A unit with no unit edge says so: it is laid out on layer 0 without being shared. */
 const linkedUnits = (level: ArchitectureUnitLevel) => new Set(level.unitEdges.flatMap((edge) => [edge.from, edge.to]));
 
+/** Declared edges: `ref` instead of a count, a dotted line (theme), the ProjectReference in the tooltip; `both` keeps its count. */
+function declaredData(data: ArchitectureElement["data"], edge: ArchitectureUnitEdge): ArchitectureElement["data"] {
+  if (edge.origin !== "declared" && edge.origin !== "both") return {};
+  const line = `Declared: ProjectReference in ${edge.declaredIn ?? "a project file"}`;
+  if (edge.origin === "both") return { tooltip: `${data.tooltip}\n${line}` };
+  return { declared: true, label: "ref", width: 1, tooltip: `${data.fromName} → ${data.toName}\n${line}\nNo observed code use` };
+}
+
 function decorateUnits(elements: ArchitectureElement[], level: ArchitectureUnitLevel): ArchitectureElement[] {
   const idOf = new Map(level.units.map((entry, index) => [entry.key, index + 1]));
   const edgeOf = new Map(level.unitEdges.map((edge) => [`edge-${idOf.get(edge.from)}-${idOf.get(edge.to)}`, edge]));
@@ -754,12 +774,12 @@ function decorateUnits(elements: ArchitectureElement[], level: ArchitectureUnitL
     return {
       ...element,
       data: {
-        ...element.data, unitEdge: true, fromUnit: edge.from, toUnit: edge.to, kind: edge.kind,
+        ...element.data, ...declaredData(element.data, edge), unitEdge: true, fromUnit: edge.from, toUnit: edge.to, kind: edge.kind,
         ...(edge.cycleKind === undefined ? {} : { cycleKind: edge.cycleKind }),
         ...(edge.typeOnlyEdgeCount !== undefined && edge.typeOnlyEdgeCount === edge.fileEdgeCount ? { typeOnly: true } : {}),
         capped: capped.has(`${edge.from}\0${edge.to}`),
         ...edgeRuleData(edge.rules),
-        tooltip: `${element.data.tooltip}${cycleNote} · click files${ruleLines("Rules:", edge.rules)}`,
+        tooltip: `${declaredData(element.data, edge).tooltip ?? element.data.tooltip}${cycleNote} · click files${ruleLines("Rules:", edge.rules)}`,
       },
     };
   });
@@ -981,6 +1001,7 @@ export function measureUnitLevel(cy: Core, background?: Rgba) {
     }).length,
     inferredRoleBorders: units.filter((node) => node.style("border-style") === "dashed").length,
     ruledEdges: drawn.filter((edge) => edge.data("ruled") === true).length,
+    declaredEdges: drawn.filter((edge) => edge.data("declared") === true && edge.style("line-style") === "dotted" && edge.style("label") === "ref").length,
     shownUnits: units.not(".filtered").length,
   };
 }

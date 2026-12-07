@@ -5,7 +5,11 @@ import type { ArchitectureSummaryMessage } from "@/shared/architecture-types";
 import type { GraphData } from "@/shared/graph-types";
 import {
   applyMinImports,
+  cappedUnitEdges,
   capUnits,
+  declaredEdgeCounts,
+  hiddenUnitEdgeCount,
+  toLevelElements,
   ARCHITECTURE_FCOSE_LAYOUT,
   type Expansions,
   FILE_CAP_MESSAGE,
@@ -520,4 +524,87 @@ describe("expanded groups", () => {
     expect(nodeIds(elements)).toEqual(expect.arrayContaining(["file:a/a3.ts", "file:a/a1.ts"]));
     expect(edgesOf(elements).map(edge => String(edge.data.source))).toContain("file:a/a1.ts");
   });
+});
+
+describe("declared .NET project references (#894)", () => {
+  const unit = (key: string, layer: number) => ({
+    key, name: key, folder: key, fileCount: 1, internalEdgeCount: 0, layer, role: "library", confidence: "inferred", evidence: [],
+  });
+  /** 4 units, one observed edge (2 pairs), one declared-only, one both; `extra` more declared-only edges from d to a. */
+  const level = () => ({
+    units: [unit("a", 0), unit("b", 1), unit("c", 1), unit("d", 2)],
+    unitEdges: [
+      { from: "b", to: "a", fileEdgeCount: 2, kind: "down" },
+      { from: "c", to: "a", fileEdgeCount: 0, kind: "down", origin: "declared", declaredIn: "c/C.csproj" },
+      { from: "d", to: "a", fileEdgeCount: 4, kind: "down", origin: "both", declaredIn: "d/D.csproj" },
+    ],
+    cycleUnits: [], groupUnits: {}, groupLayers: {}, groupEdgeKinds: {}, nestedGroups: [], groupsByUnit: {},
+  });
+  const summaryWith = (units: ReturnType<typeof level>) => ({
+    context: { communityMode: "path" }, totals: {}, provenance: {}, groups: [], groupEdges: [], unassigned: { fileCount: 0, internalEdgeCount: 0 },
+    isolatedGroups: [], units,
+  }) as unknown as ArchitectureSummaryMessage;
+  const edges = (units = level()) => toLevelElements(summaryWith(units), null).filter(element => element.group === "edges");
+  const edgeOf = (from: number, to: number, units = level()) => edges(units).find(element => element.data.id === `edge-${from}-${to}`)!.data;
+
+  it("labels a declared-only edge `ref` with a unit width and the ProjectReference in its tooltip", () => {
+    expect(edgeOf(3, 1)).toMatchObject({
+      declared: true, label: "ref", width: 1, kind: "down",
+      tooltip: "c → a\nDeclared: ProjectReference in c/C.csproj\nNo observed code use · click files",
+    });
+  });
+
+  it("keeps the count of an observed edge and adds a declared line to a `both` edge", () => {
+    expect(edgeOf(2, 1)).toMatchObject({ label: "2", fileEdgeCount: 2 });
+    expect(edgeOf(2, 1).declared).toBeUndefined();
+    const both = edgeOf(4, 1);
+    expect(both).toMatchObject({ label: "4", fileEdgeCount: 4 });
+    expect(both.declared).toBeUndefined();
+    expect(String(both.tooltip)).toContain("\nDeclared: ProjectReference in d/D.csproj");
+  });
+
+  it("names a missing referencing project in the tooltip instead of undefined", () => {
+    const units = level();
+    delete (units.unitEdges[1] as { declaredIn?: string }).declaredIn;
+    expect(String(edgeOf(3, 1, units).tooltip)).toContain("ProjectReference in a project file");
+  });
+
+  it("never caps a declared-only edge, and the hidden counter ignores it", () => {
+    const many = level();
+    // 4 units: the cap is 12 edges; 13 observed edges leave the weakest one capped, never the declared one.
+    many.unitEdges = [
+      ...Array.from({ length: 13 }, (_, index) => ({ from: "b", to: `t${index}`, fileEdgeCount: 5, kind: "down" })),
+      { from: "c", to: "a", fileEdgeCount: 0, kind: "down", origin: "declared", declaredIn: "c/C.csproj" },
+    ] as never;
+    const capped = cappedUnitEdges(many as never);
+    expect(capped.size).toBe(1);
+    expect(capped.has("c\0a")).toBe(false);
+    expect(hiddenUnitEdgeCount(many as never, 1)).toBe(1);
+  });
+
+  it("is never hidden by the min-imports filter, though an observed edge below it is", () => {
+    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: edgesAndNodes() });
+    // b->a 2 pairs, c->a declared (count 0), d->a 4 pairs.
+    expect(applyMinImports(cy, 3)).toBe(2);
+    expect(cy.$("#edge-2-1").hasClass("weak")).toBe(true);
+    expect(cy.$("#edge-3-1").hasClass("weak")).toBe(false);
+    expect(cy.$("#edge-3-1").data("declared")).toBe(true);
+    // Dotted with the word `ref`, so colour is never the only key; the observed edge is solid and unlabelled until highlighted.
+    expect(cy.$("#edge-3-1").style("line-style")).toBe("dotted");
+    expect(cy.$("#edge-3-1").style("label")).toBe("ref");
+    expect(cy.$("#edge-4-1").style("line-style")).toBe("solid");
+    cy.destroy();
+  });
+
+  it("counts declared-only edges, and those between the drawn units", () => {
+    expect(declaredEdgeCounts(level() as never)).toEqual({ total: 1, drawn: 1 });
+    expect(declaredEdgeCounts(level() as never, ["a", "c"])).toEqual({ total: 1, drawn: 1 });
+    expect(declaredEdgeCounts(level() as never, ["a", "b"])).toEqual({ total: 1, drawn: 0 });
+    expect(declaredEdgeCounts({ unitEdges: [] } as never)).toEqual({ total: 0, drawn: 0 });
+  });
+
+  function edgesAndNodes() {
+    return toLevelElements(summaryWith(level()), null) as cytoscape.ElementDefinition[];
+  }
 });

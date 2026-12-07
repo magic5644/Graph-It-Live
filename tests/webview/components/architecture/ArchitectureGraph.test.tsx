@@ -1145,6 +1145,105 @@ describe("ArchitectureGraph", () => {
       expect(screen.queryByRole("button", { name: /cycle/ })).toBeNull();
     });
 
+    describe("declared .NET project references (#894)", () => {
+      const declaredLevel = (): ArchitectureSummaryMessage => {
+        const [web, core] = withUnits.units!.units;
+        return {
+          ...withUnits,
+          units: {
+            ...withUnits.units!,
+            units: [
+              { ...web, group: "Apps / Web", projectFile: "apps/web/Web.csproj" },
+              { ...core, group: "Apps / Web", projectFile: "packages/core/Core.csproj" },
+              { ...core, key: "tools/x", name: "X", folder: "tools/x", layer: 0 },
+            ],
+            unitEdges: [{ from: "apps/web", to: "packages/core", fileEdgeCount: 0, kind: "down", origin: "declared", declaredIn: "apps/web/Web.csproj" }],
+            cycles: 0,
+            cycleUnits: [],
+            projectWarnings: [
+              { file: "bad/Bad.csproj", reason: "malformed .csproj (unclosed <ItemGroup> at line 12); the project is skipped." },
+              { file: "App.sln", reason: "lists no project; the solution is ignored." },
+            ],
+          },
+        };
+      };
+      const tapEdge = (id: string) => act(() => cy.state.handlers.get("tap")?.({ target: edgeById(id) }));
+
+      it("draws a dotted `ref` edge, counts it in the header, explains it in the legend notes and reports it", async () => {
+        const postMessage = await setup(declaredLevel());
+        const edge = edgeById("edge-1-2")!;
+        expect(edge.data("declared")).toBe(true);
+        expect(edge.data("label")).toBe("ref");
+        expect(edge.data("tooltip")).toBe("@ws/web → @ws/core\nDeclared: ProjectReference in apps/web/Web.csproj\nNo observed code use · click files");
+        expect(screen.getByText(/declared only/).parentElement?.textContent).toContain("1 edge (1 declared only)");
+        expect(screen.getByRole("list", { name: "Legend notes" }).textContent).toContain('Dotted edge "ref": declared ProjectReference, not seen in code');
+        expect(lastOf(postMessage, "architectureRendered")).toEqual(expect.objectContaining({
+          legendNotes: expect.arrayContaining(['Dotted edge "ref": declared ProjectReference, not seen in code']),
+        }));
+      });
+
+      it("keeps the header and legend notes of a level without declared edges unchanged", async () => {
+        await setup(withUnits);
+        expect(document.querySelector("[data-declared-count]")).toBeNull();
+        expect(screen.getByRole("list", { name: "Legend notes" }).textContent).not.toContain("Dotted edge");
+      });
+
+      it("lists the units under their solution folder heading, the ones in no folder first", async () => {
+        const postMessage = await setup(declaredLevel());
+        const list = screen.getByRole("list", { name: "Units" });
+        expect(Array.from(list.querySelectorAll(":scope > li"), item => item.textContent)).toEqual([
+          "X [library]", "Apps / Web", "@ws/web [frontend]", "@ws/core [library]",
+        ]);
+        expect(lastOf(postMessage, "architectureRendered")).toEqual(expect.objectContaining({ legendGroups: ["Apps / Web"] }));
+      });
+
+      it("shows the project file warnings as one banner, the first file in it, every file after show all", async () => {
+        const postMessage = await setup(declaredLevel());
+        const banner = document.querySelector("[data-project-warnings]")!;
+        expect(banner.textContent).toBe("2 project files skipped: bad/Bad.csproj (malformed .csproj (unclosed <ItemGroup> at line 12); the project is skipped.) · show all");
+        expect(banner.querySelector("li")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "show all" }));
+        expect(Array.from(banner.querySelectorAll("li"), item => item.textContent)).toEqual([
+          "bad/Bad.csproj: malformed .csproj (unclosed <ItemGroup> at line 12); the project is skipped.",
+          "App.sln: lists no project; the solution is ignored.",
+        ]);
+        expect(lastOf(postMessage, "architectureRendered")?.configWarnings?.length).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: "hide" }));
+        expect(banner.querySelector("li")).toBeNull();
+      });
+
+      it("has no banner without warnings, and no show all for a single one", async () => {
+        const level = declaredLevel();
+        await setup({ ...level, units: { ...level.units!, projectWarnings: [level.units!.projectWarnings![0]] } });
+        expect(document.querySelector("[data-project-warnings]")?.textContent).toMatch(/^1 project file skipped: bad\/Bad\.csproj /);
+        expect(screen.queryByRole("button", { name: "show all" })).toBeNull();
+        cleanup();
+        await setup(withUnits);
+        expect(document.querySelector("[data-project-warnings]")).toBeNull();
+      });
+
+      it("opens one declared row for a declared-only edge: 0 file pairs, nothing asked, no empty list", async () => {
+        const postMessage = await setup(declaredLevel());
+        postMessage.mockClear();
+        tapEdge("edge-1-2");
+        expect(postMessage.mock.calls.filter(([message]) => message.command === "architectureUnitEvidence")).toEqual([]);
+        const panel = screen.getByRole("region", { name: "Evidence" });
+        expect(panel.textContent).toContain("@ws/web → @ws/core: declared ProjectReference, 0 observed file pairs");
+        expect(panel.querySelector("[data-declared-row]")?.textContent).toBe("Web.csproj → Core.csproj · 0 file pairs: no code use backs this reference");
+        expect(panel.querySelector("li")).toBeNull();
+        expect(panel.textContent).not.toContain("showing 0 of 0");
+      });
+
+      it("counts the declared edges in the unit cap message", async () => {
+        const level = declaredLevel();
+        await setup({ ...level, unitCap: { drawnUnits: ["apps/web", "packages/core"], totalUnits: 3, cap: 2 } });
+        expect(screen.getByText(/Showing 2 of 3 units\./).textContent).toContain("1 of 1 declared edges drawn.");
+        cleanup();
+        await setup({ ...level, unitCap: { drawnUnits: ["apps/web", "tools/x"], totalUnits: 3, cap: 2 } });
+        expect(screen.getByText(/Showing 2 of 3 units\./).textContent).toContain("0 of 1 declared edges drawn.");
+      });
+    });
+
     it("draws the units in layers with their counts and legend, and reports them", async () => {
       const postMessage = await setup(unseen());
       expect(elk.runner.layout).toHaveBeenCalledOnce();
