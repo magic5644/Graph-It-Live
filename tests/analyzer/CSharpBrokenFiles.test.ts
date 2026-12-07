@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { ReverseIndexManager } from "@/analyzer/ReverseIndexManager";
 import { Spider } from "@/analyzer/Spider";
-import { describeSkippedFiles, relativeSkippedFiles } from "@/analyzer/utils/skippedFiles";
+import { describeSkippedFiles, MAX_REPORTED_FILES, relativeSkippedFiles, skippedFilesField, skipReason, visibleText } from "@/analyzer/utils/skippedFiles";
 import { copyFixture, forwardEdges, removeCopies, writeFiles } from "./csharpHarness";
 
 /** Broken and empty C# workspaces (#886 S18): tolerant parse, skipped files named, nothing silent. */
@@ -36,7 +37,7 @@ describe("C# files that do not parse or read", { timeout: 60_000 }, () => {
     writeFiles(root, { "Bin.cs": BINARY });
     const instance = await open(root);
 
-    expect(instance.getSkippedFiles()).toEqual([{ file: "Bin.cs", reason: "Bin.cs is binary (NUL bytes), not C# source" }]);
+    expect(instance.getSkippedFiles()).toEqual([{ file: "Bin.cs", reason: "binary (NUL bytes)" }]);
     expect(instance.getCacheStats().reverseIndexStats?.indexedFiles).toBe(5); // four .cs files and the .csproj
     expect(await forwardEdges(instance, root)).toEqual(expect.arrayContaining(["A.cs -> B.cs [App.B1]"]));
     await expect(instance.analyze(path.join(root, "Bin.cs"))).rejects.toThrow(/binary/);
@@ -128,6 +129,42 @@ describe("skipped files report", () => {
     const many = Array.from({ length: 7 }, (_, index) => ({ file: `f${index}.cs`, reason: "r" }));
     expect(describeSkippedFiles(many)).toContain("f4.cs (r), and 2 more.");
     expect(describeSkippedFiles(many)).not.toContain("f5.cs");
-    expect(relativeSkippedFiles([{ file: path.join("/repo", "Models", "a.cs"), reason: "r" }], "/repo")).toEqual([{ file: "Models/a.cs", reason: "r" }]);
+    expect(relativeSkippedFiles([{ file: path.join("/repo", "Models", "a.cs"), reason: "parse error" }], "/repo")).toEqual([{ file: "Models/a.cs", reason: "parse error" }]);
+  });
+
+  it("writes control, format and line-separator characters of a file name visibly, once at the source", () => {
+    const hostile = "dir/\u001B]8;;http:x\u0007a\n::error::boom\u202Eb\u2028c.cs";
+    const [entry] = relativeSkippedFiles([{ file: path.join("/repo", hostile), reason: "unreadable" }], "/repo");
+    expect(entry.file).toBe(String.raw`dir/\u{1B}]8;;http:x\u{7}a\u{A}::error::boom\u{202E}b\u{2028}c.cs`);
+    // eslint-disable-next-line no-control-regex
+    expect(entry.file).not.toMatch(/[\u0000-\u001F\u007F\u2028\u2029\u202E]/);
+    expect(describeSkippedFiles([entry])).not.toContain("\n");
+    expect(visibleText("plain é 日本.cs")).toBe("plain é 日本.cs");
+  });
+
+  it("reports a reason from a fixed vocabulary, never an error message with a path", () => {
+    const denied = Object.assign(new Error("EACCES: permission denied, open '/home/me/secret/A.cs'"), { code: "EACCES" });
+    expect(skipReason(denied)).toBe("unreadable");
+    expect(skipReason(new SpiderError("x is binary (NUL bytes), not C# source", SpiderErrorCode.PARSE_ERROR))).toBe("binary (NUL bytes)");
+    expect(skipReason(new SpiderError("bad /home/me/A.ts", SpiderErrorCode.PARSE_ERROR))).toBe("parse error");
+    expect(skipReason(new SpiderError("/home/me/big.ts", SpiderErrorCode.FILE_TOO_LARGE))).toBe("too large");
+    expect(skipReason("a string with /home/me")).toBe("unreadable");
+    for (const error of [denied, new Error("/abs/path"), "/abs"]) expect(skipReason(error)).not.toContain("/");
+  });
+
+  it("replaces a reason outside the vocabulary (an older cache) with unreadable", () => {
+    const [entry] = relativeSkippedFiles([{ file: "/repo/a.cs", reason: "EACCES: open '/home/me/a.cs'" }], "/repo");
+    expect(entry.reason).toBe("unreadable");
+  });
+
+  it("caps the files of an index status at 50, keeps the total count and says how many more", () => {
+    const many = Array.from({ length: MAX_REPORTED_FILES + 25 }, (_, index) => ({ file: `f${index}.cs`, reason: "unreadable" }));
+    const { skippedFiles } = skippedFilesField(many);
+    expect(skippedFiles?.files).toHaveLength(MAX_REPORTED_FILES);
+    expect(skippedFiles?.count).toBe(75);
+    expect(skippedFiles?.warning).toContain("75 files skipped");
+    expect(skippedFiles?.warning).toContain("and 70 more");
+    expect(skippedFilesField(many.slice(0, 3)).skippedFiles?.files).toHaveLength(3);
+    expect(skippedFilesField([])).toEqual({});
   });
 });
