@@ -4,6 +4,7 @@ import { getLogger } from "../../shared/logger";
 import { cycleKinds as classifyCycles } from "../../shared/cycleUtils";
 import { assertOffsetInRange } from "../../shared/paging";
 import { normalizePath } from "../../shared/path";
+import { visibleText } from "../../analyzer/utils/skippedFiles";
 import { computeNodeMetadata } from "../../analyzer/NodeMetadataBuilder";
 import type { GraphData } from "../../shared/graph-types";
 import {
@@ -89,7 +90,7 @@ export async function crawlDependencyGraph(
 
   await validateFileExists(entryFile);
   // An entry the analysis skipped (binary, unreadable) has no graph: say so instead of returning an empty one (#886 AC18.5).
-  const entryKey = normalizePath(path.relative(context.rootDir, entryFile));
+  const entryKey = visibleText(normalizePath(path.relative(context.rootDir, entryFile)));
   const skipped = spider.getSkippedFiles().find((item) => item.file === entryKey);
   if (skipped) throw new Error(`${skipped.file} was skipped by the analysis: ${skipped.reason}`);
   const configuredMaxDepth = context.maxDepth;

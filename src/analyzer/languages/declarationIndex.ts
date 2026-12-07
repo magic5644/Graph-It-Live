@@ -6,6 +6,7 @@ import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import type { FileReader } from "../FileReader";
 import { SourceFileCollector } from "../SourceFileCollector";
+import { visibleText } from "../utils/skippedFiles";
 import { createIgnoreMatcher, shouldSkipDirectory, type IgnoreMatcher } from "../SourceFileFilters";
 
 const log = getLogger("DeclarationIndex");
@@ -334,7 +335,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
         if (!collected.has(file)) this.replace(file, null, true);
       }
     }
-    if (this.skipped > 0) log.warn(`Declaration scan skipped ${this.skipped} file(s), first: ${firstSkipped}`);
+    if (this.skipped > 0) log.warn(`Declaration scan skipped ${this.skipped} file(s), first: ${visibleText(path.relative(this.root, firstSkipped ?? ""))}`);
     this.scanned = true;
     // Without a restored baseline the scan may have read the changed file's new content, so its old declarations are unknown (D7.7).
     this.untrusted = !baseline;
