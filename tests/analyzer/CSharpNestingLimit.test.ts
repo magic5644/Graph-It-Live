@@ -48,7 +48,8 @@ describe("C# nesting limit", { timeout: 120_000 }, () => {
   });
 
   it("counts a dotted namespace one level per segment, and types and local functions with it", async () => {
-    const dotted = `namespace ${Array.from({ length: MAX_NESTING + 1 }, (_, i) => `a${i}`).join(".")} { class K { Lib.User u; } }`;
+    const segments = Array.from({ length: MAX_NESTING + 1 }, (_, i) => "a" + i).join(".");
+    const dotted = `namespace ${segments} { class K { Lib.User u; } }`;
     const { spider: first } = await open({ "Dotted.cs": dotted });
     expect(first.getSkippedFiles()).toEqual([{ file: "Dotted.cs", reason: "nested too deep" }]);
     await first.dispose();
