@@ -128,7 +128,7 @@ function table(heading: string, items: unknown, columns?: string[]): string[] {
   return [
     `## ${heading} (${list.length})`,
     "",
-    `| ${shown.map(markdownCell).join(" | ")} |`,
+    `| ${shown.map((column) => markdownCell(column)).join(" | ")} |`,
     `| ${shown.map(() => "---").join(" | ")} |`,
     ...list.map((row) => `| ${shown.map((column) => markdownCell(text(row[column]))).join(" | ")} |`),
     "",
