@@ -427,7 +427,9 @@ function themeColors() {
 }
 
 const bannerStyle: React.CSSProperties = {
-  background: "var(--vscode-inputValidation-warningBackground)",
+  // Set the text colour too: inherited, it is the header's link colour and unreadable on the warning background.
+  color: "var(--vscode-inputValidation-warningForeground, var(--vscode-foreground))",
+  background: "var(--vscode-inputValidation-warningBackground, var(--vscode-editorWidget-background))",
   border: "1px solid var(--vscode-inputValidation-warningBorder)",
   padding: "4px 8px",
   margin: "4px 0",

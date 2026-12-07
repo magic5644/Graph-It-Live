@@ -1217,6 +1217,8 @@ describe("ArchitectureGraph", () => {
         await setup({ ...level, units: { ...level.units!, projectWarnings: [level.units!.projectWarnings![0]] } });
         expect(document.querySelector("[data-project-warnings]")?.textContent).toMatch(/^1 project file skipped: bad\/Bad\.csproj /);
         expect(screen.queryByRole("button", { name: "show all" })).toBeNull();
+        // Its own text colour: inherited, the header's link colour is unreadable on the warning background.
+        expect((document.querySelector("[data-project-warnings]") as HTMLElement).style.color).toContain("--vscode-inputValidation-warningForeground");
         cleanup();
         await setup(withUnits);
         expect(document.querySelector("[data-project-warnings]")).toBeNull();
