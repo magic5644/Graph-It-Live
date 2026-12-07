@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildArchitectureGraph, type AnalyzeFile } from "@/analyzer/architecture/ArchitectureGraphBuilder";
 import { buildStructureSnapshot, compareStructure, renderStructureMarkdown } from "@/analyzer/architecture/architectureStructure";
 import { parseArchitectureConfig, type ArchitectureConfig } from "@/analyzer/architecture/architectureRules";
-import { assignUnits, buildArchitectureUnits, cycleKind, type UnitPair } from "@/analyzer/architecture/architectureUnits";
+import { assignUnits, buildArchitectureUnits, byCodeUnit, cycleKind, type UnitPair } from "@/analyzer/architecture/architectureUnits";
 import { readDotnetGraph, DotnetSolutionError } from "@/analyzer/architecture/dotnetProjects";
 import { workspaceUnits } from "@/analyzer/architecture/workspaceUnits";
 import type { ArchitectureUnits } from "@/shared/architecture-model";
@@ -19,15 +19,17 @@ function write(relative: string, content = ""): void {
   fs.writeFileSync(file, content);
 }
 
-const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}" />`).join("")}</ItemGroup></Project>`;
+const csproj = (...refs: string[]) => {
+  const items = refs.map((ref) => '<ProjectReference Include="' + ref + '" />').join("");
+  return `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${items}</ItemGroup></Project>`;
+};
 
 /** Files (workspace-relative) with the files they import. */
 function analyzer(files: Record<string, string[]>): AnalyzeFile {
   for (const relative of Object.keys(files)) if (!fs.existsSync(path.join(root, relative))) write(relative);
-  return async (filePath) =>
-    (files[normalizePath(path.relative(root, filePath))] ?? []).map((relative) =>
-      ({ path: path.join(root, relative), type: "import" as const, line: 1, module: relative }));
+  return (filePath) =>
+    Promise.resolve((files[normalizePath(path.relative(root, filePath))] ?? []).map((relative) =>
+      ({ path: path.join(root, relative), type: "import" as const, line: 1, module: relative })));
 }
 
 const graphOf = (files: Record<string, string[]>) => buildArchitectureGraph(root, analyzer(files));
@@ -317,6 +319,6 @@ describe("structure diff", () => {
     write("src/A/A.csproj", csproj("../B/B.csproj"));
     write("src/B/B.csproj", csproj("../A/A.csproj"));
     const snapshot = buildStructureSnapshot(await graphOf({ "src/A/a.cs": [], "src/B/b.cs": [] }), root, undefined, { configFrom: "none" });
-    expect(snapshot.units.cycles.map((members) => [...members].sort())).toEqual([["src/A", "src/B"]]);
+    expect(snapshot.units.cycles.map((members) => [...members].sort(byCodeUnit))).toEqual([["src/A", "src/B"]]);
   });
 });

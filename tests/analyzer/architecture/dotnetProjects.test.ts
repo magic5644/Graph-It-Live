@@ -12,8 +12,10 @@ function write(relative: string, content = ""): void {
   fs.writeFileSync(file, content);
 }
 
-const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${refs.map((ref) => `    <ProjectReference Include="${ref}" />`).join("\n")}\n  </ItemGroup>\n</Project>\n`;
+const csproj = (...refs: string[]) => {
+  const items = refs.map((ref) => '    <ProjectReference Include="' + ref + '" />').join("\n");
+  return `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${items}\n  </ItemGroup>\n</Project>\n`;
+};
 
 const CSHARP = "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC";
 const FOLDER = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
@@ -88,7 +90,7 @@ describe("readDotnetGraph: .csproj references", () => {
   });
 
   it("reads Windows paths with backslashes and resolves them against the project folder", () => {
-    write("src/A/A.csproj", csproj("..\\B\\B.csproj"));
+    write("src/A/A.csproj", csproj(String.raw`..\B\B.csproj`));
     write("src/B/B.csproj", csproj());
     expect(refsOf(readDotnetGraph(root))).toEqual(["src/A>src/B"]);
   });
@@ -114,7 +116,7 @@ describe("readDotnetGraph: .csproj references", () => {
     expect(reasons(graph)[0]).toMatch(/^A\/A\.csproj: referenced project \.\.\/Gone\/Gone\.csproj not found; no edge drawn\./);
   });
 
-  it.each(["$(MSBuildThisFileDirectory)B/B.csproj", "..\\*\\B.csproj", "../B/?.csproj", "@(Items)", "%(Item.Path)"])("refuses the unresolved property or wildcard %s", (include) => {
+  it.each(["$(MSBuildThisFileDirectory)B/B.csproj", String.raw`..\*\B.csproj`, "../B/?.csproj", "@(Items)", "%(Item.Path)"])("refuses the unresolved property or wildcard %s", (include) => {
     write("A/A.csproj", csproj(include));
     write("B/B.csproj", csproj());
     const graph = readDotnetGraph(root);
@@ -133,9 +135,9 @@ describe("readDotnetGraph: CWE-22", () => {
   it.each([
     ["relative, leaving the root", "../../x/B.csproj"],
     ["absolute POSIX", "/x/B.csproj"],
-    ["drive letter, backslash", "C:\\x\\B.csproj"],
+    ["drive letter, backslash", String.raw`C:\x\B.csproj`],
     ["drive letter, slash", "C:/x/B.csproj"],
-    ["UNC", "\\\\server\\share\\B.csproj"],
+    ["UNC", String.raw`\\server\share\B.csproj`],
   ])("refuses a reference that leaves the workspace: %s", (_name, include) => {
     write("A/A.csproj", csproj(include));
     write("B/B.csproj", csproj());
@@ -257,7 +259,7 @@ describe("readDotnetGraph: malformed and unreadable files", () => {
       expect(graph.projects).toEqual([]);
       expect(reasons(graph)[0]).toMatch(/^A\/A\.csproj: cannot read file \(EACCES\); the project is skipped\./);
     } finally {
-      fs.chmodSync(path.join(root, "A/A.csproj"), 0o644);
+      fs.chmodSync(path.join(root, "A/A.csproj"), 0o600);
     }
   });
 
@@ -271,7 +273,7 @@ describe("readDotnetGraph: malformed and unreadable files", () => {
       expect(graph.projects.map((project) => project.file)).toEqual(["A/A.csproj"]);
       expect(reasons(graph)[0]).toMatch(/^Locked: cannot read directory \(EACCES\)/);
     } finally {
-      fs.chmodSync(path.join(root, "Locked"), 0o755);
+      fs.chmodSync(path.join(root, "Locked"), 0o700);
     }
   });
 
@@ -300,8 +302,8 @@ describe("readDotnetGraph: classic .sln", () => {
     write("Other/Other.csproj", csproj());
     write("App.sln", sln(
       entry(FOLDER, "Libs", "Libs", "A1") + entry(FOLDER, "Inner", "Inner", "A2")
-      + entry(CSHARP, "Web", "src\\Web\\Web.csproj", "B1") + entry(CSHARP, "Core", "src\\Core\\Core.csproj", "B2")
-      + entry(CSHARP, "Tool", "tools\\Tool\\Tool.csproj", "B3"),
+      + entry(CSHARP, "Web", String.raw`src\Web\Web.csproj`, "B1") + entry(CSHARP, "Core", String.raw`src\Core\Core.csproj`, "B2")
+      + entry(CSHARP, "Tool", String.raw`tools\Tool\Tool.csproj`, "B3"),
       "\t\t{A2} = {A1}\n\t\t{B2} = {A2}\n\t\t{B3} = {A1}\n",
     ));
     const graph = readDotnetGraph(root);
@@ -317,22 +319,22 @@ describe("readDotnetGraph: classic .sln", () => {
 
   it("warns about a listed project missing on disk and draws no unit for it", () => {
     write("A/A.csproj", csproj());
-    write("App.sln", sln(entry(CSHARP, "A", "A\\A.csproj", "B1") + entry(CSHARP, "Gone", "Gone\\Gone.csproj", "B2")));
+    write("App.sln", sln(entry(CSHARP, "A", String.raw`A\A.csproj`, "B1") + entry(CSHARP, "Gone", String.raw`Gone\Gone.csproj`, "B2")));
     const graph = readDotnetGraph(root);
     expect(graph.projects.map((project) => project.name)).toEqual(["A"]);
-    expect(reasons(graph)).toEqual(["App.sln: project Gone\\Gone.csproj not found; no unit is drawn for it. Fix the path or remove the entry."]);
+    expect(reasons(graph)).toEqual([String.raw`App.sln: project Gone\Gone.csproj not found; no unit is drawn for it. Fix the path or remove the entry.`]);
   });
 
   it("refuses a listed project path that leaves the workspace", () => {
-    write("App.sln", sln(entry(CSHARP, "Evil", "..\\Evil\\Evil.csproj", "B1") + entry(CSHARP, "Abs", "C:\\x\\Abs.csproj", "B2")));
+    write("App.sln", sln(entry(CSHARP, "Evil", String.raw`..\Evil\Evil.csproj`, "B1") + entry(CSHARP, "Abs", String.raw`C:\x\Abs.csproj`, "B2")));
     const graph = readDotnetGraph(root);
-    expect(reasons(graph).join("\n")).toContain("App.sln: project leaves the workspace (..\\Evil\\Evil.csproj); refused");
-    expect(reasons(graph).join("\n")).toContain("project leaves the workspace (C:\\x\\Abs.csproj); refused");
+    expect(reasons(graph).join("\n")).toContain(String.raw`App.sln: project leaves the workspace (..\Evil\Evil.csproj); refused`);
+    expect(reasons(graph).join("\n")).toContain(String.raw`project leaves the workspace (C:\x\Abs.csproj); refused`);
   });
 
   it("ignores projects of other languages in the list", () => {
     write("A/A.csproj", csproj());
-    write("App.sln", sln(entry("F184B08F-C81C-45F6-A57F-5ABD9991F28F", "V", "V\\V.vbproj", "B1") + entry(CSHARP, "A", "A\\A.csproj", "B2")));
+    write("App.sln", sln(entry("F184B08F-C81C-45F6-A57F-5ABD9991F28F", "V", String.raw`V\V.vbproj`, "B1") + entry(CSHARP, "A", String.raw`A\A.csproj`, "B2")));
     const graph = readDotnetGraph(root);
     expect(graph.projects.map((project) => project.name)).toEqual(["A"]);
     expect(graph.warnings).toEqual([]);
@@ -342,7 +344,7 @@ describe("readDotnetGraph: classic .sln", () => {
     write("A/A.csproj", csproj());
     write("Empty.sln", sln(""));
     write("Cut.sln", `Microsoft Visual Studio Solution File\nProject("{${CSHARP}}") = "A", "A\\A.csproj", "{B1}"\n`);
-    write("Half.sln", `Project("{${CSHARP}}") = "A", "A\\A.cs`);
+    write("Half.sln", String.raw`Project("{${CSHARP}}") = "A", "A\A.cs`);
     const graph = readDotnetGraph(root);
     expect(graph.projects.map((project) => project.name)).toEqual(["A"]);
     expect(reasons(graph)).toEqual([
@@ -394,7 +396,7 @@ describe("readDotnetGraph: .slnx", () => {
   it("merges a .sln and a .slnx by project path: the first solution (by name) lists a project", () => {
     write("A/A.csproj", csproj());
     write("B/B.csproj", csproj());
-    write("App.sln", sln(entry(CSHARP, "A", "A\\A.csproj", "B1")));
+    write("App.sln", sln(entry(CSHARP, "A", String.raw`A\A.csproj`, "B1")));
     write("App.slnx", "<Solution><Project Path=\"A/A.csproj\" /><Project Path=\"B/B.csproj\" /></Solution>");
     const graph = readDotnetGraph(root);
     expect(graph.projects.map((project) => [project.name, project.solution])).toEqual([["A", "App.sln"], ["B", "App.slnx"]]);

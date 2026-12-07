@@ -112,10 +112,34 @@ function manifestName(folder: string): string | undefined {
   return name?.trim() || undefined;
 }
 
+/** A project folder and its ancestors, deepest first; none for the workspace root. */
+const projectParents = (folder: string) => (folder === "" ? [] : foldersOf(`${folder}/-`));
+
 /** Parent folders of a workspace-relative file, deepest first ("a/b/c.ts" → "a/b", "a"). */
 function foldersOf(relativePath: string): string[] {
   const parts = relativePath.split("/").slice(0, -1);
   return parts.map((_, index) => parts.slice(0, parts.length - index).join("/"));
+}
+
+/** Unit key of every project folder; a project with no analyzed file is still a unit when it is a unit by itself (`names`/`folders` gain it). */
+function mapProjects(
+  dotnet: DotnetGraph,
+  isUnit: ReadonlySet<string>,
+  nameOf: (folder: string) => string,
+  names: Map<string, string>,
+  folders: Map<string, string>,
+): Map<string, string> {
+  const projectUnits = new Map<string, string>();
+  for (const { folder } of dotnet.projects) {
+    const parents = projectParents(folder);
+    const unit = parents.find((parent) => isUnit.has(parent)) ?? parents.at(-1) ?? ROOT_UNIT;
+    projectUnits.set(folder, unit);
+    if (unit === folder && folder !== "" && !names.has(unit)) {
+      names.set(unit, nameOf(unit));
+      folders.set(unit, unit);
+    }
+  }
+  return projectUnits;
 }
 
 /**
@@ -131,9 +155,7 @@ export function assignUnits(workspaceRoot: string, files: readonly string[], dec
   const relativePaths = files.map((file) => normalizePath(file));
   const isProject = new Map<string, boolean>();
   // A project folder (and its ancestors) counts even with no analyzed file in it.
-  const projectParents = (folder: string) => (folder === "" ? [] : foldersOf(`${folder}/-`));
-  const allFolders = [...relativePaths.flatMap(foldersOf), ...(dotnet?.projects ?? []).flatMap((project) => projectParents(project.folder))];
-  for (const folder of new Set(allFolders)) {
+  for (const folder of new Set([...relativePaths.flatMap(foldersOf), ...(dotnet?.projects ?? []).flatMap((project) => projectParents(project.folder))])) {
     isProject.set(folder, hasProjectMarker(path.join(workspaceRoot, folder)));
   }
   const names = new Map<string, string>();
@@ -163,18 +185,9 @@ export function assignUnits(workspaceRoot: string, files: readonly string[], dec
       folders.set(unit, unit === ROOT_UNIT ? "" : unit);
     }
   }
-  const projectUnits = new Map<string, string>();
-  for (const { folder } of dotnet?.projects ?? []) {
-    const parents = projectParents(folder);
-    const unit = parents.find((parent) => isUnit.has(parent)) ?? parents.at(-1) ?? ROOT_UNIT;
-    projectUnits.set(folder, unit);
-    // A project with no analyzed file is still a unit when it is a unit by itself.
-    if (unit === folder && folder !== "" && !unitNames.has(unit)) {
-      unitNames.set(unit, nameOf(unit));
-      folders.set(unit, unit);
-    }
-  }
-  return { unitOf, names: unitNames, folders, kinds, outsideProjects, ...(dotnet === undefined ? {} : { projectUnits, dotnet }) };
+  if (dotnet === undefined) return { unitOf, names: unitNames, folders, kinds, outsideProjects };
+  const projectUnits = mapProjects(dotnet, isUnit, nameOf, unitNames, folders);
+  return { unitOf, names: unitNames, folders, kinds, outsideProjects, projectUnits, dotnet };
 }
 
 /** One unit (or group) pair: its file pairs, those whose every import is type-only, those loaded only through import(). */

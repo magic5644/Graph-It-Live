@@ -380,10 +380,10 @@ function levelLines(level: StructureLevel, diff: StructureLevelDiff, safe: (valu
   const label = level === "units" ? "Units" : "Groups";
   const edge = (item: StructureEdgeDiff) => {
     // 0 pairs: a declared project reference with no observed file pair (.NET).
-    const declaredOnly = (pairs: number | undefined) => pairs === 0;
-    const was = item.status === "CHANGED" ? `, was ${declaredOnly(item.pairs.before) ? "declared only" : item.pairs.before}` : "";
-    const shown = item.pairs.after ?? item.pairs.before;
-    return `- ${safe(item.from)} -> ${safe(item.to)} (${declaredOnly(shown) ? "declared, 0 observed pairs" : `${shown} pairs`}${was})`;
+    const wording = (pairs: number | undefined) => (pairs === 0 ? "declared, 0 observed pairs" : `${pairs} pairs`);
+    const wasWording = item.pairs.before === 0 ? "declared only" : String(item.pairs.before);
+    const was = item.status === "CHANGED" ? `, was ${wasWording}` : "";
+    return `- ${safe(item.from)} -> ${safe(item.to)} (${wording(item.pairs.after ?? item.pairs.before)}${was})`;
   };
   const cycle = (item: StructureCycleDiff) => `- ${item.members.map(safe).join(", ")}`;
   return [
