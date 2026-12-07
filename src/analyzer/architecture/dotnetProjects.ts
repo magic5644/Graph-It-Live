@@ -61,6 +61,7 @@ const MAX_SHOWN = 200;
 const MAX_DIRECTORIES = 20_000;
 const MAX_REFS_PER_PROJECT = 1000;
 const MAX_XML_DEPTH = 200;
+const MAX_WARNINGS = 500;
 const FOLDER_TYPE_GUID = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 
 const blank = (part: string) => part.replaceAll(/[^\n]/g, " ");
@@ -466,9 +467,15 @@ function build(root: string): DotnetGraph {
   return { projects, refs, warnings: cleaned(warnings), found: true };
 }
 
-/** Warning texts come from file names and file content: written visibly and capped before any surface prints them. */
-const cleaned = (warnings: readonly ProjectFileWarning[]): ProjectFileWarning[] =>
-  warnings.map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 2 * MAX_SHOWN) }));
+/**
+ * Warning texts come from file names and file content: written visibly and capped before any surface prints them.
+ * Past MAX_WARNINGS, one last warning counts the rest so output size never grows with a hostile repository.
+ */
+function cleaned(warnings: readonly ProjectFileWarning[]): ProjectFileWarning[] {
+  const kept = warnings.slice(0, MAX_WARNINGS).map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 2 * MAX_SHOWN) }));
+  const rest = warnings.length - kept.length;
+  return rest > 0 ? [...kept, { file: ".", reason: `${rest} more project file warnings not shown (limit ${MAX_WARNINGS}).` }] : kept;
+}
 
 /** One warning per project file after the first of its folder: a folder is one unit. */
 function warnSharedFolders(files: readonly string[], warn: (file: string, reason: string) => void): void {

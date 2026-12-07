@@ -105,13 +105,19 @@ export function toSarif(check: SarifCheck, tool = "graph-it check-architecture")
           toolExecutionNotifications: check.projectWarnings.map((warning) => ({
             level: "warning",
             message: { text: `${warning.file}: ${warning.reason}` },
-            locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(warning.file).replaceAll("#", "%23").replaceAll("?", "%3F") } } }],
+            locations: [{ physicalLocation: { artifactLocation: { uri: relativeUri(warning.file) } } }],
           })),
         }],
       }),
     }],
   };
   return JSON.stringify(sarif, null, 2);
+}
+
+/** A workspace-relative SARIF uri: encoded, and `./`-prefixed when a colon in the first segment would read as a scheme. */
+export function relativeUri(file: string): string {
+  const encoded = encodeURI(file).replaceAll("#", "%23").replaceAll("?", "%3F");
+  return /^[^/]*:/.test(encoded) ? `./${encoded}` : encoded;
 }
 
 /**

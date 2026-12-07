@@ -473,6 +473,20 @@ describe("readDotnetGraph: caps", () => {
     expect(graph.warnings.map((warning) => warning.reason)).toContain("2 solution files not read (limit 500).");
   }, 30_000);
 
+  it("keeps 500 warnings and counts the rest in one last warning", () => {
+    write("a/a.csproj", csproj(...Array.from({ length: 600 }, (_, index) => `../m${index}/m${index}.csproj`)));
+    const graph = readDotnetGraph(root);
+    expect(graph.warnings).toHaveLength(501);
+    expect(graph.warnings.at(-1)).toEqual({ file: ".", reason: "100 more project file warnings not shown (limit 500)." });
+  });
+
+  it("keeps every warning at the limit, with no count line", () => {
+    write("a/a.csproj", csproj(...Array.from({ length: 500 }, (_, index) => `../m${index}/m${index}.csproj`)));
+    const graph = readDotnetGraph(root);
+    expect(graph.warnings).toHaveLength(500);
+    expect(graph.warnings.some((warning) => warning.reason.includes("not shown"))).toBe(false);
+  });
+
   it("warns, per file, once the read budget of 64 MiB is spent, and keeps what was read", () => {
     const filler = `<Project>${repeated(" ", MB2 - 50)}</Project>`;
     for (let index = 0; index < 33; index += 1) write(`p${String(index).padStart(2, "0")}/p${String(index).padStart(2, "0")}.csproj`, filler);
