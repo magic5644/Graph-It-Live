@@ -668,3 +668,39 @@ describe("declaredEntryPoints - commented-out .csproj markers (#894)", () => {
     expect(entries("<Project><PropertyGroup><PackageId>Lib</PackageId></PropertyGroup><!-- <IsPackable>false</IsPackable><IsTestProject>true</IsTestProject> --></Project>")).toEqual(["Lib/Api.cs"]);
   });
 });
+
+describe("declaredEntryPoints - .csproj text bounds (#894)", () => {
+  const run = (libText: string, propsText?: string) => {
+    const root = normalizePath(path.resolve("/ws"));
+    const at = (relative: string) => `${root}/${relative}`;
+    return collectDeclaredEntryPoints({
+      rootDir: root,
+      files: new Set([at("Lib/Api.cs")]),
+      manifests: [
+        { file: at("Lib/Lib.csproj"), text: libText },
+        ...(propsText === undefined ? [] : [{ file: at("Directory.Build.props"), text: propsText }]),
+      ],
+      pythonAll: new Map(),
+      rustPubMods: new Map(),
+      rustAttributed: new Map(),
+      deployRefs: new Map(),
+    });
+  };
+  const big = (unit: string) => unit.repeat(Math.ceil((2 * 1024 * 1024 + 1) / unit.length));
+
+  it.each(["<!--", "<![CDATA["])("reads 2 MiB of repeated %s in bounded time", (opener) => {
+    const text = big(opener).slice(0, 2 * 1024 * 1024);
+    const start = performance.now();
+    run(text, text);
+    expect(performance.now() - start).toBeLessThan(5000);
+  }, 30_000);
+
+  it("skips a .csproj over 2 MiB with a warning, and a props file over 2 MiB once for all projects", () => {
+    const { entryPoints, warnings } = run(`<Project><PackageId>x</PackageId>${big(" ")}</Project>`);
+    expect(entryPoints.size).toBe(0);
+    expect(warnings).toEqual(["Lib/Lib.csproj: larger than 2 MiB, ignored"]);
+    const withProps = run("<Project />", `<Project><PackageTags>x</PackageTags>${big(" ")}</Project>`);
+    expect(withProps.entryPoints.size).toBe(0);
+    expect(withProps.warnings).toEqual(["Directory.Build.props: larger than 2 MiB, ignored"]);
+  });
+});

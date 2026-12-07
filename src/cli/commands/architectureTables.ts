@@ -6,7 +6,8 @@
  */
 
 import { unitMatrix } from "../../analyzer/architecture/architectureMatrix.js";
-import { evidenceCell, linksCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
+import { evidenceCell, linksCell, markdownCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
+import { defuseCommand } from "../../shared/markdownText.js";
 import type { ArchitectureCoupling, ArchitectureMatrix, ArchitectureUnit, ArchitectureUnits, CommunityGroupAggregation, ProjectFileWarning } from "../../shared/architecture-model.js";
 
 type Cell = string | number | null;
@@ -29,14 +30,13 @@ function renderTextTable({ title, headers, rows }: ViewTable): string[] {
   if (rows.length === 0) return [`${title}: none`];
   // reduce, not Math.max(...rows): a matrix may have more cells than a call takes arguments.
   const widths = headers.map((header, column) => rows.reduce((width, row) => Math.max(width, text(row[column]).length), header.length));
-  const line = (cells: Cell[]) => cells.map((cell, column) => text(cell).padEnd(widths[column])).join("  ").trimEnd();
+  const line = (cells: Cell[]) => defuseCommand(cells.map((cell, column) => text(cell).padEnd(widths[column])).join("  ").trimEnd());
   return [`${title}:`, `  ${line(headers)}`, ...rows.map((row) => `  ${line(row)}`)];
 }
 
 function renderMarkdownTable({ title, headers, rows }: ViewTable): string[] {
   if (rows.length === 0) return [`### ${title}`, "", "_None._"];
-  const escapedPipe = String.raw`\|`;
-  const line = (cells: Cell[]) => `| ${cells.map((cell) => text(cell).replaceAll("|", escapedPipe)).join(" | ")} |`;
+  const line = (cells: Cell[]) => `| ${cells.map((cell) => markdownCell(text(cell))).join(" | ")} |`;
   return [`### ${title}`, "", line(headers), line(headers.map(() => "---")), ...rows.map(line)];
 }
 

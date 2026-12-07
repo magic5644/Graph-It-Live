@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readDotnetGraph } from "../../../src/analyzer/architecture/dotnetProjects";
 import { workerState } from "../../../src/mcp/shared/state";
 import { renderToolMarkdown } from "../../../src/mcp/markdownViews";
 import { executeExploreArchitecture, PROJECT_WARNINGS_CAP } from "../../../src/mcp/tools/architecture";
@@ -80,6 +81,23 @@ describe("explore_architecture level units on a .NET workspace", () => {
     expect(text).toContain("## Project file warnings (1)");
     expect(text).toContain(String.raw`Bad\|x/Bad.csproj`);
     expect(text.split("## Unit edges")[1]?.split("##")[0] ?? "").not.toContain("Api/Api.csproj");
+  });
+});
+
+describe("explore_architecture: text from project files (#894)", () => {
+  it("reaches json and markdown cleaned and capped, with the same warnings as the CLI reader", async () => {
+    write("Ok/Ok.csproj", csproj());
+    write("Ok/Ok.cs", "class Ok {}");
+    write("Bad\u001B[2J/[x](y)@octocat.csproj", `<${"T".repeat(400)}>`);
+    write("Bad\u001B[2J/Bad.cs", "class Bad {}");
+    const result = await units();
+    const cli = readDotnetGraph(root).warnings;
+    expect(result.projectWarnings).toEqual(cli);
+    expect(result.projectWarnings.every((warning: { file: string; reason: string }) => !/[\u0000-\u001F]/.test(warning.file + warning.reason))).toBe(true);
+    expect(result.projectWarnings[0].reason).toContain(`unclosed <${"T".repeat(40)}…>`);
+    const text = renderToolMarkdown("graphitlive_explore_architecture", result);
+    expect(text).toContain(`${String.raw`\[x\]\(y\)@`}\u200Boctocat.csproj`);
+    expect(text).not.toMatch(/(?<!\\)\]\(y/);
   });
 });
 

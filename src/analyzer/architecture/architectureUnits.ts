@@ -23,7 +23,7 @@ import {
 import { normalizePath } from "../../shared/path";
 import { hasProjectMarker } from "../utils/workspaceBoundary";
 import type { ArchitectureGraph } from "./ArchitectureGraphBuilder";
-import type { DotnetGraph, DotnetProject } from "./dotnetProjects";
+import { shown, type DotnetGraph, type DotnetProject } from "./dotnetProjects";
 import { layerGraph } from "./stronglyConnectedComponents";
 import { fileKind, mavenOwnPart, matchesWildcard, unitRole, type DeclaredRoles, type FileKind, type RootEvidenceCache } from "./unitRoles";
 
@@ -108,7 +108,7 @@ function manifestName(folder: string): string | undefined {
     ?? tomlName(readText(at("Cargo.toml")), "package")
     ?? tomlName(pyproject, "project") ?? tomlName(pyproject, "tool.poetry")
     ?? /^module[ \t]+(\S+)/m.exec(readText(at("go.mod")) ?? "")?.[1]
-    ?? (csproj.length === 1 ? path.basename(csproj[0], ".csproj") : undefined);
+    ?? (csproj.length === 1 ? shown(path.basename(csproj[0], ".csproj")) : undefined);
   return name?.trim() || undefined;
 }
 
@@ -130,6 +130,9 @@ function mapProjects(
   folders: Map<string, string>,
 ): Map<string, string> {
   const projectUnits = new Map<string, string>();
+  // A lone project at the workspace root names the root unit (its key stays "(root)").
+  const atRoot = dotnet.projects.filter((project) => project.folder === "");
+  if (atRoot.length === 1 && names.has(ROOT_UNIT)) names.set(ROOT_UNIT, atRoot[0].name);
   for (const { folder } of dotnet.projects) {
     const parents = projectParents(folder);
     const unit = parents.find((parent) => isUnit.has(parent)) ?? parents.at(-1) ?? ROOT_UNIT;

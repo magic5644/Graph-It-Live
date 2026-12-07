@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { maskXml, readDotnetGraph } from "@/analyzer/architecture/dotnetProjects";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { maskXml, readDotnetGraph, shown } from "@/analyzer/architecture/dotnetProjects";
 
 let root: string;
 
@@ -410,5 +410,148 @@ describe("readDotnetGraph: shared folder", () => {
     const graph = readDotnetGraph(root);
     expect(graph.projects.map((project) => project.file)).toEqual(["src/X/A.csproj", "src/X/B.csproj"]);
     expect(graph.warnings).toEqual([{ file: "src/X/B.csproj", reason: "shares its folder with src/X/A.csproj; one unit is drawn for both." }]);
+  });
+});
+
+const MB2 = 2 * 1024 * 1024 - 1024;
+const repeated = (unit: string, size = MB2) => unit.repeat(Math.floor(size / unit.length));
+const timed = <T,>(work: () => T): { result: T; ms: number } => {
+  const start = performance.now();
+  const result = work();
+  return { result, ms: performance.now() - start };
+};
+// Quadratic time at this size takes minutes; a generous bound keeps a slow runner green.
+const BOUND_MS = 5000;
+
+describe("readDotnetGraph: linear scanners", () => {
+  it.each([
+    ["comment openers", "<!--"],
+    ["CDATA openers", "<![CDATA["],
+  ])("masks 2 MiB of repeated %s in bounded time and reports the file as malformed", (_name, opener) => {
+    const text = repeated(opener);
+    expect(timed(() => maskXml(text)).ms).toBeLessThan(BOUND_MS);
+    expect(maskXml(text)).toHaveLength(text.length);
+    write("A/A.csproj", text);
+    const { result, ms } = timed(() => readDotnetGraph(root));
+    expect(ms).toBeLessThan(BOUND_MS);
+    expect(result.warnings[0].reason).toContain("unterminated comment or CDATA at line 1");
+  }, 30_000);
+
+  it("masks every terminated block and stops at the first unterminated opener", () => {
+    const text = "<a><!-- x --><![CDATA[ y ]]><!-- z <![CDATA[ w";
+    const masked = maskXml(text);
+    expect(masked.startsWith("<a>")).toBe(true);
+    expect(masked).not.toContain(" x ");
+    expect(masked).not.toContain(" y ");
+    expect(masked.endsWith("<!-- z <![CDATA[ w")).toBe(true);
+    expect(maskXml(repeated("<!-- a -->"))).not.toContain("a");
+    expect(maskXml(repeated("<![CDATA[a]]>"))).not.toContain("a");
+  });
+
+  it("reads a NestedProjects opener repeated without EndGlobalSection in bounded time", () => {
+    write("a/a.csproj", csproj());
+    write("x.sln", sln(entry(CSHARP, "A", "a/a.csproj", "B1")).replace("Global\n", `Global\n${repeated("GlobalSection(NestedProjects)\n", MB2 - 400)}`));
+    const { result, ms } = timed(() => readDotnetGraph(root));
+    expect(ms).toBeLessThan(BOUND_MS);
+    expect(result.projects.map((project) => project.name)).toEqual(["a"]);
+  }, 30_000);
+
+  it("parses a NestedProjects section with no end line up to the end of the text, and none without a body", () => {
+    write("a/a.csproj", csproj());
+    write("x.sln", `${entry(FOLDER, "F", "F", "A1")}${entry(CSHARP, "A", "a/a.csproj", "B1")}GlobalSection(NestedProjects) = preSolution\n\t\t{B1} = {A1}\n`);
+    expect(readDotnetGraph(root).projects[0].group).toBe("F");
+    write("x.sln", `${entry(CSHARP, "A", "a/a.csproj", "B1")}GlobalSection(NestedProjects)`);
+    expect(readDotnetGraph(root).projects[0].group).toBeUndefined();
+  });
+});
+
+describe("readDotnetGraph: caps", () => {
+  it("warns when more solution files than the cap exist", () => {
+    write("a/a.csproj", csproj());
+    for (let index = 0; index < 502; index += 1) write(`s/s${String(index).padStart(3, "0")}.slnx`, '<Solution><Project Path="../a/a.csproj" /></Solution>');
+    const graph = readDotnetGraph(root);
+    expect(graph.warnings.map((warning) => warning.reason)).toContain("2 solution files not read (limit 500).");
+  }, 30_000);
+
+  it("warns, per file, once the read budget of 64 MiB is spent, and keeps what was read", () => {
+    const filler = `<Project>${repeated(" ", MB2 - 50)}</Project>`;
+    for (let index = 0; index < 33; index += 1) write(`p${String(index).padStart(2, "0")}/p${String(index).padStart(2, "0")}.csproj`, filler);
+    const graph = readDotnetGraph(root);
+    expect(graph.projects).toHaveLength(32);
+    expect(graph.warnings).toEqual([{ file: "p32/p32.csproj", reason: "read limit of 64 MiB for all project files reached; the project is skipped." }]);
+  }, 60_000);
+});
+
+describe("readDotnetGraph: strings from files", () => {
+  const ESC = "\u001B]0;x\u0007";
+
+  it("writes control characters visibly and caps names, groups, solutions, tag names and warning files", () => {
+    write(`A${ESC}/A${ESC}.csproj`, "<Project><a></Project>");
+    write("Long/Long.csproj", csproj());
+    write(`B/${"N".repeat(240)}.csproj`, `<${"T".repeat(500)}>`);
+    write("S.slnx", `<Solution><Folder Name="/${ESC}${"G".repeat(500)}/"><Project Path="Long/Long.csproj" /></Folder></Solution>`);
+    const graph = readDotnetGraph(root);
+    const everything = JSON.stringify(graph);
+    // eslint-disable-next-line no-control-regex
+    expect(everything).not.toMatch(/[\u0000-\u001F]/);
+    expect(graph.projects[0].group).toHaveLength(201);
+    expect(graph.projects[0].group!.endsWith("…")).toBe(true);
+    expect(graph.projects[0].group!.startsWith(String.raw`/\u{1B}`.slice(1))).toBe(true);
+    for (const warning of graph.warnings) {
+      expect(warning.file.length).toBeLessThanOrEqual(201);
+      expect(warning.reason.length).toBeLessThan(500);
+    }
+    expect(graph.warnings.map((warning) => warning.file).join()).toContain(String.raw`\u{1B}`);
+    expect(graph.warnings.some((warning) => warning.reason.includes(`unclosed <${"T".repeat(40)}…>`))).toBe(true);
+  });
+
+  it("caps the project name and the solution name", () => {
+    write(`P/${"N".repeat(240)}.csproj`, csproj());
+    write(`${"S".repeat(240)}.slnx`, `<Solution><Project Path="P/${"N".repeat(240)}.csproj" /></Solution>`);
+    const [project] = readDotnetGraph(root).projects;
+    expect(project.name).toHaveLength(201);
+    expect(project.solution).toHaveLength(201);
+  });
+
+  it("never lets a lone or cut surrogate through (encodeURI of the file would throw)", () => {
+    expect(() => encodeURI(shown("a\uD800b"))).not.toThrow();
+    expect(() => encodeURI(shown("😀".repeat(150), 101))).not.toThrow();
+    expect(shown("\u202Eabc")).toBe(String.raw`\u{202E}abc`);
+  });
+});
+
+describe("readDotnetGraph: solution parsing", () => {
+  it("gives a nested or self-closing .slnx folder its own group", () => {
+    write("a/a.csproj", csproj());
+    write("b/b.csproj", csproj());
+    write("c/c.csproj", csproj());
+    write("d/d.csproj", csproj());
+    write("S.slnx", `<Solution>
+  <Folder Name="/Empty/" />
+  <Folder Name="/Outer/">
+    <Project Path="a/a.csproj" />
+    <Folder Name="/Outer/Inner/">
+      <Project Path="b/b.csproj" />
+    </Folder>
+    <Project Path="c/c.csproj" />
+  </Folder>
+  <Project Path="d/d.csproj" />
+</Solution>`);
+    expect(readDotnetGraph(root).projects.map((project) => [project.name, project.group])).toEqual([
+      ["a", "Outer"], ["b", "Outer / Inner"], ["c", "Outer"], ["d", undefined],
+    ]);
+  });
+
+  it("stops a NestedProjects cycle: each folder name once", () => {
+    write("a/a.csproj", csproj());
+    write("x.sln", sln(entry(FOLDER, "F1", "F1", "A1") + entry(FOLDER, "F2", "F2", "A2") + entry(CSHARP, "A", "a/a.csproj", "B1"), "\t\t{A1} = {A2}\n\t\t{A2} = {A1}\n\t\t{B1} = {A1}\n"));
+    expect(readDotnetGraph(root).projects[0].group).toBe("F2 / F1");
+  });
+
+  it("warns once about a reference, case-mismatched, to a malformed project", () => {
+    write("A/A.csproj", csproj("../b/B.csproj"));
+    write("B/B.csproj", "<Project><a></Project>");
+    const graph = readDotnetGraph(root);
+    expect(graph.warnings.map((warning) => warning.file)).toEqual(["B/B.csproj"]);
   });
 });

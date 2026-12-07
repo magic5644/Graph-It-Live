@@ -7,7 +7,7 @@
 import path from "node:path";
 import { getRelativePath, normalizePath } from "../../shared/path";
 import { isPathWithinRoot } from "../../shared/pathSecurity";
-import { maskXml } from "../architecture/dotnetProjects";
+import { MAX_FILE_BYTES, maskXml } from "../architecture/dotnetProjects";
 import { maskNonCode } from "../utils/maskNonCode";
 import { deployModuleName } from "./deadCodeConfidence";
 
@@ -510,6 +510,16 @@ const TEST_PROJECT = /<IsTestProject>\s*true|Include="(?:xunit|nunit|mstest|tuni
 const EXE_PROJECT = /<OutputType>\s*(?:Exe|WinExe)\s*</i;
 const NOT_PACKABLE = /<IsPackable>\s*false/i;
 
+const maskedTexts = new WeakMap<EntryPointSources, Map<string, string | undefined>>();
+
+/** The masked text of a `.csproj` or `Directory.Build.props` (once per run); undefined when the file is over the reader's size cap. */
+function maskedManifest(sources: EntryPointSources, manifest: Manifest): string | undefined {
+  const cache = maskedTexts.get(sources) ?? new Map<string, string | undefined>();
+  maskedTexts.set(sources, cache);
+  if (!cache.has(manifest.file)) cache.set(manifest.file, manifest.text.length > MAX_FILE_BYTES ? undefined : maskXml(manifest.text));
+  return cache.get(manifest.file);
+}
+
 /**
  * Stories C5, C6: a library project published as a NuGet package (package metadata in its `.csproj` or a
  * `Directory.Build.props` above it; not `Exe`, not `IsPackable` false) exposes its `public` API to other projects: every
@@ -524,11 +534,19 @@ function csprojEntries(manifest: Manifest, rel: string, sources: EntryPointSourc
     const otherDir = path.posix.dirname(other.file);
     return path.posix.basename(other.file) === "Directory.Build.props" && (otherDir === dir || dir.startsWith(`${otherDir}/`));
   });
-  // A commented-out `<PackageId>` or `<IsTestProject>` says nothing: read the masked text.
-  const texts = [manifest, ...props].map((other) => maskXml(other.text));
-  const [own, ...propTexts] = texts;
+  // A commented-out `<PackageId>` or `<IsTestProject>` says nothing: read the masked text (once per file and run).
+  const masked = (other: Manifest) => {
+    const text = maskedManifest(sources, other);
+    const warning = `${getRelativePath(other.file, sources.rootDir)}: larger than 2 MiB, ignored`;
+    if (text === undefined && !out.warnings.includes(warning)) out.warnings.push(warning);
+    return text;
+  };
+  const texts = [manifest, ...props].map(masked);
+  if (texts[0] === undefined) return;
+  const present = texts.filter((text): text is string => text !== undefined);
+  const [own, ...propTexts] = present;
   const test = TEST_PROJECT.test(own) || propTexts.some((text) => /<IsTestProject>\s*true/i.test(text));
-  const published = !test && !EXE_PROJECT.test(own) && !texts.some((text) => NOT_PACKABLE.test(text)) && texts.some((text) => NUGET_MARKERS.test(text));
+  const published = !test && !EXE_PROJECT.test(own) && !present.some((text) => NOT_PACKABLE.test(text)) && present.some((text) => NUGET_MARKERS.test(text));
   if (!test && !published) return;
   const nested = sources.manifests
     .filter((other) => other.file.endsWith(".csproj"))

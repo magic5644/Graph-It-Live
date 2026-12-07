@@ -8,6 +8,7 @@
 
 import { declaredIn } from "../analyzer/utils/unresolvedImports";
 import type { ArchitectureUnit, BridgingFile, FilePair, UnitRuleCheck } from "../shared/architecture-model";
+import { markdownLiteral } from "../shared/markdownText";
 
 type Data = Record<string, unknown>;
 
@@ -85,14 +86,12 @@ export function markdownText(text: string): string {
 }
 
 /** Single-line text that cannot break a table: backslashes go first so `\|` stays an escaped pipe. */
-export function markdownCell(text: string): string {
+function pipeCell(text: string): string {
   return markdownText(text).replaceAll("\\", "\\\\").replaceAll("|", String.raw`\|`).replaceAll("<", String.raw`\<`).replaceAll(">", String.raw`\>`);
 }
 
 /** Text a viewer must show as typed: no link, image, autolink, HTML or mention can start from a file name. */
-function markdownLiteral(value: string): string {
-  return markdownCell(value).replaceAll(/[[\]()!@]/g, (char) => `\\${char}`);
-}
+export const markdownCell = markdownLiteral;
 
 function markupText(markup: unknown): string {
   return typeof markup === "string" ? markup : "";
@@ -114,7 +113,7 @@ function rows(value: unknown): Row[] {
 
 /** An inline code span safe inside a table cell: no backtick, pipe or line break can end it early. */
 export function code(value: unknown): string {
-  return `\`${markdownCell(text(value)).replaceAll("`", "'")}\``;
+  return `\`${pipeCell(text(value)).replaceAll("`", "'")}\``;
 }
 
 /**
@@ -248,7 +247,7 @@ const VIEWS: Record<string, View> = {
         ["Files indexed", warmup.filesIndexed ?? stats.indexedFiles],
         ["Import references", stats.totalReferences],
         ["Imports leaving the workspace", d.outOfRootImports],
-        ["Skipped files", markdownLiteral(text((d.skippedFiles as Data | undefined)?.warning))],
+        ["Skipped files", markdownCell(text((d.skippedFiles as Data | undefined)?.warning))],
       ]),
       ...unresolvedImports(d.unresolvedImports),
     ];
