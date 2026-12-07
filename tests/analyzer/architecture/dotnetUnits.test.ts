@@ -7,6 +7,7 @@ import { buildStructureSnapshot, compareStructure, renderStructureMarkdown } fro
 import { parseArchitectureConfig, type ArchitectureConfig } from "@/analyzer/architecture/architectureRules";
 import { assignUnits, buildArchitectureUnits, byCodeUnit, cycleKind, type UnitPair } from "@/analyzer/architecture/architectureUnits";
 import { readDotnetGraph, DotnetSolutionError } from "@/analyzer/architecture/dotnetProjects";
+import { exploreUnitEvidence } from "@/analyzer/architecture/ArchitectureExplorer";
 import { workspaceUnits } from "@/analyzer/architecture/workspaceUnits";
 import type { ArchitectureUnits } from "@/shared/architecture-model";
 import { normalizePath } from "@/shared/path";
@@ -95,7 +96,12 @@ describe("units of a .NET workspace", () => {
       "src/Web/W.cs": ["src/Core/C.cs", "src/Data/D.cs"],
       "src/Tool/T.cs": ["src/Core/C.cs"],
     });
-    const { units } = workspaceUnits(graph, root);
+    const { units, assignment } = workspaceUnits(graph, root);
+    const evidence = (from: string, to: string) => exploreUnitEvidence(graph, units, assignment.unitOf, { from, to });
+    expect(evidence("src/Data", "src/Core")).toMatchObject({ pairs: [], origin: "declared", declaredIn: "src/Data/Data.csproj", note: expect.stringContaining("no file pairs") });
+    expect(evidence("src/Web", "src/Core")).toMatchObject({ origin: "both", declaredIn: expect.any(String) });
+    expect(evidence("src/Web", "src/Core")).not.toHaveProperty("note");
+    expect(evidence("src/Tool", "src/Core")).not.toHaveProperty("origin");
     expect(edgeList(units)).toEqual([
       "src/Data>src/Core:0:declared",
       "src/Tool>src/Core:1:observed",

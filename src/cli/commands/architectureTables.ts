@@ -128,13 +128,18 @@ interface EvidenceLike {
   from: { key: string };
   to: { key: string };
   kind?: string;
+  origin?: string;
+  declaredIn?: string;
+  note?: string;
   pairs: Array<{ source: string; target: string }>;
 }
 
 export function evidenceView(evidence: EvidenceLike): ArchitectureView {
+  const summary = evidence.kind === undefined ? "No file of the first unit imports the second." : `${evidence.pairs.length} file pair(s), kind ${evidence.kind}.`;
+  const declared = evidence.origin === undefined ? [] : [`Origin: ${evidence.origin}, declared in ${evidence.declaredIn ?? "an unknown project"}.`];
   return {
     title: `Unit edge ${evidence.from.key} → ${evidence.to.key}`,
-    notes: [evidence.kind === undefined ? "No file of the first unit imports the second." : `${evidence.pairs.length} file pair(s), kind ${evidence.kind}.`],
+    notes: [summary, ...declared, ...(evidence.note === undefined ? [] : [evidence.note])],
     tables: [{ title: "File pairs", headers: ["Source", "Target"], rows: evidence.pairs.map((pair) => [pair.source, pair.target]) }],
   };
 }

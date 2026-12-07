@@ -289,17 +289,28 @@ export function exploreUnitEvidence(
     .sort((left, right) => byCodeUnit(left.target, right.target) || byCodeUnit(left.source, right.source));
   assertOffsetInRange(options.offset ?? 0, pairs.length, "file pairs");
   const { items, ...pageInfo } = page(pairs, options.offset ?? 0, options.limit ?? DEFAULT_EXPLORE_LIMIT);
-  const kind = units.unitEdges.find(edge => edge.from === from.key && edge.to === to.key)?.kind;
+  const edge = units.unitEdges.find(candidate => candidate.from === from.key && candidate.to === to.key);
   return {
     view: "evidence" as const,
     context: units.context,
     provenance: UNIT_PROVENANCE,
     from,
     to,
-    kind,
+    kind: edge?.kind,
+    ...declaredNote(edge),
     pairs: items,
     page: pageInfo,
     nextSteps: NEXT_STEPS,
+  };
+}
+
+/** Origin and declaring project of a unit edge with a ProjectReference; a declared-only edge says why it has no file pairs. */
+function declaredNote(edge: ArchitectureUnits["unitEdges"][number] | undefined) {
+  if (edge?.origin === undefined) return {};
+  return {
+    origin: edge.origin,
+    declaredIn: edge.declaredIn,
+    ...(edge.origin === "declared" ? { note: "Declared ProjectReference only: no file import crosses this edge, so there are no file pairs." } : {}),
   };
 }
 
