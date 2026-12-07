@@ -192,7 +192,9 @@ async function handleInit(cfg: McpWorkerConfig): Promise<void> {
     });
     const durationMs = Date.now() - startTime;
 
-    workerState.warmupInfo = { completed: true, durationMs, ...result };
+    // skippedFiles is reported once, capped, by get_index_status (skippedFilesField); warmup keeps the counts only.
+    const { skippedFiles: _skipped, ...counts } = result;
+    workerState.warmupInfo = { completed: true, durationMs, ...counts };
 
     workerState.isReady = true;
     const totalDuration = Date.now() - startTime;

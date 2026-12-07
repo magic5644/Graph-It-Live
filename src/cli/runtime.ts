@@ -342,7 +342,9 @@ export class CliRuntime {
       });
 
       const { cancelled: _cancelled, ...outcome } = result;
-      workerState.warmupInfo = { completed: true, durationMs, ...outcome };
+      // skippedFiles is reported once, capped, by get_index_status (skippedFilesField); warmup keeps the counts only.
+      const { skippedFiles: _skipped, ...counts } = outcome;
+      workerState.warmupInfo = { completed: true, durationMs, ...counts };
       this._indexReady = true;
 
       return { ...outcome, durationMs };
