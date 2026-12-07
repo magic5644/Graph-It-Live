@@ -45,6 +45,7 @@ import {
 import type { Dependency } from "./types";
 import { isPathWithinRootCanonical } from "@/shared/pathSecurity";
 import { resolveFileImports } from "./utils/resolveFileImports";
+import { skipReason } from "./utils/skippedFiles";
 
 const log = new ConsoleLogger("IndexerWorker");
 
@@ -202,7 +203,7 @@ async function analyzeFile(
       size: stats.size,
     };
   } catch (error) {
-    return { skipped: error instanceof Error ? error.message : String(error) };
+    return { skipped: skipReason(error) };
   }
 }
 

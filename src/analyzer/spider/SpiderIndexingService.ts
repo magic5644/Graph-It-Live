@@ -7,6 +7,7 @@ import { SourceFileCollector } from '../SourceFileCollector';
 import type { Dependency, IndexingProgressCallback, SpiderConfig, SymbolDependency, SymbolInfo } from '../types';
 import { normalizePath, SpiderError } from '../types';
 import { YIELD_INTERVAL_MS } from '../utils/EventLoopYield';
+import { skipReason } from '../utils/skippedFiles';
 import { SpiderDependencyAnalyzer } from './SpiderDependencyAnalyzer';
 import { SpiderIndexingCancellation } from './SpiderIndexingCancellation';
 import { SpiderWorkerManager } from './SpiderWorkerManager';
@@ -53,7 +54,7 @@ export class SpiderIndexingService {
   private async analyzeFileForIndex(filePath: string, fileIndex: number): Promise<boolean> {
     // Skip failed files (malformed/binary/inaccessible)
     const analyzed = await this.dependencyAnalyzer.analyze(filePath).then(() => true, (error: unknown) => {
-      this.reverseIndexManager.recordSkipped(filePath, SpiderError.fromError(error, filePath).message);
+      this.reverseIndexManager.recordSkipped(filePath, skipReason(error));
       return false;
     });
     const getSymbolGraph = this.getSymbolGraph;
@@ -238,7 +239,7 @@ export class SpiderIndexingService {
       } catch (error) {
         log.error(`Failed to re-index ${filePath}:`, error);
         this.reverseIndexManager.removeDependenciesFromSource(normalized);
-        this.reverseIndexManager.recordSkipped(filePath, SpiderError.fromError(error, filePath).message);
+        this.reverseIndexManager.recordSkipped(filePath, skipReason(error));
       }
 
       processed++;

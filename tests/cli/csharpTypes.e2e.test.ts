@@ -77,7 +77,7 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("CLI on C# types (#886)", { timeout:
       const graph = cli(root, "path", "A.cs", "--format", "json", "--reindex");
       expect(graph.status).toBe(0);
       expect(graph.stderr).toContain("Indexed 5/6 files");
-      expect(graph.stderr).toMatch(/Warning: 1 file skipped, unreadable or binary: Bin\.cs \(Bin\.cs is binary/);
+      expect(graph.stderr).toMatch(/Warning: 1 file skipped, unreadable or binary: Bin\.cs \(binary \(NUL bytes\)\)/);
       expect(JSON.parse(graph.stdout)).toMatchObject({ edgeCount: 1 });
 
       const warm = cli(root, "scan");

@@ -76,6 +76,11 @@ export function markdownCell(text: string): string {
   return markdownText(text).replaceAll("\\", "\\\\").replaceAll("|", String.raw`\|`).replaceAll("<", String.raw`\<`).replaceAll(">", String.raw`\>`);
 }
 
+/** Text a viewer must show as typed: no link, image, autolink, HTML or mention can start from a file name. */
+function markdownLiteral(value: string): string {
+  return markdownCell(value).replaceAll(/[[\]()!@]/g, (char) => `\\${char}`);
+}
+
 function markupText(markup: unknown): string {
   return typeof markup === "string" ? markup : "";
 }
@@ -230,7 +235,7 @@ const VIEWS: Record<string, View> = {
         ["Files indexed", warmup.filesIndexed ?? stats.indexedFiles],
         ["Import references", stats.totalReferences],
         ["Imports leaving the workspace", d.outOfRootImports],
-        ["Skipped files", (d.skippedFiles as Data | undefined)?.warning],
+        ["Skipped files", markdownLiteral(text((d.skippedFiles as Data | undefined)?.warning))],
       ]),
       ...unresolvedImports(d.unresolvedImports),
     ];
