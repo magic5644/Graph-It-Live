@@ -175,6 +175,18 @@ gone, or older than 10 minutes, is taken over.
 
 A cache file that cannot be read (truncated) is rebuilt, and the CLI prints
 `Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
+
+Cache files are read without following links and only if they are regular files
+within a size cap. A refused file is named with the reason, on stderr, in the
+`cacheWarning` of `scan`, in the MCP `get_index_status` result and in the VS Code
+log:
+
+- `.graph-it/cache/<file> not a regular file (a link, a pipe or a directory), not read`
+- `.graph-it/cache/<file> above <N> MB, not read` (`declarations.json`: 64 MB)
+
+The CLI prints this warning after its one-line summary of where the index came
+from, so a run can print `Loaded N files from cache (nothing changed)` and then
+the warning for a refused `declarations.json`.
 The reverse index layout changed in 1.27.0 (version 10, C# edges by type): the
 first run after the upgrade rebuilds every existing cache once.
 
@@ -484,7 +496,7 @@ graph-it scan [options]
 1. Walks the workspace and parses every source file
 2. Builds a dependency graph in memory (import/export edges)
 3. Constructs a reverse index for O(1) "who imports this?" lookups
-4. Prints the index status: state, reverse-index statistics, imports skipped outside the root, warm-up counts, and the on-disk size of the cache files. `reverseIndexStats.indexedFiles` is the number of indexed files (the MCP `cacheSize` field, the in-memory analysis cache, reads 0 after a cache restore and is left out here)
+4. Prints the index status: state, reverse-index statistics, imports skipped outside the root, `skippedFiles`, warm-up counts, and the on-disk size of the cache files. `reverseIndexStats.indexedFiles` is the number of indexed files (the MCP `cacheSize` field, the in-memory analysis cache, reads 0 after a cache restore and is left out here)
 
 **Output (text):**
 
@@ -504,6 +516,8 @@ cacheFiles:
   reverseIndexBytes: 412345
   callGraphBytes: 1708032
 ```
+
+**Skipped files.** A file the analysis cannot read or parse is skipped and named; the others stay indexed. `skippedFiles` (absent when none) holds `count`, a `warning` and `files` (workspace-relative `file` and `reason`), capped at 50 entries; `count` is the total. The CLI also prints the warning on stderr. The reason is one of `binary (NUL bytes)`, `unreadable`, `too large`, `nested too deep` (a C# file whose types, namespaces or local functions nest past 128 levels) or `parse error`. Control and format characters in a file name are printed as `\u{XX}`.
 
 **Examples:**
 

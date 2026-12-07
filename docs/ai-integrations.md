@@ -53,6 +53,8 @@ For VS Code, add `.vscode/mcp.json`:
 
 For Cursor, use `.cursor/mcp.json` with the same server definition under `mcpServers` instead of `servers`. The same `graph-it serve` command works with Claude Desktop, Claude Code, Windsurf, and Antigravity. See the [CLI/MCP documentation](CLI.md) for client-specific configuration and environment variables.
 
+`get_index_status` returns `skippedFiles` when the analysis skipped files it could not read or parse: `count` (total), a `warning`, and `files` (workspace-relative `file` and `reason`), capped at 50 entries. Reasons: `binary (NUL bytes)`, `unreadable`, `too large`, `nested too deep` (C# nesting past 128 levels), `parse error`. A cache file refused unread (not a regular file, or above its size cap) is named with its reason in `cacheWarning`.
+
 For Codex CLI:
 
 ```bash
