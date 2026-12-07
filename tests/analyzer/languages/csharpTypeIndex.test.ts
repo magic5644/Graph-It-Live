@@ -97,7 +97,7 @@ describe("C# type index: namespaces (S2, S3)", { timeout: 30_000 }, () => {
     expect(graph["Sibling.cs"]).toEqual({ edges: [], unresolved: [] });
   });
 
-  it("AC2.4 binds a using written in a namespace body at that level only", async () => {
+  it("AC2.4 binds a using written in a namespace body at that level only (and AC2.6: the parent namespace is looked up from that level)", async () => {
     const graph = await fixture("using-in-namespace");
     expect(edgesOf(graph, "Dotted.cs")).toEqual(["Q.cs[X.Y.Q@4]", "Par.cs[A.Par@4]"]);
   });
@@ -242,7 +242,7 @@ describe("C# type index: kinds of use (S6)", { timeout: 30_000 }, () => {
     expect(edgesOf(await fixture("attribute-levels"), "Use.cs")).toEqual(["Qux.cs[Outer.Inner.Qux@1]"]);
   });
 
-  it("AC6.2 reads every node form of a use, one edge per declaring file at its first use", async () => {
+  it("AC6.2 and AC6.4 read every node form of a use (new, target-typed new, parameter, return, field, property, local), one edge per declaring file at its first use", async () => {
     const graph = await fixture("expressions");
     const lines = Object.fromEntries(edgesOf(graph, "Expr.cs").map((edge) => {
       const [target, rest] = edge.split("[");
@@ -290,7 +290,7 @@ describe("C# type index: comments, strings, collisions (S7)", { timeout: 30_000 
     expect(edgesOf(await fixture("name-collision"), "Part1.cs")).toEqual(["User.cs[NC.Gadget@1]"]);
   });
 
-  it("AC7.4 counts only the active branch and never reports a duplicate across branches", async () => {
+  it("AC7.4 and AC9.6 count only the active branch and never reports a duplicate across branches", async () => {
     const graph = await fixture("if-else-duplicate");
     expect(graph["Use.cs"]).toEqual({ edges: ["Dup.cs[D.X@5]"], unresolved: [] });
   });
@@ -327,7 +327,7 @@ describe("C# type index: ambiguous, external, framework names (S9 to S12)", { ti
     expect(graph["Use.cs"]).toEqual({ edges: [], unresolved: ["A.User | B.User"] });
   });
 
-  it("AC9.2 treats one name declared in two non-partial files as ambiguous", async () => {
+  it("AC9.2 and AC9.3 treat one name declared in two non-partial files as ambiguous", async () => {
     expect(await fixture("ambiguous")).toMatchObject({ "UseD.cs": { edges: [], unresolved: ["D.Dup"] } });
   });
 
@@ -379,6 +379,21 @@ describe("C# type index: cycles, encodings, resolution (S13, S21)", { timeout: 3
     const temp = () => {
       root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cs-types-")));
     };
+
+    it("AC6.6 takes the line of the lowest (line, column) use, a using alias line included", async () => {
+      temp();
+      write("User.cs", "namespace A { public class User { } }\n");
+      write("Use.cs", "using System;\nusing System.Text;\nusing U = A.User;\n\npublic class Use\n{\n    void M() { }\n    A.User late;\n    User later;\n}\n");
+      expect(edgesOf(await graphOf(root), "Use.cs")).toEqual(["User.cs[A.User@3]"]);
+    });
+
+    it("AC2.6 lets a using in the namespace body win over the same name declared in the parent namespace", async () => {
+      temp();
+      write("ParentPar.cs", "namespace A { public class Par { } }\n");
+      write("UsingPar.cs", "namespace X.Y { public class Par { } }\n");
+      write("Use.cs", "namespace A.B\n{\n    using X.Y;\n    public class C { Par p; }\n}\n");
+      expect(edgesOf(await graphOf(root), "Use.cs")).toEqual(["UsingPar.cs[X.Y.Par@4]"]);
+    });
 
     it("AC13.3 gives the same edges and lines for CRLF with a BOM as for LF without", async () => {
       temp();
