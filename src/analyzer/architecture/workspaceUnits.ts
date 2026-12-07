@@ -120,9 +120,13 @@ function elementAssignment(config: ArchitectureConfig, files: readonly string[],
       ? [`$.elements: ${filesOf.get(UNMATCHED_UNIT)!.length} ${filesOf.get(UNMATCHED_UNIT)!.length === 1 ? "file matches" : "files match"} no element; drawn in unit "${UNMATCHED_UNIT}"`]
       : []),
   ];
-  const projectUnits = elementProjectUnits(detected, unitOf);
-  const assignment: UnitAssignment = { unitOf, names, folders, kinds: detected.kinds, ...(detected.dotnet === undefined ? {} : { projectUnits, dotnet: detected.dotnet }) };
+  const assignment: UnitAssignment = { unitOf, names, folders, kinds: detected.kinds, ...elementDotnet(detected, unitOf) };
   return { assignment, elementOf, warnings };
+}
+
+/** The project graph of the detected assignment with its projects mapped to element units; nothing outside a .NET workspace. */
+function elementDotnet(detected: UnitAssignment, unitOf: ReadonlyMap<string, string>): Pick<UnitAssignment, "projectUnits" | "dotnet"> {
+  return detected.dotnet === undefined ? {} : { projectUnits: elementProjectUnits(detected, unitOf), dotnet: detected.dotnet };
 }
 
 /** Project folder -> the element unit holding most of the files detected in it (ties by code unit); none for a project with no file in an element. */
