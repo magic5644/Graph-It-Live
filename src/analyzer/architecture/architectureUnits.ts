@@ -16,12 +16,14 @@ import {
   type ArchitectureUnitEdge,
   type ArchitectureUnitEdgeKind,
   type ArchitectureUnits,
+  type ProjectFileWarning,
   type UnitCycleKind,
   type UnitRole,
 } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { hasProjectMarker } from "../utils/workspaceBoundary";
 import type { ArchitectureGraph } from "./ArchitectureGraphBuilder";
+import type { DotnetGraph, DotnetProject } from "./dotnetProjects";
 import { layerGraph } from "./stronglyConnectedComponents";
 import { fileKind, mavenOwnPart, matchesWildcard, unitRole, type DeclaredRoles, type FileKind, type RootEvidenceCache } from "./unitRoles";
 
@@ -39,6 +41,10 @@ export interface UnitAssignment {
   kinds?: Map<string, FileKind>;
   /** Units of the files outside every project: one per top-level folder (assignUnits only). */
   outsideProjects?: Set<string>;
+  /** .NET: unit key of every project folder (a test project maps to the unit around it). */
+  projectUnits?: Map<string, string>;
+  /** .NET: the project graph the units were read with; its ProjectReferences become declared unit edges. */
+  dotnet?: DotnetGraph;
 }
 
 /** What a path-mode build keeps to answer a folder level later (workspaceUnits builds it). */
@@ -121,10 +127,13 @@ function foldersOf(relativePath: string): string[] {
  * characters, a pattern of `*` only keeps nothing) matches its key or name. Files come from
  * SourceFileCollector, so node_modules is never read.
  */
-export function assignUnits(workspaceRoot: string, files: readonly string[], declared: readonly string[] = []): UnitAssignment {
+export function assignUnits(workspaceRoot: string, files: readonly string[], declared: readonly string[] = [], dotnet?: DotnetGraph): UnitAssignment {
   const relativePaths = files.map((file) => normalizePath(file));
   const isProject = new Map<string, boolean>();
-  for (const folder of new Set(relativePaths.flatMap(foldersOf))) {
+  // A project folder (and its ancestors) counts even with no analyzed file in it.
+  const projectParents = (folder: string) => (folder === "" ? [] : foldersOf(`${folder}/-`));
+  const allFolders = [...relativePaths.flatMap(foldersOf), ...(dotnet?.projects ?? []).flatMap((project) => projectParents(project.folder))];
+  for (const folder of new Set(allFolders)) {
     isProject.set(folder, hasProjectMarker(path.join(workspaceRoot, folder)));
   }
   const names = new Map<string, string>();
@@ -154,7 +163,18 @@ export function assignUnits(workspaceRoot: string, files: readonly string[], dec
       folders.set(unit, unit === ROOT_UNIT ? "" : unit);
     }
   }
-  return { unitOf, names: unitNames, folders, kinds, outsideProjects };
+  const projectUnits = new Map<string, string>();
+  for (const { folder } of dotnet?.projects ?? []) {
+    const parents = projectParents(folder);
+    const unit = parents.find((parent) => isUnit.has(parent)) ?? parents.at(-1) ?? ROOT_UNIT;
+    projectUnits.set(folder, unit);
+    // A project with no analyzed file is still a unit when it is a unit by itself.
+    if (unit === folder && folder !== "" && !unitNames.has(unit)) {
+      unitNames.set(unit, nameOf(unit));
+      folders.set(unit, unit);
+    }
+  }
+  return { unitOf, names: unitNames, folders, kinds, outsideProjects, ...(dotnet === undefined ? {} : { projectUnits, dotnet }) };
 }
 
 /** One unit (or group) pair: its file pairs, those whose every import is type-only, those loaded only through import(). */
@@ -182,6 +202,8 @@ export function countPair(pairs: Map<string, UnitPair>, from: string, to: string
  */
 export function cycleKind(members: readonly string[], pairs: ReadonlyMap<string, UnitPair>): UnitCycleKind {
   const inside = members.flatMap((from) => members.flatMap((to) => (from === to ? [] : pairs.get(`${from}\0${to}`) ?? [])));
+  // A declared-only pair (no file pair) is a reference cycle: never type-only or lazy.
+  if (inside.some((pair) => pair.fileEdgeCount === 0)) return "runtime";
   if (inside.every((pair) => pair.typeOnlyEdgeCount === pair.fileEdgeCount)) return "type-only";
   if (!inside.some((pair) => pair.dynamicEdgeCount > 0)) return "runtime";
   // Peel the units no eager pair (a static or type-only import) enters: the cycle is what can never be peeled.
@@ -207,6 +229,51 @@ export function classifyUnitEdge(fromLayer: number, toLayer: number, sameCompone
 
 // Code-unit order, not localeCompare: collation varies with the machine's locale.
 export const byCodeUnit = (left: string, right: string) => (left < right ? -1 : Number(left > right));
+
+interface DeclaredPairs {
+  /** `${from}\0${to}` -> the first (by code unit) referencing `.csproj`. */
+  declaredIn: Map<string, string>;
+  /** References not drawn because an end is in no unit, and the first `.csproj` holding one. */
+  undrawn: { count: number; file: string } | undefined;
+}
+
+/** The ProjectReferences of `.NET` as unit pairs: each end mapped to its unit, same-unit references dropped silently. */
+function declaredPairs(assignment: UnitAssignment): DeclaredPairs {
+  const declaredIn = new Map<string, string>();
+  let undrawn: DeclaredPairs["undrawn"];
+  for (const ref of assignment.dotnet?.refs ?? []) {
+    const from = assignment.projectUnits?.get(ref.fromFolder);
+    const to = assignment.projectUnits?.get(ref.toFolder);
+    if (from === undefined || to === undefined || !assignment.names.has(from) || !assignment.names.has(to)) {
+      undrawn = { count: (undrawn?.count ?? 0) + 1, file: undrawn === undefined || byCodeUnit(ref.declaredIn, undrawn.file) < 0 ? ref.declaredIn : undrawn.file };
+      continue;
+    }
+    if (from === to) continue;
+    const key = `${from}\0${to}`;
+    const known = declaredIn.get(key);
+    if (known === undefined || byCodeUnit(ref.declaredIn, known) < 0) declaredIn.set(key, ref.declaredIn);
+  }
+  return { declaredIn, undrawn };
+}
+
+/** The reader's warnings plus one for the references no unit can draw. */
+function projectWarningsOf(assignment: UnitAssignment, undrawn: DeclaredPairs["undrawn"], unitsFrom: ArchitectureUnits["unitsFrom"]): ProjectFileWarning[] {
+  const why = unitsFrom === "elements" ? "a project is in no element" : "a project has no unit (no analyzed source file)";
+  return [
+    ...(assignment.dotnet?.warnings ?? []),
+    ...(undrawn === undefined ? [] : [{ file: undrawn.file, reason: `${undrawn.count} project reference(s) not drawn: ${why}` }]),
+  ];
+}
+
+/** The project each unit is the folder of (first `.csproj` by code unit when a folder holds several). */
+function projectOfUnits(assignment: UnitAssignment, folderOf: (key: string) => string): Map<string, DotnetProject> {
+  const found = new Map<string, DotnetProject>();
+  for (const project of (assignment.dotnet?.projects ?? []).toSorted((left, right) => byCodeUnit(left.file, right.file))) {
+    const key = assignment.projectUnits?.get(project.folder);
+    if (key !== undefined && !found.has(key) && assignment.names.has(key) && folderOf(key) === project.folder) found.set(key, project);
+  }
+  return found;
+}
 
 /**
  * Units, layers and unit → unit edges of an architecture graph, aggregated from every file
@@ -243,6 +310,14 @@ export function buildArchitectureUnits(
     if (kindOf(edge.sourceRelative) === "other") productImporters.set(to, (productImporters.get(to) ?? new Set()).add(from));
   }
 
+  // Declared pairs join the observed ones with zero counts: layers, cycles and edges read `pairs` only.
+  const declared = declaredPairs(resolved);
+  for (const key of declared.declaredIn.keys()) {
+    const [from, to] = key.split("\0");
+    if (!pairs.has(key)) pairs.set(key, { from, to, fileEdgeCount: 0, typeOnlyEdgeCount: 0, dynamicEdgeCount: 0 });
+  }
+  const projectOf = projectOfUnits(resolved, folderOf);
+
   const successors = new Map<string, string[]>();
   for (const { from, to } of pairs.values()) successors.set(from, [...(successors.get(from) ?? []), to]);
   for (const targets of successors.values()) targets.sort(byCodeUnit);
@@ -267,6 +342,7 @@ export function buildArchitectureUnits(
         internalEdgeCount: internal.get(key)!,
         layer: layerOf.get(key)!,
         ...unitRole(workspaceRoot, input, declaredRoles, rootEvidence),
+        ...projectFields(projectOf.get(key)),
       };
     })
     .sort((left, right) => right.layer - left.layer || right.fileCount - left.fileCount || byCodeUnit(left.key, right.key));
@@ -275,8 +351,10 @@ export function buildArchitectureUnits(
   const unitEdges: ArchitectureUnitEdge[] = [...pairs.values()]
     .map(({ from, to, fileEdgeCount, typeOnlyEdgeCount }) => {
       const kind = classifyUnitEdge(layerOf.get(from)!, layerOf.get(to)!, componentOf.get(from) === componentOf.get(to));
+      const declaredIn = declared.declaredIn.get(`${from}\0${to}`);
       return {
         from, to, fileEdgeCount, kind,
+        ...(declaredIn === undefined ? {} : { origin: fileEdgeCount > 0 ? "both" as const : "declared" as const, declaredIn }),
         ...(typeOnlyEdgeCount > 0 ? { typeOnlyEdgeCount } : {}),
         ...(kind === "cycle" ? { cycleKind: cycleKindOf.get(from)! } : {}),
       };
@@ -284,8 +362,12 @@ export function buildArchitectureUnits(
     .sort((left, right) => right.fileEdgeCount - left.fileEdgeCount || byCodeUnit(left.from, right.from) || byCodeUnit(left.to, right.to));
   const interUnitEdges = unitEdges.reduce((total, edge) => total + edge.fileEdgeCount, 0);
 
+  const projectWarnings = projectWarningsOf(resolved, declared.undrawn, unitsFrom);
+  const declaredEdges = unitEdges.filter((edge) => edge.declaredIn !== undefined).map((edge) => `${edge.from}\t${edge.to}\t${edge.declaredIn}`).sort(byCodeUnit);
+  // Only a .NET workspace with declared edges or warnings changes the hash: every other revision stays as it was.
+  const dotnetPart = declaredEdges.length > 0 || projectWarnings.length > 0 ? [[declaredEdges, projectWarnings]] : [];
   const revision = createHash("sha256")
-    .update(JSON.stringify([graph.context.revision, units.map((unit) => `${unit.key}\t${unit.name}\t${unit.role}\t${unit.confidence}`).sort(byCodeUnit)]))
+    .update(JSON.stringify([graph.context.revision, units.map((unit) => `${unit.key}\t${unit.name}\t${unit.role}\t${unit.confidence}`).sort(byCodeUnit), ...dotnetPart]))
     .digest("hex");
   return {
     context: { ...graph.context, revision },
@@ -308,8 +390,12 @@ export function buildArchitectureUnits(
       interUnitEdges,
     },
     unitsFrom,
+    ...(projectWarnings.length === 0 ? {} : { projectWarnings }),
   };
 }
+
+const projectFields = (project: DotnetProject | undefined) => project === undefined ? {}
+  : { projectFile: project.file, ...(project.solution === undefined ? {} : { solution: project.solution }), ...(project.group === undefined ? {} : { group: project.group }) };
 
 /**
  * Folder keys of a file, from its unit down to its own folder: the unit, then `<unit>/<domain>`
