@@ -46,7 +46,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, name, "class A {}");
       const spiderMock = {
         getSkippedFiles: () => [{ file: String.raw`Odd\u{1B}[31m.cs`, reason: "nested too deep" }],
-        crawl: vi.fn(async () => ({ nodes: [entryFile], edges: [] })),
+        crawl: vi.fn(),
       };
       setupWorkerState(spiderMock);
 

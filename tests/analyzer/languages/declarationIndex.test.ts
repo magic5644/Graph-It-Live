@@ -147,7 +147,7 @@ describe("DeclarationIndex", () => {
       write("Bad\u001B[31m.cs", "throw\n");
       await make().ready();
       const message = String(warn.mock.calls[0][0]);
-      expect(message).toContain("first: Bad\\u{1B}[31m.cs");
+      expect(message).toContain(String.raw`first: Bad\u{1B}[31m.cs`);
       expect(message).not.toContain(root);
       expect(message).not.toContain("\u001B");
     });

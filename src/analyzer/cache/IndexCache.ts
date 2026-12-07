@@ -484,14 +484,12 @@ export async function restoreOrBuildIndex(
 
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
     // Checked before the rebuild below overwrites the damaged file.
-    const unreadable = restored || !cache ? [] : cache.unreadableFiles();
-    // A link, a pipe or a directory in place of the file is refused even when the reverse index restored.
-    if (cache?.declarationsRefused()) pushOnce(unreadable, DECLARATIONS_FILE);
+    const unreadable = unreadableCacheFiles(cache, restored);
     // A payload that parses but cannot be used (a malformed entry) is as unreadable as a truncated one; another schema is only old.
     const otherVersion: string[] = [];
     if (declarations !== null && !declarationsUsable) pushOnce(isOtherSchema(declarations) ? otherVersion : unreadable, DECLARATIONS_FILE);
     // Refused unread: say so even when the reverse index restored (the declarations are rebuilt either way).
-    const tooLarge = declarations === null && cache?.declarationsTooLarge() ? [DECLARATIONS_FILE] : [];
+    const tooLarge = tooLargeCacheFiles(cache, declarations);
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
     const cacheWarning = describeCacheProblems(unreadable, otherVersion, tooLarge);
     if (cacheWarning) outcome.cacheWarning = cacheWarning;
@@ -503,6 +501,18 @@ export async function restoreOrBuildIndex(
   } finally {
     release();
   }
+}
+
+/** The cache files that cannot be used; a link, a pipe or a directory in place of declarations.json counts even when the reverse index restored. */
+function unreadableCacheFiles(cache: IndexCache | null | undefined, restored: boolean): string[] {
+  const unreadable = restored || !cache ? [] : cache.unreadableFiles();
+  if (cache?.declarationsRefused()) pushOnce(unreadable, DECLARATIONS_FILE);
+  return unreadable;
+}
+
+/** declarations.json refused unread for its size: the null `declarations` alone cannot tell it from a missing file. */
+function tooLargeCacheFiles(cache: IndexCache | null | undefined, declarations: string | null): string[] {
+  return declarations === null && cache?.declarationsTooLarge() ? [DECLARATIONS_FILE] : [];
 }
 
 const cacheNames = (files: string[]): string => files.map((file) => ".graph-it/cache/" + file).join(", ");

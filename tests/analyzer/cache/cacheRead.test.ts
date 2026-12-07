@@ -66,7 +66,7 @@ describe("readCacheFile", () => {
   });
 
   it.skipIf(process.platform === "win32")("refuses a named pipe at once instead of waiting for a writer", () => {
-    execFileSync("mkfifo", [path.join(dir, "p.json")]);
+    execFileSync("/usr/bin/mkfifo", [path.join(dir, "p.json")]);
     expect(code(() => readCacheFile(path.join(dir, "p.json"), 1024))).toBe("ECACHE_NOT_REGULAR");
     expect(cacheFileRefusal(path.join(dir, "p.json"), 1024)).toBe("ECACHE_NOT_REGULAR");
   });
