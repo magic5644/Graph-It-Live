@@ -26,7 +26,8 @@ import {
   type ResolvedElements,
   type WorkspaceArchitectureCheck,
 } from "./architectureRules";
-import { assignUnits, buildArchitectureUnits, type UnitAssignment, type UnitSource } from "./architectureUnits";
+import { assignUnits, buildArchitectureUnits, byCodeUnit, type UnitAssignment, type UnitSource } from "./architectureUnits";
+import { DotnetSolutionError, readDotnetGraph, type DotnetGraph } from "./dotnetProjects";
 import { matchesWildcard } from "./unitRoles";
 
 /** Element unit of the files no element selects: never dropped, always warned about. */
@@ -119,7 +120,36 @@ function elementAssignment(config: ArchitectureConfig, files: readonly string[],
       ? [`$.elements: ${filesOf.get(UNMATCHED_UNIT)!.length} ${filesOf.get(UNMATCHED_UNIT)!.length === 1 ? "file matches" : "files match"} no element; drawn in unit "${UNMATCHED_UNIT}"`]
       : []),
   ];
-  return { assignment: { unitOf, names, folders, kinds: detected.kinds }, elementOf, warnings };
+  const projectUnits = elementProjectUnits(detected, unitOf);
+  const assignment: UnitAssignment = { unitOf, names, folders, kinds: detected.kinds, ...(detected.dotnet === undefined ? {} : { projectUnits, dotnet: detected.dotnet }) };
+  return { assignment, elementOf, warnings };
+}
+
+/** Project folder -> the element unit holding most of the files detected in it (ties by code unit); none for a project with no file in an element. */
+function elementProjectUnits(detected: UnitAssignment, unitOf: ReadonlyMap<string, string>): Map<string, string> {
+  const counts = new Map<string, Map<string, number>>();
+  for (const [file, element] of unitOf) {
+    const unit = detected.unitOf.get(file)!;
+    if (element === UNMATCHED_UNIT) continue;
+    const forUnit = counts.get(unit) ?? new Map<string, number>();
+    forUnit.set(element, (forUnit.get(element) ?? 0) + 1);
+    counts.set(unit, forUnit);
+  }
+  const projectUnits = new Map<string, string>();
+  for (const [folder, unit] of detected.projectUnits ?? []) {
+    const best = [...counts.get(unit) ?? []].sort(([leftKey, left], [rightKey, right]) => right - left || byCodeUnit(leftKey, rightKey))[0];
+    if (best !== undefined) projectUnits.set(folder, best[0]);
+  }
+  return projectUnits;
+}
+
+/** Throws when .NET project files exist and no unit can be drawn from them: the message names the first failing file. */
+function assertDrawable(dotnet: DotnetGraph, files: number): void {
+  if (files > 0 || dotnet.projects.length > 0) return;
+  const first = dotnet.warnings.find((warning) => /\.(?:csproj|slnx?)$/i.test(warning.file)) ?? dotnet.warnings[0];
+  throw new DotnetSolutionError(first === undefined
+    ? "No readable .NET project found. Fix the project files or remove them."
+    : `No readable .NET project in ${first.file}: ${first.reason.replace(/\.$/, "")}. Fix the file or remove it.`);
 }
 
 /** Whether a rule checks a file pair: forbid/allowOnly by source membership, noCycles across detected projects or instances. */
@@ -232,7 +262,10 @@ function revised(units: ArchitectureUnits, check: WorkspaceArchitectureCheck): A
  */
 export function declaredStructure(graph: ArchitectureGraph, workspaceRoot: string, config?: ArchitectureConfig) {
   const paths = graph.nodes.map((node) => node.relativePath);
-  const detected = assignUnits(workspaceRoot, paths, config === undefined ? [] : declaredUnitPatterns(config));
+  const project = readDotnetGraph(workspaceRoot);
+  const dotnet = project.found ? project : undefined;
+  if (dotnet !== undefined) assertDrawable(dotnet, paths.length);
+  const detected = assignUnits(workspaceRoot, paths, config === undefined ? [] : declaredUnitPatterns(config), dotnet);
   const detectedUnits = buildArchitectureUnits(graph, workspaceRoot, detected, config?.roles);
   if (config === undefined) return { units: detectedUnits, assignment: detected, detected };
 

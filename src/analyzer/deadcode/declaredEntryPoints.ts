@@ -7,6 +7,7 @@
 import path from "node:path";
 import { getRelativePath, normalizePath } from "../../shared/path";
 import { isPathWithinRoot } from "../../shared/pathSecurity";
+import { maskXml } from "../architecture/dotnetProjects";
 import { maskNonCode } from "../utils/maskNonCode";
 import { deployModuleName } from "./deadCodeConfidence";
 
@@ -523,8 +524,11 @@ function csprojEntries(manifest: Manifest, rel: string, sources: EntryPointSourc
     const otherDir = path.posix.dirname(other.file);
     return path.posix.basename(other.file) === "Directory.Build.props" && (otherDir === dir || dir.startsWith(`${otherDir}/`));
   });
-  const test = TEST_PROJECT.test(manifest.text) || props.some((other) => /<IsTestProject>\s*true/i.test(other.text));
-  const published = !test && !EXE_PROJECT.test(manifest.text) && ![manifest, ...props].some((other) => NOT_PACKABLE.test(other.text)) && [manifest, ...props].some((other) => NUGET_MARKERS.test(other.text));
+  // A commented-out `<PackageId>` or `<IsTestProject>` says nothing: read the masked text.
+  const texts = [manifest, ...props].map((other) => maskXml(other.text));
+  const [own, ...propTexts] = texts;
+  const test = TEST_PROJECT.test(own) || propTexts.some((text) => /<IsTestProject>\s*true/i.test(text));
+  const published = !test && !EXE_PROJECT.test(own) && !texts.some((text) => NOT_PACKABLE.test(text)) && texts.some((text) => NUGET_MARKERS.test(text));
   if (!test && !published) return;
   const nested = sources.manifests
     .filter((other) => other.file.endsWith(".csproj"))

@@ -118,6 +118,9 @@ describe("ReviewCache", () => {
       ["the architecture config, git-ignored", () => write("graphit.architecture.json", "{\"rules\":[]}\n")],
       ["the architecture baseline, git-ignored", () => write("graphit.architecture.baseline.json", "{}\n")],
       [".graphitignore, git-ignored", () => write(".graphitignore", "src/b.ts\n")],
+      ["an edited tracked .csproj (a ProjectReference added)", () => write("src/A/A.csproj", "<Project><ItemGroup><ProjectReference Include=\"../B/B.csproj\" /></ItemGroup></Project>\n"), () => { write("src/A/A.csproj", "<Project />\n"); git("add", "src/A/A.csproj"); git("commit", "-m", "project"); }],
+      ["an untracked .csproj", () => write("src/C/C.csproj", "<Project />\n")],
+      ["an edited untracked .sln", () => write("App.sln", "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"B\", \"b.csproj\", \"{1}\"\nEndProject\n"), () => write("App.sln", "\n")],
     ];
 
     it.each(inputs)("%s", async (_name, change, setup) => {

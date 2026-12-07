@@ -634,3 +634,37 @@ describe("declaredEntryPoints - Go, Java, C# (#699)", () => {
     ]);
   });
 });
+
+describe("declaredEntryPoints - commented-out .csproj markers (#894)", () => {
+  const entries = (libText: string, propsText?: string) => {
+    const root = normalizePath(path.resolve("/ws"));
+    const at = (relative: string) => `${root}/${relative}`;
+    const input: EntryPointSources = {
+      rootDir: root,
+      files: new Set([at("Lib/Api.cs")]),
+      manifests: [
+        { file: at("Lib/Lib.csproj"), text: libText },
+        ...(propsText === undefined ? [] : [{ file: at("Directory.Build.props"), text: propsText }]),
+      ],
+      pythonAll: new Map(),
+      rustPubMods: new Map(),
+      rustAttributed: new Map(),
+      deployRefs: new Map(),
+      goPackages: new Map(),
+      javaPackages: new Map(),
+      javaServices: new Map(),
+    };
+    return [...collectDeclaredEntryPoints(input).entryPoints.keys()].map((file) => file.slice(root.length + 1));
+  };
+
+  it("does not count a commented-out PackageId or CDATA text as package metadata", () => {
+    expect(entries("<Project><!-- <PackageId>Lib</PackageId> --></Project>")).toEqual([]);
+    expect(entries("<Project><Target><![CDATA[<PackageId>Lib</PackageId>]]></Target></Project>")).toEqual([]);
+    expect(entries("<Project />", "<Project><!-- <PackageTags>x</PackageTags> --></Project>")).toEqual([]);
+  });
+
+  it("still counts a real PackageId, and ignores a commented-out IsTestProject or IsPackable false", () => {
+    expect(entries("<Project><PropertyGroup><PackageId>Lib</PackageId></PropertyGroup></Project>")).toEqual(["Lib/Api.cs"]);
+    expect(entries("<Project><PropertyGroup><PackageId>Lib</PackageId></PropertyGroup><!-- <IsPackable>false</IsPackable><IsTestProject>true</IsTestProject> --></Project>")).toEqual(["Lib/Api.cs"]);
+  });
+});
