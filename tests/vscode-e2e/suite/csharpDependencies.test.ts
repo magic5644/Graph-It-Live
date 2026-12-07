@@ -1,9 +1,11 @@
 import * as assert from 'node:assert';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
   BYSTANDER, CONSUMER, CSHARP_UNIT, DECLARING, RENAMED, bystanderSource, consumerSource, declaringSource,
 } from '../fixtures/csharpDependencies.fixture';
-import { getContextKey, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
+import { getContextKey, getIndexStatus, lmToolsSupported, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
 
 /**
  * #886: C# file edges follow the declared types. Every step below ends where a cold index of the same files ends
@@ -85,29 +87,64 @@ suite('C# dependencies by declared type (#886)', function () {
     await settleFileEvents([folder], () => vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false }));
   });
 
-  test('the consumer depends on the file declaring its type, not on the other files of the namespace', async () => {
+  test('AC14.10 and AC14.11 the consumer depends on the file declaring its type, not on the other files of the namespace', async () => {
     await expectState('with the declaring file', DECLARING);
   });
 
-  test('editing the declaring file so it no longer declares the type drops the edge; restoring it brings it back', async () => {
+  test('AC14.10 and AC14.11 editing the declaring file so it no longer declares the type drops the edge; restoring it brings it back', async () => {
     await settleFileEvents([uri(DECLARING)], () => write(DECLARING, declaringSource('Welcomer')));
     await expectState('after the declaration was renamed', undefined);
     await settleFileEvents([uri(DECLARING)], () => write(DECLARING, declaringSource()));
     await expectState('after the declaration came back', DECLARING);
   });
 
-  test('renaming the declaring file moves the edge to the new file', async () => {
+  test('AC14.10 and AC14.11 renaming the declaring file moves the edge to the new file', async () => {
     await settleFileEvents([uri(DECLARING), uri(RENAMED)], () => vscode.workspace.fs.rename(uri(DECLARING), uri(RENAMED)));
     await expectState('after the file was renamed', RENAMED);
   });
 
-  test('deleting the declaring file drops the edge', async () => {
+  test('AC14.10 and AC14.11 deleting the declaring file drops the edge', async () => {
     await settleFileEvents([uri(RENAMED)], () => vscode.workspace.fs.delete(uri(RENAMED), { useTrash: false }));
     await expectState('after the declaring file was deleted', undefined);
   });
 
-  test('creating a file that declares the type brings the edge back', async () => {
+  test('AC14.10 and AC14.11 creating a file that declares the type brings the edge back', async () => {
     await settleFileEvents([uri(DECLARING)], () => write(DECLARING, declaringSource()));
     await expectState('after a declaring file was created', DECLARING);
+  });
+
+  test('AC20.1 a binary .cs file is skipped and named by the index status, the other files stay graphed', async function () {
+    if (!lmToolsSupported()) this.skip();
+    const binary = `${CSHARP_UNIT}/Models/Binary.cs`;
+    const skipped = async () => (await getIndexStatus<{ skippedFiles?: { files: Array<{ file: string }>; warning: string } }>()).skippedFiles;
+    // The event hub's own failure (it names the file) is what the idle signal reports for a file the index cannot analyze.
+    await assert.rejects(
+      settleFileEvents([uri(binary)], () => vscode.workspace.fs.writeFile(uri(binary), Uint8Array.from([0x4d, 0x5a, 0, 0, 0xff, 0xfe, 0, 0]))),
+      /could not analyze changed file: .*Binary\.cs/,
+    );
+    try {
+      await waitUntil(async () => (await skipped())?.files.some(item => item.file.endsWith('Models/Binary.cs')) === true, 'the binary file in the skipped files', 30_000);
+      assert.match((await skipped())?.warning ?? '', /Binary\.cs/);
+      await expectState('with a binary file next to the declaring file', DECLARING);
+    } finally {
+      await settleFileEvents([uri(binary)], () => vscode.workspace.fs.delete(uri(binary), { useTrash: false }));
+    }
+    await waitUntil(async () => (await skipped()) === undefined, 'the skipped files list to empty', 30_000);
+  });
+
+  test('AC20.2 a C# file outside the workspace shows no edge to workspace files', async () => {
+    const outside = vscode.Uri.file(path.join(os.tmpdir(), `graph-it-outside-${process.pid}.cs`));
+    await vscode.workspace.fs.writeFile(outside, Buffer.from(consumerSource));
+    try {
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(outside));
+      await sleep(2000);
+      const files = await fileGraphFiles();
+      assert.ok(!files.some(file => file.startsWith(CSHARP_UNIT.toLowerCase())), `no workspace C# file expected, got ${JSON.stringify(files)}`);
+      assert.ok(files.some(file => file.endsWith('.cs')), `the outside file itself is shown, got ${JSON.stringify(files)}`);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+      await vscode.workspace.fs.delete(outside, { useTrash: false });
+      await openGraphFor(CSHARP_UNIT, 'App', 'Program.cs');
+    }
   });
 });

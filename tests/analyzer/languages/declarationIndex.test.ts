@@ -177,7 +177,7 @@ describe("DeclarationIndex", () => {
       expect(index.workspaceWide()).toEqual([]);
     });
 
-    it("maps Windows-style keys, drive case and separators, to one entry on every OS", async () => {
+    it("AC13.1 maps Windows-style keys, drive case and separators, to one entry on every OS", async () => {
       const index = new DeclarationIndex<TestFact>({
         root: "C:\\Repo", extractor: lines, reader: new FileReader(), prepare: () => Promise.resolve(), isSource: (name) => name.endsWith(".cs"),
       });

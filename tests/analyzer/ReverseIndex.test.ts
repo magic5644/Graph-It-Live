@@ -365,7 +365,7 @@ describe('ReverseIndex', () => {
             expect(restored!.getFileHash('/test/project/src/a.ts')).toEqual({ mtime: 1234567890, size: 1024 });
         });
 
-        it('rejects a version 9 file: C# edges were folder-based then (#886)', () => {
+        it('AC16.3 rejects a version 9 file (1.26.x): C# edges were folder-based then (#886)', () => {
             const serialized = index.serialize();
             serialized.version = 9;
 
