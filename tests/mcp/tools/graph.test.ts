@@ -42,15 +42,16 @@ describe("graph tools", () => {
 
   describe("executeCrawlDependencyGraph", () => {
     it("answers a skipped entry file whose name holds a control character with the skipped error, not an empty graph", async () => {
-      const name = "Odd\u001B[31m.cs";
-      const entryFile = await createTempFile(tempDir, name, "class A {}");
+      // Windows refuses control characters in file names; U+202E is a legal format character there.
+      const [odd, shown] = process.platform === "win32" ? ["\u202E", String.raw`\u{202E}`] : ["\u001B", String.raw`\u{1B}`];
+      const entryFile = await createTempFile(tempDir, `Odd${odd}[31m.cs`, "class A {}");
       const spiderMock = {
-        getSkippedFiles: () => [{ file: String.raw`Odd\u{1B}[31m.cs`, reason: "nested too deep" }],
+        getSkippedFiles: () => [{ file: `Odd${shown}[31m.cs`, reason: "nested too deep" }],
         crawl: vi.fn(),
       };
       setupWorkerState(spiderMock);
 
-      await expect(executeCrawlDependencyGraph({ entryFile })).rejects.toThrow(String.raw`Odd\u{1B}[31m.cs was skipped by the analysis: nested too deep`);
+      await expect(executeCrawlDependencyGraph({ entryFile })).rejects.toThrow(`Odd${shown}[31m.cs was skipped by the analysis: nested too deep`);
       expect(spiderMock.crawl).not.toHaveBeenCalled();
     });
 

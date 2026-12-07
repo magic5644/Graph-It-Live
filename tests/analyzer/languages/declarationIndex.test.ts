@@ -144,12 +144,14 @@ describe("DeclarationIndex", () => {
     });
 
     it("names the first skipped file relative to the root and without control characters, never by absolute path", async () => {
-      write("Bad\u001B[31m.cs", "throw\n");
+      // Windows refuses control characters in file names; U+202E is a legal format character there.
+      const [odd, shown] = process.platform === "win32" ? ["\u202E", String.raw`\u{202E}`] : ["\u001B", String.raw`\u{1B}`];
+      write(`Bad${odd}[31m.cs`, "throw\n");
       await make().ready();
       const message = String(warn.mock.calls[0][0]);
-      expect(message).toContain(String.raw`first: Bad\u{1B}[31m.cs`);
+      expect(message).toContain(`first: Bad${shown}[31m.cs`);
       expect(message).not.toContain(root);
-      expect(message).not.toContain("\u001B");
+      expect(message).not.toContain(odd);
     });
 
     it("writes nothing into the workspace", async () => {
