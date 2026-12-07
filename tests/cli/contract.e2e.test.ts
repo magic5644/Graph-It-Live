@@ -205,6 +205,9 @@ describe.skipIf(!distExists)("CLI user contract (E2E)", { timeout: TIMEOUT_MS },
     const reordered = cli(["path", "--communities", "louvain", "src/a.ts", "--format", "json"]);
     expect(reordered.status, reordered.stderr).toBe(0);
     expect(JSON.parse(reordered.stdout).nodeCount).toBeGreaterThan(0);
+    // path --help states the depth a run without --maxDepth really uses.
+    expect(JSON.parse(reordered.stdout).maxDepth).toBe(50);
+    expect(getCommandHelp("path")).toContain("(default: 50)");
   });
 
   it("prints the matrix as tables, and holds the output, view and command rules", () => {
