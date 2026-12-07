@@ -958,6 +958,8 @@ In `text` and `markdown`: a **Config warnings** table when a config was read, th
 | `roleCounts` | units per role, in role priority order (see [Roles](architecture.md#roles) for the evidence of each role) |
 | `totals` | `files`, `fileEdges`, `intraUnitEdges`, `interUnitEdges` |
 
+**.NET projects:** with `.sln`, `.slnx` or `.csproj` files and no declared elements, the units are the projects (see [.NET solutions and projects](architecture-view.md#net-solutions-and-projects)). The Units table gets a **Group** column (solution folders) and the Unit edges and matrix tables an **Origin** column (`observed`, `declared`, `both`) when a project reference exists. `unitEdges` carry `origin` and `declaredIn` (absent = observed), `units` carry `group`, `projectFile`, `solution`, and `projectWarnings` (`file`, `reason`) lists the project files skipped or partly read. The command exits 1 when no .NET project can be drawn.
+
 With `--from <unit key> --to <unit key>` (both required, `--level units` only), the output is the evidence of that unit edge instead: `from` and `to` (the units), `kind` (`down`, `upward` or `cycle`; absent when the units are not linked) and every file `pairs` (`source` imports `target`), sorted by target then source path, with `page.total` equal to the edge's `fileEdgeCount`.
 
 These are the pairs the Architecture view lists when a unit edge is clicked. A key may be typed with `\` on Windows; an unknown unit is an error.
@@ -1052,6 +1054,8 @@ How the rules read:
 - Only `graphit.architecture.json` and `graphit.architecture.baseline.json` at the workspace root are read by the view; `--config` and `--baseline` name others for the CLI and MCP.
 
 The config is validated before anything runs: unknown keys, rules naming unknown elements, empty patterns, a missing kind or duplicate rule names are rejected with the JSON path of each error (`graphit.architecture.json: $.rules[0].from[1]: unknown element "web"`). Files larger than 256 KB (32 MB for a baseline) are refused, and `--config` / `--baseline` must stay inside the workspace. The published schema, [`schemas/architecture.schema.json`](../schemas/architecture.schema.json), gives completion in editors through `$schema`.
+
+**.NET project file warnings:** in a .NET workspace the check reads the project files with the rules' config (`--config`) and lists those it skipped or only partly read: the verdict line ends with `, K project file warnings`, `text` and `markdown` add a **Project file warnings** section, `json` and `toon` a `projectWarnings` array (`file`, `reason`), `sarif` one tool execution notification each. Warnings never change the exit code; exit 1 only when no .NET project can be drawn.
 
 **Output** (`text`, the default): a report to read in a terminal. The verdict line (passed or failed, config, baseline), the totals, a rules table, then the new violations grouped by rule (`importing/file.ts:line → target/file.ts`, with the rule's `reason`), the accepted ones counted, the resolved ones listed, and at the end the unmatched files and config warnings. `--verbose` also lists the accepted violations and the analysis `context`; `json` and `toon` carry every field. Paths always use `/`.
 
@@ -2760,6 +2764,7 @@ Pass `--minConfidence=medium` or `--minConfidence=low` to list more than the def
 | `group` | `group` | the group, its `files`, and its `incoming` / `outgoing` group edges |
 | `from` + `to` | `evidence` | the distinct file `pairs` (`source` imports `target`) behind that group edge; empty when the groups are not linked |
 | `level: "units"` + `from` + `to` (unit keys) | `evidence` | the file `pairs` behind that unit edge, sorted by target then source, with the edge `kind`; `page.total` equals its `fileEdgeCount` |
+| `level: "units"` in a .NET workspace | as `units` | `unitEdges[].origin` (`observed`, `declared`, `both`) and `declaredIn`; `units[].group`; `projectWarnings` capped at 50 with `projectWarningsTotal`, `projectWarningsTruncated` and `projectWarningsNext` (run `graph-it check-architecture` for all) |
 | `view: "matrix"` | `matrix` | the dependency structure matrix of the level: rows by layer, non-zero cells paged by `offset`/`limit`, per-row `Ce`/`Ca`/instability with their formula, cycles, as [`architecture --matrix`](#architecture) |
 | `view: "coupling"` | `coupling` | `coupledPairs` (`aToB`, `bToA`, `mutual`, heaviest first) and `bridgingFiles` (files importing into 2 or more other rows), each with up to 3 evidence file pairs, as [`architecture --coupling`](#architecture) |
 | `folder` (with any of the above) | as above | the same views one [folder level](#folder-levels) down, plus `folder` and `nestedGroups`; group ids and `revision` belong to that level |

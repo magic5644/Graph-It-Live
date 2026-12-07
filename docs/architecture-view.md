@@ -103,6 +103,17 @@ The *Flow* and *Seq* tabs zoom from 10% to 400%: the wheel or a pinch zooms arou
 *Fit, + four times, 100%, − twice, Fit on the* Seq *tab.*
 
 
+## .NET solutions and projects
+
+In a workspace with `.sln`, `.slnx` or `.csproj` files (and no declared elements), the units are the .NET projects, read as text: nothing is executed and no SDK is needed.
+
+- **Units:** one per `.csproj`, named after its file stem. Two `.csproj` in one folder make one unit named after the folder; a lone project at the workspace root is the `(root)` unit.
+- **Groups:** solution folders of a `.sln`/`.slnx` group their projects: a Group column in the CLI Units table, headings in the view Legend.
+- **Edges:** a `ProjectReference` is a declared edge, kept apart from the observed ones (the file pairs from `using` and type use). Each unit edge has an origin: `observed`, `declared` or `both`. A declared-only edge is dotted, reads `ref` in the matrix, and says "declared, 0 observed pairs" in `review-pr`. `graph-it architecture --level units --from <unit> --to <unit>` on it returns the origin, `declaredIn` (the referencing project file) and a note.
+- **Warnings:** a project file that is skipped or only partly read gives a warning, shown as a banner in the view, `projectWarnings` in `architecture`, `check-architecture` (also SARIF tool notifications) and `explore_architecture` (see [CLI](CLI.md#check-architecture)). Warnings never fail a check. The command exits 1 only when no .NET project can be drawn.
+- **Limits:** 2 MiB per project file, 2000 project files, 500 solution files, 64 MiB read in total, 1000 references per project, 500 warnings (then one "N more not shown"). Reads are bounded linear scanners and strings are cleaned and capped. `$(Property)` and wildcard `Include` values are warned, never expanded. Links are not followed and paths leaving the workspace are refused.
+- **Not yet:** mapping a file to its project, undeclared or unused references, per-project type resolution, `obj/` global usings (#895); `PackageReference`, `Directory.Build.props` and `Directory.Packages.props` (#896).
+
 ## Architecture rules
 
 Declare your intended architecture in `graphit.architecture.json` at the workspace root: `elements` name sets of files, `rules` say what each may import, and `roles` declare what each unit is. The view lists each rule with its violations; `graph-it check-architecture` exits with 1 on a new `error` violation, so it can gate CI, with SARIF output for code scanning and a baseline for existing code. On existing code, `graph-it init` writes the config from today's imports, so only new drift fails, and reports quick wins and the reading of the dependency matrix. See [the config file](architecture.md#the-config-file) for a complete example.
