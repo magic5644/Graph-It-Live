@@ -74,12 +74,12 @@ describe("explore_architecture level units on a .NET workspace", () => {
   });
 
   it("renders declared-only edges and warnings as Markdown, every cell escaped", async () => {
-    write("Bad|x/Bad.csproj", "<Project><ItemGroup>");
+    write("Bad[x]/Bad.csproj", "<Project><ItemGroup>");
     const text = renderToolMarkdown("graphitlive_explore_architecture", await units());
     expect(text).toContain("## Declared only (no observed use) (1)");
     expect(text).toContain("Api/Api.csproj");
     expect(text).toContain("## Project file warnings (1)");
-    expect(text).toContain(String.raw`Bad\|x/Bad.csproj`);
+    expect(text).toContain(String.raw`Bad\[x\]/Bad.csproj`);
     expect(text.split("## Unit edges")[1]?.split("##")[0] ?? "").not.toContain("Api/Api.csproj");
   });
 });
@@ -88,12 +88,14 @@ describe("explore_architecture: text from project files (#894)", () => {
   it("reaches json and markdown cleaned and capped, with the same warnings as the CLI reader", async () => {
     write("Ok/Ok.csproj", csproj());
     write("Ok/Ok.cs", "class Ok {}");
-    write("Bad\u001B[2J/[x](y)@octocat.csproj", `<${"T".repeat(400)}>`);
-    write("Bad\u001B[2J/Bad.cs", "class Bad {}");
+    // Names legal on every OS: a bidi override (Windows refuses control characters in names) and Markdown syntax.
+    write("Bad\u202E/[x](y)@octocat.csproj", `<${"T".repeat(400)}>`);
+    write("Bad\u202E/Bad.cs", "class Bad {}");
     const result = await units();
     const cli = readDotnetGraph(root).warnings;
     expect(result.projectWarnings).toEqual(cli);
-    expect(result.projectWarnings.every((warning: { file: string; reason: string }) => !/[\u0000-\u001F]/.test(warning.file + warning.reason))).toBe(true);
+    expect(result.projectWarnings.every((warning: { file: string; reason: string }) => !/[\u0000-\u001F\u202E]/.test(warning.file + warning.reason))).toBe(true);
+    expect(result.projectWarnings[0].file).toContain(String.raw`\u{202E}`);
     expect(result.projectWarnings[0].reason).toContain(`unclosed <${"T".repeat(40)}…>`);
     const text = renderToolMarkdown("graphitlive_explore_architecture", result);
     expect(text).toContain(String.raw`\[x\]\(y\)@` + "\u200Boctocat.csproj");
