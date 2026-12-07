@@ -290,7 +290,7 @@ describe("graph tools", () => {
         ...deps.map((dep) => ({ source: entryFile, target: dep })),
         ...deps.slice(1).map((dep, index) => ({ source: dep, target: deps[index] })),
       ];
-      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(async () => ({ nodes: [entryFile, ...deps], edges: graphEdges })) });
+      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile, ...deps], edges: graphEdges })) });
 
       const seenNodes: string[] = [];
       const seenEdges: string[] = [];
@@ -388,7 +388,7 @@ describe("graph tools", () => {
 
     it("reports truncated=false when the crawl fits the budget", async () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
-      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(async () => ({ nodes: [entryFile], edges: [] })) });
+      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile], edges: [] })) });
 
       const result = await executeCrawlDependencyGraph({ entryFile, tokenBudget: 4_000 });
 

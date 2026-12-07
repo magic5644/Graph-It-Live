@@ -90,8 +90,9 @@ describe("DeclarationIndex", () => {
     it("scans once under concurrent callers and awaits prepare first", async () => {
       write("A.cs", "decl N A\n");
       const order: string[] = [];
-      prepare.mockImplementation(async () => {
+      prepare.mockImplementation(() => {
         order.push("prepare");
+        return Promise.resolve();
       });
       const extract = vi.fn((content: string, intern: (text: string) => string) => {
         order.push("extract");
@@ -177,11 +178,11 @@ describe("DeclarationIndex", () => {
       expect(index.workspaceWide()).toEqual([]);
     });
 
-    it("AC13.1 maps Windows-style keys, drive case and separators, to one entry on every OS", async () => {
+    it("AC13.1 maps Windows-style keys, drive case and separators, to one entry on every OS", () => {
       const index = new DeclarationIndex<TestFact>({
-        root: "C:\\Repo", extractor: lines, reader: new FileReader(), prepare: () => Promise.resolve(), isSource: (name) => name.endsWith(".cs"),
+        root: String.raw`C:\Repo`, extractor: lines, reader: new FileReader(), prepare: () => Promise.resolve(), isSource: (name) => name.endsWith(".cs"),
       });
-      index.factsFor("C:\\Repo\\Models\\User.cs", "decl N User\n");
+      index.factsFor(String.raw`C:\Repo\Models\User.cs`, "decl N User\n");
       index.factsFor("c:/Repo/Models/User.cs", "decl N User\nname x\n");
       expect(index.lookup("N", "User").map((site) => site.file)).toEqual(["c:/Repo/Models/User.cs"]);
     });
@@ -282,9 +283,8 @@ describe("DeclarationIndex", () => {
       write(".gitignore", "obj/\n");
       const index = await trusted();
       const readdir = vi.spyOn(fsp, "readdir");
-      for (const rejected of [path.join(os.tmpdir(), "elsewhere", "X.cs"), file(".git/X.cs"), file("obj/X.GlobalUsings.g.cs")]) {
-        expect(await index.affectedBy(rejected)).toEqual([]);
-      }
+      const rejected = [path.join(os.tmpdir(), "elsewhere", "X.cs"), file(".git/X.cs"), file("obj/X.GlobalUsings.g.cs")];
+      expect(await Promise.all(rejected.map((name) => index.affectedBy(name)))).toEqual([[], [], []]);
       expect(readdir).not.toHaveBeenCalled();
     });
 
