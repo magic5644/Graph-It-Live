@@ -11,6 +11,7 @@ import {
   restoreOrBuildIndex,
   type ReverseIndexOptions,
 } from "@/analyzer/cache/IndexCache";
+import { MAX_REVERSE_INDEX_BYTES } from "@/analyzer/cache/cacheRead";
 import { DECLARATIONS_SCHEMA } from "@/analyzer/languages/declarationIndex";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
@@ -525,7 +526,7 @@ describe("IndexCache", () => {
         fs.truncateSync(file(), MAX_DECLARATIONS_BYTES + 1); // sparse: no 64 MB of real I/O
 
         expect(open().readDeclarations()).toBeNull();
-        expect(open().declarationsTooLarge()).toBe(true);
+        expect(open().refusedFiles()).toEqual([{ file: "declarations.json", refusal: "ECACHE_TOO_LARGE" }]);
         fs.rmSync(path.join(cacheDir, "reverse-index.json"), { force: true });
         const spider = createSpider();
         expect((await run(spider, open())).cacheWarning).toBe(".graph-it/cache/declarations.json above 64 MB, not read; the index was rebuilt");
@@ -533,7 +534,7 @@ describe("IndexCache", () => {
 
         fs.writeFileSync(file(), valid);
         expect(open().readDeclarations()).toBe(valid);
-        expect(open().declarationsTooLarge()).toBe(false);
+        expect(open().refusedFiles()).toEqual([]);
       });
 
       it("AC16.4 says why it rebuilds a declarations file above 64 MB even when the reverse index restores", async () => {
@@ -557,10 +558,9 @@ describe("IndexCache", () => {
         const outcome = await run(spider, open());
 
         expect(open().readDeclarations()).toBeNull();
-        expect(open().declarationsRefused()).toBe(true);
-        expect(open().declarationsTooLarge()).toBe(false);
+        expect(open().refusedFiles()).toEqual([{ file: "declarations.json", refusal: "ECACHE_NOT_REGULAR" }]);
         expect(spider.restoreDeclarations).not.toHaveBeenCalled();
-        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json unreadable (truncated?); the index was rebuilt");
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json not a regular file (a link, a pipe or a directory), not read; the index was rebuilt");
       });
 
       it("refuses a directory in place of declarations.json", async () => {
@@ -569,7 +569,26 @@ describe("IndexCache", () => {
         fs.mkdirSync(file());
 
         expect(open().readDeclarations()).toBeNull();
-        expect(open().declarationsRefused()).toBe(true);
+        expect(open().refusedFiles()).toEqual([{ file: "declarations.json", refusal: "ECACHE_NOT_REGULAR" }]);
+      });
+
+      it.skipIf(process.platform === "win32")("names a refused reverse index for what it is, not as truncated", async () => {
+        await run(withDeclarations(), open());
+        const index = path.join(cacheDir, "reverse-index.json");
+        fs.rmSync(index);
+        fs.symlinkSync("/dev/zero", index);
+
+        const outcome = await run(createSpider(), open());
+
+        expect(outcome.fromCache).toBe(false);
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/reverse-index.json not a regular file (a link, a pipe or a directory), not read; the index was rebuilt");
+      });
+
+      it("names a reverse index above its cap with the cap", async () => {
+        await run(withDeclarations(), open());
+        fs.truncateSync(path.join(cacheDir, "reverse-index.json"), MAX_REVERSE_INDEX_BYTES + 1);
+
+        expect((await run(createSpider(), open())).cacheWarning).toBe(".graph-it/cache/reverse-index.json above 256 MB, not read; the index was rebuilt");
       });
 
       it("is removed by clear()", async () => {

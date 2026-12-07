@@ -244,6 +244,19 @@ describe('BackgroundIndexingManager', () => {
         expect(spider.enableReverseIndex).toHaveBeenCalledWith('FROM_CLI');
     });
 
+    it.skipIf(process.platform === 'win32')('says why it rebuilds when reverse-index.json is refused, not that none was found', async () => {
+        (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options } });
+        const index = path.join(cacheDir(), 'reverse-index.json');
+        fs.rmSync(index);
+        fs.mkdirSync(index);
+        const { restore, spider, logger } = createManager();
+
+        await restore();
+
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('reverse-index.json not a regular file'));
+        expect(spider.enableReverseIndex).not.toHaveBeenCalled();
+    });
+
     it('does not restore declarations when none were cached', async () => {
         (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options } });
         const { restore, spider } = createManager();
