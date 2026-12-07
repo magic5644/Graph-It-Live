@@ -48,9 +48,9 @@ function couplingRows(items: unknown, field: "evidence" | "links"): Row[] {
 /** The units of explore_architecture level units as rows: the Evidence and Rules cells the CLI shows. */
 function unitRows(units: unknown): Row[] {
   return rows(units).map((unit) => {
-    const { key, name, folder, layer, role, fileCount, rules } = unit;
+    const { key, name, folder, layer, role, fileCount, rules, group } = unit;
     const evidence = Array.isArray(unit.evidence) ? evidenceCell(unit as unknown as ArchitectureUnit) : undefined;
-    return { key, name, folder, layer, role, evidence, fileCount, ...(Array.isArray(rules) ? { rules: rulesCell(rules as UnitRuleCheck[]) } : {}) };
+    return { key, name, folder, ...(group === undefined ? {} : { group }), layer, role, evidence, fileCount, ...(Array.isArray(rules) ? { rules: rulesCell(rules as UnitRuleCheck[]) } : {}) };
   });
 }
 
@@ -61,7 +61,20 @@ function unitsFrom(data: Data): string | undefined {
 }
 
 function unitEdgeRows(edges: unknown): Row[] {
-  return rows(edges).map(({ rules, ...edge }) => ({ ...edge, ...(Array.isArray(rules) ? { rules: rulesCell(rules as UnitRuleCheck[]) } : {}) }));
+  return rows(edges).filter((edge) => edge.origin !== "declared").map(({ rules, ...edge }) => ({ ...edge, ...(Array.isArray(rules) ? { rules: rulesCell(rules as UnitRuleCheck[]) } : {}) }));
+}
+
+/** The edges only a ProjectReference declares: no observed file pair, so no count column. */
+function declaredOnlyRows(edges: unknown): Row[] {
+  return rows(edges).filter((edge) => edge.origin === "declared").map(({ from, to, declaredIn, kind }) => ({ from, to, declaredIn, kind }));
+}
+
+/** Project file warnings as a table; the cap note follows when the list was cut. */
+function projectWarningLines(d: Data): string[] {
+  return [
+    ...table("Project file warnings", d.projectWarnings, ["file", "reason"]),
+    ...(d.projectWarningsTruncated === true ? [markdownText(text(d.projectWarningsNext)), ""] : []),
+  ];
 }
 type Row = Record<string, unknown>;
 
@@ -375,8 +388,10 @@ const VIEWS: Record<string, View> = {
     ...bullets(Object.entries((d.totals ?? {}) as Data)),
     ...bullets([["Units from", unitsFrom(d)]]),
     ...list("Config warnings", d.configWarnings),
-    ...table("Units", unitRows(d.units), ["key", "name", "folder", "layer", "role", "evidence", "fileCount", "rules"]),
-    ...table("Unit edges", unitEdgeRows(d.unitEdges), ["from", "to", "fileEdgeCount", "kind", "cycleKind", "ruleVerdict", "rules"]),
+    ...table("Units", unitRows(d.units), ["key", "name", "folder", "group", "layer", "role", "evidence", "fileCount", "rules"]),
+    ...table("Unit edges", unitEdgeRows(d.unitEdges), ["from", "to", "fileEdgeCount", "origin", "kind", "cycleKind", "ruleVerdict", "rules"]),
+    ...table("Declared only (no observed use)", declaredOnlyRows(d.unitEdges), ["from", "to", "declaredIn", "kind"]),
+    ...projectWarningLines(d),
     ...table("Rules", d.rules, ["name", "kind", "severity", "violations", "newViolations"]),
     ...table("Groups", d.groups, ["id", "key", "label", "fileCount", "internalEdgeCount"]),
     ...table("Group edges", d.groupEdges, ["fromLabel", "toLabel", "fileEdgeCount"]),

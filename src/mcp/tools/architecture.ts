@@ -14,6 +14,7 @@ import { architectureCoupling } from "../../analyzer/architecture/architectureCo
 import { groupLevel, unitLevel, type ArchitectureLevel } from "../../analyzer/architecture/architectureMatrix";
 import { checkWorkspaceArchitecture } from "../../analyzer/architecture/architectureRules";
 import { folderLevel } from "../../analyzer/architecture/architectureUnits";
+import type { ArchitectureUnits } from "../../shared/architecture-model";
 import { loadWorkspaceUnits } from "../../analyzer/architecture/workspaceUnits";
 import { defaultDiagramFile, diagramLevel } from "../../analyzer/diagram/diagramStyle";
 import { readDiagramSpec, specFlowRequest, specLevel, specSequenceRequest, type LoadedSpec } from "../../analyzer/diagram/diagramSpecImport";
@@ -47,11 +48,12 @@ export async function executeExploreArchitecture(
     const { units, assignment } = await loadWorkspaceUnits(graph, rootDir);
     if (params.view !== undefined) return exploreLevel(unitLevel(graph, units, assignment.unitOf), params.view, { ...params, units: true });
     if (params.from !== undefined && params.to !== undefined) {
-      return exploreUnitEvidence(graph, units, assignment.unitOf, { ...params, from: String(params.from), to: String(params.to) });
+      const evidence = exploreUnitEvidence(graph, units, assignment.unitOf, { ...params, from: String(params.from), to: String(params.to) });
+      return { ...evidence, ...declaredNote(units, evidence.from.key, evidence.to.key) };
     }
     // Where the units come from and the config's verdicts, as graph-it architecture --level units --format json reports them.
     const { unitsFrom, configFile, baselineFile, configWarnings, rules } = units;
-    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules };
+    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules, ...cappedProjectWarnings(units.projectWarnings) };
   }
   if (params.folder !== undefined) {
     const { graph: level, nestedGroups } = folderLevel(await loadWorkspaceUnits(graph, rootDir), params.folder);
@@ -60,6 +62,28 @@ export async function executeExploreArchitecture(
   }
   if (params.view !== undefined) return exploreLevel(groupLevel(graph), params.view, params);
   return exploreArchitecture(graph, params);
+}
+
+/** Project file warnings returned in full up to this many; the rest stays behind graph-it check-architecture. */
+export const PROJECT_WARNINGS_CAP = 50;
+
+/** The .NET project file warnings (none: no key, so a non-.NET response is unchanged), capped, with how to read the rest. */
+function cappedProjectWarnings(warnings: ArchitectureUnits["projectWarnings"]) {
+  if (warnings === undefined || warnings.length === 0) return {};
+  if (warnings.length <= PROJECT_WARNINGS_CAP) return { projectWarnings: warnings };
+  return {
+    projectWarnings: warnings.slice(0, PROJECT_WARNINGS_CAP),
+    projectWarningsTotal: warnings.length,
+    projectWarningsTruncated: true,
+    projectWarningsNext: `Showing ${PROJECT_WARNINGS_CAP} of ${warnings.length} project file warnings: run graph-it check-architecture to list every one.`,
+  };
+}
+
+/** A declared-only edge has no file pair to page: say so, and name the referencing project file, instead of an unexplained empty list. */
+function declaredNote(units: ArchitectureUnits, from: string, to: string) {
+  const edge = units.unitEdges.find((candidate) => candidate.from === from && candidate.to === to);
+  if (edge?.origin === undefined) return {};
+  return { origin: edge.origin, declaredIn: edge.declaredIn, ...(edge.origin === "declared" ? { note: "Declared ProjectReference only: no file import crosses this edge, so there are no file pairs." } : {}) };
 }
 
 /** The matrix or coupling view of one level (units, a folder's groups or the groups), paged. */
