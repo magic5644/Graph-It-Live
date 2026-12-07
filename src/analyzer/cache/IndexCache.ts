@@ -373,7 +373,8 @@ export class IndexCache {
    */
   unreadableFiles(): string[] {
     const isUnparsable = (file: string): boolean => {
-      if (file === DECLARATIONS_FILE && this.declarationsTooLarge()) return true;
+      // Never parsed: restoreOrBuildIndex reports it as too large.
+      if (file === DECLARATIONS_FILE && this.declarationsTooLarge()) return false;
       try {
         JSON.parse(fs.readFileSync(path.join(this.dir, file), "utf-8"));
         return false;
@@ -387,7 +388,8 @@ export class IndexCache {
     return unreadable;
   }
 
-  private declarationsTooLarge(): boolean {
+  /** declarations.json is above MAX_DECLARATIONS_BYTES: readDeclarations() refuses it unread. */
+  declarationsTooLarge(): boolean {
     try {
       return fs.statSync(path.join(this.dir, DECLARATIONS_FILE)).size > MAX_DECLARATIONS_BYTES;
     } catch {
@@ -482,8 +484,10 @@ export async function restoreOrBuildIndex(
     // A payload that parses but cannot be used (a malformed entry) is as unreadable as a truncated one; another schema is only old.
     const otherVersion: string[] = [];
     if (declarations !== null && !declarationsUsable) pushOnce(isOtherSchema(declarations) ? otherVersion : unreadable, DECLARATIONS_FILE);
+    // Refused unread: say so even when the reverse index restored (the declarations are rebuilt either way).
+    const tooLarge = declarations === null && cache?.declarationsTooLarge() ? [DECLARATIONS_FILE] : [];
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
-    const cacheWarning = describeCacheProblems(unreadable, otherVersion);
+    const cacheWarning = describeCacheProblems(unreadable, otherVersion, tooLarge);
     if (cacheWarning) outcome.cacheWarning = cacheWarning;
     Object.assign(outcome, skippedOf(spider));
 
@@ -504,10 +508,11 @@ function skippedOf(spider: Spider): Pick<CachedIndexOutcome, "skippedFiles"> {
 }
 
 /** What the cache files that could not be used were, and that the index was rebuilt; undefined when all were usable. */
-function describeCacheProblems(unreadable: string[], otherVersion: string[]): string | undefined {
+function describeCacheProblems(unreadable: string[], otherVersion: string[], tooLarge: string[]): string | undefined {
   const problems = [
     ...(unreadable.length > 0 ? [`${cacheNames(unreadable)} unreadable (truncated?)`] : []),
     ...(otherVersion.length > 0 ? [`${cacheNames(otherVersion)} from another version`] : []),
+    ...(tooLarge.length > 0 ? [`${cacheNames(tooLarge)} above ${MAX_DECLARATIONS_BYTES / (1024 * 1024)} MB, not read`] : []),
   ];
   return problems.length > 0 ? `${problems.join("; ")}; the index was rebuilt` : undefined;
 }
