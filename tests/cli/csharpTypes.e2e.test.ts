@@ -83,6 +83,10 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("CLI on C# types (#886)", { timeout:
       const warm = cli(root, "scan");
       expect(warm.stderr).toContain("Bin.cs");
       expect(warm.stdout).toContain("indexedFiles: 5");
+      // Listed once, capped, under skippedFiles; never again under warmup.
+      const status = JSON.parse(cli(root, "scan", "--format", "json", "--reindex").stdout);
+      expect(status.skippedFiles).toMatchObject({ count: 1, files: [{ file: "Bin.cs" }] });
+      expect(status.warmup).not.toHaveProperty("skippedFiles");
 
       const entry = cli(root, "path", "Bin.cs");
       expect(entry.status).toBe(1);

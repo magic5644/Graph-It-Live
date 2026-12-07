@@ -85,6 +85,25 @@ describe.skipIf(!distExists)("MCP tools over graph-it serve (E2E)", { timeout: 1
     }
   });
 
+  it("AC18.5 reports a binary .cs file once, capped, in get_index_status and not again under warmup (#886)", async () => {
+    const csDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cs-skip-")));
+    try {
+      fs.writeFileSync(path.join(csDir, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+      fs.writeFileSync(path.join(csDir, "A.cs"), "namespace N { public class A {} }\n");
+      fs.writeFileSync(path.join(csDir, "Bin.cs"), "MZ\0\0garbage");
+      const { child, callTool } = await startMcpSession(DIST_ENTRY, csDir, csDir);
+      try {
+        const status = JSON.parse((await callTool("graphitlive_get_index_status", { response_format: "json" })).content[0].text).data;
+        expect(status.skippedFiles).toMatchObject({ count: 1, files: [{ file: "Bin.cs", reason: "binary (NUL bytes)" }] });
+        expect(status.warmup).not.toHaveProperty("skippedFiles");
+      } finally {
+        await closeSession(child);
+      }
+    } finally {
+      fs.rmSync(csDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  });
+
   it("answers every listed tool without an unexpected error", async () => {
     const a = path.join(tmpDir, "src/a.ts");
     const b = path.join(tmpDir, "src/b.ts");
