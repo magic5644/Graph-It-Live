@@ -1,6 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import {
-  chainRootsIn, encodeChain, flattenChain, inactiveTest, isChainType, namespaceNames, typeDeclarations, usingParts,
+  assertNesting, chainRootsIn, encodeChain, flattenChain, inactiveTest, isChainType, namespaceNames, typeDeclarations, usingParts,
   type CSharpGlobalUsing, type CSharpIndex,
 } from "./csharpSyntax";
 import {
@@ -64,6 +64,7 @@ function identifiersOf(node: Node): string[] {
 }
 
 function extractFacts(root: Node, intern: (text: string) => string): Facts {
+  assertNesting(root);
   const isInactive = inactiveTest(root);
   const declares = new Map<string, Facts["declares"][number]>();
   for (const decl of typeDeclarations(root, isInactive)) {

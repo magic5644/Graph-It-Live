@@ -12,14 +12,15 @@ const MAX_NAMED = 5;
 export const MAX_REPORTED_FILES = 50;
 
 /** The only reasons a skipped file is reported with: an error message can carry an absolute path, so it is never shown. */
-const REASONS = ['binary (NUL bytes)', 'unreadable', 'too large', 'parse error'] as const;
+const REASONS = ['binary (NUL bytes)', 'unreadable', 'too large', 'nested too deep', 'parse error'] as const;
 
 /** Why a file was skipped, as one word of the fixed vocabulary. */
 export function skipReason(error: unknown): string {
   const { code, message } = SpiderError.fromError(error);
   if (code === SpiderErrorCode.FILE_TOO_LARGE) return 'too large';
   if (code !== SpiderErrorCode.PARSE_ERROR) return 'unreadable';
-  return message.includes('(NUL bytes)') ? 'binary (NUL bytes)' : 'parse error';
+  if (message.includes('(NUL bytes)')) return 'binary (NUL bytes)';
+  return message.includes('nested too deep') ? 'nested too deep' : 'parse error';
 }
 
 /** A control, format or line-separator character (ESC, newline, bidi override, zero width) written visibly as `\u{1B}`. */
