@@ -1,11 +1,14 @@
 import path from "node:path";
-import { Parser } from "web-tree-sitter";
+import { Parser, type Tree } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
 import { bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
+
+/** Source text whose scan trees may wait for binding: about 100 MB of WASM tree at worst. */
+const KEPT_TREES_BUDGET_CHARS = 4_000_000;
 
 /**
  * C# dependency parser backed by tree-sitter WASM: a file depends on the files declaring the types it names (#886).
@@ -19,6 +22,9 @@ export class CSharpParser implements ILanguageAnalyzer {
   private readonly extensionPath?: string;
   private initPromise: Promise<void> | null = null;
   private index: CSharpIndex | null = null;
+  /** Trees of the declaration scan, by source text, until the file is bound (one parse per file, #886 A2). */
+  private readonly keptTrees = new Map<string, Tree>();
+  private keptChars = 0;
 
     constructor(rootDir?: string, extensionPath?: string) {
     this.fileReader = new FileReader();
@@ -75,8 +81,38 @@ export class CSharpParser implements ILanguageAnalyzer {
       prepare: () => this.ensureInitialized(),
       isSource: CSharpParser.isCSharpSource,
       parse: (content) => this.parser?.parse(content) ?? null,
+      keep: (content, tree) => this.keepTree(content, tree),
     });
     return this.index;
+  }
+
+  /** Holds a scan tree for the binding pass, oldest first out past the budget (the trees live in WASM memory). */
+  private keepTree(content: string, tree: Tree): boolean {
+    if (content.length > KEPT_TREES_BUDGET_CHARS || this.keptTrees.has(content)) return false;
+    this.keptChars += content.length;
+    this.keptTrees.set(content, tree);
+    for (const [text, old] of this.keptTrees) {
+      if (this.keptChars <= KEPT_TREES_BUDGET_CHARS) break;
+      this.keptTrees.delete(text);
+      this.keptChars -= text.length;
+      old.delete();
+    }
+    return true;
+  }
+
+  private takeTree(content: string): Tree | null {
+    const tree = this.keptTrees.get(content);
+    if (!tree) return this.parser?.parse(content) ?? null;
+    this.keptTrees.delete(content);
+    this.keptChars -= content.length;
+    return tree;
+  }
+
+  /** Frees the trees nobody bound (files outside the Spider's index, a cancelled build). */
+  releaseKeptTrees(): void {
+    for (const tree of this.keptTrees.values()) tree.delete();
+    this.keptTrees.clear();
+    this.keptChars = 0;
   }
 
   /** The predicate `detectLanguage` applies: `Foo.CS` is C#, a `.csproj` is not (#887). */
@@ -106,7 +142,7 @@ export class CSharpParser implements ILanguageAnalyzer {
     if (!this.parser) return [];
     index.factsFor(actualPath, content);
 
-    const tree = this.parser.parse(content);
+    const tree = this.takeTree(content);
     if (!tree) return [];
     try {
       return bindUses(tree.rootNode, actualPath, index);

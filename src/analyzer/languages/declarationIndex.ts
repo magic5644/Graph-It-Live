@@ -159,7 +159,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     if (!this.scanned || !this.dirty) return null;
     const entries = [...this.entries.entries()]
       .sort(([a], [b]) => byCodeUnit(a, b))
-      .map(([file, entry]) => [normalizePath(path.relative(this.root, file)), entry]);
+      .map(([file, entry]) => [this.relativeEntryPath(file), entry]);
     return JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries });
   }
 
@@ -200,16 +200,30 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     };
   }
 
+  /** Entry keys are normalized and inside the root: slicing the root off equals path.relative without its cost. */
+  private relativeEntryPath(file: string): string {
+    const prefix = `${this.root}/`;
+    return file.startsWith(prefix) ? file.slice(prefix.length) : normalizePath(path.relative(this.root, file));
+  }
+
+  /** Root + relative path of a persisted entry; throws when it leaves the root. A plain `a/b.cs` skips the path helpers (3000 calls on a warm run). */
+  private resolveEntryPath(relative: string): string {
+    if (!this.root.endsWith("/") && /^(?:[\w.-]+\/)*[\w.-]+$/.test(relative) && !relative.split("/").some((segment) => segment === "." || segment === "..")) {
+      return `${this.root}/${relative}`;
+    }
+    const file = normalizePath(path.join(this.root, relative));
+    const outside = path.relative(this.root, file);
+    if (outside === ".." || outside.startsWith(`..${path.sep}`) || path.isAbsolute(outside)) throw new Error("entry outside the root");
+    return file;
+  }
+
   private parsePayload(data: string): Array<[string, FileDeclarations<W>]> {
     const payload = JSON.parse(data) as { schema?: unknown; entries?: unknown };
     if (payload?.schema !== DECLARATIONS_SCHEMA || !Array.isArray(payload.entries)) throw new Error("schema mismatch");
     return payload.entries.map((item: unknown) => {
       const [relative, entry] = item as [unknown, FileDeclarations<W>];
       if (typeof relative !== "string" || !isFileDeclarations(entry)) throw new Error("malformed entry");
-      const file = normalizePath(path.join(this.root, relative));
-      const outside = path.relative(this.root, file);
-      if (outside === ".." || outside.startsWith(`..${path.sep}`) || path.isAbsolute(outside)) throw new Error("entry outside the root");
-      return [file, this.interned(entry)];
+      return [this.resolveEntryPath(relative), this.interned(entry)];
     });
   }
 

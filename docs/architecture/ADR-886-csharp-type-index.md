@@ -335,3 +335,21 @@ Measured with A1 (two interleaved runs): Serilog `scan.warm` +10 %, `scan.afterE
 - Each entry also stores `mtime` and `size`. When both match the file on disk, the entry is reused without a read, the same staleness rule as `ReverseIndex.isFileStale` (an edit keeping both is a known limit shared with the reverse index). The hash stays the guard once a file is read.
 - The VS Code extension restores and saves `declarations.json` through the same `IndexCache` path as the CLI and MCP (`BackgroundIndexingManager`).
 - The acceptance of point 5 is unchanged. Whatever remains above it after this follow-up is reported to the human with the numbers.
+
+### A2: one parse per file when cold, cheaper path work (2026-12-07, override round)
+
+Causes measured after A1 follow-up: cold = two parses per `.cs` (declaration scan, then binding); warm = path helpers in the report walk (`relativeToRoot`, `normalizePath`, `path.relative` per edge end) on the larger, correct C# edge set, and per-entry `path.join` + `path.relative` when restoring `declarations.json`.
+- Cold: the declaration extractor may hand its tree to the parser (`keep`). `CSharpParser` holds it by source text until `parseImports` binds that file, so each file is parsed once per cold build (and once after an edit). Budget 4 000 000 characters of source (oldest tree deleted first, WASM memory bounded); a file past the budget, or a restored (warm) index, parses at bind time as before. `LanguageService.releaseWorkspace` frees the rest. Interning is unchanged: no tree-sitter text is kept in the index.
+- Warm: `buildArchitectureGraph` memoizes the relative path per build (`relativeByPath`, scoped to the accumulator); `cascadeFiles` memoizes its test-file verdict per run; `isFrameworkRoute` computes the relative path only for folders that have a framework; `DeclarationIndex` slices the root off entry keys instead of `path.relative` when serializing, and joins plain relative paths by concatenation when restoring (a path with `.`/`..` segments or odd characters still goes through `path.join` and the in-root check).
+
+Measured, CLI p50, 2 interleaved runs each, `main` against the branch (3000-file generated corpus, Serilog v4.2.0):
+
+| Metric | csharp main | csharp branch | csharp-generated main | csharp-generated branch |
+| --- | --- | --- | --- | --- |
+| scan.cold | 698 / 681 ms | 1212 / 1213 ms (+69 %) | 3183 / 3154 ms | 1825 / 1864 ms (-41 %) |
+| scan.warm | 504 / 482 ms | 538 / 542 ms (+8 %) | 531 / 526 ms | 544 / 548 ms (+3 %) |
+| scan.afterEdit | 524 / 500 ms | 574 / 573 ms (+10 %) | 549 / 545 ms | 589 / 600 ms (+9 %) |
+| init.warm | 468 / 457 ms | 504 / 515 ms (+10 %) | 1069 / 1068 ms | 1143 / 1143 ms (+7 %) |
+| init.cold | 1013 / 984 ms | 1616 / 1634 ms (+61 %) | 4339 / 4293 ms | 2880 / 2914 ms (-33 %) |
+
+Before A2 (previous round): Serilog cold +116 %, warm +17 %, afterEdit +21 %, init.warm +24 %; generated warm +12-15 %, afterEdit +18-22 %, init.warm +21-31 %. Acceptance of A1 point 5 is met. Remaining warm cost is the larger C# edge set (about 35 ms Serilog, 75 ms generated), which is the correct result, not repeated work.

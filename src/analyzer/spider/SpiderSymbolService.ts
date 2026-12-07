@@ -1372,7 +1372,16 @@ export class SpiderSymbolService {
     isGitignored: IgnoreMatcher,
     excluded: ExcludedFile[],
   ): Promise<UnreferencedFile[]> {
-    const isTest = (file: string): boolean => isTestFile(this.relativeToRoot(file));
+    // Per run: the cascade asks again for every importer each round.
+    const testVerdicts = new Map<string, boolean>();
+    const isTest = (file: string): boolean => {
+      let verdict = testVerdicts.get(file);
+      if (verdict === undefined) {
+        verdict = isTestFile(this.relativeToRoot(file));
+        testVerdicts.set(file, verdict);
+      }
+      return verdict;
+    };
     // An export-less file (main.ts) or one written to run as a program (`if __name__ == "__main__"`) is most often an
     // entry point no manifest declares: it is listed but keeps what it imports alive, or a whole application would follow it.
     // A file something may still load (a computed import reaches it, a deploy manifest names it) starts none either.

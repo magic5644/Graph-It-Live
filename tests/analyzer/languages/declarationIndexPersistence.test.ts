@@ -145,6 +145,7 @@ describe("DeclarationIndex persistence (#886 A1)", () => {
     ["another schema", (data: string) => data.replace(`"schema":${DECLARATIONS_SCHEMA}`, '"schema":999')],
     ["a malformed entry", () => JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries: [["A.cs", { hash: 1 }]] })],
     ["an entry outside the root", () => JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries: [["../x.cs", { hash: "h", declares: [], scopes: [], names: [], workspaceWide: [] }]] })],
+    ["an entry climbing out through a subfolder", () => JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries: [["sub/../../x.cs", { hash: "h", declares: [], scopes: [], names: [], workspaceWide: [] }]] })],
   ])("ignores a payload that is %s and scans from scratch", async (_label, damage) => {
     const data = await persisted();
     const { index, extractor } = make();
@@ -154,6 +155,18 @@ describe("DeclarationIndex persistence (#886 A1)", () => {
 
     expect(extractor.extract).toHaveBeenCalledTimes(2);
     expect(index.lookup("", "A")).toHaveLength(1);
+  });
+
+  it("round-trips an entry in a subfolder with its relative path", async () => {
+    fs.mkdirSync(path.join(root, "sub", "deep"), { recursive: true });
+    write("sub/deep/C.cs", "decl C\n");
+    const data = await persisted();
+    expect(JSON.parse(data).entries.map(([relative]: [string]) => relative)).toContain("sub/deep/C.cs");
+    const { index, extractor } = make();
+    expect(index.restore(data)).toBe(true);
+    await index.ready();
+    expect(extractor.extract).not.toHaveBeenCalled();
+    expect(index.lookup("", "C").map((site) => site.file)).toEqual([file("sub/deep/C.cs")]);
   });
 
   it("ignores a payload once the scan has run", async () => {

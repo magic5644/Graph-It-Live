@@ -110,15 +110,53 @@ describe("CSharpParser", { timeout: 30_000 }, () => {
       expect(await parser.parseImports(path.join(root, "A.cs"))).toEqual([]);
     });
 
-    it("AC16.5 parses a file twice when cold, once to index and once to bind, then once per call", async () => {
-      const parser = workspace({ "A.cs": "namespace N { class A { } }\n" });
+    const spyParse = async (parser: CSharpParser) => {
       const inner = parser as unknown as { ensureInitialized(): Promise<void>; parser: { parse: (content: string) => unknown } };
       await inner.ensureInitialized();
-      const parse = vi.spyOn(inner.parser, "parse");
+      return vi.spyOn(inner.parser, "parse");
+    };
+
+    it("AC16.5 (A2) parses each file once when cold, the scan's tree is bound, then once per later call", async () => {
+      const files = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`F${i}.cs`, `namespace N { class F${i} { F${(i + 1) % 5} next; } }\n`]));
+      const parser = workspace(files);
+      const parse = await spyParse(parser);
+      const edges: string[][] = [];
+      for (const name of Object.keys(files)) edges.push((await parser.parseImports(path.join(root, name))).map((dep) => dep.module));
+      expect(parse).toHaveBeenCalledTimes(5);
+      expect(edges).toEqual([["N.F1"], ["N.F2"], ["N.F3"], ["N.F4"], ["N.F0"]]);
+      await parser.parseImports(path.join(root, "F0.cs"));
+      expect(parse).toHaveBeenCalledTimes(6);
+    });
+
+    it("A2 keeps the same edges when the kept trees are freed or over budget", async () => {
+      const content = "namespace N { class A { B b; } class B { } }\n";
+      const parser = workspace({ "A.cs": content });
+      const kept = parser as unknown as { keptTrees: Map<string, unknown>; keptChars: number };
+      await spyParse(parser);
       await parser.parseImports(path.join(root, "A.cs"));
-      expect(parse).toHaveBeenCalledTimes(2);
-      await parser.parseImports(path.join(root, "A.cs"));
-      expect(parse).toHaveBeenCalledTimes(3);
+      expect(kept.keptTrees.size).toBe(0);
+      const fresh = workspace({ "A.cs": content });
+      await spyParse(fresh);
+      await fresh.resolvePaths("x.cs", "N.A");
+      const freshKept = fresh as unknown as { keptTrees: Map<string, unknown>; keptChars: number };
+      expect(freshKept.keptTrees.size).toBe(1);
+      fresh.releaseKeptTrees();
+      expect(freshKept.keptTrees.size).toBe(0);
+      expect(freshKept.keptChars).toBe(0);
+      expect((await fresh.parseImports(path.join(root, "A.cs"))).map((dep) => dep.module)).toEqual(["N.B"]);
+    });
+
+    it("A2 evicts the oldest kept tree past the budget and still binds that file", async () => {
+      const big = (name: string) => `namespace N { class ${name} { } }\n// ${"x".repeat(2_500_000)}\n`;
+      const parser = workspace({ "A.cs": big("A"), "B.cs": big("B"), "U.cs": "namespace N { class U { A a; B b; } }\n" });
+      const kept = parser as unknown as { keptTrees: Map<string, unknown> };
+      const parse = await spyParse(parser);
+      await parser.resolvePaths("x.cs", "N.U");
+      expect(kept.keptTrees.size).toBeLessThanOrEqual(2);
+      const before = parse.mock.calls.length;
+      const modules = (await parser.parseImports(path.join(root, "U.cs"))).map((dep) => dep.module);
+      expect(modules).toEqual(["N.A", "N.B"]);
+      expect(parse.mock.calls.length).toBeGreaterThan(before - 1);
     });
 
     it("reports the index revision, 0 before the first scan", async () => {
