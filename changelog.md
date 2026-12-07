@@ -8,12 +8,14 @@
 - **One-time cache rebuild.** The reverse index is version 10: every existing `.graph-it` cache rebuilds once.
 - **C# declarations are cached** (#886). `.graph-it/cache/declarations.json` keeps what each `.cs` file declares and writes: a warm run (CLI, MCP) parses no unchanged file for the type index, re-extracts only changed files, and the first change after a warm start re-resolves only the files that use the names it touched. A truncated file is rebuilt with the usual cache warning. The VS Code extension does not read it yet.
 - Markdown tables escape `<` and `>` (C# generics).
+- **Cache files are read through link-safe, bounded reads.** A file that is not a regular file (a link, a pipe, a directory) or is above its cap is not read; the index is rebuilt and the file is named with the reason (CLI, MCP `get_index_status`, VS Code log).
 - **C# 12 syntax parses** (#886). The C# grammar is `tree-sitter-c-sharp` 0.24 (was 0.20): class primary constructors (`class R(Db db, IOptions<Opts> o)`) and tuple aliases give edges, and a type is never declared from the recovery of a syntax error. Other languages keep `tree-sitter-wasms`. A declaration or use inside a syntax error gives no edge.
 
 ### Added
 
 - **Ambiguous C# type names are reported**: no edge, and `get_index_status` returns `ambiguousCount` and `ambiguousExamples` (`file`, `specifier`, `name`, `line`, `candidates`, `candidateFiles`) in `unresolvedImports`.
 - The CLI warns when a cache file is unreadable: `Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
+- **Skipped files are named.** `skippedFiles` (CLI `scan`, MCP `get_index_status`) lists each file with its reason, capped at 50 entries (`count` keeps the total). A C# file nested past 128 levels of types, namespaces and local functions is skipped and named (nested too deep).
 
 ### Known limits
 
