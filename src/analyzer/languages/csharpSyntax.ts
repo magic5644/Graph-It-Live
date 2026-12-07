@@ -1,4 +1,5 @@
 import type { Node } from "web-tree-sitter";
+import { SpiderError, SpiderErrorCode } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
 import type { DeclarationIndex, WorkspaceFact } from "./declarationIndex";
 
@@ -177,13 +178,6 @@ function hasMissingPart(node: Node): boolean {
   return node.isMissing || (node.childForFieldName("name")?.isMissing ?? false);
 }
 
-/** A declaration the grammar could not read whole (inside an `ERROR` node, or with a missing part) is no fact: recovery guesses. */
-export function isBroken(node: Node): boolean {
-  if (hasMissingPart(node)) return true;
-  for (let up = node.parent; up; up = up.parent) if (up.type === "ERROR") return true;
-  return false;
-}
-
 export function fileScopedOf(unit: Node): Node | null {
   return unit.namedChildren.find((child) => child.type === "file_scoped_namespace_declaration") ?? null;
 }
@@ -254,6 +248,31 @@ function walkEnclosing(root: Node, visit: (node: Node, outer: Enclosing, keys: r
         keys.pop();
         displays.pop();
       }
+    },
+  );
+}
+
+/** Binding costs grow with the nesting of types, namespaces and local functions (real code stays under 20 levels): past this a file is skipped, not analysed. */
+export const MAX_NESTING = 128;
+
+/** Throws a parse error when types, namespaces (one level per dotted segment) and local functions nest deeper than `MAX_NESTING`. Iterative, and blind to expression depth. */
+export function assertNesting(root: Node): void {
+  const opened: number[] = [];
+  let depth = 0;
+  traverse(
+    root,
+    (node) => {
+      let levels = 0;
+      if (NAMESPACES.has(node.type)) levels = namespaceName(node).split(".").length;
+      else if (TYPE_DECLARATIONS[node.type] || node.type === "local_function_statement") levels = 1;
+      opened.push(levels);
+      depth += levels;
+      if (depth > MAX_NESTING) {
+        throw new SpiderError(`C# source nested too deep (more than ${MAX_NESTING} levels of types, namespaces and local functions)`, SpiderErrorCode.PARSE_ERROR);
+      }
+    },
+    () => {
+      depth -= opened.pop() ?? 0;
     },
   );
 }
@@ -360,8 +379,24 @@ export function inactiveRanges(root: Node): Array<[number, number]> {
   return ranges;
 }
 
+/** The ranges sorted and merged once, so a query is a binary search, not a scan of every range. */
 export function inactiveTest(root: Node): (index: number) => boolean {
-  const ranges = inactiveRanges(root);
-  if (ranges.length === 0) return () => false;
-  return (index) => ranges.some(([start, end]) => index >= start && index < end);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of inactiveRanges(root).toSorted((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return (index) => {
+    let low = 0;
+    let high = merged.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const [start, end] = merged[mid];
+      if (index < start) high = mid - 1;
+      else if (index >= end) low = mid + 1;
+      else return true;
+    }
+    return false;
+  };
 }

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTreeSitterHarness } from "../callgraph/treeSitterHarness";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
-import { inactiveRanges, isBroken, namespaceNames, typeDeclarations } from "@/analyzer/languages/csharpSyntax";
+import { inactiveRanges, inactiveTest, MAX_NESTING, namespaceNames, typeDeclarations } from "@/analyzer/languages/csharpSyntax";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { resolveFileImports } from "@/analyzer/utils/resolveFileImports";
 
@@ -69,24 +69,6 @@ describe("C# declarations and uses are never read from an ERROR node", { timeout
 
   /** An unclosed `if (` makes the grammar wrap the declarations that follow in an ERROR node. */
   const BROKEN = "namespace N { class A { void M() { if (x { } } class D { Target t; } }";
-
-  it("flags a declaration inside an ERROR node and one with a missing name", () => {
-    const tree = parse(BROKEN);
-    try {
-      expect(tree.rootNode.descendantsOfType("ERROR").length).toBeGreaterThan(0);
-      const classes = tree.rootNode.descendantsOfType("class_declaration");
-      expect(classes.length).toBeGreaterThan(0);
-      expect(classes.every((node) => isBroken(node))).toBe(true);
-    } finally {
-      tree.delete();
-    }
-    const unnamed = parse("class { }");
-    try {
-      expect(unnamed.rootNode.descendantsOfType("class_declaration").every((node) => isBroken(node))).toBe(true);
-    } finally {
-      unnamed.delete();
-    }
-  });
 
   it("records no declaration from inside an ERROR node, and keeps the ones read in full", () => {
     expect(declared(BROKEN)).toEqual([]);
@@ -164,9 +146,40 @@ describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => 
     }
   });
 
-  it("indexes and binds a file nested 2000 levels deep", async () => {
+  it("answers inactive-region queries by binary search: 20000 #if blocks, and the edges of each range", () => {
+    const blocks = "#if X\nint inactive;\n#endif\nint active;\n".repeat(20_000);
+    const tree = parse(blocks);
+    try {
+      const started = Date.now();
+      const isInactive = inactiveTest(tree.rootNode);
+      const uses = tree.rootNode.descendantsOfType("identifier").map((identifier) => [identifier.text, isInactive(identifier.startIndex)]);
+      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      expect(uses.filter(([name]) => name === "inactive").every(([, inactive]) => inactive === true)).toBe(true);
+      expect(uses.filter(([name]) => name === "active").every(([, inactive]) => inactive === false)).toBe(true);
+    } finally {
+      tree.delete();
+    }
+  });
+
+  it("includes the first character after a directive head and excludes the end of the range", () => {
+    const source = "#if X\nclass A {}\n#else\nclass B {}\n#endif\nclass C {}\n";
+    const tree = parse(source);
+    try {
+      const isInactive = inactiveTest(tree.rootNode);
+      const [[start, end]] = inactiveRanges(tree.rootNode);
+      expect([isInactive(start - 1), isInactive(start), isInactive(end - 1), isInactive(end)]).toEqual([false, true, true, false]);
+      expect(isInactive(source.indexOf("class A"))).toBe(true);
+      expect(isInactive(source.indexOf("class B"))).toBe(false);
+      expect(isInactive(source.indexOf("class C"))).toBe(false);
+      expect(inactiveTest(parse("class Z {}").rootNode)(0)).toBe(false);
+    } finally {
+      tree.delete();
+    }
+  });
+
+  it("indexes and binds a file nested to the limit", async () => {
     fs.writeFileSync(path.join(root, "Target.cs"), "public class Target { }");
-    fs.writeFileSync(path.join(root, "Deep.cs"), nested((level) => `class D${level} {`, "Target t;"));
+    fs.writeFileSync(path.join(root, "Deep.cs"), Array.from({ length: MAX_NESTING }, (_, level) => `class D${level} {`).join(" ") + ` Target t;${" }".repeat(MAX_NESTING)}`);
     const started = Date.now();
     const { edges } = await edgesOf(root, "Deep.cs");
     expect(Date.now() - started).toBeLessThan(BOUND_MS);

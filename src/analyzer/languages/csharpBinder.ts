@@ -3,7 +3,7 @@ import { normalizePath } from "../../shared/path";
 import type { Dependency } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
 import {
-  chainRootsIn, decodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
+  assertNesting, chainRootsIn, decodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
   type Chain, type CSharpIndex, type Seg,
 } from "./csharpSyntax";
 
@@ -571,5 +571,6 @@ class Binder {
  * (`MyApp.Repo<T>`, or `A.U | B.U` when ambiguous), sorted by (line, column) of its first use.
  */
 export function bindUses(root: Node, filePath: string, index: CSharpIndex): Dependency[] {
+  assertNesting(root);
   return new Binder(root, index).run(filePath);
 }
