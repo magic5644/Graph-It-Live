@@ -73,6 +73,7 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     expect(JSON.parse((error as CliError).output ?? "{}").version).toBe("2.1.0");
     await expect(run([], runtimeOf(root), "csv")).rejects.toMatchObject({ exitCode: 4 });
     expect(JSON.parse(toSarif({ configFile: "c.json", rules: [], violations: [] })).runs[0].results).toEqual([]);
+    expect(JSON.parse(toSarif({ configFile: "c.json", rules: [], violations: [] })).runs[0]).not.toHaveProperty("invocations");
   });
 
   it("adds the project file warnings of a .NET workspace to the report, json and text, without failing", async () => {
@@ -81,6 +82,19 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     expect(json.passed).toBe(true);
     expect(json.projectWarnings).toEqual([expect.objectContaining({ file: "A/A.csproj", reason: expect.stringContaining("malformed .csproj") })]);
     expect(await run([], runtimeOf(root), "text")).toContain("1 project file warning");
+    const sarif = JSON.parse(await run([], runtimeOf(root), "sarif")) as { runs: Array<{ results: unknown[]; invocations: Array<{ toolExecutionNotifications: Array<{ level: string; message: { text: string } }> }> }> };
+    expect(sarif.runs[0].results).toEqual([]);
+    expect(sarif.runs[0].invocations[0].toolExecutionNotifications).toEqual([
+      expect.objectContaining({ level: "warning", message: { text: expect.stringMatching(/^A\/A\.csproj: malformed \.csproj/) } }),
+    ]);
+  });
+
+  it("reports the references the elements cannot draw, as graph-it architecture does", async () => {
+    const root = writeWorkspace("graph-it-check-elements-", { ...PAIR, "graphit.architecture.json": '{"elements":{"a":{"path":"A/"}},"rules":[]}' });
+    roots.push(root);
+    startWorker(root);
+    const json = JSON.parse(await run([], runtimeOf(root), "json")) as { projectWarnings?: Array<{ file: string; reason: string }> };
+    expect(json.projectWarnings).toEqual([{ file: "A/A.csproj", reason: "1 project reference(s) not drawn: a project is in no element" }]);
   });
 
   it("omits projectWarnings when every project file reads, and for a workspace with no project file", async () => {

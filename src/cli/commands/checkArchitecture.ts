@@ -69,6 +69,7 @@ function sarifResult(violation: ArchitectureViolation, ruleIndex: number, reason
 type SarifCheck = Pick<WorkspaceArchitectureCheck, "configFile"> & {
   rules: readonly Pick<ArchitectureRuleSummary, "name" | "kind" | "severity" | "reason">[];
   violations: readonly ArchitectureViolation[];
+  projectWarnings?: readonly { file: string; reason: string }[];
 };
 
 /**
@@ -97,18 +98,30 @@ export function toSarif(check: SarifCheck, tool = "graph-it check-architecture")
         const index = ruleIndex.get(violation.rule)!;
         return sarifResult(violation, index, check.rules[index].reason);
       }),
+      // Skipped project files are tool notifications, not rule results: code scanning lists them apart.
+      ...(check.projectWarnings === undefined ? {} : {
+        invocations: [{
+          executionSuccessful: true,
+          toolExecutionNotifications: check.projectWarnings.map((warning) => ({
+            level: "warning",
+            message: { text: `${warning.file}: ${warning.reason}` },
+            locations: [{ physicalLocation: { artifactLocation: { uri: warning.file } } }],
+          })),
+        }],
+      }),
     }],
   };
   return JSON.stringify(sarif, null, 2);
 }
 
 /**
- * The .NET project files the reader skipped. Only a workspace holding a .sln/.slnx/.csproj pays for the unit build,
- * with no config (rules never read units), which also throws (DotnetSolutionError, exit 1) when none of them can be drawn: never an empty success.
+ * The .NET project files the reader skipped, and the references the units cannot draw. Only a workspace holding a
+ * .sln/.slnx/.csproj pays for the unit build, with the rules' config so elements-mode warnings match graph-it architecture.
+ * It also throws (DotnetSolutionError, exit 1) when none of the project files can be drawn: never an empty success.
  */
-async function projectWarningsOf(graph: Parameters<typeof loadWorkspaceUnits>[0], workspaceRoot: string) {
+async function projectWarningsOf(graph: Parameters<typeof loadWorkspaceUnits>[0], workspaceRoot: string, options: { config?: string; baseline?: string }) {
   if (!readDotnetGraph(workspaceRoot).found) return {};
-  const { units } = await loadWorkspaceUnits(graph, workspaceRoot, { config: false });
+  const { units } = await loadWorkspaceUnits(graph, workspaceRoot, options);
   return units.projectWarnings === undefined ? {} : { projectWarnings: units.projectWarnings };
 }
 
@@ -141,7 +154,7 @@ export async function run(args: string[], runtime: CliRuntime, format: CliOutput
     return formatOutput({ baselineFile: file, violations: check.violations.length, rules: check.rules.map(({ name, violations }) => ({ name, violations })) }, format === "sarif" ? "json" : format, "check-architecture");
   }
 
-  const check = { ...await checkWorkspaceArchitecture(graph, workspaceRoot, { config, baseline }), ...await projectWarningsOf(graph, workspaceRoot) };
+  const check = { ...await checkWorkspaceArchitecture(graph, workspaceRoot, { config, baseline }), ...await projectWarningsOf(graph, workspaceRoot, { config, baseline }) };
   const output = renderCheck(check, format, verbose);
   if (!check.passed) {
     throw new CliError(
