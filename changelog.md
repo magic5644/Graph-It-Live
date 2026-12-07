@@ -13,13 +13,14 @@
 
 ### Added
 
+- **.NET projects are units** (#894). `.sln`, `.slnx` and `.csproj` files are read as text (nothing runs): one unit per project, solution folders as groups, `ProjectReference` as declared edges apart from observed ones (`origin`, dotted `ref` edge, matrix `ref` cell), and project file warnings in the view, `architecture`, `check-architecture` (JSON, toon, SARIF) and `explore_architecture`. See [docs/architecture-view.md](docs/architecture-view.md#net-solutions-and-projects).
 - **Ambiguous C# type names are reported**: no edge, and `get_index_status` returns `ambiguousCount` and `ambiguousExamples` (`file`, `specifier`, `name`, `line`, `candidates`, `candidateFiles`) in `unresolvedImports`.
 - The CLI warns when a cache file is unreadable: `Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
 - **Skipped files are named.** `skippedFiles` (CLI `scan`, MCP `get_index_status`) lists each file with its reason, capped at 50 entries (`count` keeps the total). A C# file nested past 128 levels of types, namespaces and local functions is skipped and named (nested too deep).
 
 ### Known limits
 
-Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file. Project boundaries (`.csproj`) come with #887.
+Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file. File to project mapping, undeclared or unused references, per-project resolution and `obj/` global usings (#895); `PackageReference`, `Directory.Build.props` and `Directory.Packages.props` (#896).
 
 ## v1.26.3
 
