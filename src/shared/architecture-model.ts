@@ -137,6 +137,21 @@ export interface ArchitectureUnit {
   evidence: UnitRoleInfo["evidence"];
   /** forbid/allowOnly rules whose `from` names this unit's element, over the pairs leaving it. */
   rules?: UnitRuleCheck[];
+  /** .NET unit that is a project folder: its solution folder path ("A / B"). */
+  group?: string;
+  /** .NET unit that is a project folder: the workspace-relative `.csproj`. */
+  projectFile?: string;
+  /** .NET unit that is a project folder: the solution file name that lists it. */
+  solution?: string;
+}
+
+/** Where a unit edge comes from: seen in the code, declared by a ProjectReference, or both. */
+export type UnitEdgeOrigin = "observed" | "declared" | "both";
+
+/** A project file the .NET reader skipped or only partly read; `file` is workspace-relative with `/`, `reason` one line. */
+export interface ProjectFileWarning {
+  file: string;
+  reason: string;
 }
 
 /** `upward`: to a unit at the same or a higher layer; `cycle`: both units in one cycle. */
@@ -162,6 +177,10 @@ export interface ArchitectureUnitEdge {
   rules?: UnitRuleCheck[];
   /** Worst verdict of `rules`; absent without rules. */
   ruleVerdict?: UnitRuleCheck["verdict"];
+  /** Omitted = observed. `declared`: ProjectReference only (`fileEdgeCount` 0). */
+  origin?: UnitEdgeOrigin;
+  /** The referencing `.csproj` (workspace-relative), when `origin` is declared or both. */
+  declaredIn?: string;
 }
 
 /** Units, layers and unit → unit edges of an architecture graph (buildArchitectureUnits). */
@@ -185,6 +204,8 @@ export interface ArchitectureUnits {
   configWarnings?: string[];
   /** Every rule of the config with its totals; absent without rules. */
   rules?: ArchitectureRuleSummary[];
+  /** .NET project files skipped or partly read; omitted when none. Never capped here. */
+  projectWarnings?: ProjectFileWarning[];
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +251,8 @@ export interface MatrixCell {
   typeOnlyEdgeCount?: number;
   /** Above the diagonal: the row imports a row placed after it. */
   upward: boolean;
+  /** Omitted = observed. */
+  origin?: UnitEdgeOrigin;
 }
 
 export interface ArchitectureMatrix<Id extends number | string = number | string> {
