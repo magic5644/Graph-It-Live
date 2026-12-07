@@ -498,7 +498,7 @@ export class SignatureAnalyzer {
         this.handleAddedMember(interfaceName, newMember, breakingChanges, nonBreakingChanges);
         continue;
       }
-      this.handleChangedMember(interfaceName, oldMember, newMember, breakingChanges);
+      this.handleChangedMember(interfaceName, oldMember, newMember, breakingChanges, nonBreakingChanges);
     }
   }
 
@@ -526,11 +526,15 @@ export class SignatureAnalyzer {
     oldMember: InterfaceMemberInfo,
     newMember: InterfaceMemberInfo,
     breakingChanges: BreakingChange[],
+    nonBreakingChanges: string[],
   ): void {
     // Two literal sets decide by their members (one spelling may change meaning, two spellings may agree); else the text.
     const literalSets = oldMember.literals !== undefined && newMember.literals !== undefined;
     const changed = literalSets ? oldMember.literals !== newMember.literals : oldMember.type !== newMember.type;
-    if (changed) {
+    // An object type that only gains optional properties still accepts every value built for it and reads the same.
+    if (changed && !literalSets && this.isOptionalPropertyWidening(oldMember.type, newMember.type)) {
+      nonBreakingChanges.push(`Member '${newMember.name}' gained optional properties`);
+    } else if (changed) {
       const shown = (member: InterfaceMemberInfo) => (literalSets && oldMember.type === newMember.type ? `${member.type} (${member.literals})` : member.type);
       breakingChanges.push({
         type: 'member-type-changed',
@@ -1364,6 +1368,9 @@ export class SignatureAnalyzer {
    * the new properties: `A & { b?: U }` narrows `b` when `A` already has it.
    */
   private isOptionalPropertyWidening(oldType: string, newType: string): boolean {
+    const [oldInner, newInner] = [this.readonlyArgument(oldType), this.readonlyArgument(newType)];
+    // `Readonly<…>` on both sides keeps the comparison: it changes no property's presence or type.
+    if (oldInner !== undefined && newInner !== undefined) return this.isOptionalPropertyWidening(oldInner, newInner);
     const oldParts = this.intersectionParts(oldType);
     const newParts = this.intersectionParts(newType);
     const kept = oldParts.filter((part) => newParts.includes(part));
@@ -1376,6 +1383,14 @@ export class SignatureAnalyzer {
     return oldProperties !== null && newProperties !== null && keptNames !== undefined
       && !newProperties.some((property) => keptNames.includes(property.name))
       && !this.compareInterfaces('parameter', oldProperties, newProperties).hasBreakingChanges;
+  }
+
+  /** `X` when the whole type is `Readonly<X>`, else undefined. */
+  private readonlyArgument(typeText: string): string | undefined {
+    const typeNode = this.getOrCreateSourceFile(PARAMETER_TYPE_FILE, `type T = ${typeText};`).getTypeAlias('T')?.getTypeNode();
+    if (!Node.isTypeReference(typeNode) || typeNode.getTypeName().getText() !== 'Readonly') return undefined;
+    const [argument, ...rest] = typeNode.getTypeArguments();
+    return argument !== undefined && rest.length === 0 ? argument.getText() : undefined;
   }
 
   /** The parts of an intersection type as written, or the type itself. */

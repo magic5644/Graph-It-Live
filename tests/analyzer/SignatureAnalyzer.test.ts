@@ -686,6 +686,29 @@ describe('SignatureAnalyzer', () => {
     });
   });
 
+  describe('object-literal member types', () => {
+    const member = (oldType: string, newType: string) => analyzer.analyzeBreakingChanges(
+      '/report.ts',
+      `export interface Report {\n  evidence: ${oldType};\n}\n`,
+      `export interface Report {\n  evidence: ${newType};\n}\n`,
+    ).find(result => result.symbolName === 'Report');
+
+    it('treats a member object type that gains an optional property as compatible', () => {
+      const result = member('{ total: number; pairs: string[] }', '{ total: number; pairs: string[]; declaredRow?: string }');
+      expect(result?.breakingChanges ?? []).toEqual([]);
+      expect(result?.nonBreakingChanges).toContain("Member 'evidence' gained optional properties");
+    });
+
+    it.each([
+      ['an added required property', '{ total: number }', '{ total: number; declaredRow: string }'],
+      ['a removed property', '{ total: number; pairs: string[] }', '{ total: number }'],
+      ['a retyped property', '{ total: number }', '{ total: string }'],
+      ['a non-object type', 'string', 'string | number'],
+    ])('keeps %s as a member type change', (_case, oldType, newType) => {
+      expect(member(oldType, newType)?.breakingChanges).toEqual([expect.objectContaining({ type: 'member-type-changed', symbolName: 'Report.evidence' })]);
+    });
+  });
+
   describe('object-literal parameter types', () => {
     const scan = (oldType: string, newType: string) => analyzer.analyzeBreakingChanges(
       '/options.ts',
@@ -711,6 +734,19 @@ describe('SignatureAnalyzer', () => {
       expect(scan(oldType, newType)?.breakingChanges).toEqual([
         expect.objectContaining({ type: 'parameter-type-changed' }),
       ]);
+    });
+
+    it('treats Readonly<{…}> on both sides that gains an optional property as compatible', () => {
+      const result = scan('Readonly<{ unitCap: number; cycle: number }>', 'Readonly<{ unitCap: number; declared?: { drawn: number }; cycle: number }>');
+      expect(result?.breakingChanges ?? []).toEqual([]);
+      expect(result?.nonBreakingChanges).toContain("Parameter 'options' gained optional properties");
+    });
+
+    it.each([
+      ['Readonly on one side only', '{ unitCap: number }', 'Readonly<{ unitCap: number; declared?: number }>'],
+      ['a required property inside Readonly', 'Readonly<{ unitCap: number }>', 'Readonly<{ unitCap: number; declared: number }>'],
+    ])('keeps %s as a parameter type change', (_case, oldType, newType) => {
+      expect(scan(oldType, newType)?.breakingChanges).toEqual([expect.objectContaining({ type: 'parameter-type-changed' })]);
     });
 
     const declared = (declarations: string, oldType: string, newType: string) => analyzer.analyzeBreakingChanges(
