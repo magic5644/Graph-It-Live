@@ -247,7 +247,7 @@ describe("C# type index: kinds of use (S6)", { timeout: 30_000 }, () => {
     const graph = await fixture("expressions");
     const lines = Object.fromEntries(edgesOf(graph, "Expr.cs").map((edge) => {
       const [target, rest] = edge.split("[");
-      return [target.replace(".cs", ""), Number(rest.split("@")[1].replace("]", ""))];
+      return [target.replaceAll(".cs", ""), Number(rest.split("@")[1].replaceAll("]", ""))];
     }));
     expect(lines).toEqual({
       Typeof: 5, Nameof: 6, IsType: 9, IsNot: 10, IsDecl: 11, CaseDecl: 12, AsType: 13, CastType: 14, DefaultType: 15, CatchType: 16,
