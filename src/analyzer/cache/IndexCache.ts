@@ -21,6 +21,9 @@ import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import { DECLARATIONS_SCHEMA } from "../languages/declarationIndex";
 import type { SkippedFile } from "../utils/skippedFiles";
+import {
+  cacheFileRefusal, MAX_DECLARATIONS_BYTES, MAX_REVERSE_INDEX_BYTES, MAX_SMALL_FILE_BYTES, readCacheFile,
+} from "./cacheRead";
 import { configFingerprint } from "./configFingerprint";
 import { ANALYZER_VERSION, ensureGitignore, SYMBOLS_FILE } from "./SymbolAnalysisCache";
 
@@ -45,8 +48,8 @@ const REVERSE_INDEX_FILE = "reverse-index.json";
 const CALLGRAPH_FILE = "callgraph.db";
 export const DECLARATIONS_FILE = "declarations.json";
 const LOCK_FILE = "index.lock";
-/** A declarations payload above this is refused unread: a cache folder is input, and a read holds the whole text in memory. */
-export const MAX_DECLARATIONS_BYTES = 64 * 1024 * 1024;
+const CAPS: Record<string, number> = { [REVERSE_INDEX_FILE]: MAX_REVERSE_INDEX_BYTES, [DECLARATIONS_FILE]: MAX_DECLARATIONS_BYTES };
+export { MAX_DECLARATIONS_BYTES };
 /** Sub-directory of the cached review-pr results (#840): `--reindex` clears it with the index. */
 export const REVIEW_CACHE_DIR = "review";
 
@@ -173,7 +176,7 @@ export class IndexCache {
     const meta = this.readMeta();
     if (!this.matches(meta) || !sameOptions(meta?.reverseIndexOptions, options)) return null;
     try {
-      return fs.readFileSync(path.join(this.dir, REVERSE_INDEX_FILE), "utf-8");
+      return readCacheFile(path.join(this.dir, REVERSE_INDEX_FILE), MAX_REVERSE_INDEX_BYTES).toString("utf-8");
     } catch {
       return null;
     }
@@ -183,7 +186,7 @@ export class IndexCache {
   readDeclarations(): string | null {
     if (!this.isValid() || this.declarationsTooLarge()) return null;
     try {
-      return fs.readFileSync(path.join(this.dir, DECLARATIONS_FILE), "utf-8");
+      return readCacheFile(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES).toString("utf-8");
     } catch {
       return null;
     }
@@ -344,7 +347,7 @@ export class IndexCache {
 
   private readLockHolder(lockPath: string): LockHolder | undefined {
     try {
-      const holder = JSON.parse(fs.readFileSync(lockPath, "utf-8")) as LockHolder;
+      const holder = JSON.parse(readCacheFile(lockPath, MAX_SMALL_FILE_BYTES).toString("utf-8")) as LockHolder;
       return typeof holder.pid === "number" ? holder : undefined;
     } catch {
       return undefined;
@@ -376,7 +379,7 @@ export class IndexCache {
       // Never parsed: restoreOrBuildIndex reports it as too large.
       if (file === DECLARATIONS_FILE && this.declarationsTooLarge()) return false;
       try {
-        JSON.parse(fs.readFileSync(path.join(this.dir, file), "utf-8"));
+        JSON.parse(readCacheFile(path.join(this.dir, file), CAPS[file] ?? MAX_SMALL_FILE_BYTES).toString("utf-8"));
         return false;
       } catch (error) {
         return (error as NodeJS.ErrnoException).code !== "ENOENT";
@@ -390,16 +393,17 @@ export class IndexCache {
 
   /** declarations.json is above MAX_DECLARATIONS_BYTES: readDeclarations() refuses it unread. */
   declarationsTooLarge(): boolean {
-    try {
-      return fs.statSync(path.join(this.dir, DECLARATIONS_FILE)).size > MAX_DECLARATIONS_BYTES;
-    } catch {
-      return false;
-    }
+    return cacheFileRefusal(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES) === "ECACHE_TOO_LARGE";
+  }
+
+  /** declarations.json is a link, a pipe, a directory or a device: readDeclarations() refuses it unread. */
+  declarationsRefused(): boolean {
+    return cacheFileRefusal(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES) === "ECACHE_NOT_REGULAR";
   }
 
   private readMeta(): IndexCacheMeta | undefined {
     try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir, META_FILE), "utf-8")) as IndexCacheMeta;
+      return JSON.parse(readCacheFile(path.join(this.dir, META_FILE), MAX_SMALL_FILE_BYTES).toString("utf-8")) as IndexCacheMeta;
     } catch {
       return undefined;
     }
@@ -481,6 +485,8 @@ export async function restoreOrBuildIndex(
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
     // Checked before the rebuild below overwrites the damaged file.
     const unreadable = restored || !cache ? [] : cache.unreadableFiles();
+    // A link, a pipe or a directory in place of the file is refused even when the reverse index restored.
+    if (cache?.declarationsRefused()) pushOnce(unreadable, DECLARATIONS_FILE);
     // A payload that parses but cannot be used (a malformed entry) is as unreadable as a truncated one; another schema is only old.
     const otherVersion: string[] = [];
     if (declarations !== null && !declarationsUsable) pushOnce(isOtherSchema(declarations) ? otherVersion : unreadable, DECLARATIONS_FILE);

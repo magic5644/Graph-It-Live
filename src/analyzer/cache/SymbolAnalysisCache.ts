@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { NameUses, SymbolDependency, SymbolInfo } from "../types";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
+import { MAX_SYMBOLS_BYTES, readCacheFile } from "./cacheRead";
 
 const log = getLogger("SymbolAnalysisCache");
 
@@ -183,7 +184,7 @@ export class SymbolAnalysisCache {
     let lines: string[];
     try {
       // A file rewritten with CRLF line ends (an editor, a copy) reads the same.
-      lines = fs.readFileSync(path.join(this.dir, SYMBOLS_FILE), "utf-8").split(/\r?\n/);
+      lines = readCacheFile(path.join(this.dir, SYMBOLS_FILE), MAX_SYMBOLS_BYTES).toString("utf-8").split(/\r?\n/);
       const header = JSON.parse(lines[0]) as Partial<SymbolCacheHeader>;
       if (header.schema !== SYMBOL_CACHE_SCHEMA || header.version !== ANALYZER_VERSION || header.build !== this.build) {
         return this.entries;

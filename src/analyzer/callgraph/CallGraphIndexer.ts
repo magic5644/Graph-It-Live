@@ -19,6 +19,7 @@ import type { Framework } from "@/shared/graph-types";
 import { detectCycleEdges } from "@/shared/cycleUtils";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { MAX_CALLGRAPH_BYTES, readCacheFile } from "../cache/cacheRead";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
@@ -1087,9 +1088,9 @@ export class CallGraphIndexer {
 
     let data: Buffer;
     try {
-      data = await fs.readFile(filePath);
+      data = readCacheFile(filePath, MAX_CALLGRAPH_BYTES);
     } catch {
-      return false; // file does not exist or is unreadable
+      return false; // file does not exist, is unreadable or is refused (a link, a pipe, above the cap)
     }
 
     try {
