@@ -43,7 +43,7 @@ const LOCK_POLL_MS = 250;
 const META_FILE = "meta.json";
 const REVERSE_INDEX_FILE = "reverse-index.json";
 const CALLGRAPH_FILE = "callgraph.db";
-const DECLARATIONS_FILE = "declarations.json";
+export const DECLARATIONS_FILE = "declarations.json";
 const LOCK_FILE = "index.lock";
 /** A declarations payload above this is refused unread: a cache folder is input, and a read holds the whole text in memory. */
 export const MAX_DECLARATIONS_BYTES = 64 * 1024 * 1024;

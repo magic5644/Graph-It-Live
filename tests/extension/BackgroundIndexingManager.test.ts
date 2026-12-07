@@ -35,7 +35,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type * as vscode from 'vscode';
-import { IndexCache } from '../../src/analyzer/cache/IndexCache';
+import { DECLARATIONS_FILE, IndexCache, MAX_DECLARATIONS_BYTES } from '../../src/analyzer/cache/IndexCache';
 import { BackgroundIndexingManager, type BackgroundIndexingConfig } from '../../src/extension/services/BackgroundIndexingManager';
 import type { Spider } from '../../src/analyzer/Spider';
 import type { UnresolvedImport } from '../../src/analyzer/utils/unresolvedImports';
@@ -230,6 +230,19 @@ describe('BackgroundIndexingManager', () => {
 
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('declarations.json'));
         expect(spider.enableReverseIndex).toHaveBeenCalledWith('FROM_CLI');
+    });
+
+    it('AC16.4 says why it rebuilds when declarations.json is too large to read', async () => {
+        // A real reverse index is JSON; unreadableFiles() reports the first bad file only.
+        (await openCache()).save({ reverseIndex: { data: '{"index":1}', options }, declarations: 'DECLS' });
+        fs.truncateSync(path.join(cacheDir(), DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES + 1);
+        const { restore, spider, logger } = createManager();
+
+        await restore();
+
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('declarations.json'));
+        expect(spider.enableReverseIndex).toHaveBeenCalledWith('{"index":1}');
     });
 
     it('does not restore declarations when none were cached', async () => {
