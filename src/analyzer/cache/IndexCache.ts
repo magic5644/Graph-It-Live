@@ -45,6 +45,8 @@ const REVERSE_INDEX_FILE = "reverse-index.json";
 const CALLGRAPH_FILE = "callgraph.db";
 const DECLARATIONS_FILE = "declarations.json";
 const LOCK_FILE = "index.lock";
+/** A declarations payload above this is refused unread: a cache folder is input, and a read holds the whole text in memory. */
+export const MAX_DECLARATIONS_BYTES = 64 * 1024 * 1024;
 /** Sub-directory of the cached review-pr results (#840): `--reindex` clears it with the index. */
 export const REVIEW_CACHE_DIR = "review";
 
@@ -179,7 +181,7 @@ export class IndexCache {
 
   /** The cached workspace declarations (#886 A1), or null when missing or written for another configuration. */
   readDeclarations(): string | null {
-    if (!this.isValid()) return null;
+    if (!this.isValid() || this.declarationsTooLarge()) return null;
     try {
       return fs.readFileSync(path.join(this.dir, DECLARATIONS_FILE), "utf-8");
     } catch {
@@ -371,6 +373,7 @@ export class IndexCache {
    */
   unreadableFiles(): string[] {
     const isUnparsable = (file: string): boolean => {
+      if (file === DECLARATIONS_FILE && this.declarationsTooLarge()) return true;
       try {
         JSON.parse(fs.readFileSync(path.join(this.dir, file), "utf-8"));
         return false;
@@ -382,6 +385,14 @@ export class IndexCache {
     if (unreadable.length === 0 && this.isValid() && isUnparsable(REVERSE_INDEX_FILE)) unreadable.push(REVERSE_INDEX_FILE);
     if (unreadable.length === 0 && this.isValid() && isUnparsable(DECLARATIONS_FILE)) unreadable.push(DECLARATIONS_FILE);
     return unreadable;
+  }
+
+  private declarationsTooLarge(): boolean {
+    try {
+      return fs.statSync(path.join(this.dir, DECLARATIONS_FILE)).size > MAX_DECLARATIONS_BYTES;
+    } catch {
+      return false;
+    }
   }
 
   private readMeta(): IndexCacheMeta | undefined {

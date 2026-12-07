@@ -7,6 +7,7 @@ import {
   IndexCache,
   INDEX_CACHE_SCHEMA,
   LOCK_STALE_MS,
+  MAX_DECLARATIONS_BYTES,
   restoreOrBuildIndex,
   type ReverseIndexOptions,
 } from "@/analyzer/cache/IndexCache";
@@ -487,6 +488,23 @@ describe("IndexCache", () => {
         const outcome = await run(createSpider({ restoreDeclarations: vi.fn(() => false) }), open());
 
         expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json from another version; the index was rebuilt");
+      });
+
+      it("refuses a declarations file above 64 MB unread, and says the index was rebuilt", async () => {
+        await run(withDeclarations(), open());
+        const valid = fs.readFileSync(file(), "utf-8");
+        fs.truncateSync(file(), MAX_DECLARATIONS_BYTES + 1); // sparse: no 64 MB of real I/O
+
+        expect(open().readDeclarations()).toBeNull();
+        fs.rmSync(path.join(cacheDir, "reverse-index.json"), { force: true });
+        expect(open().unreadableFiles()).toEqual(["declarations.json"]);
+        const spider = createSpider();
+        expect((await run(spider, open())).cacheWarning).toContain(".graph-it/cache/declarations.json");
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+
+        fs.writeFileSync(file(), valid);
+        expect(open().readDeclarations()).toBe(valid);
+        expect(open().unreadableFiles()).not.toContain("declarations.json");
       });
 
       it("is removed by clear()", async () => {
