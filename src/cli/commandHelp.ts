@@ -105,7 +105,7 @@ Arguments:
   <file>            Entry file to start crawling from
 
 Options:
-  --maxDepth N      Import depth to crawl, 1-100 (default: 3)
+  --maxDepth N      Import depth to crawl, 1-100 (default: 50)
   --communities M   Community grouping: path (by folder, default) | louvain (by imports)
   --workspace, -w   Workspace root directory (default: auto-detected)
   --format, -f      Output format: text|json|toon|markdown|mermaid (default: text)
