@@ -201,7 +201,7 @@ Convention: `it("AC<n.m> ...")`. Fixtures under `tests/analyzer/fixtures/csharp-
 | S9 AC9.1-9.6 | TI (ambiguous module string), UI (bucket, count, examples, `next`, schema pins old fields), SP (`localTargetOf` stays null, report via `collectUnresolvedImports`), `SpiderDeadCodeScan.test.ts` (candidates lowered) | `ambiguous` |
 | S10 AC10.1-10.2 | TI | `external` |
 | S11 AC11.1 / 11.2-11.3 | CP (symbol not exported/absent: `expect("isFrameworkNamespace" in parser)` false, source-scan `src/` has no match) / TI | `framework-prefix` |
-| S12 AC12.1 / 12.2 / 12.3 | TI (`edge-label`) / CLI + MCP black-box tests, `tests/extension` label data / docs diff | `edge-label` |
+| S12 AC12.1 / 12.2 / 12.3 | TI (`edge-label`) / CLI + MCP black-box tests (VS Code label moved to #892) / docs diff | `edge-label` |
 | S13 AC13.1 / 13.2 / 13.3 | DI+TI (injected `C:\Repo\...` and `c:/` keys, runs on every OS) / DI (both event orders, `readdir` exact-case) / TI | `declared-target`, `rename`, `crlf-bom` |
 | S14 AC14.1-14.9 | SP + DI (settled warm == cold after each case; unrelated files count 0 via `reanalyzeDependentsOf` return value; first change after scan = all files once) | `incremental`, `rename` |
 | S14 AC14.10-14.11 | `tests/vscode-e2e/suite/` new `csharpDependencies.test.ts` (edit, rename, delete, create; file graph and Architecture view) | fixture copy of `incremental` under `tests/vscode-e2e/fixtures/` |
