@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Parser } from "@/analyzer/Parser";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
-import { run, toSarif } from "@/cli/commands/checkArchitecture";
+import { relativeUri, run, toSarif } from "@/cli/commands/checkArchitecture";
 import type { CliError } from "@/cli/errors";
 import { CliProgress } from "@/cli/progress";
 import type { CliRuntime } from "@/cli/runtime";
@@ -65,6 +65,12 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     expect(await run(["--update-baseline"], runtimeOf(root), "text")).toMatch(/^Baseline graphit\.architecture\.baseline\.json written: \d+ violation\(s\) accepted\.$/);
     expect(JSON.parse(await run([], runtimeOf(root), "json"))).toMatchObject({ passed: true });
     expect(JSON.parse(await run(["--update-baseline"], runtimeOf(root), "json"))).toMatchObject({ baselineFile: "graphit.architecture.baseline.json" });
+  });
+
+  it("gives SARIF a relative uri that never reads as a scheme", () => {
+    expect(relativeUri("src/A b/A#1?.csproj")).toBe("src/A%20b/A%231%3F.csproj");
+    expect(relativeUri("x:y/A.csproj")).toBe("./x:y/A.csproj");
+    expect(relativeUri("src/x:y.csproj")).toBe("src/x:y.csproj");
   });
 
   it("renders sarif and refuses csv", async () => {
