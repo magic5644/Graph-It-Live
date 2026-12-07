@@ -9,6 +9,7 @@ import {
 } from './types';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { getLogger } from '../shared/logger';
+import { byLineThenPath } from './utils/resolveFileImports';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
 /** How many `fs.stat` calls validateIndex() keeps in flight */
@@ -234,8 +235,8 @@ export class ReverseIndex {
       const entry = this.reverseMap.get(targetPath)?.get(normalizedSourcePath);
       if (entry) dependencies.push({ path: targetPath, type: entry.type, line: entry.line, module: entry.module, ...(entry.typeOnly ? { typeOnly: true } : {}) });
     }
-    // A restored index lists targets in serialized order; analyze() lists them in import order.
-    dependencies.sort((left, right) => left.line - right.line);
+    // A restored index lists targets in serialized order; analyze() lists them by line, then path.
+    dependencies.sort(byLineThenPath);
     return dependencies;
   }
 

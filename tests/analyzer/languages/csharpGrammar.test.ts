@@ -21,7 +21,7 @@ async function edgesOf(root: string, file: string): Promise<{ edges: string[]; u
 describe("C# 12 syntax gives edges by declared type", { timeout: 30_000 }, () => {
   it("binds the parameter types of a class primary constructor, and never an external generic", async () => {
     const { edges, unresolved } = await edgesOf(FIXTURE, "ClassCtor.cs");
-    expect(edges).toEqual(["Db.cs[App.Models.Db]", "Opts.cs[App.Models.Opts]", "Base.cs[App.Models.Base]"]);
+    expect(edges).toEqual(["Base.cs[App.Models.Base]", "Db.cs[App.Models.Db]", "Opts.cs[App.Models.Opts]"]);
     expect(unresolved).toEqual([]);
   });
 

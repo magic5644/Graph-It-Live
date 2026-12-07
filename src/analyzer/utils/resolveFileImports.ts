@@ -52,7 +52,14 @@ export async function resolveFileImports(
     }
   }
 
+  // Same order as ReverseIndex.getFreshDependencies: a warm run then lists same-line targets like a cold one.
+  dependencies.sort(byLineThenPath);
   return { dependencies, outOfRootImports: [...outOfRootImports], unresolvedImports: [...unresolvedImports] };
+}
+
+/** Dependencies by line, then target path: one name resolving to several files gives one stable order. */
+export function byLineThenPath(left: Dependency, right: Dependency): number {
+  return left.line - right.line || left.path.localeCompare(right.path);
 }
 
 /** One in-root target: a repeated target folds into its first dependency. */

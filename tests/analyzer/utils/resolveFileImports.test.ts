@@ -72,6 +72,18 @@ describe("resolveFileImports", () => {
     expect(result.unresolvedImports).toEqual(["missing"]);
   });
 
+  it("AC16.1 lists same-line targets by path, whatever order the analyzer resolves them in (#886)", async () => {
+    const analyzer: ILanguageAnalyzer = {
+      parseImports: () => Promise.resolve([]),
+      resolvePath: () => Promise.resolve(null),
+      resolvePaths: (_from, specifier) => Promise.resolve(
+        ({ "N.Z": ["/repo/z.cs", "/repo/m.cs"], "N.B": ["/repo/b.cs"] })[specifier] ?? ["/repo/y.cs"],
+      ),
+    };
+    const result = await resolveFileImports(analyzer, "/repo/a.cs", [imp("N.Z", 2), imp("N.B", 2), imp("N.Y", 1)], () => true);
+    expect(result.dependencies.map((d) => [d.line, d.path])).toEqual([[1, "/repo/y.cs"], [2, "/repo/b.cs"], [2, "/repo/m.cs"], [2, "/repo/z.cs"]]);
+  });
+
   it("keeps source order and first-seen line when resolutions settle out of order", async () => {
     const delays: Record<string, number> = { "./slow": 20, "./fast": 0, "./slow-alias": 5 };
     const targets: Record<string, string> = {
