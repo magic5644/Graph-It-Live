@@ -89,6 +89,13 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("percent-encodes the file of a project warning in the sarif location", async () => {
+    const root = dotnet({ ...PAIR, "A B#1/A.csproj": "<Project><ItemGroup></Project>" });
+    const sarif = JSON.parse(await run([], runtimeOf(root), "sarif")) as { runs: Array<{ invocations: Array<{ toolExecutionNotifications: Array<{ locations: Array<{ physicalLocation: { artifactLocation: { uri: string } } }> }> }> }> };
+    const uris = sarif.runs[0].invocations[0].toolExecutionNotifications.map((notification) => notification.locations[0].physicalLocation.artifactLocation.uri);
+    expect(uris).toEqual(["A%20B%231/A.csproj"]);
+  });
+
   it("reports the references the elements cannot draw, as graph-it architecture does", async () => {
     const root = writeWorkspace("graph-it-check-elements-", { ...PAIR, "graphit.architecture.json": '{"elements":{"a":{"path":"A/"}},"rules":[]}' });
     roots.push(root);

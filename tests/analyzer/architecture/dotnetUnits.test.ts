@@ -178,6 +178,16 @@ describe("units of a .NET workspace", () => {
     expect(unit(units, "src/A").solution).toBe("App.sln");
   });
 
+  it("names the root unit after a lone project at the workspace root, its key staying (root)", async () => {
+    write("Solo.csproj", csproj());
+    write("src/A/A.csproj", csproj());
+    const graph = await graphOf({ "Program.cs": [], "src/A/a.cs": [] });
+    const { units } = workspaceUnits(graph, root);
+    expect(unit(units, "(root)")).toMatchObject({ key: "(root)", name: "Solo" });
+    write("Other.csproj", csproj());
+    expect(unit(workspaceUnits(graph, root).units, "(root)").name).toBe("(root)");
+  });
+
   it("names two projects of one folder by the folder key, one unit, first file by code unit", async () => {
     write("src/X/B.csproj", csproj());
     write("src/X/A.csproj", csproj());

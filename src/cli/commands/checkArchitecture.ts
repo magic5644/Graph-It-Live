@@ -105,7 +105,7 @@ export function toSarif(check: SarifCheck, tool = "graph-it check-architecture")
           toolExecutionNotifications: check.projectWarnings.map((warning) => ({
             level: "warning",
             message: { text: `${warning.file}: ${warning.reason}` },
-            locations: [{ physicalLocation: { artifactLocation: { uri: warning.file } } }],
+            locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(warning.file).replaceAll("#", "%23").replaceAll("?", "%3F") } } }],
           })),
         }],
       }),

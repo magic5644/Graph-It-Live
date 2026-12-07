@@ -8,13 +8,14 @@
 
 import type { WorkspaceArchitectureCheck } from "../../analyzer/architecture/architectureRules.js";
 import type { ProjectFileWarning } from "../../shared/architecture-model.js";
+import { defuseCommand, markdownLiteral } from "../../shared/markdownText.js";
 import { normalizePath } from "../../shared/path.js";
 
 /** The check, with the .NET project files the reader skipped (#894): never part of the verdict, always printed. */
 type Check = WorkspaceArchitectureCheck & { projectWarnings?: ProjectFileWarning[] };
 
 /** A file (with its import line and target) or a free sentence of the config. */
-type Item = { file: string; line?: number; target?: string; rule?: string; typeOnlyCycle?: boolean } | { text: string };
+type Item = { file: string; line?: number; target?: string; rule?: string; typeOnlyCycle?: boolean } | { text: string } | { warning: ProjectFileWarning };
 
 interface Group {
   /** Rule name: a markdown code span, so config text never renders as markdown. */
@@ -95,7 +96,7 @@ function sections(check: Check, verbose: boolean): Section[] {
     ...listSection("Unmatched files", "No element selects them: no rule checks them.", check.unmatchedFiles.map((file) => ({ file }))),
     ...listSection("Config warnings", "", check.configWarnings.map((text) => ({ text }))),
     ...listSection("Project file warnings", "Skipped or partly read: warnings never fail the check.",
-      (check.projectWarnings ?? []).map(({ file, reason }) => ({ text: `${file}: ${reason}` }))),
+      (check.projectWarnings ?? []).map((warning) => ({ warning }))),
     ...(verbose ? [contextSection(check)] : []),
   ];
 }
@@ -111,6 +112,7 @@ function ruleRows(check: Check): string[][] {
 
 /** `file:line → target (rule)`, each path through `path` (plain, or a markdown code span). */
 function itemText(item: Item, path: (value: string) => string): string {
+  if ("warning" in item) return `${path(oneLine(item.warning.file))}: ${oneLine(item.warning.reason)}`;
   if ("text" in item) return item.text;
   const location = path(item.line === undefined ? normalizePath(item.file) : `${normalizePath(item.file)}:${item.line}`);
   const target = item.target === undefined ? "" : ` → ${path(normalizePath(item.target))}`;
@@ -131,7 +133,7 @@ function textSection(section: Section): string[] {
     const indent = group.heading === undefined ? "  " : "    ";
     const note = group.note ? `: ${oneLine(group.note)}` : "";
     if (group.heading !== undefined) lines.push(`  ${oneLine(group.heading)} (${group.severity})${note}`);
-    lines.push(...group.items.map((item) => `${indent}${itemText(item, (value) => value)}`));
+    lines.push(...group.items.map((item) => defuseCommand(`${indent}${itemText(item, (value) => value)}`)));
   }
   return lines;
 }
@@ -159,13 +161,18 @@ function code(value: string): string {
   return fence.length === 1 ? `${fence}${text}${fence}` : `${fence} ${text} ${fence}`;
 }
 
+function markdownItem(item: Item): string {
+  if ("warning" in item) return `${code(item.warning.file)}: ${markdownLiteral(item.warning.reason)}`;
+  return "text" in item ? oneLine(item.text) : itemText(item, code);
+}
+
 function markdownSection(section: Section): string[] {
   const lines = ["", `### ${section.title}`];
   if (section.note) lines.push("", oneLine(section.note));
   for (const group of section.groups) {
     if (group.heading !== undefined) lines.push("", `#### ${code(group.heading)} (${group.severity})`);
     if (group.note) lines.push("", oneLine(group.note));
-    lines.push("", ...group.items.map((item) => `- ${"text" in item ? oneLine(item.text) : itemText(item, code)}`));
+    lines.push("", ...group.items.map((item) => `- ${markdownItem(item)}`));
   }
   return lines;
 }

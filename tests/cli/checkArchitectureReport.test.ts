@@ -135,12 +135,36 @@ describe("check-architecture project file warnings (#894)", () => {
   it("renders the markdown section on one line per warning", () => {
     const markdown = renderCheckArchitectureMarkdown(warned());
     expect(markdown).toContain("### Project file warnings");
-    expect(markdown).toContain(String.raw`- S.sln: project B\B.csproj not found; no unit is drawn for it. Fix the path.`);
+    expect(markdown).toContain(String.raw`- ${"`S.sln`"}: project B\\B.csproj not found; no unit is drawn for it. Fix the path.`);
   });
 
   it("prints nothing about them when there is none: output identical to a check without the field", () => {
     expect(renderCheckArchitectureText({ ...check(), projectWarnings: [] })).toBe(renderCheckArchitectureText(check()));
     expect(renderCheckArchitectureMarkdown({ ...check(), projectWarnings: [] })).toBe(renderCheckArchitectureMarkdown(check()));
     expect(renderCheckArchitectureText(check())).not.toContain("project file");
+  });
+});
+
+describe("check-architecture project file warnings: text from files (#894)", () => {
+  const hostile = {
+    ...check(),
+    projectWarnings: [
+      { file: "::warning::pwn|`x`.csproj", reason: "see [click](https://evil.example) ![i](https://evil.example/i.png) @octocat <img src=x>\nnext" },
+    ],
+  };
+
+  it("keeps the file in a code span and the reason literal in markdown", () => {
+    const line = renderCheckArchitectureMarkdown(hostile).split("\n").find((candidate) => candidate.includes("warning::pwn")) ?? "";
+    expect(line.startsWith("- ``")).toBe(true);
+    expect(line).toContain(String.raw`\[click\]\(https://evil.example\)`);
+    expect(line).toContain(String.raw`\!\[i\]`);
+    expect(line).toContain("@\u200Boctocat");
+    expect(line).toContain(String.raw`\<img src=x\>`);
+    expect(line).not.toContain("\n");
+  });
+
+  it("never starts a text line with ::", () => {
+    for (const line of renderCheckArchitectureText(hostile).split("\n")) expect(line.trimStart().startsWith("::")).toBe(false);
+    expect(renderCheckArchitectureText(hostile)).toContain(": :warning::pwn");
   });
 });

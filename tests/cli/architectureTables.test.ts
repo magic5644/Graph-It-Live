@@ -171,3 +171,17 @@ describe("architecture table views (#767)", () => {
     });
   });
 });
+
+describe("architecture table views: text from files (#894)", () => {
+  const view = { title: "T", notes: [], tables: [{ title: "Project file warnings", headers: ["File", "Problem"], rows: [["::warning::x.csproj", "[a](https://evil.example) ![i](y) @bob <b> |"]] }] };
+
+  it("escapes markdown cells as the MCP tables do", () => {
+    const markdown = renderArchitectureView(view, "markdown");
+    expect(markdown).toContain(String.raw`| ::warning::x.csproj | \[a\]\(https://evil.example\) \!\[i\]\(y\) @`);
+    expect(markdown).toContain("@\u200Bbob \\<b\\> \\| |");
+  });
+
+  it("never starts a text line with ::", () => {
+    for (const line of renderArchitectureView(view, "text").split("\n")) expect(line.trimStart().startsWith("::")).toBe(false);
+  });
+});
