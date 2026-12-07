@@ -195,7 +195,13 @@ describe("units of a .NET workspace", () => {
     write("src/Bad/Bad.csproj", "<Project>");
     const graph = await sourcesOnly({});
     expect(() => workspaceUnits(graph, root)).toThrow(DotnetSolutionError);
-    expect(() => workspaceUnits(graph, root)).toThrow(/^No readable \.NET project in src\/Bad\/Bad\.csproj: malformed \.csproj \(unclosed <Project> at line 1\); the project is skipped\. Fix the XML or exclude the file\. Fix the file or remove it\.$/);
+    expect(() => workspaceUnits(graph, root)).toThrow(/^No readable \.NET project in src\/Bad\/Bad\.csproj: malformed \.csproj \(unclosed <Project> at line 1\); the project is skipped\. Fix the XML or exclude the file\.$/);
+  });
+
+  it("adds the generic advice only when the reason gives none", async () => {
+    write("src/Bad/Bad.csproj", "<Project>\0</Project>");
+    const graph = await sourcesOnly({});
+    expect(() => workspaceUnits(graph, root)).toThrow(/^No readable \.NET project in src\/Bad\/Bad\.csproj: binary file \(NUL byte\); [^.]+\. Fix the file or remove it\.$/);
   });
 
   it("throws with a generic message when the only trouble has no file warning", () => {

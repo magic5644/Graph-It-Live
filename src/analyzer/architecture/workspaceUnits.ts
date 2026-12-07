@@ -153,7 +153,12 @@ function assertDrawable(dotnet: DotnetGraph, files: number): void {
   const first = dotnet.warnings.find((warning) => /\.(?:csproj|slnx?)$/i.test(warning.file)) ?? dotnet.warnings[0];
   throw new DotnetSolutionError(first === undefined
     ? "No readable .NET project found. Fix the project files or remove them."
-    : `No readable .NET project in ${first.file}: ${first.reason.replace(/\.$/, "")}. Fix the file or remove it.`);
+    : `No readable .NET project in ${first.file}: ${withAdvice(first.reason)}`);
+}
+
+/** A reason with no second sentence gets the generic advice; one that already advises keeps its own. */
+function withAdvice(reason: string): string {
+  return /\.\s+[A-Z]/.test(reason) ? reason : `${reason.replace(/\.$/, "")}. Fix the file or remove it.`;
 }
 
 /** Whether a rule checks a file pair: forbid/allowOnly by source membership, noCycles across detected projects or instances. */
