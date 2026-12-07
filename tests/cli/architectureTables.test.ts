@@ -116,4 +116,49 @@ describe("architecture table views (#767)", () => {
     expect(markdown).toMatch(/\| [ab] \| [ab] \| [12] \| yes \|/);
     expect(markdown).not.toMatch(/\| a \| a \|/);
   });
+
+  describe(".NET project graph (#894)", () => {
+    const dotnet = {
+      ...units,
+      units: [{ ...units.units[0], group: "Apps / Web" }, units.units[1]],
+      unitEdges: [
+        { from: "app", to: "core|x", fileEdgeCount: 3, kind: "down" as const, origin: "both" as const },
+        { from: "core|x", to: "app", fileEdgeCount: 0, kind: "down" as const, origin: "declared" as const, declaredIn: "core/core.csproj" },
+      ],
+      projectWarnings: [{ file: "src/Bad/Bad.csproj", reason: "malformed .csproj (unclosed <ItemGroup> at line 12); the project is skipped. Fix the XML or exclude the file." }],
+    };
+
+    it("adds Group and Origin columns and the project file warnings, observed when origin is omitted", () => {
+      const text = renderArchitectureView(unitsView({ ...dotnet, unitEdges: [...dotnet.unitEdges, { from: "a", to: "b", fileEdgeCount: 1, kind: "down" as const }] }), "text");
+      expect(text).toContain("Unit    Group       Layer");
+      expect(text).toContain("app     Apps / Web  1");
+      expect(text).toContain("core|x  -           0");
+      expect(text).toContain("From    To      File pairs  Kind  Origin");
+      expect(text).toContain("app     core|x  3           down  both");
+      expect(text).toContain("core|x  app     0           down  declared");
+      expect(text).toContain("a       b       1           down  observed");
+      expect(text).toContain("Project file warnings:\n  File                Problem\n  src/Bad/Bad.csproj");
+      expect(text).toContain("unclosed <ItemGroup> at line 12");
+    });
+
+    it("renders the same tables as markdown with escaped pipes", () => {
+      const markdown = renderArchitectureView(unitsView(dotnet), "markdown");
+      expect(markdown).toContain("| Unit | Group | Layer | Role | Evidence | Files |");
+      expect(markdown).toContain("| From | To | File pairs | Kind | Origin |");
+      expect(markdown).toContain("### Project file warnings");
+    });
+
+    it("leaves a workspace with no project file as it was: no Group, Origin or warnings", () => {
+      const text = renderArchitectureView(unitsView({ ...units, projectWarnings: undefined }), "text");
+      expect(text).not.toMatch(/Group|Origin|Project file warnings/);
+    });
+
+    it("adds an Origin column to the matrix cells only when a cell carries one", () => {
+      const rows = [{ id: "a", key: "a", label: "a", internalEdgeCount: 0 }, { id: "b", key: "b", label: "b", internalEdgeCount: 0 }];
+      const matrix = buildMatrix(rows, [{ from: "a", to: "b", fileEdgeCount: 0, origin: "declared" }, { from: "b", to: "a", fileEdgeCount: 2 }]);
+      const withOrigin = renderArchitectureView(matrixView("units", { ...matrix, cells: matrix.cells.map((cell) => ({ ...cell, origin: cell.origin ?? "observed" })) }), "markdown");
+      expect(withOrigin).toContain("| Row | Column | File pairs | Upward | Origin |");
+      expect(renderArchitectureView(matrixView("units", { ...matrix, cells: matrix.cells.map(({ origin: _origin, ...cell }) => cell) }), "markdown")).toContain("| Row | Column | File pairs | Upward |\n");
+    });
+  });
 });
