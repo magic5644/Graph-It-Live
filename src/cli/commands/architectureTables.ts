@@ -7,7 +7,7 @@
 
 import { unitMatrix } from "../../analyzer/architecture/architectureMatrix.js";
 import { evidenceCell, linksCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
-import type { ArchitectureCoupling, ArchitectureMatrix, ArchitectureUnit, ArchitectureUnits, CommunityGroupAggregation } from "../../shared/architecture-model.js";
+import type { ArchitectureCoupling, ArchitectureMatrix, ArchitectureUnit, ArchitectureUnits, CommunityGroupAggregation, ProjectFileWarning } from "../../shared/architecture-model.js";
 
 type Cell = string | number | null;
 
@@ -50,15 +50,23 @@ export function renderArchitectureView(view: ArchitectureView, format: "text" | 
     .trimEnd();
 }
 
-type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules">;
+/** One row per .NET project file the reader skipped or only partly read: never swallowed (#894). */
+export function projectWarningsTable(warnings: readonly ProjectFileWarning[]): ViewTable {
+  return { title: "Project file warnings", headers: ["File", "Problem"], rows: warnings.map((warning) => [warning.file, warning.reason]) };
+}
+
+type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules" | "projectWarnings">;
 
 export function unitsView(units: UnitsLike): ArchitectureView {
   // The key is what --from/--to/--focus take; the Name column (package, artifact or module name) shows only when one differs (#774).
   const named = units.units.some((unit) => unit.name !== unit.key);
   const ruled = units.rules !== undefined;
   const unitRules = ruled && units.units.some((unit) => unit.rules !== undefined && unit.rules.length > 0);
+  // .NET columns only when the data has them: a workspace with no project file prints what it always did.
+  const grouped = units.units.some((unit) => unit.group !== undefined);
+  const withOrigin = units.unitEdges.some((edge) => edge.origin !== undefined);
   const unitRow = (unit: ArchitectureUnit): Cell[] => [
-    unit.key, ...(named ? [unit.name] : []), unit.layer, unit.role, evidenceCell(unit), unit.fileCount, ...(unitRules ? [rulesCell(unit.rules)] : []),
+    unit.key, ...(named ? [unit.name] : []), ...(grouped ? [unit.group ?? "-"] : []), unit.layer, unit.role, evidenceCell(unit), unit.fileCount, ...(unitRules ? [rulesCell(unit.rules)] : []),
   ];
   const fromElements = units.unitsFrom === "elements";
   const between = fromElements ? "declared elements" : "detected projects";
@@ -72,15 +80,18 @@ export function unitsView(units: UnitsLike): ArchitectureView {
     ],
     tables: [
       ...(units.configWarnings === undefined ? [] : [{ title: "Config warnings", headers: ["Warning"], rows: units.configWarnings.map((warning) => [warning]) }]),
+      ...(units.projectWarnings === undefined ? [] : [projectWarningsTable(units.projectWarnings)]),
       {
         title: "Units",
-        headers: ["Unit", ...(named ? ["Name"] : []), "Layer", "Role", "Evidence", "Files", ...(unitRules ? ["Rules"] : [])],
+        headers: ["Unit", ...(named ? ["Name"] : []), ...(grouped ? ["Group"] : []), "Layer", "Role", "Evidence", "Files", ...(unitRules ? ["Rules"] : [])],
         rows: units.units.map(unitRow),
       },
       {
         title: "Unit edges",
-        headers: ["From", "To", "File pairs", "Kind", ...(ruled ? ["Rules"] : [])],
-        rows: units.unitEdges.map((edge) => [edge.from, edge.to, edge.fileEdgeCount, edge.kind, ...(ruled ? [rulesCell(edge.rules)] : [])]),
+        headers: ["From", "To", "File pairs", "Kind", ...(withOrigin ? ["Origin"] : []), ...(ruled ? ["Rules"] : [])],
+        rows: units.unitEdges.map((edge) => [
+          edge.from, edge.to, edge.fileEdgeCount, edge.kind, ...(withOrigin ? [edge.origin ?? "observed"] : []), ...(ruled ? [rulesCell(edge.rules)] : []),
+        ]),
       },
       { title: `Cycles between ${between}`, headers: ["Units"], rows: cycles },
       ...(units.rules === undefined ? [] : [{
@@ -131,6 +142,7 @@ export function evidenceView(evidence: EvidenceLike): ArchitectureView {
 export function matrixView(level: string, matrix: ArchitectureMatrix): ArchitectureView {
   const label = (row: number) => matrix.rows[row].label;
   const cells = matrix.cells.filter((cell) => cell.row !== cell.column);
+  const withOrigin = cells.some((cell) => cell.origin !== undefined);
   return {
     title: `Dependency matrix (${level})`,
     notes: [
@@ -147,8 +159,8 @@ export function matrixView(level: string, matrix: ArchitectureMatrix): Architect
       },
       {
         title: "Cells",
-        headers: ["Row", "Column", "File pairs", "Upward"],
-        rows: cells.map((cell) => [label(cell.row), label(cell.column), cell.fileEdgeCount, cell.upward ? "yes" : ""]),
+        headers: ["Row", "Column", "File pairs", "Upward", ...(withOrigin ? ["Origin"] : [])],
+        rows: cells.map((cell) => [label(cell.row), label(cell.column), cell.fileEdgeCount, cell.upward ? "yes" : "", ...(withOrigin ? [cell.origin ?? "observed"] : [])]),
       },
     ],
   };

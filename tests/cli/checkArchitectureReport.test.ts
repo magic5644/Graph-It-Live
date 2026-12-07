@@ -110,3 +110,37 @@ describe("check-architecture: type-only cycles (#745)", () => {
     expect(renderCheckArchitectureMarkdown(report)).toContain("(type-only cycle)");
   });
 });
+
+describe("check-architecture project file warnings (#894)", () => {
+  const warned = () => ({
+    ...check(),
+    projectWarnings: [
+      { file: "src/A/A.csproj", reason: "malformed .csproj (unclosed <ItemGroup> at line 3); the project is skipped. Fix the XML or exclude the file." },
+      { file: "S.sln", reason: "project B\\B.csproj not found; no unit is drawn for it.\nFix the path." },
+    ],
+  });
+
+  it("counts them in the summary and lists them in a section; the verdict stays PASSED", () => {
+    const text = renderCheckArchitectureText(warned());
+    expect(text).toMatch(/^PASSED: /);
+    expect(text).toContain("0 resolved, 2 project file warnings\n");
+    expect(text).toContain("Project file warnings\n  Skipped or partly read: warnings never fail the check.\n  src/A/A.csproj: malformed .csproj");
+  });
+
+  it("says one project file warning in the singular", () => {
+    const one = { ...warned(), projectWarnings: warned().projectWarnings.slice(0, 1) };
+    expect(renderCheckArchitectureText(one)).toContain(", 1 project file warning\n");
+  });
+
+  it("renders the markdown section on one line per warning", () => {
+    const markdown = renderCheckArchitectureMarkdown(warned());
+    expect(markdown).toContain("### Project file warnings");
+    expect(markdown).toContain("- S.sln: project B\\B.csproj not found; no unit is drawn for it. Fix the path.");
+  });
+
+  it("prints nothing about them when there is none: output identical to a check without the field", () => {
+    expect(renderCheckArchitectureText({ ...check(), projectWarnings: [] })).toBe(renderCheckArchitectureText(check()));
+    expect(renderCheckArchitectureMarkdown({ ...check(), projectWarnings: [] })).toBe(renderCheckArchitectureMarkdown(check()));
+    expect(renderCheckArchitectureText(check())).not.toContain("project file");
+  });
+});

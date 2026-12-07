@@ -7,9 +7,11 @@
  */
 
 import type { WorkspaceArchitectureCheck } from "../../analyzer/architecture/architectureRules.js";
+import type { ProjectFileWarning } from "../../shared/architecture-model.js";
 import { normalizePath } from "../../shared/path.js";
 
-type Check = WorkspaceArchitectureCheck;
+/** The check, with the .NET project files the reader skipped (#894): never part of the verdict, always printed. */
+type Check = WorkspaceArchitectureCheck & { projectWarnings?: ProjectFileWarning[] };
 
 /** A file (with its import line and target) or a free sentence of the config. */
 type Item = { file: string; line?: number; target?: string; rule?: string; typeOnlyCycle?: boolean } | { text: string };
@@ -37,11 +39,15 @@ function verdict(check: Check): string {
   return `${plural(check.totals.newErrors, "new error violation")} (config ${check.configFile}, ${baseline})`;
 }
 
+function projectWarningCount({ projectWarnings }: Check): string {
+  return projectWarnings === undefined || projectWarnings.length === 0 ? "" : `, ${plural(projectWarnings.length, "project file warning")}`;
+}
+
 function summary(check: Check): string[] {
   const { totals } = check;
   const accepted = totals.violations - totals.newViolations;
   const lines = [
-    `${plural(totals.files, "file")}, ${totals.unmatchedFiles} unmatched; ${plural(totals.violations, "violation")} (${totals.newViolations} new, ${accepted} accepted): ${plural(totals.errors, "error")}, ${plural(totals.warnings, "warning")}; ${totals.resolved} resolved`,
+    `${plural(totals.files, "file")}, ${totals.unmatchedFiles} unmatched; ${plural(totals.violations, "violation")} (${totals.newViolations} new, ${accepted} accepted): ${plural(totals.errors, "error")}, ${plural(totals.warnings, "warning")}; ${totals.resolved} resolved${projectWarningCount(check)}`,
   ];
   // A partial graph may hide violations: the verdict alone would overstate it.
   if (check.context.truncated || check.context.failedFiles > 0) {
@@ -88,6 +94,8 @@ function sections(check: Check, verbose: boolean): Section[] {
       check.resolved.map(({ rule, source, target }) => ({ file: source, target, rule }))),
     ...listSection("Unmatched files", "No element selects them: no rule checks them.", check.unmatchedFiles.map((file) => ({ file }))),
     ...listSection("Config warnings", "", check.configWarnings.map((text) => ({ text }))),
+    ...listSection("Project file warnings", "Skipped or partly read: warnings never fail the check.",
+      (check.projectWarnings ?? []).map(({ file, reason }) => ({ text: `${file}: ${reason}` }))),
     ...(verbose ? [contextSection(check)] : []),
   ];
 }
