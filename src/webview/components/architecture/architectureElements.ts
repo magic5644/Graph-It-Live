@@ -1,5 +1,5 @@
 import type { Collection, Core, LayoutOptions, NodeSingular, Position } from "cytoscape";
-import type { ArchitectureUnit, ArchitectureUnitEdge, ArchitectureUnitEdgeKind, UnitRuleCheck } from "../../../shared/architecture-model";
+import type { ArchitectureUnit, ArchitectureUnitEdge, ArchitectureUnitEdgeKind, UnitEdgeOrigin, UnitRuleCheck } from "../../../shared/architecture-model";
 import type {
   ArchitectureGroupDetailMessage,
   ArchitectureRulesView,
@@ -534,7 +534,7 @@ interface RankedEdge {
   key: string;
   fileEdgeCount: number;
   kind?: ArchitectureUnitEdgeKind;
-  origin?: ArchitectureUnitEdge["origin"];
+  origin?: UnitEdgeOrigin;
 }
 
 /** A ProjectReference with no observed use: no count, so no filter or cap applies. */
