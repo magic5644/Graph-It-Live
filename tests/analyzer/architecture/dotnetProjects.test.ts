@@ -500,7 +500,8 @@ describe("readDotnetGraph: strings from files", () => {
   const ESC = "\u001B]0;x\u0007";
 
   it("writes control characters visibly and caps names, groups, solutions, tag names and warning files", () => {
-    write(`A${ESC}/A${ESC}.csproj`, "<Project><a></Project>");
+    // A file name can hold a bidi override on every OS (Windows refuses control characters in names); ESC is tested in content.
+    write("A\u202E/A\u202E.csproj", "<Project><a></Project>");
     write("Long/Long.csproj", csproj());
     write(`B/${"N".repeat(240)}.csproj`, `<${"T".repeat(500)}>`);
     write("S.slnx", `<Solution><Folder Name="/${ESC}${"G".repeat(500)}/"><Project Path="Long/Long.csproj" /></Folder></Solution>`);
@@ -515,7 +516,8 @@ describe("readDotnetGraph: strings from files", () => {
       expect(warning.file.length).toBeLessThanOrEqual(201);
       expect(warning.reason.length).toBeLessThan(500);
     }
-    expect(graph.warnings.map((warning) => warning.file).join()).toContain(String.raw`\u{1B}`);
+    expect(graph.warnings.map((warning) => warning.file).join()).toContain(String.raw`\u{202E}`);
+    expect(everything).not.toContain("\u202E");
     expect(graph.warnings.some((warning) => warning.reason.includes(`unclosed <${"T".repeat(40)}…>`))).toBe(true);
   });
 
