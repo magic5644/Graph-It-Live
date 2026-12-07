@@ -143,6 +143,15 @@ describe("DeclarationIndex", () => {
       expect(warn.mock.calls[0][0]).toContain("skipped 2 file");
     });
 
+    it("names the first skipped file relative to the root and without control characters, never by absolute path", async () => {
+      write("Bad\u001B[31m.cs", "throw\n");
+      await make().ready();
+      const message = String(warn.mock.calls[0][0]);
+      expect(message).toContain("first: Bad\\u{1B}[31m.cs");
+      expect(message).not.toContain(root);
+      expect(message).not.toContain("\u001B");
+    });
+
     it("writes nothing into the workspace", async () => {
       write("A.cs", "decl N A\n");
       await make().ready();

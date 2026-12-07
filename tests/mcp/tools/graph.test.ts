@@ -41,6 +41,19 @@ describe("graph tools", () => {
   });
 
   describe("executeCrawlDependencyGraph", () => {
+    it("answers a skipped entry file whose name holds a control character with the skipped error, not an empty graph", async () => {
+      const name = "Odd\u001B[31m.cs";
+      const entryFile = await createTempFile(tempDir, name, "class A {}");
+      const spiderMock = {
+        getSkippedFiles: () => [{ file: String.raw`Odd\u{1B}[31m.cs`, reason: "nested too deep" }],
+        crawl: vi.fn(async () => ({ nodes: [entryFile], edges: [] })),
+      };
+      setupWorkerState(spiderMock);
+
+      await expect(executeCrawlDependencyGraph({ entryFile })).rejects.toThrow(String.raw`Odd\u{1B}[31m.cs was skipped by the analysis: nested too deep`);
+      expect(spiderMock.crawl).not.toHaveBeenCalled();
+    });
+
     it("should crawl graph and return nodes/edges", async () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const depFile = path.join(tempDir, "dep.ts");
