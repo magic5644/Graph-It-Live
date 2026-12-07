@@ -173,76 +173,119 @@ function isAttribute(decl: Node, name: string): boolean {
   return bases?.namedChild(0)?.text.endsWith("Attribute") ?? false;
 }
 
-/** A declaration the grammar could not read whole (inside an `ERROR` node, or with a missing part) is no fact: recovery guesses. */
-export function isBroken(node: Node): boolean {
-  if (node.isMissing || node.childForFieldName("name")?.isMissing) return true;
-  for (let up = node.parent; up; up = up.parent) if (up.type === "ERROR") return true;
-  return false;
+function hasMissingPart(node: Node): boolean {
+  return node.isMissing || (node.childForFieldName("name")?.isMissing ?? false);
 }
 
-function ancestorsOf(node: Node): Node[] {
-  const found: Node[] = [];
-  for (let up = node.parent; up; up = up.parent) {
-    if (NAMESPACES.has(up.type) || TYPE_DECLARATIONS[up.type]) found.push(up);
-  }
-  found.reverse();
-  // `namespace A;` holds nothing: it encloses the siblings that follow it.
-  const top = found[0] ?? node;
-  const scoped = top.parent?.type === "compilation_unit" && !NAMESPACES.has(top.type) ? fileScopedOf(top.parent) : null;
-  return scoped && scoped.startIndex < top.startIndex ? [scoped, ...found] : found;
+/** A declaration the grammar could not read whole (inside an `ERROR` node, or with a missing part) is no fact: recovery guesses. */
+export function isBroken(node: Node): boolean {
+  if (hasMissingPart(node)) return true;
+  for (let up = node.parent; up; up = up.parent) if (up.type === "ERROR") return true;
+  return false;
 }
 
 export function fileScopedOf(unit: Node): Node | null {
   return unit.namedChildren.find((child) => child.type === "file_scoped_namespace_declaration") ?? null;
 }
 
-/** The namespace, the enclosing types' keys and display names, and file-scope of one declaration. */
-function enclosingOf(node: Node): { ns: string; keys: string[]; displays: string[]; fileLocal: boolean } {
-  const found = { ns: "", keys: [] as string[], displays: [] as string[], fileLocal: isFileLocal(node) };
-  for (const ancestor of ancestorsOf(node)) {
-    if (NAMESPACES.has(ancestor.type)) {
-      found.ns = [found.ns, namespaceName(ancestor)].filter(Boolean).join(".");
-      continue;
-    }
-    const parts = nameParts(ancestor);
-    if (parts) {
-      found.keys.push(parts.key);
-      found.displays.push(parts.display);
-    }
-    found.fileLocal ||= isFileLocal(ancestor);
+/** What encloses a node besides its types (those are the shared `keys` and `displays` stacks): namespace, file-scope, and whether an `ERROR` node does. */
+interface Enclosing {
+  ns: string;
+  fileLocal: boolean;
+  insideError: boolean;
+}
+
+/** The enclosing view of the children of `node`; `keys` and `displays` are the shared stacks, grown here, shrunk by the caller. */
+function enclosingOfChildren(node: Node, outer: Enclosing, keys: string[], displays: string[]): { frame: Enclosing; pushed: boolean } {
+  if (node.type === "ERROR") return { frame: { ...outer, insideError: true }, pushed: false };
+  if (NAMESPACES.has(node.type)) return { frame: { ...outer, ns: [outer.ns, namespaceName(node)].filter(Boolean).join(".") }, pushed: false };
+  if (!TYPE_DECLARATIONS[node.type]) return { frame: outer, pushed: false };
+  const parts = nameParts(node);
+  if (parts) {
+    keys.push(parts.key);
+    displays.push(parts.display);
   }
-  return found;
+  return { frame: { ...outer, fileLocal: outer.fileLocal || isFileLocal(node) }, pushed: parts !== null };
+}
+
+/** A type declared in the file after `namespace A;` (a namespace declaration never is: it carries its own name). */
+function followsFileScope(scoped: Node | null, node: Node): boolean {
+  return scoped !== null && scoped.startIndex < node.startIndex && !NAMESPACES.has(node.type) && TYPE_DECLARATIONS[node.type] !== undefined;
+}
+
+/** Calls `enter` on every node in document order and `leave` once its subtree is done; iterative, so depth costs heap, not stack. */
+function traverse(root: Node, enter: (node: Node) => void, leave: () => void): void {
+  const cursor = root.walk();
+  try {
+    for (;;) {
+      enter(cursor.currentNode);
+      if (cursor.gotoFirstChild()) continue;
+      for (;;) {
+        leave();
+        if (cursor.gotoNextSibling()) break;
+        if (!cursor.gotoParent()) return;
+      }
+    }
+  } finally {
+    cursor.delete();
+  }
+}
+
+/**
+ * One pass over the tree, carrying what encloses each node (a parent lookup per node costs the depth of the tree, so
+ * nesting must cost no more than one visit per node). `visit` sees every node with its enclosing view.
+ * `namespace A;` holds nothing: it encloses the type declarations that follow it in the file.
+ */
+function walkEnclosing(root: Node, visit: (node: Node, outer: Enclosing, keys: readonly string[], displays: readonly string[]) => void): void {
+  const keys: string[] = [];
+  const displays: string[] = [];
+  const scoped = root.type === "compilation_unit" ? fileScopedOf(root) : null;
+  const trail: Array<{ frame: Enclosing; pushed: boolean }> = [];
+  traverse(
+    root,
+    (node) => {
+      const inherited: Enclosing = trail.at(-1)?.frame ?? { ns: "", fileLocal: false, insideError: false };
+      const outer = trail.length === 1 && followsFileScope(scoped, node) ? { ...inherited, ns: namespaceName(scoped as Node) } : inherited;
+      visit(node, outer, keys, displays);
+      trail.push(enclosingOfChildren(node, outer, keys, displays));
+    },
+    () => {
+      if (trail.pop()?.pushed) {
+        keys.pop();
+        displays.pop();
+      }
+    },
+  );
 }
 
 /** Every type declared in `root` (outside inactive regions), with the scope and key the index stores it under. */
 export function typeDeclarations(root: Node, isInactive: (index: number) => boolean): TypeDecl[] {
   const found: TypeDecl[] = [];
-  for (const node of root.descendantsOfType(TYPE_NODE_TYPES)) {
+  walkEnclosing(root, (node, outer, keys, displays) => {
+    if (!TYPE_DECLARATIONS[node.type]) return;
     const own = nameParts(node);
     const name = node.childForFieldName("name")?.text;
-    if (!own || !name || isInactive(node.startIndex) || isBroken(node)) continue;
-    const { ns, keys, displays, fileLocal } = enclosingOf(node);
+    if (!own || !name || isInactive(node.startIndex) || outer.insideError || hasMissingPart(node)) return;
     found.push({
       node,
-      scope: [ns, ...keys].filter(Boolean).join("."),
+      scope: [outer.ns, ...keys].filter(Boolean).join("."),
       key: own.key,
-      display: [ns, ...displays, own.display].filter(Boolean).join("."),
+      display: [outer.ns, ...displays, own.display].filter(Boolean).join("."),
       partial: modifiersOf(node).includes("partial"),
       attribute: isAttribute(node, name),
-      fileLocal,
+      fileLocal: outer.fileLocal || isFileLocal(node),
     });
-  }
+  });
   return found;
 }
 
 /** The full namespace name of every namespace declaration of `root`. */
 export function namespaceNames(root: Node, isInactive: (index: number) => boolean): string[] {
   const names = new Set<string>();
-  for (const node of root.descendantsOfType([...NAMESPACES])) {
-    if (isInactive(node.startIndex) || isBroken(node)) continue;
-    const parts = [...ancestorsOf(node).filter((ancestor) => NAMESPACES.has(ancestor.type)), node].map(namespaceName);
-    names.add(parts.filter(Boolean).join("."));
-  }
+  walkEnclosing(root, (node, outer) => {
+    if (!NAMESPACES.has(node.type) || isInactive(node.startIndex) || outer.insideError || hasMissingPart(node)) return;
+    names.add([outer.ns, namespaceName(node)].filter(Boolean).join("."));
+  });
   return [...names];
 }
 

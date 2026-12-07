@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTreeSitterHarness } from "../callgraph/treeSitterHarness";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
-import { inactiveRanges, isBroken, typeDeclarations } from "@/analyzer/languages/csharpSyntax";
+import { inactiveRanges, isBroken, namespaceNames, typeDeclarations } from "@/analyzer/languages/csharpSyntax";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { resolveFileImports } from "@/analyzer/utils/resolveFileImports";
 
@@ -112,6 +112,65 @@ describe("C# declarations and uses are never read from an ERROR node", { timeout
     } finally {
       tree.delete();
     }
+  });
+});
+
+describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => {
+  const DEPTH = 2000;
+  /** Generous for a slow CI runner: the same input took minutes when each level searched its ancestors. */
+  const BOUND_MS = 8000;
+  let root: string;
+  let parse: (source: string) => import("web-tree-sitter").Tree;
+  beforeAll(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cs-deep-")));
+    const factory = WasmParserFactory.getInstance();
+    await factory.init(path.resolve("dist/wasm/tree-sitter.wasm"));
+    const parser = await factory.getParser("c_sharp", path.resolve("dist/wasm/tree-sitter-c_sharp.wasm"));
+    parse = (source) => parser.parse(source) as import("web-tree-sitter").Tree;
+  });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const nested = (open: (level: number) => string, body: string) =>
+    Array.from({ length: DEPTH }, (_, level) => open(level)).join(" ") + ` ${body}${" }".repeat(DEPTH)}`;
+
+  it("lists every nested class with its scope and display name", () => {
+    const tree = parse(nested((level) => `class C${level} {`, ""));
+    try {
+      const started = Date.now();
+      const decls = typeDeclarations(tree.rootNode, () => false);
+      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      expect(decls).toHaveLength(DEPTH);
+      expect(decls[0]).toMatchObject({ scope: "", key: "C0", display: "C0" });
+      expect(decls[DEPTH - 1].scope.split(".")).toHaveLength(DEPTH - 1);
+      expect(decls[DEPTH - 1].display.endsWith(`.C${DEPTH - 2}.C${DEPTH - 1}`)).toBe(true);
+    } finally {
+      tree.delete();
+    }
+  });
+
+  it("keeps namespaces and types apart when they alternate", () => {
+    const tree = parse(nested((level) => (level % 2 === 0 ? `namespace N${level} {` : `class C${level} {`), ""));
+    try {
+      const started = Date.now();
+      const decls = typeDeclarations(tree.rootNode, () => false);
+      const names = namespaceNames(tree.rootNode, () => false);
+      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      expect(decls).toHaveLength(DEPTH / 2);
+      expect(decls[0]).toMatchObject({ scope: "N0", key: "C1", display: "N0.C1" });
+      expect(names).toHaveLength(DEPTH / 2);
+      expect(names[1]).toBe("N0.N2");
+    } finally {
+      tree.delete();
+    }
+  });
+
+  it("indexes and binds a file nested 2000 levels deep", async () => {
+    fs.writeFileSync(path.join(root, "Target.cs"), "public class Target { }");
+    fs.writeFileSync(path.join(root, "Deep.cs"), nested((level) => `class D${level} {`, "Target t;"));
+    const started = Date.now();
+    const { edges } = await edgesOf(root, "Deep.cs");
+    expect(Date.now() - started).toBeLessThan(BOUND_MS);
+    expect(edges).toEqual(["Target.cs[Target]"]);
   });
 });
 
