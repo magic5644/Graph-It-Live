@@ -49,7 +49,7 @@ export async function executeExploreArchitecture(
     if (params.view !== undefined) return exploreLevel(unitLevel(graph, units, assignment.unitOf), params.view, { ...params, units: true });
     if (params.from !== undefined && params.to !== undefined) {
       const evidence = exploreUnitEvidence(graph, units, assignment.unitOf, { ...params, from: String(params.from), to: String(params.to) });
-      return { ...evidence, ...declaredNote(units, evidence.from.key, evidence.to.key) };
+      return evidence;
     }
     // Where the units come from and the config's verdicts, as graph-it architecture --level units --format json reports them.
     const { unitsFrom, configFile, baselineFile, configWarnings, rules } = units;
@@ -80,12 +80,6 @@ function cappedProjectWarnings(warnings: ArchitectureUnits["projectWarnings"]) {
 }
 
 /** A declared-only edge has no file pair to page: say so, and name the referencing project file, instead of an unexplained empty list. */
-function declaredNote(units: ArchitectureUnits, from: string, to: string) {
-  const edge = units.unitEdges.find((candidate) => candidate.from === from && candidate.to === to);
-  if (edge?.origin === undefined) return {};
-  return { origin: edge.origin, declaredIn: edge.declaredIn, ...(edge.origin === "declared" ? { note: "Declared ProjectReference only: no file import crosses this edge, so there are no file pairs." } : {}) };
-}
-
 /** The matrix or coupling view of one level (units, a folder's groups or the groups), paged. */
 function exploreLevel(
   level: ArchitectureLevel,

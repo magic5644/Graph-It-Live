@@ -102,6 +102,15 @@ describe("architecture table views (#767)", () => {
     expect(renderArchitectureView(evidenceView({ ...pairs, kind: undefined, pairs: [] }), "text")).toContain("No file of the first unit imports the second.");
   });
 
+  it("explains a declared-only unit edge instead of an empty pair list", () => {
+    const declared = { from: { key: "app" }, to: { key: "core" }, kind: "down", origin: "declared", declaredIn: "app/App.csproj", note: "Declared ProjectReference only: no file import crosses this edge, so there are no file pairs.", pairs: [] };
+    const text = renderArchitectureView(evidenceView(declared), "text");
+    expect(text).toContain("0 file pair(s), kind down.");
+    expect(text).toContain("Origin: declared, declared in app/App.csproj.");
+    expect(text).toContain("no file import crosses this edge");
+    expect(renderArchitectureView(evidenceView({ ...declared, origin: "both", note: undefined, declaredIn: undefined, pairs: [{ source: "app/a.cs", target: "core/c.cs" }] }), "text")).toContain("Origin: both, declared in an unknown project.");
+  });
+
   it("lists the matrix rows (Ce, Ca, I), the non-zero cells off the diagonal and the cycles", () => {
     const matrix = buildMatrix(
       [{ id: "a", key: "a", label: "a", internalEdgeCount: 2 }, { id: "b", key: "b", label: "b", internalEdgeCount: 0 }, { id: "c", key: "c", label: "c", internalEdgeCount: 0 }],
