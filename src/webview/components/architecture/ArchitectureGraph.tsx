@@ -11,7 +11,7 @@
 import cytoscape from "cytoscape";
 import type { ElkNode } from "elkjs/lib/elk-api";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { ArchitectureRuleSummary, DependentFile, MatrixCell, MatrixRow, UnitRole } from "../../../shared/architecture-model";
+import type { ArchitectureRuleSummary, ArchitectureUnit, DependentFile, MatrixCell, MatrixRow, ProjectFileWarning, UnitRole } from "../../../shared/architecture-model";
 import {
   DEFAULT_RENDERED_GROUPS,
   MAX_RENDERED_GROUPS,
@@ -52,7 +52,8 @@ import {
   FILE_CAP_MESSAGE,
   findGroups,
   fitReadable,
-  hiddenUnitEdgeCount,
+  declaredEdgeCounts,
+hiddenUnitEdgeCount,
   focusGroup,
   highlightFocus,
   type LayerBand,
@@ -190,6 +191,9 @@ function renderedReport(
     roles: Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Unit roles"] button[data-role]'),
       (button) => `${button.dataset.role}=${button.dataset.count}${button.getAttribute("aria-pressed") === "true" ? "*" : ""}`),
     legendNotes: textsOf('[aria-label="Legend notes"] li'),
+    legendGroups: textsOf("[data-unit-group]"),
+    projectWarningBanner: document.querySelector("[data-project-warnings]")?.textContent ?? undefined,
+    unitCapNote: document.querySelector("[data-unit-cap]")?.textContent ?? undefined,
     unitsHeader: document.querySelector("[data-units-header]")?.textContent ?? undefined,
     rulesError: document.querySelector("[data-rules-error]")?.textContent ?? undefined,
     configWarnings: textsOf("[data-config-warning]"),
@@ -324,6 +328,8 @@ interface EvidenceState {
   pairs: ArchitectureEvidencePageMessage["pairs"];
   total?: number;
   nextOffset?: number;
+  /** A declared-only edge: its one row (`A.csproj → B.csproj`) instead of a list of file pairs. */
+  declaredRow?: string;
 }
 
 /** What the selection actions act on: a file, a group of the drawn level, or a unit. */
@@ -486,11 +492,13 @@ function UnitsSummary({ summary, minImports, onCycle }: Readonly<UnitsSummaryPro
   const level = summary.units;
   if (!level) return null;
   const hidden = hiddenUnitEdgeCount(level, minImports, summary.rules);
+  const declared = declaredEdgeCounts(level).total;
   const cycles = `${plural(level.cycles, "cycle")}${level.unitsFrom === "elements" ? " between declared elements" : ""}`;
   return (
     <span>
       <UnitsSource summary={summary} />
         {" · "}{plural(level.layerCount, "layer")}{" · "}
+        {declared > 0 && <span data-declared-count title="ProjectReference edges no code use backs">{plural(level.unitEdges.length, "edge")} ({declared} declared only){" · "}</span>}
         <span style={{ color: level.upwardEdges > 0 ? RED : undefined }} title="Unit edges to a unit on the same or a higher layer">{level.upwardEdges} upward</span>
         {" · "}
         {level.cycles > 0
@@ -499,6 +507,16 @@ function UnitsSummary({ summary, minImports, onCycle }: Readonly<UnitsSummaryPro
       {hidden > 0 && <span title="Set Min. imports to show the edges by weight"> · {hidden} weaker {hidden === 1 ? "edge" : "edges"} hidden</span>}
     </span>
   );
+}
+
+/** Units under their solution folder heading (`A / B`), the ones in no folder first, each group in list order. */
+function unitsByGroup(units: readonly ArchitectureUnit[]) {
+  const groups = new Map<string, { unit: ArchitectureUnit; index: number }[]>([["", []]]);
+  units.forEach((unit, index) => {
+    const group = unit.group ?? "";
+    groups.set(group, [...(groups.get(group) ?? []), { unit, index }]);
+  });
+  return [...groups].filter(([, entries]) => entries.length > 0).map(([group, entries]) => ({ group, entries }));
 }
 
 /** The units' colours and roles, over the canvas: collapsible, scrolling past 40% of its height; a click selects the unit. */
@@ -510,6 +528,7 @@ function UnitLegend({ summary, onUnit, legendRef, roleFilter, onRole }: Readonly
   onRole: (role: string) => void;
 }>) {
   const units = summary.units?.units ?? [];
+  const declaredShown = summary.units !== undefined && declaredEdgeCounts(summary.units).total > 0;
   return (
     <details
       ref={legendRef} open
@@ -523,11 +542,15 @@ function UnitLegend({ summary, onUnit, legendRef, roleFilter, onRole }: Readonly
       {summary.units && <RoleLegend roleCounts={summary.units.roleCounts} roleFilter={roleFilter} onRole={onRole} />}
       <ul aria-label="Legend notes" style={{ listStyle: "none", padding: 0, margin: "2px 0", color: "var(--vscode-descriptionForeground)" }}>
         <li>Dashed border: role inferred (hover for the evidence)</li>
+        {declaredShown && <li>Dotted edge &quot;ref&quot;: declared ProjectReference, not seen in code</li>}
         {summary.units?.rules && <li>Red dashed edge, &quot;breaks rule&quot;: new violation of a declared rule (hover an edge for its rules)</li>}
       </ul>
       <ul aria-label="Units" style={{ listStyle: "none", padding: 0, margin: "2px 0" }}>
-        {units.map((unit, index) => (
-          <li key={unit.key}>
+        {unitsByGroup(units).map(({ group, entries }) => (
+          <React.Fragment key={group}>
+            {group !== "" && <li data-unit-group style={{ fontWeight: 600 }}>{group}</li>}
+            {entries.map(({ unit, index }) => (
+          <li key={unit.key} style={group === "" ? undefined : { paddingLeft: 8 }}>
             <button
               type="button" data-unit={unit.key} onClick={() => onUnit(unit.key)} style={{ ...linkStyle, color: "inherit", textAlign: "left" }}
               title={`${unit.key} · layer ${unit.layer} · ${unit.role} (${unit.confidence}): select it`}
@@ -536,6 +559,8 @@ function UnitLegend({ summary, onUnit, legendRef, roleFilter, onRole }: Readonly
               {unit.name} {roleBadge(unit)}
             </button>
           </li>
+            ))}
+          </React.Fragment>
         ))}
       </ul>
     </details>
@@ -614,6 +639,20 @@ function RulesPanel({ rules, onRule }: Readonly<{ rules: ArchitectureRulesView; 
   );
 }
 
+/** .NET project files the reader skipped: one banner, the first file in it, every file one line each after Show all. */
+function ProjectWarningsBanner({ warnings }: Readonly<{ warnings: ProjectFileWarning[] | undefined }>) {
+  const [all, setAll] = useState(false);
+  if (!warnings?.length) return null;
+  const [first] = warnings;
+  return (
+    <div data-config-warning data-project-warnings style={{ ...bannerStyle, display: "block" }}>
+      {plural(warnings.length, "project file")} skipped: {first.file} ({first.reason})
+      {warnings.length > 1 && <>{" · "}<button type="button" onClick={() => setAll(!all)} style={linkStyle}>{all ? "hide" : "show all"}</button></>}
+      {all && <ul style={{ margin: "2px 0", paddingLeft: 16 }}>{warnings.map((warning) => <li key={`${warning.file}:${warning.reason}`}>{warning.file}: {warning.reason}</li>)}</ul>}
+    </div>
+  );
+}
+
 interface SummaryHeaderProps {
   summary: ArchitectureSummaryMessage;
   /** The drawn level, shaped as a summary: its groups line. */
@@ -679,6 +718,7 @@ function SummaryHeader({ summary, level, onShowMore, unit, minImports, onRefresh
         <SummaryDetails summary={summary} isolated={isolated} />
       </div>
       {summary.rules && <RulesPanel rules={summary.rules} onRule={onRule} />}
+      {unitsLevel && <ProjectWarningsBanner warnings={summary.units?.projectWarnings} />}
       {context.truncated && (
         <div style={bannerStyle}>Only the first {context.maxFiles} files were analysed (maxFiles).</div>
       )}
@@ -869,7 +909,8 @@ function EvidencePanel({ evidence, unit, folder, onOpen, onMore, onClose, tabs }
         <strong style={{ flex: 1 }}>{evidence.title}</strong>
         <button type="button" ref={closeRef} aria-label="Close evidence" onClick={onClose}>×</button>
       </div>
-      {evidence.total !== undefined && <div>showing {evidence.pairs.length} of {evidence.total}</div>}
+      {evidence.declaredRow === undefined && evidence.total !== undefined && <div>showing {evidence.pairs.length} of {evidence.total}</div>}
+      {evidence.declaredRow !== undefined && <div data-declared-row>{evidence.declaredRow} · 0 file pairs: no code use backs this reference</div>}
       <style>{EVIDENCE_CSS}</style>
       <ul style={{ ...listStyle, margin: "4px 0" }}>
         {byTarget(evidence.pairs).map(({ target, sources }) => (
@@ -1390,6 +1431,18 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
     updateEvidence({ ends, title, edgeCount, pairs: [] });
     requestEvidence(ends, 0);
   };
+  /** A declared-only unit edge has no file pair to list: the panel shows its one declared row, and nothing is asked. */
+  const openDeclared = (from: string, to: string, fromName: string, toName: string) => {
+    const units = summaryRef.current?.units?.units ?? [];
+    const project = (key: string, name: string) => units.find((unit) => unit.key === key)?.projectFile?.split("/").at(-1) ?? name;
+    setPanel("evidence");
+    updateEvidence({
+      ends: { from, to },
+      title: `${fromName} → ${toName}: declared ProjectReference, 0 observed file pairs`,
+      edgeCount: 0, pairs: [], total: 0,
+      declaredRow: `${project(from, fromName)} → ${project(to, toName)}`,
+    });
+  };
   /** Opens the evidence panel on a declared rule's violating file pairs. */
   const openRule = (rule: ArchitectureRuleSummary) => {
     if (!levelOf()) return;
@@ -1406,6 +1459,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
     if (edge.data("sourceFile") !== undefined) ends.sourceFile = edge.data("sourceFile");
     if (edge.data("targetFile") !== undefined) ends.targetFile = edge.data("targetFile");
     const kind = unitEdge && edge.data("kind") !== "down" ? edge.data("kind") : undefined;
+    if (edge.data("declared") === true) return openDeclared(String(ends.from), String(ends.to), edge.data("fromName"), edge.data("toName"));
     openEvidence(ends, edge.data("fromName"), edge.data("toName"), Number(edge.data("fileEdgeCount")), kind);
   };
   const moreEvidence = () => {
@@ -1520,6 +1574,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
     setMatrixRequest(null);
     selectKey(row.key);
     if (!cell || (row === column && typeof row.id === "string")) return;
+    if (cell.origin === "declared" && cell.fileEdgeCount === 0) return openDeclared(String(row.id), String(column.id), row.label, column.label);
     const cycle = row !== column && row.cycle !== undefined && row.cycle === column.cycle;
     openEvidence({ from: row.id, to: column.id }, row.label, column.label, cell.fileEdgeCount, cycle ? "cycle" : undefined);
   };
@@ -2267,6 +2322,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
         ? undefined
         : {
           edgeCount: evidence.edgeCount, total: evidence.total, shown: evidence.pairs.length, firstSource: evidence.pairs[0]?.source,
+          declaredRow: document.querySelector('section[aria-label="Evidence"] [data-declared-row]')?.textContent ?? undefined,
           // The pairs the Evidence region shows, read from the DOM this render committed: each source under its target's heading.
           title: evidence.title,
           pairs: Array.from(document.querySelectorAll('section[aria-label="Evidence"] li li'), (row) =>
@@ -2440,7 +2496,7 @@ export function ArchitectureGraph({ postMessage }: Readonly<ArchitectureGraphPro
             />}
           />
           {showsUnitCap(tab, unit, summary) && summary.unitCap && (
-            <UnitCapBanner unitCap={summary.unitCap} cycle={largeUnitCycle(summary)} onMatrix={() => actionsRef.current.selectTab("matrix")} onList={showUnitList} />
+            <UnitCapBanner unitCap={summary.unitCap} declared={summary.units ? declaredEdgeCounts(summary.units, summary.unitCap.drawnUnits) : undefined} cycle={largeUnitCycle(summary)} onMatrix={() => actionsRef.current.selectTab("matrix")} onList={showUnitList} />
           )}
         </>
       )}

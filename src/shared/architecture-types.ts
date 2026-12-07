@@ -470,6 +470,8 @@ export interface ArchitectureRenderedCommand {
     labelledRedEdges?: number;
     /** Units drawn with a dashed border: their role is inferred, not declared. */
     inferredRoleBorders?: number;
+    /** Drawn dotted `ref` edges: ProjectReferences no code use backs. */
+    declaredEdges?: number;
     /** Drawn unit edges carrying the declared rules that check them. */
     ruledEdges?: number;
   };
@@ -481,6 +483,12 @@ export interface ArchitectureRenderedCommand {
   roles?: string[];
   /** The legend's role lines as drawn (the dashed-border entry among them). */
   legendNotes?: string[];
+  /** The solution-folder headings of the Units legend, as drawn. */
+  legendGroups?: string[];
+  /** The project-file warning banner, as drawn (undefined without one). */
+  projectWarningBanner?: string;
+  /** The unit cap message, as drawn. */
+  unitCapNote?: string;
   /** Where the units come from, as the header says it (declared elements, detected projects, refused config). */
   unitsHeader?: string;
   /** The Rules panel's error and config warnings, as drawn. */
@@ -705,7 +713,8 @@ export interface ArchitectureDetailRenderedCommand {
   /** `zoom@x,y` of the canvas after the render and its fit. */
   viewport?: string;
   /** `pairs`: the rows of the aria-label="Evidence" region, as `source → target`. */
-  evidence?: { edgeCount: number; total: number; shown: number; firstSource?: string; title: string; pairs: string[] };
+  /** `declaredRow`: the one row of a declared-only edge (no file pair list). */
+  evidence?: { edgeCount: number; total: number; shown: number; firstSource?: string; title: string; pairs: string[]; declaredRow?: string };
 }
 
 /**

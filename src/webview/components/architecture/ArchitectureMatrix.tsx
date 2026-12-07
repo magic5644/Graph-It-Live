@@ -57,11 +57,22 @@ const OVERSCAN = 4;
 const FALLBACK_VIEWPORT = { width: 800, height: 600 };
 
 const plural = (count: number) => `${count} file pair${count === 1 ? "" : "s"}`;
-export const cellLabel = (row: Row, column: Row, count: number) =>
-  row === column ? `${row.label}: ${plural(count)} inside` : `${row.label} imports ${column.label}: ${plural(count)}`;
+export const cellLabel = (row: Row, column: Row, count: number, origin?: MatrixCell["origin"]) => {
+  if (row === column) return `${row.label}: ${plural(count)} inside`;
+  if (origin === "declared") return `${row.label} → ${column.label}: declared ProjectReference, 0 observed file pairs`;
+  return `${row.label} imports ${column.label}: ${plural(count)}${origin === "both" ? ", declared" : ""}`;
+};
+const isDeclaredOnly = (cell: MatrixCell) => cell.origin === "declared" && cell.fileEdgeCount === 0;
+function cellText(cell: MatrixCell): string | number | null {
+  if (cell.fileEdgeCount > 0) return cell.fileEdgeCount;
+  return isDeclaredOnly(cell) ? "ref" : null;
+}
 
 /** Log scale, so one heavy cell does not wash out the others. */
 function cellBackground(cell: MatrixCell, max: number): string {
+  if (isDeclaredOnly(cell)) {
+    return `color-mix(in srgb, ${cell.upward ? "var(--vscode-errorForeground, #f14c4c)" : "var(--vscode-descriptionForeground, #999)"} 20%, transparent)`;
+  }
   const share = Math.round(20 + 80 * (Math.log1p(cell.fileEdgeCount) / Math.log1p(max)));
   const colour = cell.upward ? "var(--vscode-errorForeground, #f14c4c)" : "var(--vscode-charts-blue, #3794ff)";
   return `color-mix(in srgb, ${colour} ${share}%, transparent)`;
@@ -99,6 +110,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
     for (const cell of matrix.cells) cells.set(cell.row, (cells.get(cell.row) ?? new Map()).set(cell.column, cell));
     return cells;
   }, [matrix]);
+  const declaredOnly = useMemo(() => matrix.cells.filter(isDeclaredOnly).length, [matrix]);
   const max = useMemo(() => Math.max(1, ...matrix.cells.map((cell) => cell.fileEdgeCount)), [matrix]);
 
   useLayoutEffect(() => {
@@ -227,10 +239,10 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
     const isActive = cell.row === active.row && cell.column === active.column;
     const broken = cell.fileEdgeCount > 0 ? violations?.[`${row.id}>${column.id}`] : undefined;
     let background = "transparent";
-    if (cell.fileEdgeCount > 0) {
+    if (cell.fileEdgeCount > 0 || isDeclaredOnly(cell)) {
       background = cell.row === cell.column ? "color-mix(in srgb, var(--vscode-descriptionForeground, #999) 35%, transparent)" : cellBackground(cell, max);
     }
-    const label = cellLabel(row, column, cell.fileEdgeCount) + (broken ? `, breaks ${broken.join(", ")}` : "");
+    const label = cellLabel(row, column, cell.fileEdgeCount, cell.origin) + (broken ? `, breaks ${broken.join(", ")}` : "");
     return (
       <button
         key={`${cell.row}:${cell.column}`}
@@ -250,7 +262,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
           boxShadow: broken ? "inset 0 0 0 2px var(--vscode-errorForeground, #f14c4c)" : undefined,
         }}
       >
-        {size >= NUMBERS_FROM && cell.fileEdgeCount > 0 ? cell.fileEdgeCount : null}
+        {size >= NUMBERS_FROM && cellText(cell)}
       </button>
     );
   };
@@ -272,7 +284,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
         </span>
       </div>
       <section
-        aria-label={`Dependency structure matrix: ${count} rows, ${matrix.totals.cells} non-empty cells`}
+        aria-label={`Dependency structure matrix: ${count} rows, ${matrix.totals.cells} non-empty cells${declaredOnly > 0 ? `, ${declaredOnly} declared only` : ""}`}
         ref={scrollRef}
         onScroll={onScroll}
         style={{ flex: 1, minHeight: 0, overflow: "auto", position: "relative" }}

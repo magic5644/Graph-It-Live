@@ -162,3 +162,41 @@ describe("exploreMatrix", () => {
     expect(() => exploreMatrix(matrix, context, { revision: "b".repeat(64) })).toThrow("Architecture changed");
   });
 });
+
+describe("buildMatrix: declared project references (#894)", () => {
+  const declared = (from: string, to: string) => ({ from, to, fileEdgeCount: 0, origin: "declared" as const });
+
+  it("keeps a declared-only edge as a cell with count 0 and its origin, in totals.cells but not in fileEdges", () => {
+    const matrix = buildMatrix(["a", "b", "c"].map((id) => node(id)), [edge("b", "a", 3), declared("c", "b")]);
+    expect(order(matrix)).toEqual(["a", "b", "c"]);
+    expect(matrix.cells).toEqual([
+      { row: 1, column: 0, fileEdgeCount: 3, upward: false },
+      { row: 2, column: 1, fileEdgeCount: 0, origin: "declared", upward: false },
+    ]);
+    expect(matrix.totals).toMatchObject({ cells: 2, fileEdges: 3, interEdges: 3, upwardCells: 0 });
+  });
+
+  it("layers by declared edges: a declared-only dependency orders the rows, a declared cycle is upward", () => {
+    const layered = buildMatrix(["b", "a"].map((id) => node(id)), [declared("a", "b")]);
+    expect(order(layered)).toEqual(["b", "a"]);
+    expect(layered.rows.map((row) => row.layer)).toEqual([0, 1]);
+    const cycle = buildMatrix(["a", "b"].map((id) => node(id)), [declared("a", "b"), declared("b", "a")]);
+    expect(cycle.cycles).toHaveLength(1);
+    expect(cycle.totals.upwardCells).toBe(1);
+    expect(cycle.cells.filter((cell) => cell.upward)).toEqual([expect.objectContaining({ origin: "declared", fileEdgeCount: 0 })]);
+  });
+
+  it("keeps `both` and drops `observed` from the cell, so a non-.NET matrix is byte-identical", () => {
+    const matrix = buildMatrix(["a", "b", "c"].map((id) => node(id)), [
+      { ...edge("b", "a", 2), origin: "both" as const },
+      { ...edge("c", "a", 1), origin: "observed" as const },
+    ]);
+    expect(matrix.cells.map((cell) => cell.origin)).toEqual(["both", undefined]);
+    expect(JSON.stringify(matrix.cells[1])).not.toContain("origin");
+  });
+
+  it("still drops a zero-count edge that is not declared, and a declared self reference", () => {
+    const matrix = buildMatrix(["a", "b"].map((id) => node(id)), [edge("a", "b", 0), declared("a", "a")]);
+    expect(matrix.cells).toEqual([]);
+  });
+});

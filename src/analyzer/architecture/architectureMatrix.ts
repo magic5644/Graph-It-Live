@@ -14,6 +14,7 @@ import {
   type MatrixCell,
   type MatrixNode,
   type MatrixRow,
+  type UnitEdgeOrigin,
 } from "../../shared/architecture-model";
 import { unitDisplayName } from "../../shared/unitDisplayName";
 import { aggregateCommunityGroups } from "../community/groupAggregation";
@@ -26,6 +27,8 @@ export interface MatrixEdge<Id> {
   to: Id;
   fileEdgeCount: number;
   typeOnlyEdgeCount?: number;
+  /** Omitted = observed. A declared-only edge has `fileEdgeCount` 0 and still gets its cell. */
+  origin?: UnitEdgeOrigin;
 }
 
 /** Rows ordered by layer, each cycle kept together (at its first member's label), then by label. */
@@ -33,7 +36,7 @@ export function buildMatrix<Id extends number | string>(nodes: readonly MatrixNo
   const byName = (left: MatrixNode<Id>, right: MatrixNode<Id>) => byCodeUnit(left.label, right.label) || byCodeUnit(left.key, right.key);
   const sorted = nodes.toSorted(byName);
   const ids = sorted.map((node) => String(node.id));
-  const between = edges.filter((edge) => edge.from !== edge.to && edge.fileEdgeCount > 0);
+  const between = edges.filter((edge) => edge.from !== edge.to && (edge.fileEdgeCount > 0 || edge.origin === "declared"));
   const successors = new Map<string, string[]>();
   for (const { from, to } of between) successors.set(String(from), [...(successors.get(String(from)) ?? []), String(to)]);
   const { components, componentOf, layerOf } = layerGraph(ids, successors);
@@ -65,8 +68,15 @@ export function buildMatrix<Id extends number | string>(nodes: readonly MatrixNo
     const row = indexOf.get(String(edge.from));
     const column = indexOf.get(String(edge.to));
     if (row === undefined || column === undefined) continue;
-    const { fileEdgeCount, typeOnlyEdgeCount } = edge;
-    cells.push({ row, column, fileEdgeCount, ...(typeOnlyEdgeCount ? { typeOnlyEdgeCount } : {}), upward: column > row });
+    const { fileEdgeCount, typeOnlyEdgeCount, origin } = edge;
+    cells.push({
+      row,
+      column,
+      fileEdgeCount,
+      ...(typeOnlyEdgeCount ? { typeOnlyEdgeCount } : {}),
+      ...(origin && origin !== "observed" ? { origin } : {}),
+      upward: column > row,
+    });
     outgoing[row].pairs += edge.fileEdgeCount;
     outgoing[row].groups += 1;
     incoming[column].pairs += edge.fileEdgeCount;

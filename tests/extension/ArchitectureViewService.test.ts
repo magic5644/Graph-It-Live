@@ -302,6 +302,68 @@ describe("ArchitectureViewService", () => {
     expect(summaries().at(-1)?.stale).toBe(true);
   });
 
+  describe(".NET project graph (#894)", () => {
+    const csproj = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk">${refs.map(ref => `<ItemGroup><ProjectReference Include="${ref}" /></ItemGroup>`).join("")}</Project>`;
+    const write = async (relative: string, text: string) => {
+      await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+      await fs.writeFile(path.join(root, relative), text);
+    };
+    const edgeOf = (summary: ArchitectureSummaryMessage, from: string, to: string) =>
+      summary.units?.unitEdges.find(candidate => candidate.from === from && candidate.to === to);
+
+    beforeEach(async () => {
+      await write("A/A.cs", "");
+      await write("B/B.cs", "");
+      await write("A/A.csproj", csproj());
+      await write("B/B.csproj", csproj());
+    });
+
+    it("passes a declared-only edge and the project warnings through, one summary and no notification", async () => {
+      await write("A/A.csproj", csproj("../B/B.csproj"));
+      await write("C/C.csproj", "<Project><ItemGroup></Project>");
+      await createService().build();
+      const [summary] = summaries();
+      expect(edgeOf(summary, "A", "B")).toMatchObject({ origin: "declared", fileEdgeCount: 0, declaredIn: "A/A.csproj" });
+      expect(summary.units?.projectWarnings).toEqual([expect.objectContaining({ file: "C/C.csproj" })]);
+      expect(summaries()).toHaveLength(1);
+      expect(notices).toEqual([]);
+    });
+
+    it("marks the view stale on a .csproj edit and the next build draws the new reference", async () => {
+      const service = createService();
+      await service.build();
+      expect(edgeOf(summaries()[0], "A", "B")).toBeUndefined();
+      await write("A/A.csproj", csproj("../B/B.csproj"));
+      service.markStale(path.join(root, "A", "A.csproj"), "change");
+      expect(summaries().at(-1)?.stale).toBe(true);
+      await service.build();
+      expect(edgeOf(summaries().at(-1)!, "A", "B")?.origin).toBe("declared");
+    });
+
+    it("marks the view stale on a .sln edit and the next build follows the solution's project order and folder", async () => {
+      const service = createService();
+      await service.build();
+      await write("App.sln", [
+        'Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "B", "B\\B.csproj", "{22222222-2222-2222-2222-222222222222}"', "EndProject",
+        'Project("{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}") = "A", "A\\A.csproj", "{11111111-1111-1111-1111-111111111111}"', "EndProject", "",
+      ].join("\n"));
+      service.markStale(path.join(root, "App.sln"), "create");
+      expect(summaries().at(-1)?.stale).toBe(true);
+      await service.build();
+      const units = summaries().at(-1)!.units!.units;
+      expect(units.filter(unit => unit.solution === "App.sln").map(unit => unit.key).toSorted()).toEqual(["A", "B"]);
+    });
+
+    it("keeps the view and carries the file in projectWarnings when one .sln is broken, never an empty success", async () => {
+      await write("App.sln", "not a solution");
+      await createService().build();
+      const [summary] = summaries();
+      expect(summary.units?.units.map(unit => unit.key)).toEqual(expect.arrayContaining(["A", "B"]));
+      expect(summary.units?.projectWarnings?.map(warning => warning.file)).toEqual(["App.sln"]);
+      expect(states().filter(state => state.status === "error")).toEqual([]);
+    });
+  });
+
   // macOS delivers watcher events late: after the Refresh that already read those files.
   it("ignores late create and change events for content written before the build", async () => {
     await fs.writeFile(path.join(root, "src/late.ts"), "export const late = 1;\n");

@@ -538,6 +538,8 @@ export function buildArchitectureStylesheet(colors: ArchitectureThemeColors, kin
       selector: "edge.highlighted",
       style: { label: "data(label)", "line-color": colors.accent, "target-arrow-color": colors.accent },
     },
+    // A ProjectReference no code use backs: dotted with the word `ref` (never colour alone); a violation (dashed) or cycle (red) still wins below.
+    { selector: "edge[?declared]", style: { label: "data(label)", "line-style": "dotted" } },
     // Upward and cycle edges are what an architect acts on: their count is always written.
     {
       selector: 'edge[kind = "upward"], edge[kind = "cycle"]',
