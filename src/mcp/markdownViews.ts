@@ -91,7 +91,9 @@ function pipeCell(text: string): string {
 }
 
 /** Text a viewer must show as typed: no link, image, autolink, HTML or mention can start from a file name. */
-export const markdownCell = markdownLiteral;
+export function markdownCell(text: string): string {
+  return markdownLiteral(text);
+}
 
 function markupText(markup: unknown): string {
   return typeof markup === "string" ? markup : "";
