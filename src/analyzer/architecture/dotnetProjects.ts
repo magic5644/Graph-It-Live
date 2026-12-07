@@ -122,7 +122,7 @@ function scanXml(masked: string, handlers: XmlHandlers): string | undefined {
 
 const byCodeUnit = (left: string, right: string) => (left < right ? -1 : Number(left > right));
 
-const printable = (value: string) => value.replaceAll(/[\u0000-\u001f\u007f]/g, "?").slice(0, 100);
+const printable = (value: string) => value.replaceAll(/\p{Cc}/gu, "?").slice(0, 100);
 
 type ReadResult = { text: string } | { reason: string };
 
