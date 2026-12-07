@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CallGraphIndexer } from "../../../src/analyzer/callgraph/CallGraphIndexer";
 import { NO_DECORATORS } from "../../testUtils";
+import { captureWarnings } from "../cache/logCapture";
 
 const SQL_WASM_PATH = path.join(path.resolve(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
 
@@ -42,6 +43,16 @@ describe("CallGraphIndexer cache validation after load", () => {
   afterEach(async () => {
     fresh.dispose();
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("says why it rebuilds when the database is not a regular file, and stays quiet when it is missing", async () => {
+    const dbPath = path.join(dir, "callgraph.db");
+    await fs.mkdir(dbPath);
+    let loaded: boolean | undefined;
+    expect(await captureWarnings(async () => { loaded = await fresh.loadFromFile(dbPath); }))
+      .toEqual(["Ignoring cache file callgraph.db (not a regular file, not read); it will be rebuilt"]);
+    expect(loaded).toBe(false);
+    expect(await captureWarnings(() => fresh.loadFromFile(path.join(dir, "missing.db")))).toEqual([]);
   });
 
   it("loads a cache written by the current schema and keeps its rows", async () => {

@@ -19,10 +19,13 @@ import type { Framework } from "@/shared/graph-types";
 import { detectCycleEdges } from "@/shared/cycleUtils";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { MAX_CALLGRAPH_BYTES, readCacheFile } from "../cache/cacheRead";
+import { MAX_CALLGRAPH_BYTES, readCacheFile, refusalMessage, refusalOf } from "../cache/cacheRead";
+import { getLogger } from "../../shared/logger";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
+
+const log = getLogger("CallGraphIndexer");
 
 // ---------------------------------------------------------------------------
 // Input types (used by GraphExtractor / callers)
@@ -1089,8 +1092,11 @@ export class CallGraphIndexer {
     let data: Buffer;
     try {
       data = readCacheFile(filePath, MAX_CALLGRAPH_BYTES);
-    } catch {
-      return false; // file does not exist, is unreadable or is refused (a link, a pipe, above the cap)
+    } catch (error) {
+      // Missing or unreadable: rebuilt quietly as before; refused (a link, a pipe, above the cap): say so.
+      const refusal = refusalOf(error);
+      if (refusal) log.warn(refusalMessage(path.basename(filePath), refusal));
+      return false;
     }
 
     try {

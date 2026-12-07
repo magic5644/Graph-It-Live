@@ -22,7 +22,7 @@ import { normalizePath } from "../../shared/path";
 import { DECLARATIONS_SCHEMA } from "../languages/declarationIndex";
 import type { SkippedFile } from "../utils/skippedFiles";
 import {
-  cacheFileRefusal, MAX_DECLARATIONS_BYTES, MAX_REVERSE_INDEX_BYTES, MAX_SMALL_FILE_BYTES, readCacheFile,
+  cacheFileRefusal, type CacheRefusal, MAX_DECLARATIONS_BYTES, MAX_REVERSE_INDEX_BYTES, MAX_SMALL_FILE_BYTES, readCacheFile,
 } from "./cacheRead";
 import { configFingerprint } from "./configFingerprint";
 import { ANALYZER_VERSION, ensureGitignore, SYMBOLS_FILE } from "./SymbolAnalysisCache";
@@ -184,7 +184,7 @@ export class IndexCache {
 
   /** The cached workspace declarations (#886 A1), or null when missing or written for another configuration. */
   readDeclarations(): string | null {
-    if (!this.isValid() || this.declarationsTooLarge()) return null;
+    if (!this.isValid()) return null;
     try {
       return readCacheFile(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES).toString("utf-8");
     } catch {
@@ -376,13 +376,14 @@ export class IndexCache {
    */
   unreadableFiles(): string[] {
     const isUnparsable = (file: string): boolean => {
-      // Never parsed: restoreOrBuildIndex reports it as too large.
-      if (file === DECLARATIONS_FILE && this.declarationsTooLarge()) return false;
+      const target = path.join(this.dir, file);
+      const cap = CAPS[file] ?? MAX_SMALL_FILE_BYTES;
       try {
-        JSON.parse(readCacheFile(path.join(this.dir, file), CAPS[file] ?? MAX_SMALL_FILE_BYTES).toString("utf-8"));
+        JSON.parse(readCacheFile(target, cap).toString("utf-8"));
         return false;
       } catch (error) {
-        return (error as NodeJS.ErrnoException).code !== "ENOENT";
+        // A refused file is never parsed: refusedFiles() says why.
+        return (error as NodeJS.ErrnoException).code !== "ENOENT" && cacheFileRefusal(target, cap) === null;
       }
     };
     const unreadable = isUnparsable(META_FILE) ? [META_FILE] : [];
@@ -391,14 +392,12 @@ export class IndexCache {
     return unreadable;
   }
 
-  /** declarations.json is above MAX_DECLARATIONS_BYTES: readDeclarations() refuses it unread. */
-  declarationsTooLarge(): boolean {
-    return cacheFileRefusal(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES) === "ECACHE_TOO_LARGE";
-  }
-
-  /** declarations.json is a link, a pipe, a directory or a device: readDeclarations() refuses it unread. */
-  declarationsRefused(): boolean {
-    return cacheFileRefusal(path.join(this.dir, DECLARATIONS_FILE), MAX_DECLARATIONS_BYTES) === "ECACHE_NOT_REGULAR";
+  /** The index cache files refused unread (a link, a pipe, a directory, a device, or above their cap), with why. */
+  refusedFiles(): RefusedCacheFile[] {
+    return [META_FILE, REVERSE_INDEX_FILE, DECLARATIONS_FILE].flatMap((file) => {
+      const refusal = cacheFileRefusal(path.join(this.dir, file), CAPS[file] ?? MAX_SMALL_FILE_BYTES);
+      return refusal ? [{ file, refusal }] : [];
+    });
   }
 
   private readMeta(): IndexCacheMeta | undefined {
@@ -484,14 +483,13 @@ export async function restoreOrBuildIndex(
 
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
     // Checked before the rebuild below overwrites the damaged file.
-    const unreadable = unreadableCacheFiles(cache, restored);
+    const unreadable = restored || !cache ? [] : cache.unreadableFiles();
+    const refused = cache?.refusedFiles() ?? [];
     // A payload that parses but cannot be used (a malformed entry) is as unreadable as a truncated one; another schema is only old.
     const otherVersion: string[] = [];
     if (declarations !== null && !declarationsUsable) pushOnce(isOtherSchema(declarations) ? otherVersion : unreadable, DECLARATIONS_FILE);
-    // Refused unread: say so even when the reverse index restored (the declarations are rebuilt either way).
-    const tooLarge = tooLargeCacheFiles(cache, declarations);
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
-    const cacheWarning = describeCacheProblems(unreadable, otherVersion, tooLarge);
+    const cacheWarning = describeCacheProblems(unreadable, otherVersion, refused);
     if (cacheWarning) outcome.cacheWarning = cacheWarning;
     Object.assign(outcome, skippedOf(spider));
 
@@ -503,19 +501,20 @@ export async function restoreOrBuildIndex(
   }
 }
 
-/** The cache files that cannot be used; a link, a pipe or a directory in place of declarations.json counts even when the reverse index restored. */
-function unreadableCacheFiles(cache: IndexCache | null | undefined, restored: boolean): string[] {
-  const unreadable = restored || !cache ? [] : cache.unreadableFiles();
-  if (cache?.declarationsRefused()) pushOnce(unreadable, DECLARATIONS_FILE);
-  return unreadable;
-}
-
-/** declarations.json refused unread for its size: the null `declarations` alone cannot tell it from a missing file. */
-function tooLargeCacheFiles(cache: IndexCache | null | undefined, declarations: string | null): string[] {
-  return declarations === null && cache?.declarationsTooLarge() ? [DECLARATIONS_FILE] : [];
-}
-
 const cacheNames = (files: string[]): string => files.map((file) => ".graph-it/cache/" + file).join(", ");
+
+/** A cache file refused unread, and why. */
+export interface RefusedCacheFile {
+  file: string;
+  refusal: CacheRefusal;
+}
+
+/** One phrase per refused file, the same on the CLI, MCP and VS Code: `.graph-it/cache/x above 64 MB, not read`. */
+export function describeRefusedFiles(refused: RefusedCacheFile[]): string[] {
+  return refused.map(({ file, refusal }) => refusal === "ECACHE_TOO_LARGE"
+    ? `${cacheNames([file])} above ${(CAPS[file] ?? MAX_SMALL_FILE_BYTES) / (1024 * 1024)} MB, not read`
+    : `${cacheNames([file])} not a regular file (a link, a pipe or a directory), not read`);
+}
 
 /** The `skippedFiles` of an outcome: absent when the analysis skipped nothing. */
 function skippedOf(spider: Spider): Pick<CachedIndexOutcome, "skippedFiles"> {
@@ -524,11 +523,11 @@ function skippedOf(spider: Spider): Pick<CachedIndexOutcome, "skippedFiles"> {
 }
 
 /** What the cache files that could not be used were, and that the index was rebuilt; undefined when all were usable. */
-function describeCacheProblems(unreadable: string[], otherVersion: string[], tooLarge: string[]): string | undefined {
+function describeCacheProblems(unreadable: string[], otherVersion: string[], refused: RefusedCacheFile[]): string | undefined {
   const problems = [
     ...(unreadable.length > 0 ? [`${cacheNames(unreadable)} unreadable (truncated?)`] : []),
     ...(otherVersion.length > 0 ? [`${cacheNames(otherVersion)} from another version`] : []),
-    ...(tooLarge.length > 0 ? [`${cacheNames(tooLarge)} above ${MAX_DECLARATIONS_BYTES / (1024 * 1024)} MB, not read`] : []),
+    ...describeRefusedFiles(refused),
   ];
   return problems.length > 0 ? `${problems.join("; ")}; the index was rebuilt` : undefined;
 }

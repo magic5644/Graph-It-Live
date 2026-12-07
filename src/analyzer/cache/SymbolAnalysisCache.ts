@@ -11,7 +11,7 @@ import * as path from "node:path";
 import type { NameUses, SymbolDependency, SymbolInfo } from "../types";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
-import { MAX_SYMBOLS_BYTES, readCacheFile } from "./cacheRead";
+import { MAX_SYMBOLS_BYTES, readCacheFile, refusalMessage, refusalOf } from "./cacheRead";
 
 const log = getLogger("SymbolAnalysisCache");
 
@@ -189,8 +189,10 @@ export class SymbolAnalysisCache {
       if (header.schema !== SYMBOL_CACHE_SCHEMA || header.version !== ANALYZER_VERSION || header.build !== this.build) {
         return this.entries;
       }
-    } catch {
+    } catch (error) {
       // Nothing usable cached: every file is analyzed once, then saved.
+      const refusal = refusalOf(error);
+      if (refusal) log.warn(refusalMessage(SYMBOLS_FILE, refusal));
       return this.entries;
     }
     for (const line of lines.slice(1)) this.loadLine(line);

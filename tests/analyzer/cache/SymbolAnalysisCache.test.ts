@@ -8,6 +8,7 @@ import { ANALYZER_VERSION, SymbolAnalysisCache, SYMBOL_CACHE_SCHEMA } from "@/an
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
 import { normalizePath } from "@/analyzer/types";
+import { captureWarnings } from "./logCapture";
 
 const GRAPH = {
   symbols: [{ name: "a", kind: "FunctionDeclaration", line: 1, isExported: true, id: "/w/a.ts:a" }],
@@ -31,6 +32,14 @@ describe("SymbolAnalysisCache", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("says why it re-analyzes when symbols.cache is not a regular file", async () => {
+    fs.mkdirSync(symbolsFile(), { recursive: true });
+    let graph: unknown = "unset";
+    const warnings = await captureWarnings(() => { graph = open().getGraph(file, "v1"); });
+    expect(graph).toBeUndefined();
+    expect(warnings).toEqual(["Ignoring cache file symbols.cache (not a regular file, not read); it will be rebuilt"]);
   });
 
   it("round-trips both analyses of an unchanged file across instances, ignored by git", () => {

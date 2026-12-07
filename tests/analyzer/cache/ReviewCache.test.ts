@@ -11,6 +11,7 @@ import {
   type CachedReview,
 } from "@/analyzer/cache/ReviewCache";
 import type { ReviewGateOptions, ReviewGateResult } from "@/analyzer/ReviewGateAnalyzer";
+import { captureWarnings } from "./logCapture";
 
 const SETTINGS = { excludeNodeModules: true };
 const OPTIONS: ReviewGateOptions = { baseRef: "main" };
@@ -73,6 +74,18 @@ describe("ReviewCache", () => {
     expect(second.headUnitEdges).toEqual(new Map([["src\0lib", 2]]));
     expect(entries()).toHaveLength(1);
     expect(fs.readFileSync(path.join(root, ".graph-it", ".gitignore"), "utf-8")).toBe("*\n");
+  });
+
+  it("says why it reviews again when a cached entry is not a regular file", async () => {
+    const compute = vi.fn(() => Promise.resolve(review(7)));
+    await cache().getOrCompute(OPTIONS, compute);
+    const [entry] = entries();
+    fs.rmSync(path.join(cache().dir, entry));
+    fs.mkdirSync(path.join(cache().dir, entry));
+    let second: { fromCache: boolean } | undefined;
+    const warnings = await captureWarnings(async () => { second = await cache().getOrCompute(OPTIONS, compute); });
+    expect(warnings).toContain(`Ignoring cache file review/${entry} (not a regular file, not read); it will be rebuilt`);
+    expect(second?.fromCache).toBe(false);
   });
 
   it("keeps a review without head unit edges without them", async () => {

@@ -66,9 +66,20 @@ export function cacheFileRefusal(file: string, maxBytes: number): CacheRefusal |
     fs.closeSync(openRegularFile(file, maxBytes).fd);
     return null;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ECACHE_TOO_LARGE" || code === "ECACHE_NOT_REGULAR") return code;
-    // A link opened with O_NOFOLLOW fails with ELOOP (EMLINK on some systems).
-    return code === "ELOOP" || code === "EMLINK" ? "ECACHE_NOT_REGULAR" : null;
+    return refusalOf(error);
   }
+}
+
+/** The refusal behind an error thrown by `readCacheFile`, or null for any other failure (missing, unreadable). */
+export function refusalOf(error: unknown): CacheRefusal | null {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ECACHE_TOO_LARGE" || code === "ECACHE_NOT_REGULAR" || code === "ECACHE_CHANGED") return code;
+  // A link opened with O_NOFOLLOW fails with ELOOP (EMLINK on some systems).
+  return code === "ELOOP" || code === "EMLINK" ? "ECACHE_NOT_REGULAR" : null;
+}
+
+/** The log line for a refused cache file: never silent, never a path outside the cache folder. */
+export function refusalMessage(name: string, refusal: CacheRefusal): string {
+  const why = { ECACHE_TOO_LARGE: "above its size cap", ECACHE_NOT_REGULAR: "not a regular file", ECACHE_CHANGED: "changed while it was read" }[refusal];
+  return `Ignoring cache file ${name} (${why}, not read); it will be rebuilt`;
 }
