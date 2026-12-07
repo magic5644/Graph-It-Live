@@ -113,7 +113,7 @@ Clarity 9.
 
 ### S12 Edge label on every surface
 - AC12.1 `module` = full type name, one edge per declaring file; two types of one file used in A give one edge with `module` and line of the first use. Fixture: `edge-label`.
-- AC12.2 CLI `deps`/`reverse-deps` text and JSON, MCP `analyze_dependencies` and `find_referencing_files`, and the VS Code file graph edge label and tooltip show this `module` and line (the VS Code label is asserted in the webview message/data, not by pixel). Proof `cli`, `mcp`, `e2e`.
+- AC12.2 CLI `deps`/`reverse-deps` text and JSON, MCP `analyze_dependencies` and `find_referencing_files` show this `module` and line. Proof `cli`, `mcp`. (Amended 2026-12-07 by the human: the VS Code file graph has no edge label or tooltip for any language; that part moved to #892, milestone 1.28.0.)
 - AC12.3 Docs `docs/CLI.md` and `docs/ai-integrations.md` describe the C# `module` format (full type name, generic with parameters) and the new ambiguous bucket. Proof: docs diff reviewed.
 Clarity 8.
 
@@ -253,7 +253,7 @@ Decisions applied: (1) per-site members dropped; (2) attribute-class wins rule; 
 | S7 string kinds, #if, collisions | AC7.1, AC7.3, AC7.4 |
 | S8 usings inside namespace, using vs static, qualification | AC8.3-AC8.5 |
 | S9 schema, #if duplicate | AC9.1, AC9.6 |
-| S12 delta, VS Code label | AC12.2, AC21.3 |
+| S12 delta (VS Code label moved to #892) | AC12.2, AC21.3 |
 | S13 windows job, CRLF/BOM, case rename order | AC13.1-AC13.3 |
 | S14 all listed cases, invariant, counter, split | AC14.1-AC14.11 |
 | S15 name change + delete events | AC15.1 |
