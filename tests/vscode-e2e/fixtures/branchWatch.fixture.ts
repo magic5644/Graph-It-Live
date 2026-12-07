@@ -30,15 +30,15 @@ export function fixtureGit(root: string, ...args: string[]): string {
 
 export async function createBranchWatchFixture(mode: 'git' | 'noGit' | 'unborn' = 'git'): Promise<string> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'graph-it-branch-e2e-')));
-  for (const language of [...branchWatchLanguages, branchWatchReact]) {
-    for (const [file, content] of [[language.source, language.content], [language.consumer, language.use]]) {
-      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
-      await fs.writeFile(path.join(root, file), content);
-    }
+  await Promise.all([...branchWatchLanguages, branchWatchReact].flatMap((language) => {
     // A C# type is found by name: a second `Api` in the same namespace would make every use of it ambiguous (#886).
     const isolated = path.extname(language.source) === '.cs' ? language.content.replaceAll('Api', 'Isolated') : language.content;
-    await fs.writeFile(path.join(root, path.dirname(language.source), `isolated${path.extname(language.source)}`), isolated);
-  }
+    const isolatedFile = path.join(path.dirname(language.source), `isolated${path.extname(language.source)}`);
+    return [[language.source, language.content], [language.consumer, language.use], [isolatedFile, isolated]].map(async ([file, content]) => {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), content);
+    });
+  }));
   await fs.writeFile(path.join(root, 'go.mod'), 'module example.com/watch\n\ngo 1.22\n');
   await fs.writeFile(path.join(root, 'python/__init__.py'), '');
   await fs.writeFile(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"jsx":"preserve"}}');

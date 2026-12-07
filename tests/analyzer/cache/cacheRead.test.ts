@@ -36,7 +36,7 @@ describe("readCacheFile", () => {
     fs.writeFileSync(path.join(dir, "a.json"), '{"a":1}');
     fs.writeFileSync(path.join(dir, "empty.json"), "");
     expect(readCacheFile(path.join(dir, "a.json"), 7).toString("utf-8")).toBe('{"a":1}');
-    expect(readCacheFile(path.join(dir, "empty.json"), 0).length).toBe(0);
+    expect(readCacheFile(path.join(dir, "empty.json"), 0)).toHaveLength(0);
   });
 
   it("refuses a file above the cap, by the size of the opened file", () => {
