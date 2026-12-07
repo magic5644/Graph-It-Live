@@ -775,6 +775,18 @@ describe('ReverseIndex', () => {
             expect((await restored?.getFreshDependencies(source))?.map(dep => dep.module)).toEqual(['./z', './b']);
         });
 
+        it('AC16.1 lists same-line targets by path, whatever order the index holds them in (#886)', async () => {
+            // One C# name on one line resolves to several files; a restored index holds them in serialized order.
+            index.addDependencies(source, [
+                { path: path.join(tmpDir, 'z.cs'), type: 'import', line: 1, module: 'N.Z' },
+                { path: path.join(tmpDir, 'b.cs'), type: 'import', line: 1, module: 'N.B' },
+            ], (await ReverseIndex.getFileHashFromDisk(source)) ?? undefined);
+            const restored = ReverseIndex.deserialize(index.serialize(), tmpDir);
+            const files = (deps: { path: string }[] | undefined) => deps?.map(dep => path.basename(dep.path));
+            expect(files(await index.getFreshDependencies(source))).toEqual(['b.cs', 'z.cs']);
+            expect(files(await restored?.getFreshDependencies(source))).toEqual(['b.cs', 'z.cs']);
+        });
+
         it('returns undefined when the file is removed from the index while its stat runs', async () => {
             const stat = ReverseIndex.getFileHashFromDisk;
             const spy = vi.spyOn(ReverseIndex, 'getFileHashFromDisk').mockImplementation(async (filePath) => {

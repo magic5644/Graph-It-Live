@@ -69,7 +69,7 @@ describe("C# type index: declared target (S1)", { timeout: 30_000 }, () => {
   it("AC1.5 reaches every declaration kind, and a nested type through its outer type", async () => {
     const graph = await fixture("decl-kinds");
     expect(edgesOf(graph, "Consumer.cs").map((edge) => edge.split("[")[0])).toEqual([
-      "Cls.cs", "Ifc.cs", "Str.cs", "Enm.cs", "Rec.cs", "RecStruct.cs", "Del.cs", "Outer.cs",
+      "Cls.cs", "Del.cs", "Enm.cs", "Ifc.cs", "Rec.cs", "RecStruct.cs", "Str.cs", "Outer.cs",
     ]);
   });
 
@@ -100,7 +100,7 @@ describe("C# type index: namespaces (S2, S3)", { timeout: 30_000 }, () => {
 
   it("AC2.4 binds a using written in a namespace body at that level only (and AC2.6: the parent namespace is looked up from that level)", async () => {
     const graph = await fixture("using-in-namespace");
-    expect(edgesOf(graph, "Dotted.cs")).toEqual(["Q.cs[X.Y.Q@4]", "Par.cs[A.Par@4]"]);
+    expect(edgesOf(graph, "Dotted.cs")).toEqual(["Par.cs[A.Par@4]", "Q.cs[X.Y.Q@4]"]);
   });
 
   it("AC2.5 gives block-nested and dotted namespaces the same edges", async () => {
