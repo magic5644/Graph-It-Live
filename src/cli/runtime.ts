@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { AstWorkerHost } from "../analyzer/ast/AstWorkerHost";
 import { IndexCache, restoreOrBuildIndex } from "../analyzer/cache/IndexCache";
+import { describeSkippedFiles } from "../analyzer/utils/skippedFiles";
 import { Parser } from "../analyzer/Parser";
 import { SourceFileCollector } from "../analyzer/SourceFileCollector";
 import { SpiderBuilder } from "../analyzer/SpiderBuilder";
@@ -326,6 +327,8 @@ export class CliRuntime {
         const warning = this.describeOutOfRootImports();
         if (warning) process.stderr.write(`  Warning: ${warning}\n`);
         if (result.cacheWarning) process.stderr.write(`  Warning: ${result.cacheWarning}\n`);
+        const skipped = describeSkippedFiles(result.skippedFiles ?? []);
+        if (skipped) process.stderr.write(`  Warning: ${skipped}\n`);
       }
       log.info(
         `${result.fromCache ? "Cache" : "Index"}: ${result.filesIndexed} files,`,

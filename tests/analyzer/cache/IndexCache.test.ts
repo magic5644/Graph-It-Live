@@ -10,6 +10,7 @@ import {
   restoreOrBuildIndex,
   type ReverseIndexOptions,
 } from "@/analyzer/cache/IndexCache";
+import { DECLARATIONS_SCHEMA } from "@/analyzer/languages/declarationIndex";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 
@@ -355,6 +356,7 @@ describe("IndexCache", () => {
       useSymbolAnalysisCache: vi.fn(),
       restoreDeclarations: vi.fn(() => true),
       getSerializedDeclarations: vi.fn((): string | null => null),
+      getSkippedFiles: vi.fn((): Array<{ file: string; reason: string }> => []),
       ...overrides,
     });
     const run = (spider: ReturnType<typeof createSpider>, cache: IndexCache | null, build = vi.fn(async () => ({ indexedFiles: 4, cancelled: false }))) =>
@@ -471,10 +473,20 @@ describe("IndexCache", () => {
 
       it("warns when the payload parses but the index refuses it", async () => {
         await run(withDeclarations(), open());
+        fs.writeFileSync(file(), JSON.stringify({ schema: DECLARATIONS_SCHEMA, entries: "malformed" }));
 
         const outcome = await run(createSpider({ restoreDeclarations: vi.fn(() => false) }), open());
 
         expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json unreadable (truncated?); the index was rebuilt");
+      });
+
+      it("AC16.4 says another version, not truncated, when the payload carries another schema", async () => {
+        await run(withDeclarations(), open());
+        fs.writeFileSync(file(), JSON.stringify({ schema: 1, entries: [] }));
+
+        const outcome = await run(createSpider({ restoreDeclarations: vi.fn(() => false) }), open());
+
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json from another version; the index was rebuilt");
       });
 
       it("is removed by clear()", async () => {
@@ -483,6 +495,12 @@ describe("IndexCache", () => {
 
         expect(fs.existsSync(file())).toBe(false);
       });
+    });
+
+    it("AC18.5 hands the files the spider skipped to the outcome, and nothing when none", async () => {
+      const skipped = [{ file: "Bin.cs", reason: "Bin.cs is binary (NUL bytes), not C# source" }];
+      expect((await run(createSpider({ getSkippedFiles: vi.fn(() => skipped) }), null)).skippedFiles).toEqual(skipped);
+      expect((await run(createSpider(), null)).skippedFiles).toBeUndefined();
     });
 
     it("does not warn on a cold start or a healthy cache", async () => {

@@ -15,6 +15,7 @@ import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
 import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import { ReviewCache } from '@/analyzer/cache/ReviewCache';
 import { reportOutOfRootImports } from '@/analyzer/utils/workspaceBoundary';
+import { skippedFilesField } from '@/analyzer/utils/skippedFiles';
 import { unresolvedImportsField } from '@/analyzer/utils/unresolvedImports';
 import { assertUnusedExportsSupported, confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles } from '@/analyzer/deadcode/DeadCodeScanner';
 import type { DeadCodeConfidence } from '@/analyzer/deadcode/deadCodeConfidence';
@@ -975,6 +976,7 @@ export class LmToolsService {
                   reverseIndexStats: cacheStats.reverseIndexStats,
                   ...reportOutOfRootImports(spider.getOutOfRootImports(), spider.workspaceRoot),
                   ...unresolvedImportsField(await spider.getUnresolvedImports(), spider.workspaceRoot),
+                  ...skippedFilesField(spider.getSkippedFiles()),
                   cacheFiles: IndexCache.fileSizes(IndexCache.dirFor(spider.workspaceRoot)),
                 }),
               ),

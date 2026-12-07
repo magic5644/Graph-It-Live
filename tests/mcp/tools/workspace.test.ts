@@ -32,6 +32,7 @@ describe("workspace tools", () => {
       getIndexStatus: () => ({ state: "complete", processed: 0, total: 0, percentage: 0 }),
       getOutOfRootImports: () => ({ count: 0, examples: [] }),
       getUnresolvedImports: async () => null,
+      getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({
         dependencyCache: { size: 0 },
         reverseIndexStats: { indexedFiles: 708, targetFiles: 243, totalReferences: 1415 },
@@ -113,6 +114,7 @@ describe("workspace tools", () => {
           workspaceRoot: worker,
           getOutOfRootImports: () => ({ count: 1, examples: ["@core/x"] }),
           getUnresolvedImports: async () => null,
+          getSkippedFiles: () => [],
         });
 
         const result = await executeGetIndexStatus();
@@ -137,6 +139,7 @@ describe("workspace tools", () => {
         ...idleSpider,
         workspaceRoot: root,
         getUnresolvedImports: async () => [{ importer: `${root}/src/loader.ts`, specifier: "./gen", reach: `${root}/src` }],
+        getSkippedFiles: () => [],
       });
 
       const result = await executeGetIndexStatus();
@@ -183,6 +186,7 @@ describe("workspace tools", () => {
         }),
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
+        getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({
           dependencyCache: { size: 3 },
           reverseIndexStats: {
@@ -288,6 +292,7 @@ describe("workspace tools", () => {
         isReverseIndexEnabled: vi.fn(() => true),
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
+        getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({
           dependencyCache: { size: 3 },
           reverseIndexStats: {
@@ -318,6 +323,7 @@ describe("workspace tools", () => {
           buildFullIndex: vi.fn(async () => ({ indexedFiles: 0, duration: 1, cancelled: false })),
           getOutOfRootImports: () => ({ count: 0, examples: [] }),
           getUnresolvedImports: async () => null,
+          getSkippedFiles: () => [],
           getCacheStatsAsync: async () => ({ dependencyCache: { size: 0 }, reverseIndexStats: { indexedFiles: 0, targetFiles: 0, totalReferences: 0 } }),
         });
         workerState.config = { ...workerState.getConfig(), rootDir: root };
@@ -341,6 +347,7 @@ describe("workspace tools", () => {
         buildFullIndex,
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
+        getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({
           dependencyCache: { size: 5 },
           reverseIndexStats: null,
@@ -373,6 +380,7 @@ describe("workspace tools", () => {
         buildFullIndex: vi.fn(async () => ({ indexedFiles: 1, duration: 1, cancelled: false })),
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
+        getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({ dependencyCache: { size: 1 }, reverseIndexStats: null }),
       });
 
@@ -392,6 +400,7 @@ describe("workspace tools", () => {
         buildFullIndex: vi.fn(async () => ({ indexedFiles: 1200, duration: 1, cancelled: false })),
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
+        getSkippedFiles: () => [],
       getCacheStatsAsync: async () => ({
           dependencyCache: { size: 500 },
           reverseIndexStats: { indexedFiles: 1200, targetFiles: 900, totalReferences: 4000 },

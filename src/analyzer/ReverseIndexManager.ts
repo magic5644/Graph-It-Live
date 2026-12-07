@@ -1,6 +1,6 @@
 import { ReverseIndex } from './ReverseIndex';
 import { SymbolReverseIndex } from './SymbolReverseIndex';
-import type { Dependency, FileHash, SymbolDependency } from './types';
+import { normalizePath, type Dependency, type FileHash, type SymbolDependency } from './types';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
 /**
@@ -9,6 +9,8 @@ import type { OutOfRootImports } from './utils/workspaceBoundary';
 export class ReverseIndexManager {
   private reverseIndex: ReverseIndex | null = null;
   private symbolReverseIndex: SymbolReverseIndex | null = null;
+  /** Files the last analysis could not read or parse (binary, unreadable), keyed by normalized path: file -> reason. */
+  private readonly skipped = new Map<string, string>();
 
   constructor(private readonly rootDir: string) {}
 
@@ -38,9 +40,11 @@ export class ReverseIndexManager {
     this.reverseIndex = null;
     this.symbolReverseIndex?.clear();
     this.symbolReverseIndex = null;
+    this.skipped.clear();
   }
 
   clear(): void {
+    this.skipped.clear();
     this.reverseIndex?.clear();
     this.symbolReverseIndex?.clear();
   }
@@ -68,7 +72,24 @@ export class ReverseIndexManager {
   }
 
   removeDependenciesFromSource(sourcePath: string): void {
+    // A re-analysis records the file again when it still fails.
+    this.skipped.delete(normalizePath(sourcePath));
     this.reverseIndex?.removeDependenciesFromSource(sourcePath);
+  }
+
+  /** Remembers a file the analysis skipped, so every surface can name it (#886 AC18.5). */
+  recordSkipped(filePath: string, reason: string): void {
+    this.skipped.set(normalizePath(filePath), reason);
+  }
+
+  /** A full build starts from no skipped file. */
+  clearSkipped(): void {
+    this.skipped.clear();
+  }
+
+  /** Skipped files with their reason, sorted by path. */
+  getSkippedFiles(): Array<{ file: string; reason: string }> {
+    return [...this.skipped].map(([file, reason]) => ({ file, reason })).sort((a, b) => a.file.localeCompare(b.file));
   }
 
   getReferencingFiles(targetPath: string): Dependency[] {

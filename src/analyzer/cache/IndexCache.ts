@@ -19,6 +19,8 @@ import { SourceFileCollector } from "../SourceFileCollector";
 import type { Spider } from "../Spider";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
+import { DECLARATIONS_SCHEMA } from "../languages/declarationIndex";
+import type { SkippedFile } from "../utils/skippedFiles";
 import { configFingerprint } from "./configFingerprint";
 import { ANALYZER_VERSION, ensureGitignore, SYMBOLS_FILE } from "./SymbolAnalysisCache";
 
@@ -425,6 +427,8 @@ export interface CachedIndexOutcome {
   cancelled: boolean;
   /** Set when a cache file could not be read and the index was rebuilt instead. */
   cacheWarning?: string;
+  /** Files this run could not read or parse (binary, unreadable): counted out of the index and named, never silent. */
+  skippedFiles?: SkippedFile[];
 }
 
 /** One run's outcome, plus the deleted files it dropped from a restored index. */
@@ -464,19 +468,46 @@ export async function restoreOrBuildIndex(
     const incremental = cache && restored ? await reindexChanged(spider, cache, options) : null;
     // Checked before the rebuild below overwrites the damaged file.
     const unreadable = restored || !cache ? [] : cache.unreadableFiles();
-    // A payload that parses but cannot be used (another schema, a malformed entry) is as unreadable as a truncated one.
-    if (declarations !== null && !declarationsUsable) pushOnce(unreadable, DECLARATIONS_FILE);
+    // A payload that parses but cannot be used (a malformed entry) is as unreadable as a truncated one; another schema is only old.
+    const otherVersion: string[] = [];
+    if (declarations !== null && !declarationsUsable) pushOnce(isOtherSchema(declarations) ? otherVersion : unreadable, DECLARATIONS_FILE);
     const { deleted, ...outcome } = incremental ?? (await buildFromScratch(spider, options));
-    if (unreadable.length > 0) {
-      const names = unreadable.map((file) => ".graph-it/cache/" + file).join(", ");
-      outcome.cacheWarning = `${names} unreadable (truncated?); the index was rebuilt`;
-    }
+    const cacheWarning = describeCacheProblems(unreadable, otherVersion);
+    if (cacheWarning) outcome.cacheWarning = cacheWarning;
+    Object.assign(outcome, skippedOf(spider));
 
     const changed = !outcome.fromCache || outcome.filesAnalyzed > 0 || deleted > 0;
     if (cache && !outcome.cancelled) saveIndex(spider, cache, options, changed);
     return outcome;
   } finally {
     release();
+  }
+}
+
+const cacheNames = (files: string[]): string => files.map((file) => ".graph-it/cache/" + file).join(", ");
+
+/** The `skippedFiles` of an outcome: absent when the analysis skipped nothing. */
+function skippedOf(spider: Spider): Pick<CachedIndexOutcome, "skippedFiles"> {
+  const skippedFiles = spider.getSkippedFiles();
+  return skippedFiles.length > 0 ? { skippedFiles } : {};
+}
+
+/** What the cache files that could not be used were, and that the index was rebuilt; undefined when all were usable. */
+function describeCacheProblems(unreadable: string[], otherVersion: string[]): string | undefined {
+  const problems = [
+    ...(unreadable.length > 0 ? [`${cacheNames(unreadable)} unreadable (truncated?)`] : []),
+    ...(otherVersion.length > 0 ? [`${cacheNames(otherVersion)} from another version`] : []),
+  ];
+  return problems.length > 0 ? `${problems.join("; ")}; the index was rebuilt` : undefined;
+}
+
+/** A payload that parses and carries a schema number other than the current one (written by another version). */
+function isOtherSchema(payload: string): boolean {
+  try {
+    const { schema } = JSON.parse(payload) as { schema?: unknown };
+    return typeof schema === "number" && schema !== DECLARATIONS_SCHEMA;
+  } catch {
+    return false;
   }
 }
 

@@ -1,0 +1,133 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ReverseIndexManager } from "@/analyzer/ReverseIndexManager";
+import { Spider } from "@/analyzer/Spider";
+import { describeSkippedFiles, relativeSkippedFiles } from "@/analyzer/utils/skippedFiles";
+import { copyFixture, forwardEdges, removeCopies, writeFiles } from "./csharpHarness";
+
+/** Broken and empty C# workspaces (#886 S18): tolerant parse, skipped files named, nothing silent. */
+const BINARY = "MZ\0\0\0ÿ￾\0\0garbage";
+const WORKER = path.resolve(__dirname, "../../dist/indexerWorker.js");
+
+let spider: Spider | undefined;
+afterEach(async () => {
+  await spider?.dispose();
+  spider = undefined;
+  removeCopies();
+});
+
+async function open(root: string): Promise<Spider> {
+  spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+  await spider.buildFullIndex();
+  return spider;
+}
+
+describe("C# files that do not parse or read", { timeout: 60_000 }, () => {
+  it("AC18.4 a syntax error is parsed tolerantly: the uses before and after the error still give edges", async () => {
+    const root = copyFixture("broken");
+    const edges = await forwardEdges(await open(root), root);
+    expect(edges).toEqual(expect.arrayContaining(["Syn.cs -> B.cs [App.B1]", "Syn.cs -> C.cs [App.C1]"]));
+    expect((await open(root)).getSkippedFiles()).toEqual([]);
+  });
+
+  it("AC18.5 a binary .cs file is skipped and named, the other files are still graphed", async () => {
+    const root = copyFixture("broken");
+    writeFiles(root, { "Bin.cs": BINARY });
+    const instance = await open(root);
+
+    expect(instance.getSkippedFiles()).toEqual([{ file: "Bin.cs", reason: "Bin.cs is binary (NUL bytes), not C# source" }]);
+    expect(instance.getCacheStats().reverseIndexStats?.indexedFiles).toBe(5); // four .cs files and the .csproj
+    expect(await forwardEdges(instance, root)).toEqual(expect.arrayContaining(["A.cs -> B.cs [App.B1]"]));
+    await expect(instance.analyze(path.join(root, "Bin.cs"))).rejects.toThrow(/binary/);
+  });
+
+  it("AC18.5 an unreadable file is skipped with its reason, and a fixed file leaves the list on the next re-index", async () => {
+    const root = copyFixture("broken");
+    const bin = path.join(root, "Bin.cs");
+    writeFiles(root, { "Bin.cs": BINARY });
+    const instance = await open(root);
+    expect(instance.getSkippedFiles().map((item) => item.file)).toEqual(["Bin.cs"]);
+
+    fs.writeFileSync(bin, "namespace App;\npublic class Bin { B1 b; }\n");
+    await instance.reindexStaleFiles([bin]);
+    expect(instance.getSkippedFiles()).toEqual([]);
+
+    fs.writeFileSync(bin, BINARY);
+    await instance.reindexStaleFiles([bin]);
+    expect(instance.getSkippedFiles().map((item) => item.file)).toEqual(["Bin.cs"]);
+
+    fs.rmSync(bin);
+    instance.handleFileDeleted(bin);
+    await instance.reindexStaleFiles([], undefined, [bin]);
+    expect(instance.getSkippedFiles()).toEqual([]);
+  });
+
+  it("AC18.5 a binary file created after the scan is skipped and named by the watcher path, and leaves the list once fixed", async () => {
+    const root = copyFixture("broken");
+    const instance = await open(root);
+    const bin = path.join(root, "Late.cs");
+
+    writeFiles(root, { "Late.cs": BINARY });
+    await instance.reanalyzeDependentsOf(bin, "create");
+    expect(instance.getSkippedFiles().map((item) => item.file)).toEqual(["Late.cs"]);
+
+    writeFiles(root, { "Late.cs": "namespace App;\npublic class Late { B1 b; }\n" });
+    await instance.reanalyzeDependentsOf(bin, "change");
+    expect(instance.getSkippedFiles()).toEqual([]);
+  });
+
+  it("AC18.5 the worker build reports the skipped file as the in-process build does", async () => {
+    const root = copyFixture("broken");
+    writeFiles(root, { "Bin.cs": BINARY });
+    spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+
+    await spider.buildFullIndexInWorker(WORKER);
+
+    expect(spider.getSkippedFiles().map((item) => item.file)).toEqual(["Bin.cs"]);
+    expect(spider.getCacheStats().reverseIndexStats?.indexedFiles).toBe(5); // four .cs files and the .csproj
+  });
+
+  it("AC20.2 a .cs file outside the workspace has no edge, even when it names a type the workspace declares", async () => {
+    const root = copyFixture("broken");
+    const outside = copyFixture("broken");
+    writeFiles(outside, { "Elsewhere.cs": "namespace App;\npublic class Elsewhere { B1 b; }\n" });
+    const instance = await open(root);
+
+    expect(await instance.analyze(path.join(outside, "Elsewhere.cs"))).toEqual([]);
+    expect(await instance.analyze(path.join(root, "A.cs"))).toHaveLength(1);
+  });
+
+  it("AC18.6 a workspace with .cs files and no declared type has no edge and no skipped file", async () => {
+    const root = copyFixture("no-declarations");
+    const instance = await open(root);
+    expect(await forwardEdges(instance, root)).toEqual([]);
+    expect(instance.getSkippedFiles()).toEqual([]);
+    expect(instance.getCacheStats().reverseIndexStats?.indexedFiles).toBe(3);
+  });
+});
+
+describe("skipped files report", () => {
+  it("ReverseIndexManager records, sorts, drops a file when it is re-analysed, and forgets on clear", () => {
+    const manager = new ReverseIndexManager("/repo");
+    manager.recordSkipped("/repo/b.cs", "binary");
+    manager.recordSkipped("/repo/A.cs", "unreadable");
+    expect(manager.getSkippedFiles().map((item) => item.file)).toEqual(["/repo/A.cs", "/repo/b.cs"]);
+    manager.removeDependenciesFromSource("/repo/b.cs");
+    expect(manager.getSkippedFiles().map((item) => item.file)).toEqual(["/repo/A.cs"]);
+    manager.clear();
+    expect(manager.getSkippedFiles()).toEqual([]);
+    manager.recordSkipped("/repo/c.cs", "x");
+    manager.disable();
+    expect(manager.getSkippedFiles()).toEqual([]);
+  });
+
+  it("describeSkippedFiles names at most five files, relative, and is null when none", () => {
+    expect(describeSkippedFiles([])).toBeNull();
+    expect(describeSkippedFiles([{ file: "a.cs", reason: "binary" }])).toBe("1 file skipped, unreadable or binary: a.cs (binary). The other files are still indexed.");
+    const many = Array.from({ length: 7 }, (_, index) => ({ file: `f${index}.cs`, reason: "r" }));
+    expect(describeSkippedFiles(many)).toContain("f4.cs (r), and 2 more.");
+    expect(describeSkippedFiles(many)).not.toContain("f5.cs");
+    expect(relativeSkippedFiles([{ file: path.join("/repo", "Models", "a.cs"), reason: "r" }], "/repo")).toEqual([{ file: "Models/a.cs", reason: "r" }]);
+  });
+});

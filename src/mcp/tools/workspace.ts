@@ -5,6 +5,7 @@ import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { closestPathsHint } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { reportOutOfRootImports } from "../../analyzer/utils/workspaceBoundary";
+import { skippedFilesField } from "../../analyzer/utils/skippedFiles";
 import { unresolvedImportsField } from "../../analyzer/utils/unresolvedImports";
 import { workerState } from "../shared/state";
 import type {
@@ -35,6 +36,7 @@ export async function executeGetIndexStatus(): Promise<GetIndexStatusResult> {
     reverseIndexStats: cacheStats.reverseIndexStats,
     ...reportOutOfRootImports(spider.getOutOfRootImports(), spider.workspaceRoot),
     ...unresolvedImportsField(await spider.getUnresolvedImports(), spider.workspaceRoot),
+    ...skippedFilesField(spider.getSkippedFiles()),
     progress:
       indexStatus.state === "indexing"
         ? {

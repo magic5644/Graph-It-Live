@@ -71,6 +71,7 @@ const createSpider = () => ({
     subscribeToIndexStatus: vi.fn(() => () => {}),
     getOutOfRootImports: vi.fn(() => ({ count: 0, examples: [] as string[] })),
     getUnresolvedImports: vi.fn(async (): Promise<UnresolvedImport[] | null> => []),
+    getSkippedFiles: vi.fn(() => [] as Array<{ file: string; reason: string }>),
 });
 
 const baseConfig: BackgroundIndexingConfig = {
@@ -167,6 +168,18 @@ describe('BackgroundIndexingManager', () => {
         const warning = logger.warn.mock.calls[0][0] as string;
         expect(warning).toContain('1 import of workspace files resolves to no file (e.g. src/loader.ts imports ./gen)');
         expect(warning).toContain('.graphitignore');
+        expect(vi.mocked(vscodeApi.window.createStatusBarItem).mock.results[0].value.tooltip).toBe(warning);
+    });
+
+    // #886 AC20.1: a binary or unreadable file is named in the log and the status bar tooltip.
+    it('logs, and shows in the status bar tooltip, the files the analysis skipped', async () => {
+        const { restore, spider, logger } = createManager();
+        spider.getSkippedFiles.mockReturnValue([{ file: 'Models/Bin.cs', reason: 'Bin.cs is binary (NUL bytes), not C# source' }]);
+
+        await restore();
+
+        const warning = logger.warn.mock.calls.map((call) => String(call[0])).find((text) => text.includes('skipped'));
+        expect(warning).toContain('1 file skipped, unreadable or binary: Models/Bin.cs');
         expect(vi.mocked(vscodeApi.window.createStatusBarItem).mock.results[0].value.tooltip).toBe(warning);
     });
 

@@ -1,8 +1,9 @@
 import path from "node:path";
 import { Parser, type Tree } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
+import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
-import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
+import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
 import { bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
@@ -25,6 +26,16 @@ export class CSharpParser implements ILanguageAnalyzer {
   /** Trees of the declaration scan, by source text, until the file is bound (one parse per file, #886 A2). */
   private readonly keptTrees = new Map<string, Tree>();
   private keptChars = 0;
+  /** Reads source text; a file with NUL bytes is binary, never source: it is refused, named by the caller (#886 AC18.5). */
+  private readonly textReader = {
+    readFile: async (file: string): Promise<string> => {
+      const content = await this.fileReader.readFile(file);
+      if (content.includes("\0")) {
+        throw new SpiderError(`${path.basename(file)} is binary (NUL bytes), not C# source`, SpiderErrorCode.PARSE_ERROR, { filePath: file });
+      }
+      return content;
+    },
+  };
 
     constructor(rootDir?: string, extensionPath?: string) {
     this.fileReader = new FileReader();
@@ -77,7 +88,7 @@ export class CSharpParser implements ILanguageAnalyzer {
   private getIndex(): CSharpIndex {
     this.index ??= createCSharpIndex({
       root: this.rootDir,
-      reader: this.fileReader,
+      reader: this.textReader,
       prepare: () => this.ensureInitialized(),
       isSource: CSharpParser.isCSharpSource,
       parse: (content) => this.parser?.parse(content) ?? null,
@@ -127,10 +138,12 @@ export class CSharpParser implements ILanguageAnalyzer {
   async parseImports(filePath: string): Promise<Dependency[]> {
     const actualPath = extractFilePath(filePath);
     if (!CSharpParser.isCSharpSource(actualPath)) return [];
+    // A file of no indexed project (an editor tab outside the workspace) resolves against nothing: no edge, never a workspace file (#886 AC20.2).
+    if (!isPathWithinRootCanonical(actualPath, this.rootDir)) return [];
 
     let content: string;
     try {
-      content = await this.fileReader.readFile(actualPath);
+      content = await this.textReader.readFile(actualPath);
     } catch (error) {
       throw SpiderError.fromError(error, actualPath);
     }

@@ -1435,6 +1435,12 @@ export interface GetIndexStatusResult extends OutOfRootReport {
     /** Total number of reference entries */
     totalReferences: number;
   };
+  /** Files the analysis could not read or parse (binary, unreadable); absent when none. */
+  skippedFiles?: {
+    count: number;
+    warning: string;
+    files: Array<{ file: string; reason: string }>;
+  };
   /** Indexing progress (if currently indexing) */
   progress?: {
     processed: number;

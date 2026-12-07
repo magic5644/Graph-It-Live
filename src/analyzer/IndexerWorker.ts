@@ -80,6 +80,8 @@ interface WorkerResponse {
     currentFile?: string;
     duration?: number;
     indexData?: IndexedFileData[];
+    /** Files the analysis could not read or parse, with the reason. */
+    skipped?: Array<{ filePath: string; reason: string }>;
   };
   error?: string;
 }
@@ -164,8 +166,8 @@ async function countSourceFiles(
  * For Python and Rust files, this will use WASM-based parsers.
  *
  * **Error Handling:**
- * If parsing fails (including WASM initialization failures), the function returns null
- * and the file is skipped. This ensures the indexing process continues even if
+ * If parsing fails (including WASM initialization failures), the function returns the reason
+ * and the file is skipped (and reported). This ensures the indexing process continues even if
  * individual files cannot be parsed.
  *
  * **WASM Considerations:**
@@ -177,7 +179,7 @@ async function analyzeFile(
   filePath: string,
   languageService: LanguageService,
   rootDir: string,
-): Promise<IndexedFileData | null> {
+): Promise<IndexedFileData | { skipped: string }> {
   try {
     const stats = await fs.stat(filePath);
 
@@ -199,8 +201,8 @@ async function analyzeFile(
       mtime: stats.mtimeMs,
       size: stats.size,
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return { skipped: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -239,6 +241,7 @@ async function runIndexing(config: WorkerConfig): Promise<void> {
     }
 
     const indexedData: IndexedFileData[] = [];
+    const skipped: Array<{ filePath: string; reason: string }> = [];
     let processed = 0;
 
     // Phase 2: Stream files one at a time — never stores all paths in memory
@@ -251,7 +254,9 @@ async function runIndexing(config: WorkerConfig): Promise<void> {
       }
 
       const result = await analyzeFile(filePath, languageService, config.rootDir);
-      if (result) {
+      if ("skipped" in result) {
+        skipped.push({ filePath, reason: result.skipped });
+      } else {
         indexedData.push(result);
       }
       processed++;
@@ -277,6 +282,7 @@ async function runIndexing(config: WorkerConfig): Promise<void> {
         processed: indexedData.length,
         total: totalFiles,
         indexData: indexedData,
+        skipped,
       },
     });
   } catch (error) {

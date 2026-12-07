@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { getLogger } from "../../shared/logger";
 import { cycleKinds as classifyCycles } from "../../shared/cycleUtils";
@@ -87,6 +88,10 @@ export async function crawlDependencyGraph(
   const config = { rootDir: context.rootDir };
 
   await validateFileExists(entryFile);
+  // An entry the analysis skipped (binary, unreadable) has no graph: say so instead of returning an empty one (#886 AC18.5).
+  const entryKey = normalizePath(path.relative(context.rootDir, entryFile));
+  const skipped = spider.getSkippedFiles().find((item) => item.file === entryKey);
+  if (skipped) throw new Error(`${skipped.file} was skipped by the analysis: ${skipped.reason}`);
   const configuredMaxDepth = context.maxDepth;
 
   const graph = await spider.crawl(entryFile, { maxDepth, signal });
