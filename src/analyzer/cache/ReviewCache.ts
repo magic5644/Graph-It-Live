@@ -28,6 +28,7 @@ import type { ReviewGateOptions, ReviewGateResult } from "../ReviewGateAnalyzer"
 import { createExclusionMatcher, isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { analyzerBuild, IndexCache, LOCK_STALE_MS, REVIEW_CACHE_DIR, writeFileAtomic } from "./IndexCache";
+import { MAX_REVIEW_ENTRY_BYTES, readCacheFile } from "./cacheRead";
 import { ANALYZER_VERSION, ensureGitignore } from "./SymbolAnalysisCache";
 
 const log = getLogger("ReviewCache");
@@ -251,7 +252,7 @@ export class ReviewCache {
     const file = this.entryPath(key);
     let text: string;
     try {
-      text = fs.readFileSync(file, "utf-8");
+      text = readCacheFile(file, MAX_REVIEW_ENTRY_BYTES).toString("utf-8");
     } catch {
       return null;
     }

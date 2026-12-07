@@ -282,6 +282,8 @@ export class BackgroundIndexingManager {
     // readDeclarations() is null both when the file is absent and when it is refused unread (too large): say the second.
     if (declarations === null && cache.declarationsTooLarge()) {
       this.log.warn('Ignoring declarations.json above 64 MB (not read), declarations will be rebuilt');
+    } else if (declarations === null && cache.declarationsRefused()) {
+      this.log.warn('Ignoring declarations.json that is a link or not a regular file (not read), declarations will be rebuilt');
     } else if (declarations !== null && !this.spider.restoreDeclarations(declarations)) {
       this.log.warn('Ignoring unreadable declarations.json, declarations will be rebuilt');
     }

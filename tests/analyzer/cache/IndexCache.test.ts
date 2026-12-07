@@ -391,6 +391,35 @@ describe("IndexCache", () => {
       expect(fs.existsSync(lockPath)).toBe(false);
     });
 
+    // The cache folder is input: a link, a pipe or a directory in place of a payload is refused unread and the run says so.
+    it.skipIf(process.platform === "win32").each(["meta.json", "reverse-index.json"])("refuses %s as a link to /dev/zero, rebuilds and warns", async (file) => {
+      open().save({ reverseIndex: { data: '{"a":1}', options: OPTIONS } });
+      fs.rmSync(path.join(cacheDir, file));
+      fs.symlinkSync("/dev/zero", path.join(cacheDir, file));
+
+      const outcome = await run(createSpider({ enableReverseIndex: vi.fn(() => false) }), open());
+
+      expect(open().isValid()).toBe(true);
+      expect(outcome.cacheWarning).toContain(`.graph-it/cache/${file}`);
+      expect(outcome.fromCache).toBe(false);
+    });
+
+    it.each(["meta.json", "reverse-index.json"])("refuses %s as a directory, rebuilds and warns", async (file) => {
+      open().save({ reverseIndex: { data: '{"a":1}', options: OPTIONS } });
+      fs.rmSync(path.join(cacheDir, file));
+      fs.mkdirSync(path.join(cacheDir, file));
+
+      const outcome = await run(createSpider({ enableReverseIndex: vi.fn(() => false) }), open());
+
+      expect(outcome.cacheWarning).toContain(`.graph-it/cache/${file}`);
+      expect(outcome.fromCache).toBe(false);
+    });
+
+    it("reads a payload unchanged when it is a regular file", () => {
+      open().save({ reverseIndex: { data: '{"a":1}', options: OPTIONS } });
+      expect(open().readReverseIndex(OPTIONS)).toBe('{"a":1}');
+    });
+
     // #886 AC16.4: a cache cut short is rebuilt, and the run says so.
     it.each(["meta.json", "reverse-index.json"])("warns, naming the cache, when %s is truncated", async (file) => {
       open().save({ reverseIndex: { data: '{"a":1}', options: OPTIONS } });
@@ -517,6 +546,30 @@ describe("IndexCache", () => {
         expect(outcome.fromCache).toBe(true);
         expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json above 64 MB, not read; the index was rebuilt");
         expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+      });
+
+      it.skipIf(process.platform === "win32")("refuses a link in place of declarations.json even when the reverse index restores, and says so", async () => {
+        await run(withDeclarations(), open());
+        fs.rmSync(file());
+        fs.symlinkSync("/dev/zero", file());
+
+        const spider = createSpider();
+        const outcome = await run(spider, open());
+
+        expect(open().readDeclarations()).toBeNull();
+        expect(open().declarationsRefused()).toBe(true);
+        expect(open().declarationsTooLarge()).toBe(false);
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json unreadable (truncated?); the index was rebuilt");
+      });
+
+      it("refuses a directory in place of declarations.json", async () => {
+        await run(withDeclarations(), open());
+        fs.rmSync(file());
+        fs.mkdirSync(file());
+
+        expect(open().readDeclarations()).toBeNull();
+        expect(open().declarationsRefused()).toBe(true);
       });
 
       it("is removed by clear()", async () => {
