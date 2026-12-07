@@ -353,3 +353,23 @@ Measured, CLI p50, 2 interleaved runs each, `main` against the branch (3000-file
 | init.cold | 1013 / 984 ms | 1616 / 1634 ms (+61 %) | 4339 / 4293 ms | 2880 / 2914 ms (-33 %) |
 
 Before A2 (previous round): Serilog cold +116 %, warm +17 %, afterEdit +21 %, init.warm +24 %; generated warm +12-15 %, afterEdit +18-22 %, init.warm +21-31 %. Acceptance of A1 point 5 is met. Remaining warm cost is the larger C# edge set (about 35 ms Serilog, 75 ms generated), which is the correct result, not repeated work.
+
+## Addendum #894: .NET project graph (2026-12-07, part 1 of #887)
+Reader `src/analyzer/architecture/dotnetProjects.ts`, units in `architectureUnits.ts` and `workspaceUnits.ts`. Spec: `.claude/aidd-state/887/spec-894.md`.
+1. **Computed per build, from text, never cached.** `declaredStructure` calls `readDotnetGraph(root)` once per build and passes the `DotnetGraph` to `assignUnits`, `elementAssignment` and `buildArchitectureUnits`. No XML parser, no dependency, nothing expanded, MSBuild never run. Nothing is persisted, so no cache or index version changes.
+2. **One unit per folder.** `DotnetProject.folder` is the unit; its name stays `manifestName` (the `.csproj` stem; `<AssemblyName>` not read). Two `.csproj` in one folder: one unit with the folder key, and `warnSharedFolders` warns on every file after the first.
+3. **Effective unit: `UnitAssignment.projectUnits`** (project folder to unit key, `mapProjects`). Same rule as files: deepest unit folder, else top-level folder, else `ROOT_UNIT`. Projects below a `TEST_FOLDERS` segment fold into the unit around them. A project with no analysed file is still a unit when it is a unit by itself. With `unitsFrom: "elements"`, `elementProjectUnits` maps a project to the element holding most of its files (ties by code unit); a project with no file in an element has no entry.
+4. **Declared edges.** `declaredPairs` maps each `DotnetRef` to a unit pair. Same-unit references are dropped silently. A reference with an unmapped end is counted in one `projectWarnings` entry ("N project reference(s) not drawn"). A declared pair missing from `pairs` is inserted with all three counts at 0, so layers, cycles and `unitEdges` read one map.
+5. **`origin`** (`UnitEdgeOrigin`, `src/shared/architecture-model.ts`): omitted = observed; `"declared"` when `fileEdgeCount` is 0, `"both"` otherwise. `declaredIn` = first referencing `.csproj` by code unit.
+6. **`cycleKind`**: any pair in the cycle with `fileEdgeCount === 0` returns `"runtime"` before the type-only and lazy checks (0 === 0 would read type-only).
+7. **`revision`** gains `[declaredEdges, projectWarnings]` only when a workspace has declared edges or project warnings; every other revision, and every golden, is unchanged.
+8. **Errors.** Per-file failures (unreadable, malformed, empty solution, missing project, reference outside the root) are `projectWarnings`, never a failing exit. `assertDrawable` throws `DotnetSolutionError` only when project files exist, no project is readable and no source file is analysed.
+### Threat note (CWE-22, CWE-400, CWE-59)
+- Every read goes through `readProjectText`: `isPathWithinRootCanonical` (realpath) first, then `lstat` regular file (symbolic link refused), then size <= `MAX_FILE_BYTES` (2 MiB).
+- The walk follows no symbolic link and skips `node_modules`, `bin`, `obj` and `.git`, not `IGNORED_DIRECTORIES` (`build`, `out` are real project folders). It warns once per skipped link.
+- `resolveInclude` refuses NUL, absolute (`/`, `\`, UNC, drive letter in both slash forms) and `..`-escaping paths ("leaves the workspace"). `$(`, `@(`, `%(`, `*`, `?` give an "unresolved MSBuild property or wildcard" warning, and nothing is expanded.
+- Caps, each reported by a warning when hit: `MAX_PROJECT_FILES` 2000, `MAX_DIRECTORIES` 20 000, `MAX_REFS_PER_PROJECT` 1000, `MAX_XML_DEPTH` 200. No entity expansion (no XML parser). `maskXml` blanks comments and CDATA, also for `deadcode/declaredEntryPoints.ts`.
+### Limits that remain
+- **#895**: C# resolution is still workspace-wide. Cross-project namesakes stay ambiguous (D5.9, risk table). The fix needs a file-to-project mapping, and maybe one unit per `.csproj` instead of per folder (shortcut in item 2). Global usings under `obj/` and `<Using Include>` items (D5.11) are still not read. Undeclared and unused references are not reported.
+- **#896**: `PackageReference`, `Directory.Build.props` and `Directory.Packages.props` are not read. `$(Prop)` in an `Include` is never evaluated, so those references stay warnings.
+- `.csproj` files still give no file facts or dependency (D3 "Freshness"). Only `.csproj` projects are read; `.fsproj` and `.vbproj` are not.
