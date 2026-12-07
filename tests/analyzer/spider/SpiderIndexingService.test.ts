@@ -17,7 +17,7 @@ function createService(options: {
   getSymbolGraph?: (filePath: string) => Promise<{ symbols: []; dependencies: SymbolDependency[] }>;
   config?: Partial<SpiderConfig>;
 }) {
-  const reverseIndex = { ensure: vi.fn(), addSymbolDependencies: vi.fn(), removeDependenciesFromSource: vi.fn(), isEnabled: () => true };
+  const reverseIndex = { ensure: vi.fn(), addSymbolDependencies: vi.fn(), removeDependenciesFromSource: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
   const service = new SpiderIndexingService(
     { analyze: options.analyze } as unknown as SpiderDependencyAnalyzer,
     { delete: vi.fn() } as unknown as Cache<Dependency[]>,
@@ -136,7 +136,7 @@ describe('SpiderIndexingService', () => {
 describe('SpiderIndexingService re-index with declaration changes (#886)', () => {
   function withAffected(affectedBy: (file: string) => Promise<string[]>) {
     const analyzed: string[] = [];
-    const reverseIndex = { ensure: vi.fn(), removeDependenciesFromSource: vi.fn(), isEnabled: () => true };
+    const reverseIndex = { ensure: vi.fn(), removeDependenciesFromSource: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
     const status = new IndexerStatus();
     const setTotal = vi.spyOn(status, 'setTotal');
     const service = new SpiderIndexingService(

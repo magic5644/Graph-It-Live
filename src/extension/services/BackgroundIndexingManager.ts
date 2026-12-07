@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { IndexCache, type ReverseIndexOptions } from '../../analyzer/cache/IndexCache';
 import { Spider } from '../../analyzer/Spider';
 import { reportOutOfRootImports } from '../../analyzer/utils/workspaceBoundary';
+import { describeSkippedFiles } from '../../analyzer/utils/skippedFiles';
 import { describeUnresolvedImports, reportUnresolvedImports } from '../../analyzer/utils/unresolvedImports';
 
 type Logger = {
@@ -192,6 +193,7 @@ export class BackgroundIndexingManager {
    */
   private warnOutOfRootImports(): void {
     void this.warnUnresolvedImports().catch((error: unknown) => this.log.warn('Could not count unresolved imports:', error));
+    this.warnSkippedFiles();
     if (this.outOfRootWarned) return;
     const { warning } = reportOutOfRootImports(this.spider.getOutOfRootImports(), this.spider.workspaceRoot);
     if (!warning) return;
@@ -207,6 +209,14 @@ export class BackgroundIndexingManager {
     const report = reportUnresolvedImports((await this.spider.getUnresolvedImports()) ?? [], this.spider.workspaceRoot);
     const warning = describeUnresolvedImports(report);
     if (!warning || this.disposed) return;
+    this.log.warn(warning);
+    if (this._statusBarItem) this._statusBarItem.tooltip = warning;
+  }
+
+  /** Names the files the analysis could not read or parse (binary, unreadable) in the log and the status bar tooltip (#886 AC20.1). */
+  private warnSkippedFiles(): void {
+    const warning = describeSkippedFiles(this.spider.getSkippedFiles());
+    if (!warning) return;
     this.log.warn(warning);
     if (this._statusBarItem) this._statusBarItem.tooltip = warning;
   }

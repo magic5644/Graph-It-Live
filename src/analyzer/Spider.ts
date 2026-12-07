@@ -21,6 +21,7 @@ import { SpiderSymbolService } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
 import type { Dependency, ILanguageAnalyzer, IndexingProgressCallback, SpiderConfig } from './types';
+import { SpiderError } from './types';
 import { RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { getLogger } from '@/shared/logger';
@@ -30,6 +31,7 @@ import { YIELD_INTERVAL_MS, yieldToEventLoop } from './utils/EventLoopYield';
 import { PathResolver } from './utils/PathResolver';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 import { ReportReads } from './utils/ReportReads';
+import { relativeSkippedFiles, type SkippedFile } from './utils/skippedFiles';
 import { resolveTargets } from './utils/resolveFileImports';
 import { attributeNameAt, caseVariantOf, sameCaseFileOf, locateUnfollowedImports, projectFolders, shownAmbiguous, writtenName, type UnfollowedImport, type UnresolvedImport } from './utils/unresolvedImports';
 
@@ -542,7 +544,8 @@ export class Spider {
     this.invalidateFile(filePath);
     try {
       return await this.analyze(filePath);
-    } catch {
+    } catch (error) {
+      this.reverseIndexManager.recordSkipped(filePath, SpiderError.fromError(error, filePath).message);
       return null;
     }
   }
@@ -839,6 +842,11 @@ export class Spider {
   /** Imports the workspace-root boundary dropped from the reverse index; null when it is off. */
   getOutOfRootImports(): OutOfRootImports | null {
     return this.reverseIndexManager.getOutOfRootImports();
+  }
+
+  /** Files the analysis skipped (unreadable, binary), workspace-relative; empty when none. */
+  getSkippedFiles(): SkippedFile[] {
+    return relativeSkippedFiles(this.reverseIndexManager.getSkippedFiles(), this.workspaceRoot);
   }
 
   getIndexStatus(): IndexerStatusSnapshot {

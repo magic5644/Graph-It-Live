@@ -230,6 +230,7 @@ const VIEWS: Record<string, View> = {
         ["Files indexed", warmup.filesIndexed ?? stats.indexedFiles],
         ["Import references", stats.totalReferences],
         ["Imports leaving the workspace", d.outOfRootImports],
+        ["Skipped files", (d.skippedFiles as Data | undefined)?.warning],
       ]),
       ...unresolvedImports(d.unresolvedImports),
     ];

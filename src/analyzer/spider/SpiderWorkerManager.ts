@@ -107,6 +107,8 @@ export class SpiderWorkerManager {
   }
 
   private importWorkerResult(result: IndexingResult): void {
+    this.reverseIndexManager.clearSkipped();
+    for (const { filePath, reason } of result.skipped ?? []) this.reverseIndexManager.recordSkipped(filePath, reason);
     for (const fileData of result.data) {
       const normalizedPath = normalizePath(fileData.filePath);
       this.dependencyCache.set(normalizedPath, fileData.dependencies);

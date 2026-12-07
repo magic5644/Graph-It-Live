@@ -285,6 +285,7 @@ describe('LmToolsService', () => {
       hasReverseIndex: vi.fn().mockReturnValue(true),
       getOutOfRootImports: vi.fn().mockReturnValue({ count: 2, examples: ['@core/x', '../../core/y'] }),
       getUnresolvedImports: vi.fn().mockResolvedValue(null),
+      getSkippedFiles: vi.fn().mockReturnValue([]),
       workspaceRoot: '/no-such-dir/graph-it-264/apps/worker',
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -309,6 +310,7 @@ describe('LmToolsService', () => {
       hasReverseIndex: vi.fn().mockReturnValue(true),
       getOutOfRootImports: vi.fn().mockReturnValue({ count: 0, examples: [] }),
       getUnresolvedImports: vi.fn().mockResolvedValue(imports),
+      getSkippedFiles: vi.fn().mockReturnValue([]),
       workspaceRoot,
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -331,6 +333,7 @@ describe('LmToolsService', () => {
         hasReverseIndex: vi.fn().mockReturnValue(true),
         getOutOfRootImports: vi.fn().mockReturnValue({ count: 0, examples: [] }),
         getUnresolvedImports: vi.fn().mockResolvedValue(null),
+        getSkippedFiles: vi.fn().mockReturnValue([]),
         workspaceRoot,
       };
       new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -350,6 +353,7 @@ describe('LmToolsService', () => {
       hasReverseIndex: vi.fn().mockReturnValue(false),
       getOutOfRootImports: vi.fn().mockReturnValue(null),
       getUnresolvedImports: vi.fn().mockResolvedValue(null),
+      getSkippedFiles: vi.fn().mockReturnValue([]),
       workspaceRoot: '/no-such-dir/graph-it-264',
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();

@@ -32,6 +32,7 @@ interface WorkerResponse {
     currentFile?: string;
     duration?: number;
     indexData?: IndexedFileData[];
+    skipped?: Array<{ filePath: string; reason: string }>;
   };
   error?: string;
 }
@@ -52,6 +53,8 @@ export interface IndexingResult {
   duration: number;
   cancelled: boolean;
   data: IndexedFileData[];
+  /** Files the worker could not read or parse, with the reason. */
+  skipped?: Array<{ filePath: string; reason: string }>;
 }
 
 /**
@@ -227,6 +230,7 @@ export class IndexerWorkerHost {
                   duration: msg.data.duration ?? 0,
                   cancelled: this.cancelled,
                   data: msg.data.indexData ?? [],
+                  skipped: msg.data.skipped ?? [],
                 };
               }
               this.updateState('complete');

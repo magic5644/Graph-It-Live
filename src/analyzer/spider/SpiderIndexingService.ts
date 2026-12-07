@@ -52,7 +52,10 @@ export class SpiderIndexingService {
    */
   private async analyzeFileForIndex(filePath: string, fileIndex: number): Promise<boolean> {
     // Skip failed files (malformed/binary/inaccessible)
-    const analyzed = await this.dependencyAnalyzer.analyze(filePath).then(() => true, () => false);
+    const analyzed = await this.dependencyAnalyzer.analyze(filePath).then(() => true, (error: unknown) => {
+      this.reverseIndexManager.recordSkipped(filePath, SpiderError.fromError(error, filePath).message);
+      return false;
+    });
     const getSymbolGraph = this.getSymbolGraph;
     if (!analyzed || !getSymbolGraph || fileIndex >= (this.getConfig().maxSymbolAnalyzerFiles ?? 100)) {
       return analyzed;
@@ -98,6 +101,7 @@ export class SpiderIndexingService {
     progressCallback?: IndexingProgressCallback
   ): Promise<{ indexedFiles: number; duration: number; cancelled: boolean }> {
     this.reverseIndexManager.ensure();
+    this.reverseIndexManager.clearSkipped();
     this.cancellation.reset();
 
     this.indexerStatus.startCounting();
@@ -234,6 +238,7 @@ export class SpiderIndexingService {
       } catch (error) {
         log.error(`Failed to re-index ${filePath}:`, error);
         this.reverseIndexManager.removeDependenciesFromSource(normalized);
+        this.reverseIndexManager.recordSkipped(filePath, SpiderError.fromError(error, filePath).message);
       }
 
       processed++;
