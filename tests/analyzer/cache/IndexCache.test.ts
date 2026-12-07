@@ -496,15 +496,27 @@ describe("IndexCache", () => {
         fs.truncateSync(file(), MAX_DECLARATIONS_BYTES + 1); // sparse: no 64 MB of real I/O
 
         expect(open().readDeclarations()).toBeNull();
+        expect(open().declarationsTooLarge()).toBe(true);
         fs.rmSync(path.join(cacheDir, "reverse-index.json"), { force: true });
-        expect(open().unreadableFiles()).toEqual(["declarations.json"]);
         const spider = createSpider();
-        expect((await run(spider, open())).cacheWarning).toContain(".graph-it/cache/declarations.json");
+        expect((await run(spider, open())).cacheWarning).toBe(".graph-it/cache/declarations.json above 64 MB, not read; the index was rebuilt");
         expect(spider.restoreDeclarations).not.toHaveBeenCalled();
 
         fs.writeFileSync(file(), valid);
         expect(open().readDeclarations()).toBe(valid);
-        expect(open().unreadableFiles()).not.toContain("declarations.json");
+        expect(open().declarationsTooLarge()).toBe(false);
+      });
+
+      it("AC16.4 says why it rebuilds a declarations file above 64 MB even when the reverse index restores", async () => {
+        await run(withDeclarations(), open());
+        fs.truncateSync(file(), MAX_DECLARATIONS_BYTES + 1);
+
+        const spider = createSpider();
+        const outcome = await run(spider, open());
+
+        expect(outcome.fromCache).toBe(true);
+        expect(outcome.cacheWarning).toBe(".graph-it/cache/declarations.json above 64 MB, not read; the index was rebuilt");
+        expect(spider.restoreDeclarations).not.toHaveBeenCalled();
       });
 
       it("is removed by clear()", async () => {

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
-import { DECLARATIONS_FILE, IndexCache, type ReverseIndexOptions } from '../../analyzer/cache/IndexCache';
+import { IndexCache, type ReverseIndexOptions } from '../../analyzer/cache/IndexCache';
 import { Spider } from '../../analyzer/Spider';
 import { reportOutOfRootImports } from '../../analyzer/utils/workspaceBoundary';
 import { describeSkippedFiles } from '../../analyzer/utils/skippedFiles';
@@ -280,8 +280,9 @@ export class BackgroundIndexingManager {
     // Before the reverse index: re-analysing a changed file reads the declarations.
     const declarations = cache.readDeclarations();
     // readDeclarations() is null both when the file is absent and when it is refused unread (too large): say the second.
-    const unusable = declarations === null ? cache.unreadableFiles().includes(DECLARATIONS_FILE) : !this.spider.restoreDeclarations(declarations);
-    if (unusable) {
+    if (declarations === null && cache.declarationsTooLarge()) {
+      this.log.warn('Ignoring declarations.json above 64 MB (not read), declarations will be rebuilt');
+    } else if (declarations !== null && !this.spider.restoreDeclarations(declarations)) {
       this.log.warn('Ignoring unreadable declarations.json, declarations will be rebuilt');
     }
     const storedIndex = cache.readReverseIndex(this.reverseIndexOptions());
