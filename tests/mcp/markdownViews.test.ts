@@ -58,7 +58,8 @@ describe("markdown views (#769)", () => {
   it("shows a skipped file name as typed: no link, image, mention or HTML starts from it", () => {
     const warning = "1 file skipped: a](http://x)![i](y)@bob<b>.cs (unreadable).";
     const text = renderToolMarkdown("graphitlive_get_index_status", { scopePath: ".", skippedFiles: { count: 1, warning, files: [] } }) ?? "";
-    expect(text).toContain(`${String.raw`- Skipped files: 1 file skipped: a\]\(http://x\)\!\[i\]\(y\)@`}\u200B${String.raw`bob\<b\>.cs`}`);
+    const escaped = String.raw`- Skipped files: 1 file skipped: a\]\(http://x\)\!\[i\]\(y\)@` + "\u200B" + String.raw`bob\<b\>.cs`;
+    expect(text).toContain(escaped);
     expect(text).not.toMatch(/(?<!\\)[\][()]|@(?!\u200B)/);
   });
 

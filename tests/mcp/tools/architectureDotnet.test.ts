@@ -96,7 +96,7 @@ describe("explore_architecture: text from project files (#894)", () => {
     expect(result.projectWarnings.every((warning: { file: string; reason: string }) => !/[\u0000-\u001F]/.test(warning.file + warning.reason))).toBe(true);
     expect(result.projectWarnings[0].reason).toContain(`unclosed <${"T".repeat(40)}…>`);
     const text = renderToolMarkdown("graphitlive_explore_architecture", result);
-    expect(text).toContain(`${String.raw`\[x\]\(y\)@`}\u200Boctocat.csproj`);
+    expect(text).toContain(String.raw`\[x\]\(y\)@` + "\u200Boctocat.csproj");
     expect(text).not.toMatch(/(?<!\\)\]\(y/);
   });
 });
