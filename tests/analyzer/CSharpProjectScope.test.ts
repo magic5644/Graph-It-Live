@@ -131,7 +131,7 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
       await parser.parseImports(path.join(root, "app/Use.cs"));
       // A fresh scan is an untrusted baseline: the first project event returns every file, the second none.
       const first = await parser.affectedBy(path.join(root, "app/App.csproj"));
-      expect(first.length).toBe(5);
+      expect(first).toHaveLength(5);
       expect(await parser.affectedBy(path.join(root, "app/App.csproj"))).toEqual([]);
     });
 
@@ -145,7 +145,7 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
 
       const restored = new CSharpParser(root, process.cwd());
       expect(restored.restoreDeclarations(saved as string)).toBe(true);
-      expect((await restored.affectedBy(path.join(root, "app/App.csproj"))).length).toBe(5);
+      expect(await restored.affectedBy(path.join(root, "app/App.csproj"))).toHaveLength(5);
       expect(await restored.affectedBy(path.join(root, "app/App.csproj"))).toEqual([]);
     });
 
