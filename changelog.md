@@ -5,7 +5,7 @@
 ### Changed
 
 - **C# file edges come from the types a file uses** (#886). A workspace declaration index resolves each type name in Roslyn order; the edge `module` is the full type name and there is one edge per declaring file (all `partial` parts). A `using` with no used type gives no edge. The `isFrameworkNamespace` prefix list is gone: your own `Serilog.*` namespaces now link. Editing, renaming or deleting a declaring file re-resolves its users in VS Code, the MCP watcher and the warm CLI.
-- **One-time cache rebuild.** The reverse index is version 10: every existing `.graph-it` cache rebuilds once.
+- **One-time cache rebuild.** The reverse index is version 11: every existing `.graph-it` cache rebuilds once.
 - **C# declarations are cached** (#886). `.graph-it/cache/declarations.json` keeps what each `.cs` file declares and writes: a warm run (CLI, MCP) parses no unchanged file for the type index, re-extracts only changed files, and the first change after a warm start re-resolves only the files that use the names it touched. A truncated file is rebuilt with the usual cache warning. The VS Code extension does not read it yet.
 - Markdown tables escape `<` and `>` (C# generics).
 - **Cache files are read through link-safe, bounded reads.** A file that is not a regular file (a link, a pipe, a directory) or is above its cap is not read; the index is rebuilt and the file is named with the reason (CLI, MCP `get_index_status`, VS Code log).
@@ -13,6 +13,7 @@
 
 ### Added
 
+- **C# files belong to projects; undeclared and unused project references are reported** (#898). Type names resolve per project, so namesakes in separate projects stop being ambiguous. `check-architecture` and `architecture --level units` list the projects that use another project without a `ProjectReference` and the references nothing uses (low confidence), in text, markdown, JSON, toon (`dotnetReferences`) and SARIF (`graph-it/csharp-undeclared-dependency`); an `Undeclared` column marks the unit edges. C# files owned by no project are a warning, never `high` in dead code (`outside-any-project`). Findings never change the exit code.
 - **.NET projects are units** (#894). `.sln`, `.slnx` and `.csproj` files are read as text (nothing runs): one unit per project, solution folders as groups, `ProjectReference` as declared edges apart from observed ones (`origin`, dotted `ref` edge, matrix `ref` cell), and project file warnings in the view, `architecture`, `check-architecture` (JSON, toon, SARIF) and `explore_architecture`. See [docs/architecture-view.md](docs/architecture-view.md#net-solutions-and-projects).
 - **Ambiguous C# type names are reported**: no edge, and `get_index_status` returns `ambiguousCount` and `ambiguousExamples` (`file`, `specifier`, `name`, `line`, `candidates`, `candidateFiles`) in `unresolvedImports`.
 - The CLI warns when a cache file is unreadable: `Warning: .graph-it/cache/<file> unreadable (truncated?); the index was rebuilt`.
@@ -20,7 +21,7 @@
 
 ### Known limits
 
-Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file. File to project mapping, undeclared or unused references, per-project resolution and `obj/` global usings (#895); `PackageReference`, `Directory.Build.props` and `Directory.Packages.props` (#896).
+Extension methods, inherited members and nested types, bare member calls through a `global using static` in another file. `obj/` global usings; `PackageReference`, `Directory.Build.props` and `Directory.Packages.props` (#896).
 
 ## v1.26.3
 

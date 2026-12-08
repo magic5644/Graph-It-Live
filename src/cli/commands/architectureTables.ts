@@ -55,7 +55,27 @@ export function projectWarningsTable(warnings: readonly ProjectFileWarning[]): V
   return { title: "Project file warnings", headers: ["File", "Problem"], rows: warnings.map((warning) => [warning.file, warning.reason]) };
 }
 
-type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules" | "projectWarnings">;
+function exampleOf({ source, target, line }: { source: string; target: string; line?: number }): string {
+  return line === undefined ? `${source} -> ${target}` : `${source} -> ${target}:${line}`;
+}
+
+function dotnetReferenceTables(findings: ArchitectureUnits["dotnetReferences"]): ViewTable[] {
+  if (findings === undefined) return [];
+  const tables: ViewTable[] = [];
+  if (findings.undeclared.length > 0) {
+    tables.push({
+      title: "Undeclared project dependencies",
+      headers: ["From", "To", "File pairs", "Confidence", "Declared in", "Example"],
+      rows: findings.undeclared.map((item) => [item.sourceProject, item.targetProject, item.fileEdgeCount, item.confidence, item.declaredIn, exampleOf(item.example)]),
+    });
+  }
+  if (findings.unused.length > 0) {
+    tables.push({ title: "Unused project references (low confidence)", headers: ["From", "To", "Declared in"], rows: findings.unused.map((item) => [item.sourceProject, item.targetProject, item.declaredIn]) });
+  }
+  return tables;
+}
+
+type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules" | "projectWarnings" | "dotnetReferences">;
 
 export function unitsView(units: UnitsLike): ArchitectureView {
   // The key is what --from/--to/--focus take; the Name column (package, artifact or module name) shows only when one differs (#774).
@@ -65,6 +85,7 @@ export function unitsView(units: UnitsLike): ArchitectureView {
   // .NET columns only when the data has them: a workspace with no project file prints what it always did.
   const grouped = units.units.some((unit) => unit.group !== undefined);
   const withOrigin = units.unitEdges.some((edge) => edge.origin !== undefined);
+  const withUndeclared = units.unitEdges.some((edge) => edge.undeclaredFileEdgeCount !== undefined);
   const unitRow = (unit: ArchitectureUnit): Cell[] => [
     unit.key, ...(named ? [unit.name] : []), ...(grouped ? [unit.group ?? "-"] : []), unit.layer, unit.role, evidenceCell(unit), unit.fileCount, ...(unitRules ? [rulesCell(unit.rules)] : []),
   ];
@@ -88,11 +109,12 @@ export function unitsView(units: UnitsLike): ArchitectureView {
       },
       {
         title: "Unit edges",
-        headers: ["From", "To", "File pairs", "Kind", ...(withOrigin ? ["Origin"] : []), ...(ruled ? ["Rules"] : [])],
+        headers: ["From", "To", "File pairs", "Kind", ...(withOrigin ? ["Origin"] : []), ...(withUndeclared ? ["Undeclared"] : []), ...(ruled ? ["Rules"] : [])],
         rows: units.unitEdges.map((edge) => [
-          edge.from, edge.to, edge.fileEdgeCount, edge.kind, ...(withOrigin ? [edge.origin ?? "observed"] : []), ...(ruled ? [rulesCell(edge.rules)] : []),
+          edge.from, edge.to, edge.fileEdgeCount, edge.kind, ...(withOrigin ? [edge.origin ?? "observed"] : []), ...(withUndeclared ? [edge.undeclaredFileEdgeCount ?? 0] : []), ...(ruled ? [rulesCell(edge.rules)] : []),
         ]),
       },
+      ...dotnetReferenceTables(units.dotnetReferences),
       { title: `Cycles between ${between}`, headers: ["Units"], rows: cycles },
       ...(units.rules === undefined ? [] : [{
         title: "Rules",

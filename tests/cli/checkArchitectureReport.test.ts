@@ -168,3 +168,37 @@ describe("check-architecture project file warnings: text from files (#894)", () 
     expect(renderCheckArchitectureText(hostile)).toContain(": :warning::pwn");
   });
 });
+
+describe("check-architecture .NET reference sections (#898)", () => {
+  const dotnetReferences = {
+    undeclared: [
+      { sourceProject: "Web", targetProject: "Core", declaredIn: "Web/Web.csproj", fileEdgeCount: 2, example: { source: "Web/C.cs", target: "Core/A.cs", line: 4 }, confidence: "high" as const },
+      { sourceProject: "Api|x", targetProject: "Core", declaredIn: "Api\\Api.csproj", fileEdgeCount: 1, example: { source: "Api/P.cs", target: "Core/A.cs" }, confidence: "medium" as const },
+    ],
+    unused: [{ sourceProject: "Web", targetProject: "Data", declaredIn: "Web/Web.csproj", confidence: "low" as const }],
+  };
+
+  it("counts them in the summary and lists both sections in text, with no :line when the edge has none", () => {
+    const text = renderCheckArchitectureText({ ...check(), dotnetReferences });
+    expect(text).toContain("0 resolved, 2 undeclared, 1 unused");
+    expect(text).toContain("Web → Core: 2 file pairs, e.g. Web/C.cs → Core/A.cs:4; add a ProjectReference in Web/Web.csproj (high confidence)");
+    expect(text).toContain("Api|x → Core: 1 file pair, e.g. Api/P.cs → Core/A.cs; add a ProjectReference in Api\\Api.csproj (medium confidence)");
+    expect(text).toContain("Unused project references\n  Low confidence, never fails the check");
+    expect(text).toContain("Web → Data: declared in Web/Web.csproj (low confidence)");
+  });
+
+  it("renders markdown code spans and the same sections", () => {
+    const markdown = renderCheckArchitectureMarkdown({ ...check(), dotnetReferences });
+    expect(markdown).toContain("### Undeclared dependencies");
+    expect(markdown).toContain("- `Web` → `Core`: 2 file pairs, e.g. `Web/C.cs` → `Core/A.cs:4`;");
+    expect(markdown).toContain("### Unused project references");
+  });
+
+  it("prints nothing about them when the check has none or only one kind", () => {
+    expect(renderCheckArchitectureText(check())).not.toMatch(/undeclared|Undeclared|Unused/);
+    const onlyUnused = renderCheckArchitectureText({ ...check(), dotnetReferences: { undeclared: [], unused: dotnetReferences.unused } });
+    expect(onlyUnused).toContain("0 undeclared, 1 unused");
+    expect(onlyUnused).not.toContain("Undeclared dependencies");
+  });
+});
+

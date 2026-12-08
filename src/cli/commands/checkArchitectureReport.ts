@@ -7,15 +7,15 @@
  */
 
 import type { WorkspaceArchitectureCheck } from "../../analyzer/architecture/architectureRules.js";
-import type { ProjectFileWarning } from "../../shared/architecture-model.js";
+import { UNUSED_REFERENCE_NOTE, type DotnetReferenceFindings, type ProjectFileWarning, type UndeclaredReference, type UnusedReference } from "../../shared/architecture-model.js";
 import { defuseCommand, markdownLiteral } from "../../shared/markdownText.js";
 import { normalizePath } from "../../shared/path.js";
 
 /** The check, with the .NET project files the reader skipped (#894): never part of the verdict, always printed. */
-type Check = WorkspaceArchitectureCheck & { projectWarnings?: ProjectFileWarning[] };
+type Check = WorkspaceArchitectureCheck & { projectWarnings?: ProjectFileWarning[]; dotnetReferences?: DotnetReferenceFindings };
 
 /** A file (with its import line and target) or a free sentence of the config. */
-type Item = { file: string; line?: number; target?: string; rule?: string; typeOnlyCycle?: boolean } | { text: string } | { warning: ProjectFileWarning };
+type Item = { file: string; line?: number; target?: string; rule?: string; typeOnlyCycle?: boolean } | { text: string } | { warning: ProjectFileWarning } | { undeclared: UndeclaredReference } | { unused: UnusedReference };
 
 interface Group {
   /** Rule name: a markdown code span, so config text never renders as markdown. */
@@ -44,11 +44,16 @@ function projectWarningCount({ projectWarnings }: Check): string {
   return projectWarnings === undefined || projectWarnings.length === 0 ? "" : `, ${plural(projectWarnings.length, "project file warning")}`;
 }
 
+function dotnetCount({ dotnetReferences }: Check): string {
+  if (dotnetReferences === undefined) return "";
+  return `, ${dotnetReferences.undeclared.length} undeclared, ${dotnetReferences.unused.length} unused`;
+}
+
 function summary(check: Check): string[] {
   const { totals } = check;
   const accepted = totals.violations - totals.newViolations;
   const lines = [
-    `${plural(totals.files, "file")}, ${totals.unmatchedFiles} unmatched; ${plural(totals.violations, "violation")} (${totals.newViolations} new, ${accepted} accepted): ${plural(totals.errors, "error")}, ${plural(totals.warnings, "warning")}; ${totals.resolved} resolved${projectWarningCount(check)}`,
+    `${plural(totals.files, "file")}, ${totals.unmatchedFiles} unmatched; ${plural(totals.violations, "violation")} (${totals.newViolations} new, ${accepted} accepted): ${plural(totals.errors, "error")}, ${plural(totals.warnings, "warning")}; ${totals.resolved} resolved${projectWarningCount(check)}${dotnetCount(check)}`,
   ];
   // A partial graph may hide violations: the verdict alone would overstate it.
   if (check.context.truncated || check.context.failedFiles > 0) {
@@ -97,6 +102,10 @@ function sections(check: Check, verbose: boolean): Section[] {
     ...listSection("Config warnings", "", check.configWarnings.map((text) => ({ text }))),
     ...listSection("Project file warnings", "Skipped or partly read: warnings never fail the check.",
       (check.projectWarnings ?? []).map((warning) => ({ warning }))),
+    ...listSection("Undeclared dependencies", "A project uses another project it does not reference: add the ProjectReference, or stop using it. Never fails the check.",
+      (check.dotnetReferences?.undeclared ?? []).map((undeclared) => ({ undeclared }))),
+    ...listSection("Unused project references", UNUSED_REFERENCE_NOTE,
+      (check.dotnetReferences?.unused ?? []).map((unused) => ({ unused }))),
     ...(verbose ? [contextSection(check)] : []),
   ];
 }
@@ -110,10 +119,20 @@ function ruleRows(check: Check): string[][] {
   return check.rules.map((rule) => [rule.name, rule.kind, rule.severity, String(rule.violations), String(rule.newViolations)]);
 }
 
+/** `A -> B: N file pair(s), e.g. src -> dst:line, declared in X.csproj (confidence)`. */
+function undeclaredText(finding: UndeclaredReference, path: (value: string) => string): string {
+  const { source, target, line } = finding.example;
+  const targetAt = line === undefined ? normalizePath(target) : `${normalizePath(target)}:${line}`;
+  const example = `${path(normalizePath(source))} → ${path(targetAt)}`;
+  return `${path(finding.sourceProject)} → ${path(finding.targetProject)}: ${plural(finding.fileEdgeCount, "file pair")}, e.g. ${example}; add a ProjectReference in ${path(finding.declaredIn)} (${finding.confidence} confidence)`;
+}
+
 /** `file:line → target (rule)`, each path through `path` (plain, or a markdown code span). */
 function itemText(item: Item, path: (value: string) => string): string {
   if ("warning" in item) return `${path(oneLine(item.warning.file))}: ${oneLine(item.warning.reason)}`;
   if ("text" in item) return item.text;
+  if ("undeclared" in item) return undeclaredText(item.undeclared, path);
+  if ("unused" in item) return `${path(item.unused.sourceProject)} → ${path(item.unused.targetProject)}: declared in ${path(item.unused.declaredIn)} (${item.unused.confidence} confidence)`;
   const location = path(item.line === undefined ? normalizePath(item.file) : `${normalizePath(item.file)}:${item.line}`);
   const target = item.target === undefined ? "" : ` → ${path(normalizePath(item.target))}`;
   const rule = item.rule === undefined ? "" : ` (${path(item.rule)})`;
