@@ -144,7 +144,14 @@ function unusedOf(graph: DotnetGraph, used: ReadonlyMap<string, ReadonlySet<stri
  * `ProjectReference`s. Unused: a declared reference nothing needs (low confidence: DI, reflection, XAML, analyzers).
  * Edges from or to files no project owns are never findings.
  */
-export function dotnetReferenceFindings(fileEdges: readonly FileEdge[], owners: FileOwners, graph: DotnetGraph): DotnetReferenceFindings {
+export function dotnetReferenceFindings(
+  fileEdges: readonly FileEdge[],
+  owners: FileOwners,
+  graph: DotnetGraph,
+  options: { ownedFiles?: Iterable<string>; unused?: boolean } = {},
+): DotnetReferenceFindings {
   const { undeclared, used, sourceFolders } = usage(fileEdges, owners, graph);
-  return { undeclared: undeclaredOf(undeclared, graph), unused: unusedOf(graph, used, sourceFolders) };
+  // A project owning files but sending no edge is judged too; one owning no file stays unjudged (nothing to conclude).
+  for (const file of options.ownedFiles ?? []) for (const folder of owners.ownersOf(file)) sourceFolders.add(folder);
+  return { undeclared: undeclaredOf(undeclared, graph), unused: options.unused === false ? [] : unusedOf(graph, used, sourceFolders) };
 }

@@ -35,6 +35,8 @@ export type DeadCodeConfidence = "high" | "medium" | "low";
  *   goes with them. Never above its own level nor theirs; a dead cycle nothing else imports is `low`.
  * - `unresolved-import-in-workspace`: unreferenced files only: a relative or alias import resolves to no file (a
  *   generated file not built yet) whose folder holds the file, so that missing file may import it. One level lower.
+ * - `outside-any-project`: a C# file no .NET project owns (below no `.csproj`, `Remove`d, or default items off): another
+ *   build may compile it, so it is never `high`.
  * - `excluded-importer-in-workspace`: unreferenced files only: an import resolves to a file the analysis excludes
  *   (.gitignore, .graphitignore), in whose folder the file is; the excluded file's imports are not seen. One level lower.
  */
@@ -52,7 +54,8 @@ export type DeadCodeReason =
   | "importers-use-other-exports"
   | "cascade"
   | "unresolved-import-in-workspace"
-  | "excluded-importer-in-workspace";
+  | "excluded-importer-in-workspace"
+  | "outside-any-project";
 
 export const DEAD_CODE_CONFIDENCES = ["high", "medium", "low"] as const satisfies readonly DeadCodeConfidence[];
 
@@ -163,6 +166,12 @@ export interface ConfidenceInput {
   publishedDeepImport?: boolean;
   /** The file header marks it as generated (isGeneratedFile) */
   generated?: boolean;
+}
+
+/** A file no .NET project owns is never `high`: it gets `outside-any-project`, and `high` becomes `medium` (#898). */
+export function withOutsideProject<T extends { confidence: DeadCodeConfidence; reasons: DeadCodeReason[] }>(item: T, outside: boolean): T {
+  if (!outside) return item;
+  return { ...item, confidence: item.confidence === "high" ? "medium" : item.confidence, reasons: [...item.reasons, "outside-any-project"] };
 }
 
 export function classifyUnused(input: ConfidenceInput): Pick<UnusedSymbol, "confidence" | "reasons" | "evidence"> {

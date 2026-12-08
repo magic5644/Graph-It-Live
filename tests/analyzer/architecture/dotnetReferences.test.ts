@@ -203,3 +203,16 @@ describe("unused references", () => {
     expect(findings([], [])).toEqual({ undeclared: [], unused: [] });
   });
 });
+
+describe("unused references of a project with no outgoing edge (#898)", () => {
+  it("is judged when it owns files (ownedFiles), not when it owns none, and not at all with unused: false", () => {
+    write("A/A.csproj", project("../B/B.csproj"));
+    write("B/B.csproj", project());
+    write("C/C.csproj", project("../B/B.csproj"));
+    const graph = readDotnetGraph(root);
+    const owners = createFileOwners(graph, ["A/A.cs", "B/B.cs"]);
+    expect(dotnetReferenceFindings([], owners, graph).unused).toEqual([]);
+    expect(dotnetReferenceFindings([], owners, graph, { ownedFiles: ["A/A.cs", "B/B.cs"] }).unused.map((item) => item.sourceProject)).toEqual(["A"]);
+    expect(dotnetReferenceFindings([], owners, graph, { ownedFiles: ["A/A.cs"], unused: false }).unused).toEqual([]);
+  });
+});

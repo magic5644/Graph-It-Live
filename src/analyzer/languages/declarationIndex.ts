@@ -104,6 +104,8 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private readonly entries = new Map<string, FileDeclarations<W>>();
   private readonly sites = new Map<string, Map<string, DeclarationSite>>();
   private readonly prefixCount = new Map<string, number>();
+  /** Declared key -> number of sites, in every scope: a name no file declares is external and needs no second lookup (#898). */
+  private readonly keyCount = new Map<string, number>();
   /** Identifier -> files writing it. */
   private readonly writers = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingDiff>();
@@ -234,6 +236,16 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     return [...found.values()].sort((a, b) => byCodeUnit(a.file, b.file));
   }
 
+  /** True when some indexed file declares `key` (`Repo`1`) in any scope. */
+  declaresKey(key: string): boolean {
+    return (this.keyCount.get(key) ?? 0) > 0;
+  }
+
+  /** Every indexed file, sorted. */
+  indexedFiles(): string[] {
+    return [...this.entries.keys()].sort(byCodeUnit);
+  }
+
   /** A namespace is known when any file opens it or a child of it. */
   hasScope(scope: string): boolean {
     return (this.prefixCount.get(scope) ?? 0) > 0;
@@ -276,13 +288,46 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     return [...found].sort(byCodeUnit);
   }
 
-  private accepts(file: string): boolean {
+  /**
+   * Files whose name lookup may change because the project model changed (#898): those whose scope changed, plus the
+   * writers of the names declared in files whose owners changed (their declarations moved in or out of other scopes).
+   * `everyone` (an unknown baseline) reads and clears the untrusted flag too.
+   */
+  async affectedByModel(change: { scope: ReadonlySet<string>; moved: ReadonlySet<string>; everyone: boolean }): Promise<string[]> {
+    await this.ready();
+    const everyone = this.untrusted || change.everyone;
+    this.untrusted = false;
+    if (everyone) return this.indexedFiles();
+    const names = new Set<string>();
+    for (const file of change.moved) {
+      for (const d of this.entries.get(file)?.declares ?? []) names.add(simpleName(d.key));
+    }
+    const found = this.writersOf(this.withAliases(names));
+    for (const file of change.scope) if (this.entries.has(file)) found.add(file);
+    return [...found].sort(byCodeUnit);
+  }
+
+  /** The edges of every file were just bound against this index: nothing is left to distrust (a full build, #898). */
+  markBound(): void {
+    this.untrusted = false;
+  }
+
+  /** In the workspace and not ignored, whatever its extension. */
+  inWorkspace(file: string): boolean {
     const relative = path.relative(this.root, file);
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
-    if (!this.deps.isSource(path.basename(file))) return false;
     const directories = relative.split(path.sep).slice(0, -1);
     if (directories.some((segment) => shouldSkipDirectory(segment, true))) return false;
     return !this.isIgnored(relative, false);
+  }
+
+  /** Bumped by the owner when something other than an entry changed what a name binds to. */
+  bumpRevision(): void {
+    this.revisionCount++;
+  }
+
+  private accepts(file: string): boolean {
+    return this.deps.isSource(path.basename(file)) && this.inWorkspace(file);
   }
 
   private async scan(): Promise<void> {
@@ -345,6 +390,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     this.entries.clear();
     this.sites.clear();
     this.prefixCount.clear();
+    this.keyCount.clear();
     this.writers.clear();
     this.pending.clear();
     this.wideCache = null;
@@ -421,6 +467,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
         bySite = new Map();
         this.sites.set(key, bySite);
       }
+      if (!bySite.has(file)) this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 0) + 1);
       bySite.set(file, { file, partial: d.partial, attribute: d.attribute, display: d.display });
     }
     for (const prefix of prefixSet(entry.scopes)) this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 0) + 1);
@@ -436,7 +483,9 @@ export class DeclarationIndex<W extends WorkspaceFact> {
 
   private unindex(file: string, entry: FileDeclarations<W>): void {
     this.entries.delete(file);
-    for (const d of entry.declares) this.sites.get(siteKey(d.scope, d.key))?.delete(file);
+    for (const d of entry.declares) {
+      if (this.sites.get(siteKey(d.scope, d.key))?.delete(file)) this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 1) - 1);
+    }
     for (const prefix of prefixSet(entry.scopes)) this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 1) - 1);
     for (const name of entry.names) this.writers.get(name)?.delete(file);
   }

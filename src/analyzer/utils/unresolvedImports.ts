@@ -20,7 +20,7 @@ export const EXCLUDED_IMPORTS_NEXT =
 
 /** What to do about a type name declared in several places: no edge is drawn (#886 D8). */
 export const AMBIGUOUS_TYPES_NEXT =
-  "The workspace declares this type name in several namespaces the file imports, or in several projects: no edge is drawn. Qualify the name or add a using alias.";
+  "The workspace declares this type name in several namespaces the file imports, or in several projects it references: no edge is drawn. Qualify the name or add a using alias.";
 
 /**
  * An import of a workspace file the analysis cannot follow (#774): its target does not exist (a generated file not

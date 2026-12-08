@@ -1,6 +1,8 @@
 import type { Node } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
 import type { Dependency } from "../types";
+import type { SiteFilter } from "./csharpProjectScope";
+import type { DeclarationSite } from "./declarationIndex";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
 import {
   assertNesting, chainRootsIn, decodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
@@ -26,6 +28,8 @@ interface Directives {
   usings: Chain[];
   statics: Chain[];
   resolved?: Resolved;
+  /** The same resolved against every project (second pass, #898). */
+  resolvedWide?: Resolved;
 }
 
 interface AliasTarget {
@@ -213,8 +217,11 @@ class Binder {
   private readonly parents: ParentEntry[] = [];
   private readonly isInactive: (index: number) => boolean;
   private directiveDepth = 0;
+  /** Pass 1 sees only the sites of the file's projects (#898); null in pass 2 and for a file no project owns. */
+  private narrow: SiteFilter | null;
 
-  constructor(private readonly root: Node, private readonly index: CSharpIndex) {
+  constructor(private readonly root: Node, private readonly index: CSharpIndex, private readonly visible: SiteFilter | null = null) {
+    this.narrow = visible;
     this.isInactive = inactiveTest(root);
     // `namespace A;` takes the directives written after it.
     const scoped = fileScopedOf(root);
@@ -383,7 +390,7 @@ class Binder {
     if (named && !typePosition && this.isShadowed(head.name)) return;
     const ctx: Ctx = { top: this.frames.length - 1, skipOwn: this.directiveDepth > 0, enclosing: this.typeFulls.toReversed() };
     const attribute = parent?.type === "attribute" && field === "name";
-    const { uses } = this.bind(ctx, chain, attribute, parent?.type === "using_directive");
+    const { uses } = this.bindTwice(ctx, chain, attribute, parent?.type === "using_directive");
     const at = node.startPosition;
     for (const module of uses) this.uses.push({ module: this.index.intern(module), line: at.row + 1, column: at.column });
   }
@@ -412,6 +419,35 @@ class Binder {
   }
 
   // --- lookup ---
+
+  /**
+   * Pass 1 looks names up among the file's projects. A name it leaves unbound, and which some file declares, gets pass 2
+   * with every project: the edge is real, and the project pair it crosses is an undeclared reference (#898). An
+   * ambiguous pass 1 stays ambiguous.
+   */
+  private bindTwice(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): { uses: string[]; last: Entity | null } {
+    const first = this.bind(ctx, chain, attribute, lastMayBeNs);
+    if (this.narrow === null || first.uses.length > 0 || !this.unbound(first.last, chain, attribute)) return first;
+    this.narrow = null;
+    try {
+      return this.bind(ctx, chain, attribute, lastMayBeNs);
+    } finally {
+      this.narrow = this.visible;
+    }
+  }
+
+  /** `external` (an alias to a name pass 1 could not bind) always retries; nothing bound retries only for a name some file declares. */
+  private unbound(last: Entity | null, chain: Chain, attribute: boolean): boolean {
+    if (last?.kind === "external") return true;
+    if (last !== null) return false;
+    return chain.segs.some((seg) => keysOf(seg, attribute).some((key) => this.index.declaresKey(key)));
+  }
+
+  private sitesOf(scope: string, key: string): readonly DeclarationSite[] {
+    const sites = this.index.lookup(scope, key);
+    const visible = this.narrow;
+    return visible === null ? sites : sites.filter((site) => visible(site.file));
+  }
 
   /** Binds a written chain: the types it names, in order, and where it ends. */
   private bind(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): { uses: string[]; last: Entity | null } {
@@ -457,7 +493,7 @@ class Binder {
   private typeHits(scope: string, keys: readonly string[]): Hit[] {
     const hits: Hit[] = [];
     for (const key of keys) {
-      const sites = this.index.lookup(scope, key);
+      const sites = this.sitesOf(scope, key);
       const local = this.localTypes.has(joinName(scope, key));
       if (sites.length > 0 || local) hits.push({ scope, key, attribute: sites.some((site) => site.attribute), local });
     }
@@ -533,9 +569,11 @@ class Binder {
   }
 
   private resolvedOf(frame: Frame, dirs: Directives): Resolved {
-    if (dirs.resolved) return dirs.resolved;
+    const memo = this.narrow === null ? dirs.resolvedWide : dirs.resolved;
+    if (memo) return memo;
     const resolved: Resolved = { namespaces: [], statics: [], aliases: new Map() };
-    dirs.resolved = resolved;
+    if (this.narrow === null) dirs.resolvedWide = resolved;
+    else dirs.resolved = resolved;
     const ctx: Ctx = { top: frame.depth, skipOwn: true, enclosing: [] };
     for (const chain of dirs.usings) {
       const { last } = this.bind(ctx, chain, false, true);
@@ -570,7 +608,7 @@ class Binder {
  * Binds every use of one tree to full type names (D5): one dependency per full name, `module` = the name
  * (`MyApp.Repo<T>`, or `A.U | B.U` when ambiguous), sorted by (line, column) of its first use.
  */
-export function bindUses(root: Node, filePath: string, index: CSharpIndex): Dependency[] {
+export function bindUses(root: Node, filePath: string, index: CSharpIndex, visible: SiteFilter | null = null): Dependency[] {
   assertNesting(root);
-  return new Binder(root, index).run(filePath);
+  return new Binder(root, index, visible).run(filePath);
 }

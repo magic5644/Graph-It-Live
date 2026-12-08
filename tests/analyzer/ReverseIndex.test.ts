@@ -343,7 +343,7 @@ describe('ReverseIndex', () => {
             // Serialize
             const serialized = index.serialize();
             
-            expect(serialized.version).toBe(10);
+            expect(serialized.version).toBe(11);
             expect(serialized.rootDir).toBe(rootDir);
             expect(serialized.timestamp).toBeGreaterThan(0);
 
@@ -368,6 +368,13 @@ describe('ReverseIndex', () => {
         it('AC16.3 rejects a version 9 file (1.26.x): C# edges were folder-based then (#886)', () => {
             const serialized = index.serialize();
             serialized.version = 9;
+
+            expect(ReverseIndex.deserialize(serialized, rootDir)).toBeNull();
+        });
+
+        it('AC6 rejects a version 10 file: C# edges were bound workspace-wide, not per project (#898)', () => {
+            const serialized = index.serialize();
+            serialized.version = 10;
 
             expect(ReverseIndex.deserialize(serialized, rootDir)).toBeNull();
         });

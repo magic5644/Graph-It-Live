@@ -347,7 +347,7 @@ describe('renderReport', () => {
 describe('parseOptions', () => {
   it('defaults to five runs on every corpus with 10,000 generated files', () => {
     expect(parseOptions([])).toEqual({
-      runs: 5, files: 10_000, cycles: 20, corpora: ['self', 'generated', 'csharp-generated', ...Object.keys(OSS_CORPORA)], vscode: true,
+      runs: 5, files: 10_000, cycles: 20, corpora: ['self', 'generated', 'csharp-generated', 'csharp-split', 'csharp-legacy', ...Object.keys(OSS_CORPORA)], vscode: true,
       corporaDir: path.join(REPO_ROOT, '.reports', 'bench-e2e', 'corpora'), out: path.join(REPO_ROOT, '.reports', 'bench-e2e', 'latest'),
     });
   });

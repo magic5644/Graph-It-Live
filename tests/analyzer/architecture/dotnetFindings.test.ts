@@ -190,3 +190,33 @@ describe("matrix cells", () => {
     expect(matrix.cells[0]).not.toHaveProperty("undeclaredFileEdgeCount");
   });
 });
+
+describe("a graph cut by --maxFiles (#898)", () => {
+  it("does not claim unused references, unowned files or unmatched compile items: one warning says so", async () => {
+    write("A/A.csproj", csproj("../B/B.csproj"));
+    write("B/B.csproj", csproj());
+    write("A/A.cs");
+    write("B/B.cs");
+    write("Free/F.cs");
+    const files = { "A/A.cs": [], "B/B.cs": [], "Free/F.cs": [] };
+    const whole = await graphOf(files);
+    const cut = await buildArchitectureGraph(root, analyzer(files), { maxFiles: 2 });
+    expect(cut.context.truncated).toBe(true);
+    const full = declaredStructure(whole, root).units;
+    expect(full.dotnetReferences?.unused).toHaveLength(1);
+    expect(full.projectWarnings?.some((warning) => warning.reason.includes("belong to no project"))).toBe(true);
+    const units = declaredStructure(cut, root).units;
+    expect(units.dotnetReferences).toBeUndefined();
+    expect(units.projectWarnings).toEqual([expect.objectContaining({ file: ".", reason: expect.stringContaining("--maxFiles") })]);
+  });
+
+  it("judges a project that owns files but sends no edge, and leaves one owning no file unjudged", async () => {
+    write("A/A.csproj", csproj("../B/B.csproj", "../Empty/Empty.csproj"));
+    write("B/B.csproj", csproj());
+    write("Empty/Empty.csproj", csproj());
+    write("A/A.cs");
+    write("B/B.cs");
+    const { units } = declaredStructure(await graphOf({ "A/A.cs": [], "B/B.cs": [] }), root);
+    expect(units.dotnetReferences?.unused.map((item) => item.targetProject)).toEqual(["B", "Empty"].sort());
+  });
+});

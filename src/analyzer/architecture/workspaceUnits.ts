@@ -289,12 +289,16 @@ function undeclaredByUnitPair(findings: DotnetReferenceFindings, unitOf: Readonl
 function withDotnetFindings(units: ArchitectureUnits, graph: ArchitectureGraph, dotnet: DotnetGraph, unitOf: ReadonlyMap<string, string>): ArchitectureUnits {
   const csFiles = graph.nodes.map((node) => node.relativePath).filter(isCsFile);
   const owners = createFileOwners(dotnet, csFiles);
-  const findings = dotnetReferenceFindings(graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative, line: edge.line })), owners, dotnet);
-  const outside = filesOutsideProjects(owners, csFiles).count;
-  const extra = [
-    ...owners.warnings.map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 400) })),
-    ...(outside > 0 ? [{ file: ".", reason: `${outside} C# file(s) belong to no project, resolved against the whole workspace` }] : []),
-  ];
+  // A graph cut by --maxFiles lacks files and edges: "matches no analysed file", the unowned count and unused references would be false.
+  const cut = graph.context.truncated;
+  const findings = dotnetReferenceFindings(graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative, line: edge.line })), owners, dotnet, { ownedFiles: csFiles, unused: !cut });
+  const outside = cut ? 0 : filesOutsideProjects(owners, csFiles).count;
+  const extra = cut
+    ? [{ file: ".", reason: "Unused project references, files that belong to no project and compile items matching no file were not computed: --maxFiles left files out of the analysis." }]
+    : [
+      ...owners.warnings.map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 400) })),
+      ...(outside > 0 ? [{ file: ".", reason: `${outside} C# file(s) belong to no project, resolved against the whole workspace` }] : []),
+    ];
   const hasFindings = findings.undeclared.length > 0 || findings.unused.length > 0;
   if (!hasFindings && extra.length === 0) return units;
   const counts = undeclaredByUnitPair(findings, unitOf);

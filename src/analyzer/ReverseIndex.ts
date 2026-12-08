@@ -34,7 +34,7 @@ const log = getLogger('ReverseIndex');
  * v9: Python imports under `if TYPE_CHECKING:` carry `typeOnly` (#745).
  * v10: C# file edges come from the types a file declares and uses, not from folders (#886).
  */
-const INDEX_VERSION = 10;
+const INDEX_VERSION = 11;
 
 /**
  * ReverseIndex - Maintains a mapping from target files to their referencing files

@@ -353,6 +353,7 @@ describe("IndexCache", () => {
       reindexStaleFiles: vi.fn(async (files: string[]) => files.length),
       handleFileDeleted: vi.fn(),
       clearCache: vi.fn(),
+      markBindingsCurrent: vi.fn(),
       getSerializedReverseIndex: vi.fn(() => "SERIALIZED"),
       getCacheStats: vi.fn(() => ({ reverseIndexStats: { indexedFiles: 3 } })),
       useSymbolAnalysisCache: vi.fn(),
