@@ -5,8 +5,10 @@
  */
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { LanguageService } from "@/analyzer/LanguageService";
 import { Parser } from "@/analyzer/Parser";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
@@ -112,5 +114,40 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("architecture units parity: CLI, MCP
     const { summary } = await buildView(root);
     expect(summary.units, "architectureSummary.units").toBeDefined();
     expect(facts(summary.units!)).toEqual(cli);
+  });
+
+  // #898: the same undeclared and unused findings, and the same undeclared pair count on each edge, on the three surfaces.
+  it("reports the same C# undeclared and unused findings and per-edge undeclared counts on the CLI, MCP and the VS Code view", async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graphit-parity-dotnet-")));
+    roots.push(root);
+    const write = (file: string, content: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), content);
+    };
+    const proj = (...refs: string[]) => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}" />`).join("")}</ItemGroup></Project>\n`;
+    write("tsconfig.json", "{}\n"); // a project marker at the root: the CLI refuses a bare folder
+    write("Core/Core.csproj", proj());
+    write("Core/A.cs", "namespace Core { public class A {} }\n");
+    write("Data/Data.csproj", proj());
+    write("Data/D.cs", "namespace Data { public class D {} }\n");
+    write("Web/Web.csproj", proj("../Data/Data.csproj"));
+    write("Web/C.cs", "using Core;\nnamespace Web { public class C : A {} }\n");
+    // C# parses through the WASM grammar: a real runtime, as the CLI has.
+    LanguageService.reset();
+    useWorkspace(root);
+    workerState.spider = new SpiderBuilder().withRootDir(root).withExtensionPath(REPO_ROOT).withExcludeNodeModules(true).withReverseIndex(true).build();
+    await workerState.spider.buildFullIndex();
+
+    const counts = ({ unitEdges, dotnetReferences }: Pick<ArchitectureUnits, "unitEdges" | "dotnetReferences">) => ({
+      undeclared: dotnetReferences?.undeclared.map((item) => [item.sourceProject, item.targetProject, item.fileEdgeCount, item.confidence]),
+      unused: dotnetReferences?.unused.map((item) => [item.sourceProject, item.targetProject]),
+      edges: unitEdges.filter((edge) => edge.from === "Web" || edge.to === "Web").map((edge) => [edge.from, edge.to, edge.undeclaredFileEdgeCount ?? 0]),
+    });
+    const cli = counts(cliUnits(root) as never);
+    expect(cli.undeclared).toEqual([["Web", "Core", 1, "high"]]);
+    expect(cli.unused).toEqual([["Web", "Data"]]);
+    expect(cli.edges).toContainEqual(["Web", "Core", 1]);
+    expect(counts((await executeExploreArchitecture({ level: "units", limit: 500 })) as never)).toEqual(cli);
+    expect(counts((await buildView(root)).summary.units as never)).toEqual(cli);
   });
 });

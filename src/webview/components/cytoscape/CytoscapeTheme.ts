@@ -422,6 +422,8 @@ export interface ArchitectureThemeColors {
   accent: string;
   /** Upward and cycle unit edges. */
   error: string;
+  /** Undeclared C# project edges (#898). */
+  warning: string;
   /** Behind Find matches (`--vscode-editor-findMatchHighlightBackground`), and its opacity. */
   findMatch: string;
   findMatchOpacity: number;
@@ -540,6 +542,8 @@ export function buildArchitectureStylesheet(colors: ArchitectureThemeColors, kin
     },
     // A ProjectReference no code use backs: dotted with the word `ref` (never colour alone); a violation (dashed) or cycle (red) still wins below.
     { selector: "edge[?declared]", style: { label: "data(label)", "line-style": "dotted" } },
+    // A C# project using another it does not reference: thick and solid, labelled `! N · undeclared` (never colour alone); a violation or cycle still wins below.
+    { selector: "edge[?undeclared]", style: { label: "data(label)", width: 4, "line-color": colors.warning, "target-arrow-color": colors.warning } },
     // Upward and cycle edges are what an architect acts on: their count is always written.
     {
       selector: 'edge[kind = "upward"], edge[kind = "cycle"]',

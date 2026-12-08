@@ -4,13 +4,14 @@ import { getContextKey, settleFileEvents, sleep, waitForViewMode, waitUntil } fr
 
 /** What the view drew (the fields of the `architectureRendered` report this suite reads). */
 interface Rendered {
-  unitLevel?: { units: number; declaredEdges?: number; redEdges: number; minLabelPx: number };
+  unitLevel?: { units: number; declaredEdges?: number; undeclaredEdges?: number; redEdges: number; minLabelPx: number };
   legendNotes?: string[];
   legendGroups?: string[];
   projectWarningBanner?: string;
   unitCapNote?: string;
   unitsHeader?: string;
   configWarnings?: string[];
+  dotnetFindings?: { counter?: string; undeclaredRows: number; unusedRows: number; note?: string };
 }
 
 const NOTE = 'Dotted edge "ref": declared ProjectReference, not seen in code';
@@ -75,8 +76,8 @@ async function refresh(description: string, predicate: (report: Rendered) => boo
 }
 
 /** Deletes the written folder (its events settle first), then Refreshes so later suites see the fixtures only. */
-async function cleanUp(folder: string): Promise<void> {
-  await settleFileEvents([uri(folder)], () => vscode.workspace.fs.delete(uri(folder), { recursive: true }));
+async function cleanUp(...folders: string[]): Promise<void> {
+  await settleFileEvents(folders.map(uri), () => Promise.all(folders.map(folder => vscode.workspace.fs.delete(uri(folder), { recursive: true }))));
   await refresh('the fixtures again', report => report.projectWarningBanner === undefined && (report.legendGroups ?? []).length === 0);
 }
 
@@ -133,8 +134,9 @@ suite('Architecture view: .NET project graph (#894)', () => {
       // Fix the malformed project: the banner goes away.
       const bad = uri('zz-net/Bad/Bad.csproj');
       await settleFileEvents([bad], () => vscode.workspace.fs.writeFile(bad, Buffer.from(csproj())));
-      const fixed = await refresh('the view without a banner', report => report.projectWarningBanner === undefined);
-      assert.strictEqual(fixed.projectWarningBanner, undefined);
+      // The fixtures' own .cs files sit in no project while zz-net holds one: that note (#898) stays, the skipped-file line goes.
+      const fixed = await refresh('the view without a skipped project file', report => !(report.projectWarningBanner ?? '').includes('skipped'));
+      assert.match(fixed.projectWarningBanner ?? '', /C# file\(s\) belong to no project/);
     } finally {
       await cleanUp('zz-net');
     }
@@ -162,6 +164,58 @@ suite('Architecture view: .NET project graph (#894)', () => {
       assert.ok((report.unitLevel?.minLabelPx ?? 0) >= 8, `labels readable: ${report.unitLevel?.minLabelPx}px`);
     } finally {
       await cleanUp('zz-net');
+    }
+  });
+
+  // #898: App uses Lib with no reference (undeclared) and declares Util, which no file uses (unused, low confidence).
+  const UNDECLARED: Record<string, string> = {
+    'zz-net2/Lib/Lib.csproj': csproj(),
+    'zz-net2/Lib/Lib.cs': 'namespace Lib { public class L {} }\n',
+    'zz-net2/Util/Util.csproj': csproj(),
+    'zz-net2/Util/Util.cs': 'namespace Util { public class U {} }\n',
+    'zz-net2/App/App.csproj': csproj('../Util/Util.csproj'),
+    'zz-net2/App/App.cs': 'using Lib;\nnamespace App { public class C : L {} }\n',
+  };
+
+  test('draws an undeclared C# dependency as a thick labelled edge, lists the fix and the unused reference, and follows the .csproj fix', async function () {
+    this.timeout(300000);
+    try {
+      await settleFileEvents(Object.keys(UNDECLARED).map(uri), write(UNDECLARED));
+      const first = await openFresh('the undeclared edge', report => (report.unitLevel?.undeclaredEdges ?? 0) > 0);
+      assert.strictEqual(first.unitLevel?.undeclaredEdges, 1, 'one thick `! N · undeclared` edge, labelled and solid');
+      assert.strictEqual(first.dotnetFindings?.counter, '1 undeclared · 1 unused refs · ', 'the header counts both kinds');
+      assert.deepStrictEqual([first.dotnetFindings?.undeclaredRows, first.dotnetFindings?.unusedRows], [1, 1], 'one row per finding');
+      assert.match(first.dotnetFindings?.note ?? '', /^Low confidence, never fails the check/, 'the unused reference is never a verdict');
+      assert.ok(first.legendNotes?.some(note => note.startsWith('Thick edge "! N · undeclared"')), `the legend explains the edge: ${JSON.stringify(first.legendNotes)}`);
+
+      // The fix the row names: App declares Lib. The edge and its finding go; the unused Util row stays.
+      const app = uri('zz-net2/App/App.csproj');
+      await settleFileEvents([app], () => vscode.workspace.fs.writeFile(app, Buffer.from(csproj('../Util/Util.csproj', '../Lib/Lib.csproj'))));
+      const fixed = await refresh('the view without the undeclared edge', report => report.unitLevel?.undeclaredEdges === 0);
+      assert.strictEqual(fixed.dotnetFindings?.undeclaredRows, 0);
+      assert.strictEqual(fixed.dotnetFindings?.unusedRows, 1);
+      assert.strictEqual(fixed.dotnetFindings?.counter, '0 undeclared · 1 unused refs · ');
+    } finally {
+      await cleanUp('zz-net2');
+    }
+  });
+
+  test('failure case: a malformed .csproj and a .cs outside every project show the warning banner and invent no undeclared edge', async function () {
+    this.timeout(300000);
+    const files: Record<string, string> = {
+      ...project('Core'),
+      'zz-net3/Bad/Bad.csproj': '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup></Project>\n',
+      'zz-net3/Loose/Loose.cs': 'using Core;\nnamespace Loose { public class X : C {} }\n',
+    };
+    try {
+      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      const report = await openFresh('the banner', current => current.projectWarningBanner !== undefined);
+      assert.match(report.projectWarningBanner ?? '', /zz-net3\/Bad\/Bad\.csproj \(malformed \.csproj/, 'the malformed project is named');
+      assert.strictEqual(report.unitLevel?.undeclaredEdges ?? 0, 0, 'a file in no project never makes an undeclared edge');
+      assert.strictEqual(report.dotnetFindings?.undeclaredRows, 0);
+    } finally {
+      // Together: while one .NET project is left, the fixtures' own .cs files stay "outside every project" and the banner stays.
+      await cleanUp('zz-net3', 'zz-net');
     }
   });
 });

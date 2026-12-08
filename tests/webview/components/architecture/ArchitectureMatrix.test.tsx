@@ -194,3 +194,29 @@ describe("declared .NET project references (#894)", () => {
     expect(onCell).toHaveBeenCalledWith(expect.objectContaining({ key: "g002" }), expect.objectContaining({ key: "g001" }), expect.objectContaining({ origin: "declared" }));
   });
 });
+
+describe("undeclared C# project dependencies (#898)", () => {
+  afterEach(cleanup);
+  const base = buildMatrix(nodes.slice(0, 3), [{ from: 1, to: 0, fileEdgeCount: 4 }, { from: 2, to: 1, fileEdgeCount: 1 }]);
+  const flagged = { ...base, cells: base.cells.map((cell) => (cell.row === 1 && cell.column === 0 ? { ...cell, undeclaredFileEdgeCount: 3 } : cell)) };
+
+  it("writes `N!` in the cell once zoomed in, the words in its label, a frame at every zoom", () => {
+    setup(flagged);
+    const cell = screen.getByRole("button", { name: "g001 imports g000: 4 file pairs, 3 undeclared (no ProjectReference path)" });
+    expect(cell.textContent).toBe("");
+    expect(cell.style.boxShadow).toContain("--vscode-editorWarning-foreground");
+    fireEvent.change(screen.getByRole("slider", { name: "Zoom" }), { target: { value: "3" } });
+    expect(cell.textContent).toBe("4!");
+    expect(screen.getByRole("button", { name: "g002 imports g001: 1 file pair" }).textContent).toBe("1");
+  });
+
+  it("counts the undeclared cells in the matrix label and the legend line, and shows neither without any", () => {
+    setup(flagged);
+    expect(screen.getByRole("region", { name: /3 non-empty cells, 1 undeclared$/ })).toBeTruthy();
+    expect(document.body.textContent).toContain("N!: undeclared C# project dependency");
+    cleanup();
+    setup(base);
+    expect(document.body.textContent).not.toContain("undeclared");
+    expect(cellLabel(nodes[1] as never, nodes[0] as never, 2, undefined, 0)).toBe("g001 imports g000: 2 file pairs");
+  });
+});
