@@ -5,6 +5,7 @@ import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { closestPathsHint } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { reportOutOfRootImports } from "../../analyzer/utils/workspaceBoundary";
+import { filesOutsideProjectsField } from "../../analyzer/utils/filesOutsideProjects";
 import { skippedFilesField } from "../../analyzer/utils/skippedFiles";
 import { unresolvedImportsField } from "../../analyzer/utils/unresolvedImports";
 import { workerState } from "../shared/state";
@@ -37,6 +38,7 @@ export async function executeGetIndexStatus(): Promise<GetIndexStatusResult> {
     ...reportOutOfRootImports(spider.getOutOfRootImports(), spider.workspaceRoot),
     ...unresolvedImportsField(await spider.getUnresolvedImports(), spider.workspaceRoot),
     ...skippedFilesField(spider.getSkippedFiles()),
+    ...filesOutsideProjectsField(spider.getFilesOutsideProjects()),
     progress:
       indexStatus.state === "indexing"
         ? {

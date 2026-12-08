@@ -7,7 +7,7 @@
  */
 
 import { declaredIn } from "../analyzer/utils/unresolvedImports";
-import type { ArchitectureUnit, BridgingFile, FilePair, UnitRuleCheck } from "../shared/architecture-model";
+import { UNUSED_REFERENCE_NOTE, type ArchitectureUnit, type BridgingFile, type FilePair, type UnitRuleCheck } from "../shared/architecture-model";
 import { markdownLiteral } from "../shared/markdownText";
 
 type Data = Record<string, unknown>;
@@ -75,6 +75,43 @@ function projectWarningLines(d: Data): string[] {
   return [
     ...table("Project file warnings", d.projectWarnings, ["file", "reason"]),
     ...(d.projectWarningsTruncated === true ? [markdownText(text(d.projectWarningsNext)), ""] : []),
+  ];
+}
+
+/** `source -> target:line` of a file pair; the line only when known. */
+function pairText(pair: unknown): string {
+  const { source, target, line } = (pair ?? {}) as { source?: string; target?: string; line?: number };
+  const at = line === undefined ? "" : ":" + line;
+  return source === undefined ? "" : source + " -> " + target + at;
+}
+
+/** C# undeclared and unused project references (#898); nothing when the key is absent. */
+function dotnetReferenceLines(d: Data): string[] {
+  const refs = d.dotnetReferences as Data | undefined;
+  if (refs === undefined) return [];
+  const undeclared = rows(refs.undeclared).map(({ example, ...row }) => ({ ...row, example: pairText(example) }));
+  const unused = rows(refs.unused).length > 0 ? [`_${UNUSED_REFERENCE_NOTE}_`, ""] : [];
+  return [
+    ...table("Undeclared project references", undeclared, ["sourceProject", "targetProject", "declaredIn", "fileEdgeCount", "confidence", "example"]),
+    ...table("Unused project references", refs.unused, ["sourceProject", "targetProject", "declaredIn", "confidence"]),
+    ...unused,
+    ...(refs.truncated === true ? [markdownText(text(refs.next)), ""] : []),
+  ];
+}
+
+const OUTSIDE_EXAMPLES_SHOWN = 5;
+
+/** C# files no project owns (#898): count and examples; nothing when the field is absent (no .NET project). */
+function filesOutsideProjectsLines(value: unknown): string[] {
+  const report = value as { count?: number; examples?: Row[] } | undefined;
+  if (report === undefined) return [];
+  const count = report.count ?? 0;
+  const examples = rows(report.examples).slice(0, OUTSIDE_EXAMPLES_SHOWN);
+  const left = count - examples.length;
+  return [
+    ...bullets([["C# files outside any project", count]]),
+    ...table("Files outside any project", examples, ["file", "reason"]),
+    ...(left > 0 ? [`${left} more not shown: run graph-it check-architecture to list them all.`, ""] : []),
   ];
 }
 type Row = Record<string, unknown>;
@@ -252,6 +289,7 @@ const VIEWS: Record<string, View> = {
         ["Skipped files", markdownCell(text((d.skippedFiles as Data | undefined)?.warning))],
       ]),
       ...unresolvedImports(d.unresolvedImports),
+      ...filesOutsideProjectsLines(d.filesOutsideProjects),
     ];
   },
   invalidate_files: (d) => [
@@ -390,9 +428,10 @@ const VIEWS: Record<string, View> = {
     ...bullets([["Units from", unitsFrom(d)]]),
     ...list("Config warnings", d.configWarnings),
     ...table("Units", unitRows(d.units), ["key", "name", "folder", "group", "layer", "role", "evidence", "fileCount", "rules"]),
-    ...table("Unit edges", unitEdgeRows(d.unitEdges), ["from", "to", "fileEdgeCount", "origin", "kind", "cycleKind", "ruleVerdict", "rules"]),
+    ...table("Unit edges", unitEdgeRows(d.unitEdges), ["from", "to", "fileEdgeCount", "undeclaredFileEdgeCount", "origin", "kind", "cycleKind", "ruleVerdict", "rules"]),
     ...table("Declared only (no observed use)", declaredOnlyRows(d.unitEdges), ["from", "to", "declaredIn", "kind"]),
     ...projectWarningLines(d),
+    ...dotnetReferenceLines(d),
     ...table("Rules", d.rules, ["name", "kind", "severity", "violations", "newViolations"]),
     ...table("Groups", d.groups, ["id", "key", "label", "fileCount", "internalEdgeCount"]),
     ...table("Group edges", d.groupEdges, ["fromLabel", "toLabel", "fileEdgeCount"]),

@@ -286,6 +286,7 @@ describe('LmToolsService', () => {
       getOutOfRootImports: vi.fn().mockReturnValue({ count: 2, examples: ['@core/x', '../../core/y'] }),
       getUnresolvedImports: vi.fn().mockResolvedValue(null),
       getSkippedFiles: vi.fn().mockReturnValue([]),
+      getFilesOutsideProjects: vi.fn().mockReturnValue(undefined),
       workspaceRoot: '/no-such-dir/graph-it-264/apps/worker',
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -311,6 +312,7 @@ describe('LmToolsService', () => {
       getOutOfRootImports: vi.fn().mockReturnValue({ count: 0, examples: [] }),
       getUnresolvedImports: vi.fn().mockResolvedValue(imports),
       getSkippedFiles: vi.fn().mockReturnValue([]),
+      getFilesOutsideProjects: vi.fn().mockReturnValue(undefined),
       workspaceRoot,
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -319,6 +321,22 @@ describe('LmToolsService', () => {
 
     expect((result as { unresolvedImports: unknown }).unresolvedImports).toEqual(reportUnresolvedImports(imports, workspaceRoot));
     expect(result).toMatchObject({ unresolvedImports: { count: 1, examples: [{ file: 'src/loader.ts', specifier: './gen' }] } });
+  });
+
+  it('reports the C# files outside any project in get_index_status, and no key without a .NET project (#898)', async () => {
+    const report = { count: 1, examples: [{ file: 'Orphan.cs', reason: 'below no .csproj' }] };
+    const spider = (outside: unknown) => ({
+      getIndexStatus: vi.fn().mockReturnValue({ state: 'complete' }),
+      getCacheStatsAsync: vi.fn().mockResolvedValue({ dependencyCache: { size: 0 } }),
+      hasReverseIndex: vi.fn().mockReturnValue(true),
+      getOutOfRootImports: vi.fn().mockReturnValue({ count: 0, examples: [] }),
+      getUnresolvedImports: vi.fn().mockResolvedValue(null),
+      getSkippedFiles: vi.fn().mockReturnValue([]),
+      getFilesOutsideProjects: vi.fn().mockReturnValue(outside),
+      workspaceRoot: '/no-such-dir/graph-it-898',
+    });
+    new LmToolsService({ provider: createProvider({ spider: spider(report) }), logger }).registerAll();
+    expect(await invokeTool('graph-it-live_get_index_status', {})).toMatchObject({ filesOutsideProjects: report });
   });
 
   it('reports the on-disk size of the shared cache files in get_index_status', async () => {
@@ -334,6 +352,7 @@ describe('LmToolsService', () => {
         getOutOfRootImports: vi.fn().mockReturnValue({ count: 0, examples: [] }),
         getUnresolvedImports: vi.fn().mockResolvedValue(null),
         getSkippedFiles: vi.fn().mockReturnValue([]),
+        getFilesOutsideProjects: vi.fn().mockReturnValue(undefined),
         workspaceRoot,
       };
       new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
@@ -354,6 +373,7 @@ describe('LmToolsService', () => {
       getOutOfRootImports: vi.fn().mockReturnValue(null),
       getUnresolvedImports: vi.fn().mockResolvedValue(null),
       getSkippedFiles: vi.fn().mockReturnValue([]),
+      getFilesOutsideProjects: vi.fn().mockReturnValue(undefined),
       workspaceRoot: '/no-such-dir/graph-it-264',
     };
     new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();

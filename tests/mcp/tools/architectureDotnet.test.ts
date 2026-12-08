@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readDotnetGraph } from "../../../src/analyzer/architecture/dotnetProjects";
 import { workerState } from "../../../src/mcp/shared/state";
 import { renderToolMarkdown } from "../../../src/mcp/markdownViews";
-import { executeExploreArchitecture, PROJECT_WARNINGS_CAP } from "../../../src/mcp/tools/architecture";
+import { DOTNET_REFERENCES_CAP, executeExploreArchitecture, PROJECT_WARNINGS_CAP } from "../../../src/mcp/tools/architecture";
 
 let root: string;
 
@@ -140,6 +140,41 @@ describe("explore_architecture on a non-.NET workspace", () => {
     write("package.json", "{}");
     const result = await units();
     const json = JSON.stringify(result);
-    expect(json).not.toMatch(/"origin"|"projectWarnings|"group"|declaredIn/);
+    expect(json).not.toMatch(/"origin"|"projectWarnings|"dotnetReferences|"undeclaredFileEdgeCount|"group"|declaredIn/);
+  });
+});
+
+describe("explore_architecture C# reference findings (#898)", () => {
+  it("returns an unused reference with its low-confidence note in markdown", async () => {
+    write("Api/Api.csproj", csproj("../Core/Core.csproj"));
+    write("Api/Program.cs", "class Program {}");
+    write("Core/Core.csproj", csproj());
+    write("Core/Service.cs", "class Service {}");
+    const result = await units();
+    expect(result.dotnetReferences).toEqual({ undeclared: [], unused: [expect.objectContaining({ sourceProject: "Api", targetProject: "Core", confidence: "low" })] });
+    const text = renderToolMarkdown("graphitlive_explore_architecture", result) ?? "";
+    expect(text).toContain("## Unused project references (1)");
+    expect(text).toContain("Low confidence, never fails the check");
+    expect(text).not.toContain("Undeclared project references");
+  });
+
+  it("keeps 50 of each list, with totals and how to list every one, at 51 findings", async () => {
+    write("Core/Core.csproj", csproj());
+    write("Core/Service.cs", "class Service {}");
+    for (let i = 0; i < DOTNET_REFERENCES_CAP + 1; i++) {
+      write(`P${i}/P${i}.csproj`, csproj("../Core/Core.csproj"));
+      write(`P${i}/A.cs`, "class A {}");
+    }
+    const result = await units();
+    expect(result.dotnetReferences.unused).toHaveLength(DOTNET_REFERENCES_CAP);
+    expect(result.dotnetReferences).toMatchObject({ truncated: true, unusedTotal: DOTNET_REFERENCES_CAP + 1, undeclaredTotal: 0 });
+    expect(result.dotnetReferences.next).toContain("graph-it check-architecture");
+    expect(renderToolMarkdown("graphitlive_explore_architecture", result)).toContain("run graph-it check-architecture to list every one");
+  });
+
+  it("has no dotnetReferences key when every reference is used or none is declared", async () => {
+    write("Solo/Solo.csproj", csproj());
+    write("Solo/A.cs", "class A {}");
+    expect(await units()).not.toHaveProperty("dotnetReferences");
   });
 });

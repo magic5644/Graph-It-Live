@@ -88,6 +88,23 @@ describe("markdown views (#769)", () => {
     expect(render(base)).toContain("| UseD.cs | D.Dup | Dup | 1 | D.Dup |");
   });
 
+  it("lists files outside any project: examples, the left-out count, nothing when absent (#898)", () => {
+    const examples = ["a", "b", "c", "d", "e"].map((x) => ({ file: `${x}.cs`, reason: "below no .csproj" }));
+    const text = renderToolMarkdown("graphitlive_get_index_status", { scopePath: ".", filesOutsideProjects: { count: 8, examples } }) ?? "";
+    expect(text).toContain("- C# files outside any project: 8");
+    expect(text).toContain("| e.cs | below no .csproj |");
+    expect(text).toContain("3 more not shown: run graph-it check-architecture to list them all.");
+    expect(renderToolMarkdown("graphitlive_get_index_status", { scopePath: "." })).not.toContain("outside any project");
+    expect(renderToolMarkdown("graphitlive_get_index_status", { scopePath: ".", filesOutsideProjects: { count: 0, examples: [] } })).toContain("- C# files outside any project: 0");
+  });
+
+  it("renders undeclared references with the example pair and its line when known (#898)", () => {
+    const base = { sourceProject: "A", targetProject: "B", declaredIn: "A/A.csproj", fileEdgeCount: 1, confidence: "high" };
+    const render = (example: object) => renderToolMarkdown("graphitlive_explore_architecture", { view: "units", dotnetReferences: { undeclared: [{ ...base, example }], unused: [] } }) ?? "";
+    expect(render({ source: "A/x.cs", target: "B/y.cs", line: 3 })).toContain("| A/x.cs -\\> B/y.cs:3 |");
+    expect(render({ source: "A/x.cs", target: "B/y.cs" })).toContain("| A/x.cs -\\> B/y.cs |");
+  });
+
   it("sizes a code fence past the backtick runs of the markup", () => {
     const text = renderToolMarkdown("graphitlive_export_architecture_diagram", { format: "diagram-spec", markup: "```x```" });
     expect(text).toContain("````json\n```x```\n````");
