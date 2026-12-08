@@ -53,7 +53,7 @@ export async function executeExploreArchitecture(
     }
     // Where the units come from and the config's verdicts, as graph-it architecture --level units --format json reports them.
     const { unitsFrom, configFile, baselineFile, configWarnings, rules } = units;
-    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules, ...cappedProjectWarnings(units.projectWarnings) };
+    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules, ...cappedProjectWarnings(units.projectWarnings), ...cappedDotnetReferences(units.dotnetReferences) };
   }
   if (params.folder !== undefined) {
     const { graph: level, nestedGroups } = folderLevel(await loadWorkspaceUnits(graph, rootDir), params.folder);
@@ -76,6 +76,26 @@ function cappedProjectWarnings(warnings: ArchitectureUnits["projectWarnings"]) {
     projectWarningsTotal: warnings.length,
     projectWarningsTruncated: true,
     projectWarningsNext: `Showing ${PROJECT_WARNINGS_CAP} of ${warnings.length} project file warnings: run graph-it check-architecture to list every one.`,
+  };
+}
+
+/** Undeclared and unused references returned in full up to this many each; the rest stays behind graph-it check-architecture. */
+export const DOTNET_REFERENCES_CAP = 50;
+
+/** The C# reference findings (none: no key), each list capped, with how to read the rest (#898). */
+function cappedDotnetReferences(findings: ArchitectureUnits["dotnetReferences"]) {
+  if (findings === undefined) return {};
+  const { undeclared, unused } = findings;
+  if (undeclared.length <= DOTNET_REFERENCES_CAP && unused.length <= DOTNET_REFERENCES_CAP) return { dotnetReferences: findings };
+  return {
+    dotnetReferences: {
+      undeclared: undeclared.slice(0, DOTNET_REFERENCES_CAP),
+      unused: unused.slice(0, DOTNET_REFERENCES_CAP),
+      truncated: true,
+      undeclaredTotal: undeclared.length,
+      unusedTotal: unused.length,
+      next: `Showing up to ${DOTNET_REFERENCES_CAP} of ${undeclared.length} undeclared and ${unused.length} unused project references: run graph-it check-architecture to list every one.`,
+    },
   };
 }
 

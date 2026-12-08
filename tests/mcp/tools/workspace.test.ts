@@ -33,6 +33,7 @@ describe("workspace tools", () => {
       getOutOfRootImports: () => ({ count: 0, examples: [] }),
       getUnresolvedImports: async () => null,
       getSkippedFiles: () => [],
+      getFilesOutsideProjects: () => undefined,
       getCacheStatsAsync: async () => ({
         dependencyCache: { size: 0 },
         reverseIndexStats: { indexedFiles: 708, targetFiles: 243, totalReferences: 1415 },
@@ -40,6 +41,14 @@ describe("workspace tools", () => {
       hasReverseIndex: () => true,
       isReverseIndexEnabled: () => true,
     };
+
+    it("leaves filesOutsideProjects out without a .NET project, and reports it otherwise (#898)", async () => {
+      setupWorkerState({ ...idleSpider, getFilesOutsideProjects: () => undefined });
+      expect(await executeGetIndexStatus()).not.toHaveProperty("filesOutsideProjects");
+      const report = { count: 0, examples: [] };
+      setupWorkerState({ ...idleSpider, getFilesOutsideProjects: () => report });
+      expect((await executeGetIndexStatus()).filesOutsideProjects).toEqual(report);
+    });
 
     it("omits callGraph when no call graph has been built", async () => {
       setupWorkerState(idleSpider);
@@ -187,6 +196,7 @@ describe("workspace tools", () => {
         getOutOfRootImports: () => ({ count: 0, examples: [] }),
         getUnresolvedImports: async () => null,
         getSkippedFiles: () => [],
+        getFilesOutsideProjects: () => undefined,
       getCacheStatsAsync: async () => ({
           dependencyCache: { size: 3 },
           reverseIndexStats: {

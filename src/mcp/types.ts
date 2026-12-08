@@ -20,6 +20,7 @@ import type { Dependency, DependencyType } from "../analyzer/types";
 import type { ReviewGateResult } from "../analyzer/ReviewGateAnalyzer";
 import { DEAD_CODE_CONFIDENCES, type DeadCodeConfidence, type UnusedSymbol } from "../analyzer/deadcode/deadCodeConfidence";
 import type { OutOfRootReport } from "../analyzer/utils/workspaceBoundary";
+import type { FilesOutsideProjects } from "../analyzer/utils/filesOutsideProjects";
 import type { UnresolvedImportsField } from "../analyzer/utils/unresolvedImports";
 import { parseToolParams } from "./paramIssues";
 import { closestPathsHint } from "../analyzer/utils/SymbolLookup";
@@ -1441,6 +1442,11 @@ export interface GetIndexStatusResult extends OutOfRootReport {
     warning: string;
     files: Array<{ file: string; reason: string }>;
   };
+  /**
+   * C# files no .csproj owns, workspace-relative (#898); absent when no .NET project is found, `count` 0 when all are owned.
+   * Read from the project model of the thread that answers: another thread may hold an older one until its next change event.
+   */
+  filesOutsideProjects?: FilesOutsideProjects;
   /** Indexing progress (if currently indexing) */
   progress?: {
     processed: number;
