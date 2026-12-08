@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Parser } from "./Parser";
 import { SymbolAnalyzer } from "./SymbolAnalyzer";
+import { dropDotnetGraph } from "./architecture/dotnetProjects";
 import { CSharpParser } from "./languages/CSharpParser";
 import { GoParser } from "./languages/GoParser";
 import { JavaParser } from "./languages/JavaParser";
@@ -66,6 +67,27 @@ export class LanguageService {
       if (key.startsWith(prefix)) return parser.serializeDeclarations();
     }
     return null;
+  }
+
+  /** The workspace's C# parser (created on first ask, like every analyzer). */
+  private csharpParser(): CSharpParser | undefined {
+    const analyzer = this.getAnalyzer(path.join(this.rootDir ?? process.cwd(), "probe.cs"));
+    return analyzer instanceof CSharpParser ? analyzer : undefined;
+  }
+
+  /** The `.cs` files among `files` that no .NET project owns; undefined when there is none or no .NET project (#898). */
+  filesOutsideProjects(files: readonly string[]): { count: number; examples: { file: string; reason: string }[] } | undefined {
+    return files.length === 0 ? undefined : this.csharpParser()?.filesOutsideProjects(files);
+  }
+
+  /** True when the C# file belongs to no project of a .NET workspace (#898). */
+  isOutsideAnyProject(file: string): boolean {
+    return path.extname(file).toLowerCase() === ".cs" && (this.csharpParser()?.isOutsideAnyProject(file) ?? false);
+  }
+
+  /** Every edge was just bound against the current declarations and project model (a full build). */
+  bindingsCurrent(): void {
+    for (const [key, parser] of LanguageService.csharpParsers) if (key.startsWith(`${this.rootDir ?? ""}\u0000`)) parser.bindingsCurrent();
   }
 
   /**
@@ -294,6 +316,7 @@ export class LanguageService {
   static releaseWorkspace(rootDir: string): void {
     const prefix = `${rootDir}\u0000`;
     for (const [key, parser] of this.csharpParsers) if (key.startsWith(prefix)) parser.releaseKeptTrees();
+    dropDotnetGraph(rootDir);
     for (const cache of [this.typeScriptParsers, this.typeScriptSymbolAnalyzers, this.pythonParsers,
       this.pythonSymbolAnalyzers, this.rustParsers, this.rustSymbolAnalyzers, this.csharpParsers,
       this.goParsers, this.javaParsers]) {

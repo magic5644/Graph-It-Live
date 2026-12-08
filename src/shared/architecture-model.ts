@@ -178,6 +178,13 @@ export interface UnusedReference {
   confidence: "low";
 }
 
+/**
+ * What every surface says next to an unused reference: the analysis reads type names, so a reference used only through
+ * an extension method call (`WriteTo.Console()`), configuration, reflection or the build leaves no trace to find.
+ */
+export const UNUSED_REFERENCE_NOTE =
+  "Low confidence, never fails the check: the analysis reads type names, so a reference used only through extension-method calls (`WriteTo.Console()`), configuration or reflection, or kept for the build (analyzers, `ReferenceOutputAssembly=\"false\"`), looks unused.";
+
 export interface DotnetReferenceFindings {
   undeclared: UndeclaredReference[];
   unused: UnusedReference[];

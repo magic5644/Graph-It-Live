@@ -45,6 +45,10 @@ const TARGETS = {
   generated: { edit: 'src/d0/m1.ts', file: 'src/hub.ts', symbol: 'hub', matrixUnit: 'src' },
   // #886: C# edges come from the workspace declaration index; the edit hits a type that other files use.
   'csharp-generated': { edit: 'src/d0/C1.cs', file: 'src/Core/Hub.cs', symbol: 'Hub' },
+  // #898: the same corpus split in 10 chained SDK projects (each references the previous: scope, pass 2, undeclared findings)...
+  'csharp-split': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub' },
+  // ...and as 10 legacy projects listing every file as a literal Compile Include (the owner lookup of a 10 000-file corpus).
+  'csharp-legacy': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub' },
   ...OSS_CORPORA,
 };
 
@@ -160,15 +164,27 @@ export function fetchCorpus(name, corpus, corporaDir, root) {
  * every 5th has a nested class, and the third class of a folder uses a `partial` type declared in two
  * files. Deterministic: the same count gives the same files.
  */
-export function generateCsharpCorpus(root, files) {
-  const write = writerAt(root);
-  write('Corpus.csproj', '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
-  write('GlobalUsings.cs', 'global using Corpus.Core;\n');
-  write('src/Core/Hub.cs', 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n');
+export function generateCsharpCorpus(root, files, layout = { projects: 1, legacy: false }) {
+  const { projects, legacy } = layout;
+  const folders = Math.ceil(files / 100);
+  const per = Math.ceil(folders / projects);
+  // `src/` for one project; `src/p<k>/` for the k-th of several (a folder of classes belongs to one project).
+  const base = (folder) => (projects > 1 ? `src/p${Math.floor(folder / per)}` : 'src');
+  const listed = Array.from({ length: projects }, () => []);
+  const writeAt = writerAt(root);
+  const write = (file, content) => {
+    writeAt(file, content);
+    const owner = /^src\/p(\d+)\//.exec(file);
+    if (owner) listed[Number(owner[1])].push(file);
+  };
+  if (projects === 1) write('Corpus.csproj', '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
+  const hubBase = projects > 1 ? 'src/p0' : 'src';
+  write(projects > 1 ? 'src/p0/GlobalUsings.cs' : 'GlobalUsings.cs', 'global using Corpus.Core;\n');
+  write(`${hubBase}/Core/Hub.cs`, 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n');
   const type = (i) => (i % 7 === 0 ? `C${i}<int>` : `C${i}`);
   for (let folder = 0; folder * 100 < files; folder++) {
-    write(`src/d${folder}/Shared${folder}.A.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int A() => 1;\n}\n`);
-    write(`src/d${folder}/Shared${folder}.B.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int B() => 2;\n}\n`);
+    write(`${base(folder)}/d${folder}/Shared${folder}.A.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int A() => 1;\n}\n`);
+    write(`${base(folder)}/d${folder}/Shared${folder}.B.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int B() => 2;\n}\n`);
   }
   for (let i = 0; i < files; i++) {
     const folder = Math.floor(i / 100);
@@ -185,7 +201,13 @@ export function generateCsharpCorpus(root, files) {
     lines.push(`public class ${className}`, '{');
     if (i % 5 === 0) lines.push('    public class Inner { }');
     lines.push(`    public int Run() => ${uses.join(' + ')};`, '}', '');
-    write(`src/d${folder}/C${i}.cs`, lines.join('\n'));
+    write(`${base(folder)}/d${folder}/C${i}.cs`, lines.join('\n'));
+  }
+  for (let k = 0; projects > 1 && k < projects; k++) {
+    const reference = k > 0 ? `  <ItemGroup><ProjectReference Include="../p${k - 1}/P${k - 1}.csproj" /></ItemGroup>\n` : '';
+    const compile = legacy ? `  <ItemGroup>\n${listed[k].map((file) => `    <Compile Include="${file.slice(`src/p${k}/`.length).replaceAll('/', '\\')}" />`).join('\n')}\n  </ItemGroup>\n` : '';
+    const open = legacy ? '<Project ToolsVersion="15.0" DefaultTargets="Build">' : '<Project Sdk="Microsoft.NET.Sdk">';
+    writeAt(`src/p${k}/P${k}.csproj`, `${open}\n${reference}${compile}</Project>\n`);
   }
 }
 
@@ -433,6 +455,8 @@ async function benchCorpus(name, options, scratch) {
   if (name === 'self') extract(workspace, REPO_ROOT, SELF_REF);
   else if (name === 'generated') generateCorpus(workspace, options.files);
   else if (name === 'csharp-generated') generateCsharpCorpus(workspace, options.files);
+  else if (name === 'csharp-split') generateCsharpCorpus(workspace, options.files, { projects: 10, legacy: false });
+  else if (name === 'csharp-legacy') generateCsharpCorpus(workspace, options.files, { projects: 10, legacy: true });
   else fetchCorpus(name, OSS_CORPORA[name], options.corporaDir, workspace);
   const files = countFiles(workspace);
   const target = TARGETS[name];

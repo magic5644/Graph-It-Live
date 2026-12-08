@@ -588,6 +588,7 @@ async function buildFromScratch(spider: Spider, options: RestoreOrBuildOptions):
   // A restored index may still contain deleted files when churn forces a full rebuild.
   spider.clearCache();
   const result = await options.buildFullIndex();
+  spider.markBindingsCurrent();
   return {
     // A full build counts every file it attempted, including ones that failed to
     // parse; the reverse index holds only the files actually indexed.

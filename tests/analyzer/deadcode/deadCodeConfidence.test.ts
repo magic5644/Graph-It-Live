@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   classifyUnused,
+  withOutsideProject,
   countByConfidence,
   deployManifestReferences,
   deployModuleName,
@@ -401,5 +402,41 @@ describe("writtenSourcePaths (#711)", () => {
     ["/abs/a.ts"], ["obj.ts_value"], ["no paths here"],
   ])("finds no source path in %s", (content) => {
     expect(writtenSourcePaths(content)).toEqual([]);
+  });
+});
+
+describe("withOutsideProject (#898)", () => {
+  const item = (confidence: "high" | "medium" | "low") => ({ confidence, reasons: ["no-importer" as const] });
+  it("keeps an item of a file a project owns", () => {
+    expect(withOutsideProject(item("high"), false)).toEqual(item("high"));
+  });
+  it("adds the reason, and never leaves high", () => {
+    expect(withOutsideProject(item("high"), true)).toEqual({ confidence: "medium", reasons: ["no-importer", "outside-any-project"] });
+    expect(withOutsideProject(item("low"), true).confidence).toBe("low");
+    expect(withOutsideProject(item("medium"), true).confidence).toBe("medium");
+  });
+});
+
+describe("the scans mark a file no .NET project owns (#898)", () => {
+  const evidence = { importers: 0, firstImporters: [] };
+  it("lowers an unused symbol from high and an unreferenced file gets the reason", async () => {
+    const { scanDeadCode, scanUnreferencedFiles } = await import("@/analyzer/deadcode/DeadCodeScanner");
+    const root = path.resolve("/ws");
+    const outside = path.join(root, "free/A.cs");
+    const owned = path.join(root, "app/B.cs");
+    const symbol = { name: "X", kind: "class", line: 1, confidence: "high" as const, reasons: ["importers-use-other-exports" as const], evidence };
+    const spider = {
+      scanDeadCode: async () => ({ entries: [{ filePath: outside, unusedSymbols: [symbol] }, { filePath: owned, unusedSymbols: [symbol] }], excluded: [], scannedFiles: 2, skippedFiles: 0, filesBeyondLimit: 0 }),
+      scanUnreferencedFiles: async () => ({ files: [{ filePath: outside, exports: 1, confidence: "low" as const, reasons: ["no-importer" as const], evidence }], excluded: [], scannedFiles: 1, skippedFiles: 0, filesBeyondLimit: 0 }),
+      getUnresolvedImports: async () => null,
+      isOutsideAnyProject: (file: string) => file === outside,
+    } as never;
+    const symbols = await scanDeadCode(spider, root, { minConfidence: "low" });
+    expect(symbols.entries.map((entry) => [entry.relativePath, entry.unusedSymbols[0].confidence, entry.unusedSymbols[0].reasons.at(-1)])).toEqual([
+      ["free/A.cs", "medium", "outside-any-project"],
+      ["app/B.cs", "high", "importers-use-other-exports"],
+    ]);
+    const files = await scanUnreferencedFiles(spider, root, {});
+    expect(files.unreferencedFiles[0].reasons).toEqual(["no-importer", "outside-any-project"]);
   });
 });

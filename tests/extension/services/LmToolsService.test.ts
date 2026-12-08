@@ -1674,7 +1674,7 @@ describe('LmToolsService', () => {
         skippedFiles: [],
         filesBeyondLimit: 0,
       });
-      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null, isOutsideAnyProject: () => false } }), logger }).registerAll();
 
       const result = await invokeTool('graph-it-live_scan_dead_code', { scopePath: '/workspace/src', maxFiles: 50, minConfidence: 'medium' });
 
@@ -1699,7 +1699,7 @@ describe('LmToolsService', () => {
         skippedFiles: 0,
         filesBeyondLimit: 0,
       });
-      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, scanUnreferencedFiles, getUnresolvedImports: async () => null } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, scanUnreferencedFiles, getUnresolvedImports: async () => null, isOutsideAnyProject: () => false } }), logger }).registerAll();
 
       const result = await invokeTool('graph-it-live_scan_dead_code', { unreferencedFiles: true, maxFiles: 10 });
 
@@ -1710,7 +1710,7 @@ describe('LmToolsService', () => {
 
     it('rejects an unknown minConfidence before scanning', async () => {
       const scanDeadCode = vi.fn();
-      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null, isOutsideAnyProject: () => false } }), logger }).registerAll();
 
       expect(JSON.stringify(await invokeTool('graph-it-live_scan_dead_code', { minConfidence: 'sure' }))).toContain('minConfidence');
       expect(scanDeadCode).not.toHaveBeenCalled();
@@ -1719,7 +1719,7 @@ describe('LmToolsService', () => {
     const emptyScan = { entries: [], excluded: [], scannedFiles: 0, skippedFiles: 0, filesBeyondLimit: 0 };
     /** Registers the tools over a spider whose scan is `scanDeadCode`, and returns that mock. */
     const withScan = <T extends (...args: never[]) => unknown>(scanDeadCode: T): T => {
-      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { scanDeadCode, getUnresolvedImports: async () => null, isOutsideAnyProject: () => false } }), logger }).registerAll();
       return scanDeadCode;
     };
 

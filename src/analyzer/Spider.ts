@@ -737,6 +737,25 @@ export class Spider {
     return this.languageService.restoreDeclarations(data);
   }
 
+  /**
+   * The indexed `.cs` files no .NET project owns (count, up to five with the reason), or undefined when the workspace has
+   * no .NET project (#898). Read from the parser's project model of this thread: another thread may hold an older one
+   * until its next change event.
+   */
+  getFilesOutsideProjects(): { count: number; examples: { file: string; reason: string }[] } | undefined {
+    return this.languageService.filesOutsideProjects(this.reverseIndexManager.getIndexedFiles().filter((file) => file.toLowerCase().endsWith(".cs")));
+  }
+
+  /** True when the file is a C# file of a .NET workspace that no project owns (#898). */
+  isOutsideAnyProject(filePath: string): boolean {
+    return this.languageService.isOutsideAnyProject(filePath);
+  }
+
+  /** A full build bound every edge against the current declarations and project model: nothing restored is in doubt (#898). */
+  markBindingsCurrent(): void {
+    this.languageService.bindingsCurrent();
+  }
+
   /** The declarations to persist next to the reverse index, or null (#886 A1). */
   getSerializedDeclarations(): string | null {
     return this.languageService.serializeDeclarations();

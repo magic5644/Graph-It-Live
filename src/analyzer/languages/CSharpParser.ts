@@ -5,8 +5,16 @@ import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
+import { CSharpProjects } from "./csharpProjectScope";
 import { bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
+
+/** The sites `visible` keeps, or all of them when it keeps none (#898). */
+function seenFirst<T extends { file: string }>(sites: readonly T[], visible: ((file: string) => boolean) | null): readonly T[] {
+  if (visible === null) return sites;
+  const kept = sites.filter((site) => visible(site.file));
+  return kept.length > 0 ? kept : sites;
+}
 
 /** Source text whose scan trees may wait for binding: about 100 MB of WASM tree at worst. */
 const KEPT_TREES_BUDGET_CHARS = 4_000_000;
@@ -25,6 +33,11 @@ export class CSharpParser implements ILanguageAnalyzer {
   private index: CSharpIndex | null = null;
   /** Trees of the declaration scan, by source text, until the file is bound (one parse per file, #886 A2). */
   private readonly keptTrees = new Map<string, Tree>();
+  /** Which projects own each file and what they see (#898): the scope names are looked up in. */
+  private readonly projects: CSharpProjects;
+  /** Edges restored from a cache were bound with a project model this process never saw (#898). */
+  private modelUnknown = false;
+  private projectRevision = 0;
   private keptChars = 0;
   /** Reads source text; a file with NUL bytes is binary, never source: it is refused, named by the caller (#886 AC18.5). */
   private readonly textReader = {
@@ -41,6 +54,7 @@ export class CSharpParser implements ILanguageAnalyzer {
     this.fileReader = new FileReader();
         this.rootDir = rootDir ?? process.cwd();
     this.extensionPath = extensionPath;
+    this.projects = new CSharpProjects(this.rootDir);
   }
 
   /** Lazily initializes the WASM parser and reuses a single init promise. */
@@ -158,7 +172,7 @@ export class CSharpParser implements ILanguageAnalyzer {
     const tree = this.takeTree(content);
     if (!tree) return [];
     try {
-      return bindUses(tree.rootNode, actualPath, index);
+      return bindUses(tree.rootNode, actualPath, index, this.projects.filterFor(normalizePath(actualPath)));
     } finally {
       tree.delete();
     }
@@ -169,41 +183,84 @@ export class CSharpParser implements ILanguageAnalyzer {
     return (await this.resolvePaths(fromFile, moduleSpecifier))[0] ?? null;
   }
 
-  /** Every file declaring the type `moduleSpecifier` names: all parts of a `partial` type, none when two files declare it. */
-  async resolvePaths(_fromFile: string, moduleSpecifier: string): Promise<string[]> {
+  /**
+   * Every file declaring the type `moduleSpecifier` names, as `fromFile` sees it: the sites in its projects first, all
+   * sites when none is (#898). All parts of a `partial` type, none when two files declare it.
+   */
+  async resolvePaths(fromFile: string, moduleSpecifier: string): Promise<string[]> {
     if (!parseFullName(moduleSpecifier)) return [];
     const index = this.getIndex();
     await index.ready();
-    return sitesOfSpecifier(index, moduleSpecifier).map((site) => site.file);
+    return sitesOfSpecifier(index, moduleSpecifier, this.projects.filterFor(normalizePath(fromFile))).map((site) => site.file);
   }
 
   /**
    * The files declaring the candidates of an ambiguous specifier, or null when it is not ambiguous. Parses nothing: the
    * specifier names its candidates.
    */
-  async ambiguityOf(_fromFile: string, moduleSpecifier: string): Promise<string[] | null> {
+  async ambiguityOf(fromFile: string, moduleSpecifier: string): Promise<string[] | null> {
     const index = this.getIndex();
     await index.ready();
+    const visible = this.projects.filterFor(normalizePath(fromFile));
     const names = moduleSpecifier.split(" | ");
     if (names.length === 1) {
       const name = parseFullName(moduleSpecifier);
-      const sites = name ? index.lookup(name.scope, name.key) : [];
+      const sites = name ? seenFirst(index.lookup(name.scope, name.key), visible) : [];
       return sites.length > 1 && !sites.every((site) => site.partial) ? sites.map((site) => site.file) : null;
     }
     return [...new Set(names.flatMap((name) => {
       const full = parseFullName(name);
-      return full ? index.lookup(full.scope, full.key).map((site) => site.file) : [];
+      return full ? seenFirst(index.lookup(full.scope, full.key), visible).map((site) => site.file) : [];
     }))].sort((a, b) => (a < b ? -1 : Number(a > b)));
   }
 
   /** Files whose names may bind differently now that `filePath` changed (#886 D7). */
   affectedBy(filePath: string): Promise<string[]> {
-    return this.getIndex().affectedBy(normalizePath(filePath));
+    const file = normalizePath(filePath);
+    return path.extname(file).toLowerCase() === ".csproj" ? this.projectChanged(file) : this.getIndex().affectedBy(file);
+  }
+
+  /**
+   * A `.csproj` changed (#898): the `.cs` files whose scope changed, plus the writers of names whose declarations moved
+   * between scopes. The first one after a restore returns every file: restored edges were bound with a model this
+   * process never read. A project file the model already holds unchanged gives [].
+   */
+  private async projectChanged(file: string): Promise<string[]> {
+    const index = this.getIndex();
+    await index.ready();
+    if (!index.inWorkspace(file)) return [];
+    const everyone = this.modelUnknown;
+    this.modelUnknown = false;
+    const files = index.indexedFiles();
+    const { changed, scope, moved } = this.projects.reload(file, files);
+    if (changed) {
+      this.projectRevision++;
+      index.bumpRevision();
+    }
+    // An unusable declarations file with a restored reverse index asks for everything too (the untrusted flag).
+    return index.affectedByModel({ scope, moved, everyone });
+  }
+
+  /** The edges of every file were just bound against the current model: nothing is unknown any more (a full build). */
+  bindingsCurrent(): void {
+    this.modelUnknown = false;
+    this.index?.markBound();
+  }
+
+  /** The `.cs` files no project owns, as the model sees them; undefined when the workspace has no .NET project. */
+  filesOutsideProjects(files: Iterable<string>): { count: number; examples: { file: string; reason: string }[] } | undefined {
+    return this.projects.outside([...files].map((file) => normalizePath(file)));
+  }
+
+  isOutsideAnyProject(file: string): boolean {
+    return this.projects.isOutside(normalizePath(file));
   }
 
   /** Loads the persisted declarations as the baseline of the first scan (#886 A1); false when they cannot be used. */
   restoreDeclarations(data: string): boolean {
-    return this.getIndex().restore(data);
+    const usable = this.getIndex().restore(data);
+    if (usable) this.modelUnknown = true;
+    return usable;
   }
 
   /** The declarations to persist, or null when the index was never built or is as restored (#886 A1). */
@@ -213,7 +270,7 @@ export class CSharpParser implements ILanguageAnalyzer {
 
   /** Bumped when the declarations change: part of the unresolved-report cache key. */
   indexRevision(): number {
-    return this.index?.revision ?? 0;
+    return (this.index?.revision ?? 0) + this.projectRevision;
   }
 
   /**

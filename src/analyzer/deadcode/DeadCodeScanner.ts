@@ -4,7 +4,7 @@ import { DEAD_CODE_EXTENSIONS } from "../../shared/constants";
 import { getRelativePath, normalizePath } from "../../shared/path";
 import { validateWorkspacePath } from "../../shared/pathSecurity";
 import { unresolvedImportsField, unresolvedImportsReaching, type UnresolvedImport, type UnresolvedImportsField } from "../utils/unresolvedImports";
-import { countByConfidence, meetsConfidence, type DeadCodeConfidence, type DeadCodeReason, type ExcludedExport, type UnreferencedFile, type UnusedSymbol } from "./deadCodeConfidence";
+import { withOutsideProject, countByConfidence, meetsConfidence, type DeadCodeConfidence, type DeadCodeReason, type ExcludedExport, type UnreferencedFile, type UnusedSymbol } from "./deadCodeConfidence";
 import { isGeneratedReason } from "./declaredEntryPoints";
 
 export interface DeadCodeScanOptions {
@@ -89,8 +89,13 @@ export async function scanDeadCode(
   const minConfidence = options.minConfidence ?? "high";
   const startTime = Date.now();
   const rawResult = await spider.scanDeadCode(scopePath, { maxFiles: options.maxFiles, signal, onProgress: options.onProgress });
-  const byConfidence = countByConfidence(rawResult.entries.flatMap((entry) => entry.unusedSymbols));
-  const entries = rawResult.entries.flatMap((entry) => {
+  // A C# file no .NET project owns is never high confidence (#898).
+  const checked = rawResult.entries.map((entry) => {
+    const outside = spider.isOutsideAnyProject(entry.filePath);
+    return outside ? { ...entry, unusedSymbols: entry.unusedSymbols.map((symbol) => withOutsideProject(symbol, true)) } : entry;
+  });
+  const byConfidence = countByConfidence(checked.flatMap((entry) => entry.unusedSymbols));
+  const entries = checked.flatMap((entry) => {
     const { listed } = filterByConfidence(entry.unusedSymbols, minConfidence);
     if (listed.length === 0) return [];
     return [{
@@ -188,7 +193,7 @@ export async function scanUnreferencedFiles(
   const startTime = Date.now();
   const raw = await spider.scanUnreferencedFiles(scopePath, { maxFiles: options.maxFiles, signal, onProgress: options.onProgress });
   const unresolved = await spider.getUnresolvedImports();
-  const files = raw.files.map((file) => withUnresolvedImports(file, unresolved ?? []));
+  const files = raw.files.map((file) => withOutsideProject(withUnresolvedImports(file, unresolved ?? []), spider.isOutsideAnyProject(file.filePath)));
   const byConfidence = countByConfidence(files);
   const unreferencedFiles = files
     .filter((file) => meetsConfidence(file.confidence, minConfidence))

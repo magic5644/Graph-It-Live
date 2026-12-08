@@ -151,9 +151,12 @@ export function parseFullName(specifier: string): FullName | null {
 }
 
 /** The declaring sites of a full name: every part of a `partial` type, none when two files declare it. */
-export function sitesOfSpecifier(index: CSharpIndex, specifier: string): DeclarationSite[] {
+export function sitesOfSpecifier(index: CSharpIndex, specifier: string, visible: ((file: string) => boolean) | null = null): DeclarationSite[] {
   const name = parseFullName(specifier);
   if (!name) return [];
-  const sites = index.lookup(name.scope, name.key);
+  const all = index.lookup(name.scope, name.key);
+  // The sites of the reader's projects, else all of them (#898).
+  const seen = visible === null ? all : all.filter((site) => visible(site.file));
+  const sites = seen.length > 0 ? seen : all;
   return sites.length <= 1 || sites.every((site) => site.partial) ? [...sites] : [];
 }
