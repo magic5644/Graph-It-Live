@@ -1,0 +1,276 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createFileOwners, filesOutsideProjects, matchGlob } from "@/analyzer/architecture/dotnetFileOwners";
+import { readDotnetGraph } from "@/analyzer/architecture/dotnetProjects";
+
+let root: string;
+
+function write(relative: string, content = ""): void {
+  const file = path.join(root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+const sdk = (body = "") => `<Project Sdk="Microsoft.NET.Sdk">${body}</Project>`;
+const legacy = (body = "") => `<Project ToolsVersion="15.0">${body}</Project>`;
+const group = (body: string) => `<ItemGroup>${body}</ItemGroup>`;
+
+/** Owners of `files` in the workspace written so far. */
+function owners(files: string[]) {
+  const graph = readDotnetGraph(root);
+  return { graph, owners: createFileOwners(graph, files) };
+}
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-owners-")));
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("matchGlob", () => {
+  it.each([
+    ["src/*.cs", "src/A.cs", true],
+    ["src/*.cs", "src/sub/A.cs", false],
+    ["src/**/*.cs", "src/A.cs", true],
+    ["src/**/*.cs", "src/a/b/c/A.cs", true],
+    ["**/*.Generated.cs", "x/y/A.Generated.cs", true],
+    ["**", "a/b.cs", true],
+    ["a/?.cs", "a/B.cs", true],
+    ["a/?.cs", "a/BB.cs", false],
+    ["SRC\\*.CS", "src/a.cs", true],
+    ["a/*b*c.cs", "a/xbyc.cs", true],
+    ["a/*b*c.cs", "a/xcyb.cs", false],
+    ["a/b.cs", "a/b.cs", true],
+    ["a/b.cs", "a/c.cs", false],
+    ["bin/**", "bin/x.cs", true],
+    ["a/**/b/**/c.cs", "a/x/b/y/z/c.cs", true],
+  ])("%s against %s is %s", (pattern, file, expected) => {
+    expect(matchGlob(pattern, file)).toBe(expected);
+  });
+
+  it("stays fast on a pattern built to make a backtracking matcher explode", () => {
+    const started = Date.now();
+    expect(matchGlob("a*a*a*a*a*a*a*a*a*a*b", `${"a".repeat(5000)}`)).toBe(false);
+    expect(matchGlob(`${"**/".repeat(40)}x.cs`, `${"d/".repeat(300)}y.cs`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("createFileOwners", () => {
+  it("gives a file to the closest SDK project by default", () => {
+    write("src/A/A.csproj", sdk());
+    write("src/A/X.cs");
+    write("src/A/deep/Y.cs");
+    const { owners: found } = owners(["src/A/X.cs", "src/A/deep/Y.cs"]);
+    expect(found.ownersOf("src/A/X.cs")).toEqual(["src/A"]);
+    expect(found.ownersOf("src/A/deep/Y.cs")).toEqual(["src/A"]);
+    expect(found.reason("src/A/X.cs")).toBeUndefined();
+  });
+
+  it("never owns bin/ or obj/ of the project by default", () => {
+    write("A/A.csproj", sdk());
+    const { owners: found } = owners(["A/bin/G.cs", "A/obj/G.cs", "A/Obj2/G.cs"]);
+    expect(found.ownersOf("A/bin/G.cs")).toEqual([]);
+    expect(found.ownersOf("A/obj/G.cs")).toEqual([]);
+    expect(found.reason("A/bin/G.cs")).toBe("removed by A/A.csproj");
+    expect(found.ownersOf("A/Obj2/G.cs")).toEqual(["A"]);
+  });
+
+  it("applies Compile Remove, in document order with Include", () => {
+    write("A/A.csproj", sdk(group('<Compile Remove="Gen/**" /><Compile Include="Gen/Keep.cs" />')));
+    const { owners: found } = owners(["A/Gen/Drop.cs", "A/Gen/Keep.cs", "A/Ok.cs"]);
+    expect(found.ownersOf("A/Gen/Drop.cs")).toEqual([]);
+    expect(found.reason("A/Gen/Drop.cs")).toBe("removed by A/A.csproj");
+    expect(found.ownersOf("A/Gen/Keep.cs")).toEqual(["A"]);
+    expect(found.ownersOf("A/Ok.cs")).toEqual(["A"]);
+  });
+
+  it("lets a later Remove win over an earlier Include", () => {
+    write("A/A.csproj", sdk(group('<Compile Include="Gen/K.cs" /><Compile Remove="Gen/K.cs" />')));
+    expect(owners(["A/Gen/K.cs"]).owners.ownersOf("A/Gen/K.cs")).toEqual([]);
+  });
+
+  it("keeps a file owned when a Remove has an unresolved property (skipped)", () => {
+    write("A/A.csproj", sdk(group('<Compile Remove="$(Gen)/**" />')));
+    const { graph, owners: found } = owners(["A/Gen/X.cs"]);
+    expect(found.ownersOf("A/Gen/X.cs")).toEqual(["A"]);
+    expect(graph.warnings.map((warning) => warning.reason)).toContainEqual(expect.stringContaining("unresolved MSBuild property"));
+  });
+
+  it("gives a linked file (Include outside the project folder) to every includer and to its default owner", () => {
+    write("src/A/A.csproj", sdk(group('<Compile Include="..\\Shared\\S.cs" />')));
+    write("src/B/B.csproj", sdk(group('<Compile Include="../Shared/S.cs" />')));
+    write("src/Shared/Shared.csproj", sdk());
+    const { owners: found } = owners(["src/Shared/S.cs"]);
+    expect(found.ownersOf("src/Shared/S.cs")).toEqual(["src/A", "src/B", "src/Shared"]);
+  });
+
+  it("stops the outer default glob at a nested project", () => {
+    write("Outer/Outer.csproj", sdk());
+    write("Outer/Inner/Inner.csproj", sdk());
+    const { owners: found } = owners(["Outer/Top.cs", "Outer/Inner/I.cs"]);
+    expect(found.ownersOf("Outer/Top.cs")).toEqual(["Outer"]);
+    expect(found.ownersOf("Outer/Inner/I.cs")).toEqual(["Outer/Inner"]);
+  });
+
+  it("does not pass a file to the outer project when the closest project has its defaults off", () => {
+    write("Outer/Outer.csproj", sdk());
+    write("Outer/Inner/Inner.csproj", sdk("<PropertyGroup><EnableDefaultCompileItems>FALSE</EnableDefaultCompileItems></PropertyGroup>"));
+    const { owners: found } = owners(["Outer/Inner/I.cs"]);
+    expect(found.ownersOf("Outer/Inner/I.cs")).toEqual([]);
+    expect(found.reason("Outer/Inner/I.cs")).toBe("default items off in Outer/Inner/Inner.csproj");
+  });
+
+  it("owns a file through Include when the defaults are off", () => {
+    write("A/A.csproj", sdk(`<PropertyGroup><EnableDefaultItems>false</EnableDefaultItems></PropertyGroup>${group('<Compile Include="One.cs" />')}`));
+    const { owners: found } = owners(["A/One.cs", "A/Two.cs"]);
+    expect(found.ownersOf("A/One.cs")).toEqual(["A"]);
+    expect(found.ownersOf("A/Two.cs")).toEqual([]);
+  });
+
+  it("gives a legacy (non-SDK) project only its literal Includes, matched case-insensitively with backslashes", () => {
+    write("L/L.csproj", legacy(group('<Compile Include="Sub\\One.cs" /><Compile Include="Two.CS" />')));
+    const { owners: found } = owners(["L/sub/one.cs", "L/two.cs", "L/Three.cs"]);
+    expect(found.ownersOf("L/sub/one.cs")).toEqual(["L"]);
+    expect(found.ownersOf("L/two.cs")).toEqual(["L"]);
+    expect(found.ownersOf("L/Three.cs")).toEqual([]);
+    expect(found.reason("L/Three.cs")).toBe("default items off in L/L.csproj");
+  });
+
+  it("treats an <Import Sdk> or <Sdk Name> project as SDK-style", () => {
+    write("I/I.csproj", `<Project><Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" /></Project>`);
+    write("N/N.csproj", `<Project><Sdk Name="Microsoft.NET.Sdk" /></Project>`);
+    const { owners: found } = owners(["I/X.cs", "N/X.cs"]);
+    expect(found.ownersOf("I/X.cs")).toEqual(["I"]);
+    expect(found.ownersOf("N/X.cs")).toEqual(["N"]);
+  });
+
+  it("honours Exclude on an Include and ignores Update", () => {
+    write("L/L.csproj", legacy(group('<Compile Include="*.cs" Exclude="Skip*.cs" /><Compile Update="Nope.cs" />')));
+    const { owners: found } = owners(["L/A.cs", "L/Skip1.cs", "L/Nope.cs"]);
+    expect(found.ownersOf("L/A.cs")).toEqual(["L"]);
+    expect(found.ownersOf("L/Skip1.cs")).toEqual([]);
+    expect(found.ownersOf("L/Nope.cs")).toEqual(["L"]);
+  });
+
+  it("splits ; separated items", () => {
+    write("L/L.csproj", legacy(group('<Compile Include="A.cs;B.cs" />')));
+    const { owners: found } = owners(["L/A.cs", "L/B.cs", "L/C.cs"]);
+    expect(found.ownersOf("L/B.cs")).toEqual(["L"]);
+    expect(found.ownersOf("L/C.cs")).toEqual([]);
+  });
+
+  it("gives a file below no project a reason and no owner", () => {
+    write("A/A.csproj", sdk());
+    const { owners: found } = owners(["Loose.cs"]);
+    expect(found.ownersOf("Loose.cs")).toEqual([]);
+    expect(found.reason("Loose.cs")).toBe("below no .csproj");
+  });
+
+  it("owns nothing that is not a .cs file", () => {
+    write("A/A.csproj", sdk());
+    expect(owners(["A/A.csproj"]).owners.ownersOf("A/A.csproj")).toEqual([]);
+  });
+
+  it("gives a file of a shared folder to every project of that folder", () => {
+    write("S/One.csproj", sdk());
+    write("S/Two.csproj", sdk());
+    expect(owners(["S/X.cs"]).owners.ownersOf("S/X.cs")).toEqual(["S"]);
+  });
+
+  it("owns a root-project file with folder \"\"", () => {
+    write("R.csproj", sdk());
+    expect(owners(["X.cs", "bin/Y.cs"]).owners.ownersOf("X.cs")).toEqual([""]);
+    expect(owners(["X.cs", "bin/Y.cs"]).owners.ownersOf("bin/Y.cs")).toEqual([]);
+  });
+
+  it("memoizes owners and forgets them on clear", () => {
+    write("A/A.csproj", sdk());
+    const { owners: found } = owners(["A/X.cs"]);
+    expect(found.ownersOf("A/X.cs")).toBe(found.ownersOf("A/X.cs"));
+    found.clear();
+    expect(found.ownersOf("A/X.cs")).toEqual(["A"]);
+  });
+
+  it("warns once per project about literal Includes matching no analysed file", () => {
+    write("L/L.csproj", legacy(group('<Compile Include="Ghost1.cs" /><Compile Include="Ghost2.cs" /><Compile Include="Real.cs" />')));
+    const { owners: found } = owners(["L/Real.cs"]);
+    expect(found.warnings).toHaveLength(1);
+    expect(found.warnings[0].file).toBe("L/L.csproj");
+    expect(found.warnings[0].reason).toContain("2 compile item(s) match no analysed file");
+  });
+});
+
+describe("compile item refusals", () => {
+  const warningsOf = (body: string) => {
+    write("A/A.csproj", sdk(group(body)));
+    return readDotnetGraph(root).warnings.map((warning) => warning.reason);
+  };
+
+  it.each([
+    ["absolute (slash)", "/etc/X.cs"],
+    ["absolute (backslash)", "\\etc\\X.cs"],
+    ["UNC backslashes", "\\\\host\\share\\X.cs"],
+    ["UNC slashes", "//host/share/X.cs"],
+    ["drive letter, backslash", "C:\\X.cs"],
+    ["drive letter, slash", "C:/X.cs"],
+    ["escaping the workspace", "../../../X.cs"],
+    ["wildcard then ..", "**/../X.cs"],
+    ["wildcard then .. deeper", "a/*/../../X.cs"],
+  ])("refuses %s", (_name, pattern) => {
+    expect(warningsOf(`<Compile Include="${pattern}" />`).join("\n")).toContain("compile item leaves the workspace");
+  });
+
+  it("treats a project file holding a NUL byte as binary, so no pattern of it is read", () => {
+    expect(warningsOf('<Compile Include="a\u0000b.cs" />').join("\n")).toContain("binary file (NUL byte)");
+  });
+
+  it("skips $( @( %( patterns with a warning", () => {
+    for (const property of ["$(Dir)/X.cs", "@(Files)", "%(Meta)/X.cs"]) {
+      expect(warningsOf(`<Compile Include="${property}" />`).join("\n")).toContain("unresolved MSBuild property");
+    }
+  });
+
+  it("skips a pattern longer than 1024 characters", () => {
+    expect(warningsOf(`<Compile Include="${"a".repeat(1025)}.cs" />`).join("\n")).toContain("longer than 1024");
+  });
+
+  it("allows an inside ../ (a linked file)", () => {
+    write("src/A/A.csproj", sdk(group('<Compile Include="..\\Shared\\X.cs" />')));
+    const graph = readDotnetGraph(root);
+    expect(graph.projects[0].compile.items).toEqual([{ op: "include", pattern: "src/Shared/X.cs" }]);
+    expect(graph.warnings).toEqual([]);
+  });
+
+  it("keeps wildcard patterns workspace-relative", () => {
+    write("src/A/A.csproj", sdk(group('<Compile Remove="Gen\\**\\*.cs" /><Compile Include="..\\Shared\\*.cs" />')));
+    expect(readDotnetGraph(root).projects[0].compile.items.map((item) => item.pattern)).toEqual(["src/A/Gen/**/*.cs", "src/Shared/*.cs"]);
+  });
+
+  it("keeps a root project's patterns relative to the root", () => {
+    write("R.csproj", sdk(group('<Compile Remove="obj\\**" />')));
+    expect(readDotnetGraph(root).projects[0].compile.items.map((item) => item.pattern)).toEqual(["obj/**"]);
+  });
+});
+
+describe("filesOutsideProjects", () => {
+  it("counts the unowned .cs files and shows at most five", () => {
+    write("A/A.csproj", sdk());
+    const loose = Array.from({ length: 7 }, (_, index) => `Loose/F${index}.cs`);
+    const { owners: found } = owners(["A/X.cs", ...loose, "A/A.csproj"]);
+    const result = filesOutsideProjects(found, ["A/X.cs", ...loose, "A/A.csproj"]);
+    expect(result.count).toBe(7);
+    expect(result.examples).toHaveLength(5);
+    expect(result.examples[0]).toEqual({ file: "Loose/F0.cs", reason: "below no .csproj" });
+  });
+
+  it("reports count 0 when every file is owned", () => {
+    write("A/A.csproj", sdk());
+    const { owners: found } = owners(["A/X.cs"]);
+    expect(filesOutsideProjects(found, ["A/X.cs"])).toEqual({ count: 0, examples: [] });
+  });
+});

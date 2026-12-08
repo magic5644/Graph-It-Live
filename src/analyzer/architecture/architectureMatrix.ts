@@ -29,6 +29,8 @@ export interface MatrixEdge<Id> {
   typeOnlyEdgeCount?: number;
   /** Omitted = observed. A declared-only edge has `fileEdgeCount` 0 and still gets its cell. */
   origin?: UnitEdgeOrigin;
+  /** Of `fileEdgeCount`, the undeclared C# project pairs (#898). */
+  undeclaredFileEdgeCount?: number;
 }
 
 /** Rows ordered by layer, each cycle kept together (at its first member's label), then by label. */
@@ -68,13 +70,14 @@ export function buildMatrix<Id extends number | string>(nodes: readonly MatrixNo
     const row = indexOf.get(String(edge.from));
     const column = indexOf.get(String(edge.to));
     if (row === undefined || column === undefined) continue;
-    const { fileEdgeCount, typeOnlyEdgeCount, origin } = edge;
+    const { fileEdgeCount, typeOnlyEdgeCount, origin, undeclaredFileEdgeCount } = edge;
     cells.push({
       row,
       column,
       fileEdgeCount,
       ...(typeOnlyEdgeCount ? { typeOnlyEdgeCount } : {}),
       ...(origin && origin !== "observed" ? { origin } : {}),
+      ...(undeclaredFileEdgeCount ? { undeclaredFileEdgeCount } : {}),
       upward: column > row,
     });
     outgoing[row].pairs += edge.fileEdgeCount;

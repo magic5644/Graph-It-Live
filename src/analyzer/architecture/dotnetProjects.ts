@@ -24,6 +24,21 @@ export interface DotnetProject {
   solution?: string;
   /** Solution folder path, "A / B". */
   group?: string;
+  /** The `Compile` items and whether the SDK default glob applies (#898). */
+  compile: { defaults: boolean; items: CompileItem[] };
+  /** The project names an SDK (`Sdk=`, `<Sdk Name=`, `<Import Sdk=`): only then is there a default compile glob. */
+  sdk: boolean;
+  /** An `<Import>` with no `Sdk`: it can add items or references the reader does not see. */
+  hasImport: boolean;
+  /** A `ProjectReference` was refused or not resolved: the reference list may be short (findings turn medium). */
+  incomplete: boolean;
+}
+
+/** One `Compile Include` or `Compile Remove` pattern; workspace-relative, `/`, wildcards kept. `exclude` is `;`-separated. */
+export interface CompileItem {
+  op: "include" | "remove";
+  pattern: string;
+  exclude?: string;
 }
 
 export interface DotnetRef {
@@ -39,6 +54,8 @@ export interface DotnetGraph {
   warnings: ProjectFileWarning[];
   /** Any `.sln`, `.slnx` or `.csproj` was seen: the workspace is a .NET one. */
   found: boolean;
+  /** A `Directory.Build.props` or `.targets` sits in the folder or one of its ancestors (#896 will read them). */
+  hasBuildProps: (folder: string) => boolean;
 }
 
 /** Raised when project files exist and not one unit can be drawn from them. */
@@ -210,12 +227,15 @@ function readProjectText(root: string, rel: string, skipped: string, budget: Bud
 interface Walk {
   solutions: string[];
   projects: string[];
+  /** Workspace-relative `Directory.Build.props` and `.targets` files. */
+  buildProps: string[];
   warnings: ProjectFileWarning[];
   found: boolean;
 }
 
 const isSolution = (name: string) => /\.slnx?$/i.test(name);
 const isCsproj = (name: string) => /\.csproj$/i.test(name);
+const isBuildProps = (name: string) => /^Directory\.Build\.(?:props|targets)$/i.test(name);
 
 /** The entries of a folder, last first (the walk's stack pops them in order); a folder that cannot be read gives a warning. */
 function listFolder(root: string, folder: string, warnings: ProjectFileWarning[]): fs.Dirent[] {
@@ -242,13 +262,15 @@ function visitEntry(root: string, rel: string, entry: fs.Dirent, out: Walk, pend
   } else if (isCsproj(entry.name)) {
     if (out.projects.length < MAX_PROJECT_FILES) out.projects.push(rel);
     else return { projects: 1, solutions: 0 };
+  } else if (isBuildProps(entry.name) && out.buildProps.length < MAX_PROJECT_FILES) {
+    out.buildProps.push(rel);
   }
   return { projects: 0, solutions: 0 };
 }
 
 /** Bounded iterative walk: no symbolic link followed, node_modules/bin/obj/.git skipped, caps reported. */
 function walk(root: string): Walk {
-  const out: Walk = { solutions: [], projects: [], warnings: [], found: false };
+  const out: Walk = { solutions: [], projects: [], buildProps: [], warnings: [], found: false };
   const pending = [""];
   let directories = 0;
   let unreadProjects = 0;
@@ -344,17 +366,64 @@ function parseSlnx(text: string): { entries: SolutionEntry[] } | { reason: strin
   return entries.length === 0 ? { reason: "lists no project; the solution is ignored. Add a project or remove the file." } : { entries };
 }
 
-/** The `Include` values of the `ProjectReference` items, attribute or child-element form, in document order. */
-function projectReferences(text: string): { includes: string[]; failure?: string } {
+interface ProjectScan {
+  /** `ProjectReference` `Include` values, document order. */
+  includes: string[];
+  /** `Compile` items as written (`Include`/`Remove` and `Exclude`), document order. */
+  compile: { op: CompileItem["op"]; value: string; exclude?: string }[];
+  sdk: boolean;
+  hasImport: boolean;
+  /** `EnableDefaultCompileItems` or `EnableDefaultItems` is literally false. */
+  defaultsOff: boolean;
+  failure?: string;
+}
+
+const DEFAULT_SWITCHES = new Set(["EnableDefaultCompileItems", "EnableDefaultItems"]);
+
+/** The `Compile` items of one tag: `Include` (with its `Exclude`) and `Remove`; `Update` changes no membership. */
+function compileEntries(tag: Tag): ProjectScan["compile"] {
+  const include = tag.attributes.get("Include");
+  const remove = tag.attributes.get("Remove");
+  const exclude = tag.attributes.get("Exclude");
+  return [
+    ...(include === undefined ? [] : [{ op: "include" as const, value: include, ...(exclude === undefined ? {} : { exclude }) }]),
+    ...(remove === undefined ? [] : [{ op: "remove" as const, value: remove }]),
+  ];
+}
+
+/** One tag's contribution to the scan; `body` reads the text up to the next tag. */
+function noteTag(scan: ProjectScan, tag: Tag, body: () => string): void {
+  switch (tag.name) {
+    case "ProjectReference":
+      if (tag.attributes.has("Include")) scan.includes.push(tag.attributes.get("Include")!);
+      return;
+    case "Include":
+      if (tag.parent === "ProjectReference") scan.includes.push(body());
+      return;
+    case "Compile":
+      scan.compile.push(...compileEntries(tag));
+      return;
+    case "Import":
+      if (tag.attributes.has("Sdk")) scan.sdk = true;
+      else scan.hasImport = true;
+      return;
+    case "Sdk":
+      scan.sdk = true;
+      return;
+    case "Project":
+      if (tag.attributes.has("Sdk")) scan.sdk = true;
+      return;
+    default:
+      if (DEFAULT_SWITCHES.has(tag.name) && !tag.selfClosing && body().toLowerCase() === "false") scan.defaultsOff = true;
+  }
+}
+
+/** What the reader takes from a project: references, compile items, SDK, imports and the default-glob switches. Conditions are never evaluated. */
+function scanProject(text: string): ProjectScan {
   const masked = maskXml(text);
-  const includes: string[] = [];
-  const failure = scanXml(masked, {
-    open: (tag) => {
-      if (tag.name === "ProjectReference" && tag.attributes.has("Include")) includes.push(tag.attributes.get("Include")!);
-      else if (tag.name === "Include" && tag.parent === "ProjectReference") includes.push(masked.slice(tag.end, masked.indexOf("<", tag.end)).trim());
-    },
-  });
-  return { includes, failure };
+  const scan: ProjectScan = { includes: [], compile: [], sdk: false, hasImport: false, defaultsOff: false };
+  scan.failure = scanXml(masked, { open: (tag) => noteTag(scan, tag, () => masked.slice(tag.end, masked.indexOf("<", tag.end)).trim()) });
+  return scan;
 }
 
 const ABSOLUTE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
@@ -371,37 +440,93 @@ function resolveInclude(folder: string, include: string): Resolved {
   return rel === ".." || rel.startsWith("../") ? { reason: leaves(include) } : { rel };
 }
 
+const noBuildProps = () => false;
+
 /** Everything the walk found, read and resolved. Never throws. */
 export function readDotnetGraph(workspaceRoot: string): DotnetGraph {
+  return readModel(workspaceRoot).graph;
+}
+
+interface Model {
+  graph: DotnetGraph;
+  /** Project, solution and build-props files the graph was read from, and their folders (stamped to notice a new file beside them). */
+  files: string[];
+}
+
+function readModel(workspaceRoot: string): Model {
   try {
     return build(workspaceRoot);
   } catch {
     // The message of an unexpected error can hold an absolute path: a fixed text instead.
-    return { projects: [], refs: [], warnings: [{ file: ".", reason: "project files not read (unexpected error); the project graph is unavailable." }], found: true };
+    const warnings = [{ file: ".", reason: "project files not read (unexpected error); the project graph is unavailable." }];
+    return { graph: { projects: [], refs: [], warnings, found: true, hasBuildProps: noBuildProps }, files: [] };
   }
+}
+
+// One project model per root and thread (#898): the parser and the units read the same one, so a file's owners and the findings agree.
+const models = new Map<string, { model: Model; stamps: Map<string, string> }>();
+const registryKey = (root: string) => normalizePath(path.resolve(root));
+
+/** `mtime:size` of a file, "" when it cannot be read: a change or a deletion changes the stamp. */
+function stampOf(root: string, rel: string): string {
+  try {
+    const stat = fs.lstatSync(path.join(root, rel));
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return "";
+  }
+}
+
+function remember(root: string): Model {
+  const model = readModel(root);
+  // A workspace with no .NET file is not kept: nothing to share, and a project added later must be seen.
+  if (model.graph.found) models.set(registryKey(root), { model, stamps: new Map(model.files.map((file) => [file, stampOf(root, file)])) });
+  else models.delete(registryKey(root));
+  return model;
+}
+
+/**
+ * The project model of a root, shared by the parser and the units. Known project, solution and props files are
+ * and their folders are re-stat'ed per call (no walk); a change rebuilds the model. A project created in a folder with none is seen by
+ * the next `rebuildDotnetGraph` (the parser calls it on a `.csproj` event).
+ */
+export function getDotnetGraph(workspaceRoot: string): DotnetGraph {
+  const held = models.get(registryKey(workspaceRoot));
+  if (held !== undefined && [...held.stamps].every(([file, stamp]) => stampOf(workspaceRoot, file) === stamp)) return held.model.graph;
+  return remember(workspaceRoot).graph;
+}
+
+/** Walks and reads the root again, replacing the shared model. */
+export function rebuildDotnetGraph(workspaceRoot: string): DotnetGraph {
+  return remember(workspaceRoot).graph;
+}
+
+/** Forgets the model of a root (the workspace is released). */
+export function dropDotnetGraph(workspaceRoot: string): void {
+  models.delete(registryKey(workspaceRoot));
 }
 
 type Lookup = (rel: string) => string | undefined;
 
 interface ReadProjects {
-  /** Readable project -> its `Include` values. */
-  texts: Map<string, string[]>;
+  /** Readable project -> what the reader took from it. */
+  texts: Map<string, ProjectScan>;
   failed: Set<string>;
 }
 
 /** Reads every project file once; one that cannot be read or is malformed is skipped with its warning. */
 function readProjects(root: string, files: readonly string[], budget: Budget, warn: (file: string, reason: string) => void): ReadProjects {
-  const texts = new Map<string, string[]>();
+  const texts = new Map<string, ProjectScan>();
   const failed = new Set<string>();
   for (const file of files) {
     const read = readProjectText(root, file, "the project is skipped", budget);
-    const references = "text" in read ? projectReferences(read.text) : undefined;
-    if (references !== undefined && references.failure === undefined) {
-      texts.set(file, references.includes);
+    const scan = "text" in read ? scanProject(read.text) : undefined;
+    if (scan !== undefined && scan.failure === undefined) {
+      texts.set(file, scan);
       continue;
     }
     failed.add(file.toLowerCase());
-    warn(file, "reason" in read ? read.reason : `malformed .csproj (${references!.failure}); the project is skipped. Fix the XML or exclude the file.`);
+    warn(file, "reason" in read ? read.reason : `malformed .csproj (${scan!.failure}); the project is skipped. Fix the XML or exclude the file.`);
   }
   return { texts, failed };
 }
@@ -435,11 +560,13 @@ function solutionProjects(
   return listed;
 }
 
-function build(root: string): DotnetGraph {
+function build(root: string): Model {
   const found = walk(root);
   const warnings = [...found.warnings];
   const warn = (file: string, reason: string) => warnings.push({ file, reason });
-  if (!found.found) return { projects: [], refs: [], warnings: cleaned(warnings), found: false };
+  const propsFolders = new Set(found.buildProps.map((file) => dirOf(file)));
+  const hasBuildProps = (folder: string) => ancestorsOf(folder).some((ancestor) => propsFolders.has(ancestor));
+  if (!found.found) return { graph: { projects: [], refs: [], warnings: cleaned(warnings), found: false, hasBuildProps }, files: [] };
 
   const budget: Budget = { remaining: MAX_TOTAL_BYTES };
   const { texts, failed } = readProjects(root, found.projects, budget, warn);
@@ -456,15 +583,76 @@ function build(root: string): DotnetGraph {
       if (!listed.has(target)) listed.set(target, { solution: shown(path.posix.basename(solution)), group: group === undefined ? undefined : shown(group) });
     }
   }
-  const projects = [...listed.keys(), ...readable.filter((file) => !listed.has(file))].map((file): DotnetProject => ({
-    file,
-    name: shown(path.posix.basename(file).replace(/\.csproj$/i, "")),
-    folder: path.posix.dirname(file) === "." ? "" : path.posix.dirname(file),
-    ...listed.get(file),
-  }));
+  const projects = [...listed.keys(), ...readable.filter((file) => !listed.has(file))].map((file): DotnetProject => {
+    const scan = texts.get(file)!;
+    const folder = dirOf(file);
+    return {
+      file,
+      name: shown(path.posix.basename(file).replace(/\.csproj$/i, "")),
+      folder,
+      ...listed.get(file),
+      compile: { defaults: scan.sdk && !scan.defaultsOff, items: compileItems(file, folder, scan.compile, warn) },
+      sdk: scan.sdk,
+      hasImport: scan.hasImport,
+      incomplete: false,
+    };
+  });
   warnSharedFolders(readable, warn);
   const refs = projectEdges(root, projects, texts, lookup, failed, warn);
-  return { projects, refs, warnings: cleaned(warnings), found: true };
+  const read = [...found.projects, ...found.solutions, ...found.buildProps];
+  // Their folders too: a project or solution created beside them changes a folder's mtime (no walk needed to notice).
+  const files = [...read, ...new Set(["", ...read.map(dirOf)])];
+  return { graph: { projects, refs, warnings: cleaned(warnings), found: true, hasBuildProps }, files };
+}
+
+/** Workspace-relative folder of a workspace-relative file ("" at the root). */
+const dirOf = (file: string) => (path.posix.dirname(file) === "." ? "" : path.posix.dirname(file));
+
+/** The folder and its ancestors up to the root (""). */
+function ancestorsOf(folder: string): string[] {
+  const parts = folder === "" ? [] : folder.split("/");
+  return [...parts.map((_, index) => parts.slice(0, parts.length - index).join("/")), ""];
+}
+
+const MAX_PATTERN = 1024;
+const PROPERTY = /\$\(|@\(|%\(/;
+const WILDCARD = /[*?]/;
+
+/**
+ * A `Compile` pattern as a workspace-relative one. The raw text is split into segments before any normalization
+ * (`path.posix.normalize` would erase `**` + `..`); a `..` after the first wildcard segment is refused, and only the
+ * literal prefix goes through resolveInclude (NUL, absolute, UNC, drive letter, escape refused). A `..` before the
+ * wildcard (a linked file) is allowed. Nothing is read or stat'ed.
+ */
+function resolvePattern(folder: string, raw: string): Resolved {
+  if (raw.length > MAX_PATTERN) return { reason: `compile item longer than ${MAX_PATTERN} characters; skipped.` };
+  if (PROPERTY.test(raw)) return { reason: `compile item ${printable(raw)} has an unresolved MSBuild property; skipped.` };
+  if (/^[A-Za-z]:/.test(raw)) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. Move the file inside the workspace.` };
+  const segments = raw.replaceAll("\\", "/").split("/");
+  const firstWildcard = segments.findIndex((segment) => WILDCARD.test(segment));
+  if (firstWildcard >= 0 && segments.slice(firstWildcard).includes("..")) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. A wildcard cannot be followed by "..".` };
+  const prefix = (firstWildcard < 0 ? segments : segments.slice(0, firstWildcard)).join("/");
+  const resolved = resolveInclude(folder, prefix);
+  if ("reason" in resolved) return { reason: resolved.reason.replace("project reference", "compile item") };
+  const rest = firstWildcard < 0 ? [] : segments.slice(firstWildcard).filter((segment) => segment !== "" && segment !== ".");
+  const base = resolved.rel === "." ? "" : resolved.rel;
+  return { rel: [base, ...rest].filter((part) => part !== "").join("/") };
+}
+
+/** The compile items of one project, patterns resolved; a refused or skipped one gives a warning and is left out (a skipped `Remove` keeps the file owned). */
+function compileItems(file: string, folder: string, raw: ProjectScan["compile"], warn: (file: string, reason: string) => void): CompileItem[] {
+  const items: CompileItem[] = [];
+  const resolveAll = (value: string) => value.split(";").map((part) => part.trim()).filter((part) => part !== "").flatMap((part) => {
+    const resolved = resolvePattern(folder, part);
+    if ("rel" in resolved) return [resolved.rel];
+    warn(file, resolved.reason);
+    return [];
+  });
+  for (const { op, value, exclude } of raw) {
+    const excludes = exclude === undefined ? [] : resolveAll(exclude);
+    for (const pattern of resolveAll(value)) items.push({ op, pattern, ...(excludes.length > 0 ? { exclude: excludes.join(";") } : {}) });
+  }
+  return items;
 }
 
 /**
@@ -492,22 +680,26 @@ function warnSharedFolders(files: readonly string[], warn: (file: string, reason
 function projectEdges(
   root: string,
   projects: readonly DotnetProject[],
-  texts: ReadonlyMap<string, string[]>,
+  texts: ReadonlyMap<string, ProjectScan>,
   lookup: Lookup,
   failed: ReadonlySet<string>,
   warn: (file: string, reason: string) => void,
 ): DotnetRef[] {
   const refs = new Map<string, DotnetRef>();
   for (const project of projects) {
-    const includes = texts.get(project.file)!;
+    const includes = texts.get(project.file)!.includes;
     if (includes.length > MAX_REFS_PER_PROJECT) warn(project.file, `${includes.length - MAX_REFS_PER_PROJECT} project references not read (limit ${MAX_REFS_PER_PROJECT}).`);
     for (const include of includes.slice(0, MAX_REFS_PER_PROJECT)) {
       const reason = resolveReference(root, project, include, lookup, failed, refs);
-      if (reason !== undefined) warn(project.file, reason);
+      if (reason === undefined) continue;
+      warn(project.file, reason);
+      if (reason !== SELF_REFERENCE) project.incomplete = true;
     }
   }
   return [...refs.values()];
 }
+
+const SELF_REFERENCE = "project references itself; the reference is ignored.";
 
 /** Adds the edge to `refs`; returns the warning when the reference gives none. */
 function resolveReference(
@@ -525,7 +717,7 @@ function resolveReference(
   if ("reason" in resolved) return resolved.reason;
   const target = lookup(resolved.rel);
   if (target === undefined) return missingReason(root, resolved.rel, include, failed);
-  if (target === project.file) return "project references itself; the reference is ignored.";
+  if (target === project.file) return SELF_REFERENCE;
   const toFolder = path.posix.dirname(target) === "." ? "" : path.posix.dirname(target);
   const key = `${project.folder}\0${toFolder}`;
   if (!refs.has(key)) refs.set(key, { fromFolder: project.folder, toFolder, declaredIn: project.file });
