@@ -6,29 +6,12 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { addFiles, commit, writeWorkspace } from "./architectureUnitsFixture";
+import { describe, expect, it } from "vitest";
+import { addFiles, commit } from "./architectureUnitsFixture";
+import { cli, csproj, DIST_ENTRY, workspaceFactory } from "./dotnetCli";
 
-const DIST_ENTRY = path.resolve(__dirname, "../../dist/graph-it.js");
+const workspace = workspaceFactory("graph-it-dotnet-");
 
-const cli = (root: string, ...args: string[]) => {
-  const result = spawnSync(process.execPath, [DIST_ENTRY, "-w", root, ...args], { encoding: "utf-8" });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr.replaceAll("\r", "\n") };
-};
-
-const roots: string[] = [];
-const workspace = (files: Record<string, string>) => {
-  const root = writeWorkspace("graph-it-dotnet-", files);
-  roots.push(root);
-  return root;
-};
-afterEach(() => {
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
-});
-
-const reference = (ref: string) => `<ProjectReference Include="${ref}" />`;
-const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map(reference).join("")}</ItemGroup></Project>\n`;
 const SLN_HEAD = "Microsoft Visual Studio Solution File, Format Version 12.00\n";
 const entry = (name: string, file: string, guid: string) =>
   `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "${name}", "${file}", "{${guid}}"\nEndProject\n`;

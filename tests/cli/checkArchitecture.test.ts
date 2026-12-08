@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as workspaceUnits from "@/analyzer/architecture/workspaceUnits";
+import { executeExploreArchitecture } from "@/mcp/tools/architecture";
 import { Parser } from "@/analyzer/Parser";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
@@ -126,5 +128,88 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("No readable .NET project in Bad.sln: malformed .sln");
     expect(path.isAbsolute((error as Error).message)).toBe(false);
+  });
+
+  // Web uses Core with no reference (undeclared), declares Data nothing uses (unused).
+  const FINDINGS = {
+    "graphit.architecture.json": '{"elements":{"Core":{"path":"Core/"},"Data":{"path":"Data/"},"Web":{"path":"Web/"}},"rules":[{"name":"core-pure","from":"Core","forbid":["Web"],"severity":"error"}]}',
+    "Core/Core.csproj": project(), "Core/A.cs": "namespace Core { public class A {} }",
+    "Data/Data.csproj": project(), "Data/D.cs": "namespace Data { public class D {} }",
+    "Web/Web.csproj": project("../Data/Data.csproj"), "Web/C.cs": "using Core;\nnamespace Web { public class C : A {} }",
+  };
+  /** A .NET workspace whose C# files are indexed, so file edges exist. */
+  const indexed = async (files: Record<string, string>) => {
+    const root = dotnet(files);
+    workerState.spider = new SpiderBuilder().withRootDir(root).withExcludeNodeModules(true).withReverseIndex(true).withExtensionPath(process.cwd()).build();
+    await workerState.spider.buildFullIndex();
+    return root;
+  };
+  const findings = () => indexed(FINDINGS);
+  type Refs = { undeclared: Array<{ sourceProject: string; targetProject: string; fileEdgeCount: number; example: { line?: number } }>; unused: Array<{ targetProject: string }> };
+
+  it("reports undeclared and unused project references in every format, exit 0", async () => {
+    const root = await findings();
+    const json = JSON.parse(await run([], runtimeOf(root), "json")) as { passed: boolean; dotnetReferences: Refs };
+    expect(json.passed).toBe(true);
+    expect(json.dotnetReferences.undeclared).toEqual([expect.objectContaining({ sourceProject: "Web", targetProject: "Core", fileEdgeCount: 1, example: expect.objectContaining({ line: 2 }) })]);
+    expect(json.dotnetReferences.unused).toEqual([expect.objectContaining({ targetProject: "Data" })]);
+    const text = await run([], runtimeOf(root), "text");
+    expect(text).toContain(", 1 undeclared, 1 unused");
+    expect(text).toContain("Undeclared dependencies\n");
+    expect(text).toMatch(/Web → Core: 1 file pair, e\.g\. Web\/C\.cs → Core\/A\.cs:2; add a ProjectReference in Web\/Web\.csproj \(high confidence\)/);
+    expect(text).toContain("Unused project references\n  Low confidence, never fails the check");
+    const markdown = await run([], runtimeOf(root), "markdown");
+    expect(markdown).toContain("### Undeclared dependencies");
+    expect(markdown).toContain("- `Web` → `Core`: 1 file pair");
+    expect(markdown).toContain("### Unused project references");
+    expect(await run([], runtimeOf(root), "toon")).toContain("dotnetReferences.undeclared(");
+    const sarif = JSON.parse(await run([], runtimeOf(root), "sarif")) as { runs: Array<{ results: Array<{ ruleId: string; level: string; locations: Array<{ physicalLocation: { artifactLocation: { uri: string }; region?: { startLine: number } } }> }>; tool: { driver: { rules: Array<{ id: string }> } } }> };
+    const [undeclared, unused] = sarif.runs[0].results;
+    expect(undeclared).toMatchObject({ ruleId: "graph-it/csharp-undeclared-dependency", level: "warning" });
+    expect(undeclared.locations[0].physicalLocation).toMatchObject({ artifactLocation: { uri: "Web/C.cs" }, region: { startLine: 2 } });
+    expect(unused).toMatchObject({ ruleId: "graph-it/csharp-unused-project-reference", level: "note" });
+    expect(unused.locations[0].physicalLocation.region).toBeUndefined();
+    expect(sarif.runs[0].tool.driver.rules.map((rule) => rule.id)).toEqual(["core-pure", "graph-it/csharp-undeclared-dependency", "graph-it/csharp-unused-project-reference"]);
+  });
+
+  it("has the same undeclared and unused counts as the MCP architecture tool and `architecture`, edge by edge", async () => {
+    const root = await findings();
+    const cli = (JSON.parse(await run([], runtimeOf(root), "json")) as { dotnetReferences: Refs }).dotnetReferences;
+    const mcp = await executeExploreArchitecture({ level: "units" } as never) as unknown as { dotnetReferences: Refs; unitEdges: Array<{ from: string; to: string; undeclaredFileEdgeCount?: number }> };
+    expect(mcp.dotnetReferences.undeclared).toHaveLength(cli.undeclared.length);
+    expect(mcp.dotnetReferences.unused).toHaveLength(cli.unused.length);
+    expect(mcp.unitEdges.find((edge) => edge.from === "Web" && edge.to === "Core")?.undeclaredFileEdgeCount).toBe(cli.undeclared[0].fileEdgeCount);
+  });
+
+  it("omits dotnetReferences when every reference is declared and used", async () => {
+    const root = await indexed({ ...PAIR, "A/A.cs": "class A : B {}", "B/B.cs": "class B {}" });
+    const json = JSON.parse(await run([], runtimeOf(root), "json")) as Record<string, unknown>;
+    expect(json).not.toHaveProperty("dotnetReferences");
+    const text = await run([], runtimeOf(root), "text");
+    expect(text).not.toMatch(/undeclared|Undeclared/);
+    expect(JSON.parse(await run([], runtimeOf(root), "sarif")).runs[0].tool.driver.rules).toEqual([]);
+  });
+
+  it("never builds the units of a workspace with no .NET project", async () => {
+    const plain = writeWorkspace("graph-it-check-plain2-", { "graphit.architecture.json": '{"elements":{"a":{"path":"a/"}},"rules":[]}', "a/x.ts": "export const x = 1;\n" });
+    roots.push(plain);
+    startWorker(plain);
+    const load = vi.spyOn(workspaceUnits, "loadWorkspaceUnits");
+    expect(JSON.parse(await run([], runtimeOf(plain), "json"))).not.toHaveProperty("dotnetReferences");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("keeps the SARIF of a check with no dotnetReferences (review-pr) free of C# rules and notes", () => {
+    const sarif = JSON.parse(toSarif({ configFile: "c.json", rules: [{ name: "r", kind: "forbid", severity: "error", reason: undefined }], violations: [] })).runs[0];
+    expect(sarif.tool.driver.rules.map((rule: { id: string }) => rule.id)).toEqual(["r"]);
+    expect(sarif.results).toEqual([]);
+  });
+
+  it("omits the region of an undeclared reference whose edge has no line", () => {
+    const undeclared = { sourceProject: "A", targetProject: "B", declaredIn: "A/A.csproj", fileEdgeCount: 2, example: { source: "A/x.cs", target: "B/y.cs" }, confidence: "medium" as const };
+    const run0 = JSON.parse(toSarif({ configFile: "c.json", rules: [], violations: [], dotnetReferences: { undeclared: [undeclared], unused: [] } })).runs[0];
+    expect(run0.results[0].locations[0].physicalLocation).toEqual({ artifactLocation: { uri: "A/x.cs", uriBaseId: "%SRCROOT%" } });
+    expect(run0.results[0].message.text).toContain("2 file pairs");
+    expect(run0.results[0].message.text).toContain("medium confidence");
   });
 });

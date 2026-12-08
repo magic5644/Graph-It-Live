@@ -185,3 +185,28 @@ describe("architecture table views: text from files (#894)", () => {
     for (const line of renderArchitectureView(view, "text").split("\n")) expect(line.trimStart().startsWith("::")).toBe(false);
   });
 });
+
+describe("architecture units .NET findings (#898)", () => {
+  const withFindings = {
+    ...units,
+    unitEdges: [{ from: "app", to: "core|x", fileEdgeCount: 3, kind: "down" as const, undeclaredFileEdgeCount: 2 }, { from: "core|x", to: "app", fileEdgeCount: 1, kind: "down" as const }],
+    dotnetReferences: {
+      undeclared: [{ sourceProject: "app", targetProject: "core|x", declaredIn: "app/app.csproj", fileEdgeCount: 2, example: { source: "app/a.cs", target: "core/c.cs", line: 3 }, confidence: "high" as const }],
+      unused: [{ sourceProject: "app", targetProject: "lib", declaredIn: "app/app.csproj", confidence: "low" as const }],
+    },
+  };
+
+  it("adds an Undeclared column (0 for an edge with none) and the two finding tables", () => {
+    const text = renderArchitectureView(unitsView(withFindings), "text");
+    expect(text).toContain("From    To      File pairs  Kind  Undeclared\n  app     core|x  3           down  2\n  core|x  app     1           down  0");
+    expect(text).toContain("Undeclared project dependencies:");
+    expect(text).toContain("app/a.cs -> core/c.cs:3");
+    expect(text).toContain("Unused project references (low confidence):");
+    expect(renderArchitectureView(unitsView(withFindings), "markdown")).toContain("| From | To | File pairs | Kind | Undeclared |");
+  });
+
+  it("prints no column and no table for a workspace with no finding", () => {
+    expect(renderArchitectureView(unitsView(units), "text")).not.toMatch(/Undeclared|Unused/);
+  });
+});
+

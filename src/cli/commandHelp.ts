@@ -208,6 +208,11 @@ Reads graphit.architecture.json (elements selected by path patterns or units; fo
 allowOnly and noCycles rules) and reports every file pair breaking a rule. Exits with 1
 when an error-severity violation is not in the baseline, so it can gate CI.
 
+In a .NET workspace it also lists the C# projects that use another project with no
+ProjectReference (undeclared) and the references nothing uses (unused, low confidence), in
+every format (JSON key dotnetReferences; SARIF rule graph-it/csharp-undeclared-dependency).
+They never change the exit code.
+
 Options:
   --config FILE      Rules file in the workspace (default: graphit.architecture.json)
   --baseline FILE    Accepted violations (default: graphit.architecture.baseline.json
