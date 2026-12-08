@@ -256,13 +256,21 @@ function visitEntry(root: string, rel: string, entry: fs.Dirent, out: Walk, pend
     if (link !== undefined) out.warnings.push(link);
   } else if (entry.isDirectory()) {
     if (!SKIPPED_DIRECTORIES.has(entry.name)) pending.push(rel);
-  } else if (isSolution(entry.name)) {
+  } else {
+    return collectFile(rel, entry.name, out);
+  }
+  return { projects: 0, solutions: 0 };
+}
+
+/** A regular file: a solution, project or build-props file is collected; the result counts the ones past a cap. */
+function collectFile(rel: string, name: string, out: Walk): { projects: number; solutions: number } {
+  if (isSolution(name)) {
     if (out.solutions.length < MAX_SOLUTION_FILES) out.solutions.push(rel);
     else return { projects: 0, solutions: 1 };
-  } else if (isCsproj(entry.name)) {
+  } else if (isCsproj(name)) {
     if (out.projects.length < MAX_PROJECT_FILES) out.projects.push(rel);
     else return { projects: 1, solutions: 0 };
-  } else if (isBuildProps(entry.name) && out.buildProps.length < MAX_PROJECT_FILES) {
+  } else if (isBuildProps(name) && out.buildProps.length < MAX_PROJECT_FILES) {
     out.buildProps.push(rel);
   }
   return { projects: 0, solutions: 0 };
