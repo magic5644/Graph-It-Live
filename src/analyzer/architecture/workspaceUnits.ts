@@ -7,7 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { ArchitectureUnit, ArchitectureUnitEdge, ArchitectureUnits, UnitRuleCheck } from "../../shared/architecture-model";
+import type { ArchitectureUnit, ArchitectureUnitEdge, ArchitectureUnits, DotnetReferenceFindings, UnitRuleCheck } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import type { ArchitectureGraph } from "./ArchitectureGraphBuilder";
 import {
@@ -27,7 +27,9 @@ import {
   type WorkspaceArchitectureCheck,
 } from "./architectureRules";
 import { assignUnits, buildArchitectureUnits, byCodeUnit, type UnitAssignment, type UnitSource } from "./architectureUnits";
-import { DotnetSolutionError, readDotnetGraph, type DotnetGraph } from "./dotnetProjects";
+import { createFileOwners, filesOutsideProjects } from "./dotnetFileOwners";
+import { DotnetSolutionError, getDotnetGraph, shown, type DotnetGraph } from "./dotnetProjects";
+import { dotnetReferenceFindings } from "./dotnetReferences";
 import { matchesWildcard } from "./unitRoles";
 
 /** Element unit of the files no element selects: never dropped, always warned about. */
@@ -265,25 +267,74 @@ function revised(units: ArchitectureUnits, check: WorkspaceArchitectureCheck): A
   return { ...units, context: { ...units.context, revision } };
 }
 
+/** The files of a `.cs` kind: project files read as C# sources by the graph builder are not. */
+const isCsFile = (file: string) => file.toLowerCase().endsWith(".cs");
+
+/** Unit of each end of the finding, read from its example files (a project's files normally share one unit). */
+function undeclaredByUnitPair(findings: DotnetReferenceFindings, unitOf: ReadonlyMap<string, string>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { example, fileEdgeCount } of findings.undeclared) {
+    const from = unitOf.get(example.source);
+    const to = unitOf.get(example.target);
+    if (from === undefined || to === undefined || from === to) continue;
+    counts.set(`${from}\0${to}`, (counts.get(`${from}\0${to}`) ?? 0) + fileEdgeCount);
+  }
+  return counts;
+}
+
+/**
+ * The C# findings and the unowned-file warning, attached to built units. Findings come from the file edges and the shared
+ * project model (the one the parser reads); the revision covers them only when there are some, so other revisions stay.
+ */
+function withDotnetFindings(units: ArchitectureUnits, graph: ArchitectureGraph, dotnet: DotnetGraph, unitOf: ReadonlyMap<string, string>): ArchitectureUnits {
+  const csFiles = graph.nodes.map((node) => node.relativePath).filter(isCsFile);
+  const owners = createFileOwners(dotnet, csFiles);
+  const findings = dotnetReferenceFindings(graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative, line: edge.line })), owners, dotnet);
+  const outside = filesOutsideProjects(owners, csFiles).count;
+  const extra = [
+    ...owners.warnings.map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 400) })),
+    ...(outside > 0 ? [{ file: ".", reason: `${outside} C# file(s) belong to no project, resolved against the whole workspace` }] : []),
+  ];
+  const hasFindings = findings.undeclared.length > 0 || findings.unused.length > 0;
+  if (!hasFindings && extra.length === 0) return units;
+  const counts = undeclaredByUnitPair(findings, unitOf);
+  const unitEdges = units.unitEdges.map((edge) => {
+    const count = counts.get(`${edge.from}\0${edge.to}`);
+    return count === undefined ? edge : { ...edge, undeclaredFileEdgeCount: Math.min(count, edge.fileEdgeCount) };
+  });
+  const projectWarnings = [...units.projectWarnings ?? [], ...extra];
+  const revision = createHash("sha256").update(JSON.stringify([units.context.revision, hasFindings ? findings : null, extra])).digest("hex");
+  return {
+    ...units,
+    unitEdges,
+    context: { ...units.context, revision },
+    ...(projectWarnings.length === 0 ? {} : { projectWarnings }),
+    ...(hasFindings ? { dotnetReferences: findings } : {}),
+  };
+}
+
 /**
  * The units and their file assignment, with no rule check: what workspaceUnits draws, and the part
- * the review's structure diff needs (checkArchitecture is not run again there).
+ * the review's structure diff needs (checkArchitecture is not run again there). `findings: false`
+ * skips the C# undeclared/unused pass (the structure diff ignores it).
  */
-export function declaredStructure(graph: ArchitectureGraph, workspaceRoot: string, config?: ArchitectureConfig) {
+export function declaredStructure(graph: ArchitectureGraph, workspaceRoot: string, config?: ArchitectureConfig, options: { findings?: boolean } = {}) {
   const paths = graph.nodes.map((node) => node.relativePath);
-  const project = readDotnetGraph(workspaceRoot);
+  const project = getDotnetGraph(workspaceRoot);
   const dotnet = project.found ? project : undefined;
   if (dotnet !== undefined) assertDrawable(dotnet, paths.length);
+  const withFindings = (units: ArchitectureUnits, unitOf: ReadonlyMap<string, string>) =>
+    dotnet === undefined || options.findings === false ? units : withDotnetFindings(units, graph, dotnet, unitOf);
   const detected = assignUnits(workspaceRoot, paths, config === undefined ? [] : declaredUnitPatterns(config), dotnet);
   const detectedUnits = buildArchitectureUnits(graph, workspaceRoot, detected, config?.roles);
-  if (config === undefined) return { units: detectedUnits, assignment: detected, detected };
+  if (config === undefined) return { units: withFindings(detectedUnits, detected.unitOf), assignment: detected, detected };
 
   const roleOf = new Map(detectedUnits.units.map((unit) => [unit.key, unit.role]));
   const elements = resolveElements(config, paths, detected, roleOf);
   const fromElements = Object.keys(config.elements).length > 0;
   const declared = fromElements ? elementAssignment(config, paths, detected, elements) : { assignment: detected, elementOf: new Map<string, string>(), warnings: [] };
-  const units = fromElements ? buildArchitectureUnits(graph, workspaceRoot, declared.assignment, config.roles, "elements") : detectedUnits;
-  return { units, assignment: declared.assignment, detected, roleOf, elements, declared };
+  const built = fromElements ? buildArchitectureUnits(graph, workspaceRoot, declared.assignment, config.roles, "elements") : detectedUnits;
+  return { units: withFindings(built, declared.assignment.unitOf), assignment: declared.assignment, detected, roleOf, elements, declared };
 }
 
 /** The same from a config held in memory (init's merged config, review's config). */

@@ -69,7 +69,8 @@ describe("explore_architecture level units on a .NET workspace", () => {
     write("Bad/Bad.csproj", "<Project><ItemGroup>");
     write("Bad/Bad.cs", "class Bad {}");
     const result = await units();
-    expect(result.projectWarnings).toEqual([expect.objectContaining({ file: "Bad/Bad.csproj" })]);
+    // Bad.cs sits under a skipped project: it belongs to no project (#898), a second warning.
+    expect(result.projectWarnings).toEqual([expect.objectContaining({ file: "Bad/Bad.csproj" }), expect.objectContaining({ file: ".", reason: expect.stringContaining("belong to no project") })]);
     expect(result.units.map((u: any) => u.key)).toEqual(expect.arrayContaining(["Api", "Core"]));
   });
 
@@ -93,7 +94,7 @@ describe("explore_architecture: text from project files (#894)", () => {
     write("Bad\u202E/Bad.cs", "class Bad {}");
     const result = await units();
     const cli = readDotnetGraph(root).warnings;
-    expect(result.projectWarnings).toEqual(cli);
+    expect(result.projectWarnings).toEqual([...cli, expect.objectContaining({ file: ".", reason: expect.stringContaining("belong to no project") })]);
     expect(result.projectWarnings.every((warning: { file: string; reason: string }) => !/[\u0000-\u001F\u202E]/.test(warning.file + warning.reason))).toBe(true);
     expect(result.projectWarnings[0].file).toContain(String.raw`\u{202E}`);
     expect(result.projectWarnings[0].reason).toContain(`unclosed <${"T".repeat(40)}…>`);

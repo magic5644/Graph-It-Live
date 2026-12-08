@@ -98,11 +98,11 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("CLI on .NET projects (#894)", { tim
     const root = solution({ "src/Data/Data.csproj": "<Project><ItemGroup></Project>\n", ...withConfig });
     const text = cli(root, "--no-cache", "check-architecture");
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain(", 1 project file warning");
+    expect(text.stdout).toContain(", 2 project file warning");
     expect(text.stdout).toMatch(/Project file warnings\n.*\n\s+src\/Data\/Data\.csproj: malformed \.csproj \(unclosed <ItemGroup> at line 1\)/);
     const json = JSON.parse(cli(root, "--no-cache", "check-architecture", "--format", "json").stdout) as { passed: boolean; projectWarnings: Array<{ file: string }> };
     expect(json.passed).toBe(true);
-    expect(json.projectWarnings.map((warning) => warning.file)).toEqual(["src/Data/Data.csproj"]);
+    expect(json.projectWarnings.map((warning) => warning.file)).toEqual(["src/Data/Data.csproj", "."]);
   });
 
   it("keeps the violations exit code with warnings present, and prints both", () => {

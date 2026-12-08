@@ -86,12 +86,14 @@ describe("check-architecture command", { timeout: 60_000 }, () => {
     const root = dotnet({ ...PAIR, "A/A.csproj": "<Project><ItemGroup></Project>" });
     const json = JSON.parse(await run([], runtimeOf(root), "json")) as { passed: boolean; projectWarnings: Array<{ file: string; reason: string }> };
     expect(json.passed).toBe(true);
-    expect(json.projectWarnings).toEqual([expect.objectContaining({ file: "A/A.csproj", reason: expect.stringContaining("malformed .csproj") })]);
-    expect(await run([], runtimeOf(root), "text")).toContain("1 project file warning");
+    // The file of the skipped project belongs to no project: one more warning (#898).
+    expect(json.projectWarnings).toEqual([expect.objectContaining({ file: "A/A.csproj", reason: expect.stringContaining("malformed .csproj") }), expect.objectContaining({ file: ".", reason: expect.stringContaining("belong to no project") })]);
+    expect(await run([], runtimeOf(root), "text")).toContain("2 project file warning");
     const sarif = JSON.parse(await run([], runtimeOf(root), "sarif")) as { runs: Array<{ results: unknown[]; invocations: Array<{ toolExecutionNotifications: Array<{ level: string; message: { text: string } }> }> }> };
     expect(sarif.runs[0].results).toEqual([]);
     expect(sarif.runs[0].invocations[0].toolExecutionNotifications).toEqual([
       expect.objectContaining({ level: "warning", message: { text: expect.stringMatching(/^A\/A\.csproj: malformed \.csproj/) } }),
+      expect.objectContaining({ level: "warning", message: { text: expect.stringContaining("belong to no project") } }),
     ]);
   });
 

@@ -52,7 +52,8 @@ describe("readDotnetGraph: discovery", () => {
     write("src/a.ts", "export {}");
     write("node_modules/x/X.csproj", csproj());
     const graph = readDotnetGraph(root);
-    expect(graph).toEqual({ projects: [], refs: [], warnings: [], found: false });
+    expect(graph).toMatchObject({ projects: [], refs: [], warnings: [], found: false });
+    expect(graph.hasBuildProps("a")).toBe(false);
   });
 
   it("skips node_modules, bin, obj and .git but not build, out or dist", () => {
@@ -63,7 +64,7 @@ describe("readDotnetGraph: discovery", () => {
   it("lists a project with its stem, folder and no solution", () => {
     write("src/App/App.csproj", csproj());
     write("Root.csproj", csproj());
-    expect(readDotnetGraph(root).projects).toEqual([
+    expect(readDotnetGraph(root).projects).toMatchObject([
       { file: "Root.csproj", name: "Root", folder: "" },
       { file: "src/App/App.csproj", name: "App", folder: "src/App" },
     ]);

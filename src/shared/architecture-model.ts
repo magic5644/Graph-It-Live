@@ -154,6 +154,35 @@ export interface ProjectFileWarning {
   reason: string;
 }
 
+export type DotnetFindingConfidence = "high" | "medium" | "low";
+
+/** A C# project uses a file of a project it neither references nor reaches through its references (#898). Projects are workspace-relative folders ("." = workspace root). */
+export interface UndeclaredReference {
+  sourceProject: string;
+  targetProject: string;
+  /** The source `.csproj`, workspace-relative. */
+  declaredIn: string;
+  /** Distinct file pairs from a file of the source project to a file of the target project. */
+  fileEdgeCount: number;
+  /** First pair by path order; `line` absent when the analysis does not know it. */
+  example: { source: string; target: string; line?: number };
+  /** `medium` when something the reader cannot see (Directory.Build.props/targets, `<Import>`, a refused reference) may add the reference. */
+  confidence: "high" | "medium";
+}
+
+/** A declared `ProjectReference` no file of the project needs; never more than low confidence (DI, reflection, XAML, analyzers). */
+export interface UnusedReference {
+  sourceProject: string;
+  targetProject: string;
+  declaredIn: string;
+  confidence: "low";
+}
+
+export interface DotnetReferenceFindings {
+  undeclared: UndeclaredReference[];
+  unused: UnusedReference[];
+}
+
 /** `upward`: to a unit at the same or a higher layer; `cycle`: both units in one cycle. */
 export type ArchitectureUnitEdgeKind = "down" | "upward" | "cycle";
 
@@ -181,6 +210,8 @@ export interface ArchitectureUnitEdge {
   origin?: UnitEdgeOrigin;
   /** The referencing `.csproj` (workspace-relative), when `origin` is declared or both. */
   declaredIn?: string;
+  /** Of `fileEdgeCount`, the pairs between C# projects with no `ProjectReference` path between them (#898); absent = 0. */
+  undeclaredFileEdgeCount?: number;
 }
 
 /** Units, layers and unit → unit edges of an architecture graph (buildArchitectureUnits). */
@@ -206,6 +237,8 @@ export interface ArchitectureUnits {
   rules?: ArchitectureRuleSummary[];
   /** .NET project files skipped or partly read; omitted when none. Never capped here. */
   projectWarnings?: ProjectFileWarning[];
+  /** C# undeclared and unused project references (#898); omitted when both are empty. */
+  dotnetReferences?: DotnetReferenceFindings;
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +286,8 @@ export interface MatrixCell {
   upward: boolean;
   /** Omitted = observed. */
   origin?: UnitEdgeOrigin;
+  /** Of `fileEdgeCount`, the undeclared C# project pairs (#898); absent = 0. */
+  undeclaredFileEdgeCount?: number;
 }
 
 export interface ArchitectureMatrix<Id extends number | string = number | string> {

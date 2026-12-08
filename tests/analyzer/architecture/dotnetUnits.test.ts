@@ -6,7 +6,7 @@ import { buildArchitectureGraph, type AnalyzeFile } from "@/analyzer/architectur
 import { buildStructureSnapshot, compareStructure, renderStructureMarkdown } from "@/analyzer/architecture/architectureStructure";
 import { parseArchitectureConfig, type ArchitectureConfig } from "@/analyzer/architecture/architectureRules";
 import { assignUnits, buildArchitectureUnits, byCodeUnit, cycleKind, type UnitPair } from "@/analyzer/architecture/architectureUnits";
-import { readDotnetGraph, DotnetSolutionError } from "@/analyzer/architecture/dotnetProjects";
+import { readDotnetGraph, rebuildDotnetGraph, DotnetSolutionError } from "@/analyzer/architecture/dotnetProjects";
 import { exploreUnitEvidence } from "@/analyzer/architecture/ArchitectureExplorer";
 import { workspaceUnits } from "@/analyzer/architecture/workspaceUnits";
 import type { ArchitectureUnits } from "@/shared/architecture-model";
@@ -185,6 +185,7 @@ describe("units of a .NET workspace", () => {
     const { units } = workspaceUnits(graph, root);
     expect(unit(units, "(root)")).toMatchObject({ key: "(root)", name: "Solo" });
     write("Other.csproj", csproj());
+    rebuildDotnetGraph(root); // a project created since is seen on the next rebuild (the parser does it on a .csproj event)
     expect(unit(workspaceUnits(graph, root).units, "(root)").name).toBe("(root)");
   });
 

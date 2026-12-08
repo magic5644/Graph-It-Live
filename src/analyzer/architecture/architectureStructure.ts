@@ -92,7 +92,7 @@ export function buildStructureSnapshot(
   config: ArchitectureConfig | undefined,
   origin: Pick<StructureSnapshot, "configFrom" | "configError">,
 ): StructureSnapshot {
-  const { units, assignment } = declaredStructure(graph, root, config);
+  const { units, assignment } = declaredStructure(graph, root, config, { findings: false });
   const view = viewUnitLevel({ graph, units, assignment }, Number.POSITIVE_INFINITY);
   const keyOf = new Map(view.groups.map((group) => [group.id, group.key]));
   const groupUnits = view.units.groupUnits;
