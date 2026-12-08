@@ -32,7 +32,10 @@ function successors(graph: DotnetGraph): Map<string, string[]> {
 /** The folder and every project folder reachable through `ProjectReference`s (SDK projects flow them transitively). A visited set ends textual cycles. */
 export function closureOf(graph: DotnetGraph, folder: string): ReadonlySet<string> {
   let memo = closures.get(graph);
-  if (memo === undefined) closures.set(graph, (memo = new Map()));
+  if (memo === undefined) {
+    memo = new Map();
+    closures.set(graph, memo);
+  }
   const known = memo.get(folder);
   if (known !== undefined) return known;
   const next = successors(graph);
