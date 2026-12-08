@@ -195,7 +195,7 @@ describe("separateOverlaps", () => {
       toLabel: "",
     }));
     const summary = { ...summaryOf(graphData), groups, groupEdges, unassigned: { fileCount: 0, internalEdgeCount: 0 } };
-    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
     const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toArchitectureElements(summary) });
     cy.layout(ARCHITECTURE_FCOSE_LAYOUT as cytoscape.LayoutOptions).run();
     const boxes = cy.nodes().map((node) => ({ ...node.position(), width: node.outerWidth(), height: node.outerHeight() }));
@@ -213,7 +213,7 @@ describe("separateOverlaps", () => {
 });
 
 describe("highlight, find and min-imports filter", () => {
-  const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+  const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
   // group-0 (unassigned main) → group-1 (ui): 1 import; group-1 (ui) → group-2 (store): 2 imports.
   const createCy = () =>
     cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toArchitectureElements(summaryOf(graphData)) });
@@ -412,7 +412,7 @@ describe("expanded groups", () => {
   });
 
   it("focuses a group: only it, its files and what its edges reach stay drawn", () => {
-    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
     const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toArchitectureElements(summary, expand({ 3: 1 })) });
     const shown = focusGroup(cy, cy.getElementById("group-3"));
     const visible = cy.nodes().filter(node => node.style("display") !== "none").map(node => node.id());
@@ -429,7 +429,7 @@ describe("expanded groups", () => {
   });
 
   it("shows file edges for a highlighted file only, whatever the min-imports filter, and counts drawn group edges", () => {
-    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
     const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toArchitectureElements(summary, expand({ 1: 2 })) });
     const shownFileEdges = () => cy.edges("[?fileEdge]").filter(edge => edge.style("display") !== "none");
 
@@ -490,7 +490,7 @@ describe("expanded groups", () => {
   });
 
   it("lays out only the files without a position: a first page around the group, the next one below", () => {
-    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const colors = { foreground: "#000", background: "#fff", border: "#999", edge: "#888", accent: "#00f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
     const headless = (expansions: Expansions) =>
       cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toArchitectureElements(summary, expansions) });
     const first = headless(expand({ 1: 1 }));
@@ -583,7 +583,7 @@ describe("declared .NET project references (#894)", () => {
   });
 
   it("is never hidden by the min-imports filter, though an observed edge below it is", () => {
-    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
     const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: edgesAndNodes() });
     // b->a 2 pairs, c->a declared (count 0), d->a 4 pairs.
     expect(applyMinImports(cy, 3)).toBe(2);
@@ -607,4 +607,65 @@ describe("declared .NET project references (#894)", () => {
   function edgesAndNodes() {
     return toLevelElements(summaryWith(level()), null) as cytoscape.ElementDefinition[];
   }
+});
+
+describe("undeclared C# project dependencies (#898)", () => {
+  const unit = (key: string, layer: number, projectFile?: string) => ({
+    key, name: key, folder: key, fileCount: 1, internalEdgeCount: 0, layer, role: "library", confidence: "inferred", evidence: [], ...(projectFile ? { projectFile } : {}),
+  });
+  const finding = (confidence: "high" | "medium") => ({
+    sourceProject: "b", targetProject: "a", declaredIn: "b/B.csproj", fileEdgeCount: 3, example: { source: "b/X.cs", target: "a/Y.cs" }, confidence,
+  });
+  const levelOf = (unitEdges: unknown[], undeclared: unknown[] = [finding("high")]) => ({
+    units: [unit("a", 0), unit("b", 1, "b/B.csproj"), unit("c", 1)],
+    unitEdges, dotnetReferences: { undeclared, unused: [] },
+    cycleUnits: [], groupUnits: {}, groupLayers: {}, groupEdgeKinds: {}, nestedGroups: [], groupsByUnit: {},
+  });
+  const summaryOf = (units: unknown) => ({
+    context: { communityMode: "path" }, totals: {}, provenance: {}, groups: [], groupEdges: [], unassigned: { fileCount: 0, internalEdgeCount: 0 }, isolatedGroups: [], units,
+  }) as unknown as ArchitectureSummaryMessage;
+  const dataOf = (units: unknown, id: string) => toLevelElements(summaryOf(units), null).find((element) => element.data.id === id)!.data;
+  const undeclaredEdge = { from: "b", to: "a", fileEdgeCount: 5, undeclaredFileEdgeCount: 3, kind: "down" };
+
+  it("labels an undeclared edge `! N · undeclared` and puts the pairs and the fix in the tooltip", () => {
+    const data = dataOf(levelOf([undeclaredEdge]), "edge-2-1");
+    expect(data).toMatchObject({ undeclared: true, undeclaredFileEdgeCount: 3, label: "! 3 · undeclared", fileEdgeCount: 5 });
+    expect(String(data.tooltip)).toContain("Undeclared: 3 file pairs with no ProjectReference path\nFix: add a ProjectReference to a in b/B.csproj");
+    expect(String(data.tooltip)).not.toContain("medium confidence");
+  });
+
+  it("says medium confidence, singular pair, and falls back to the unit's project file without a finding", () => {
+    const medium = dataOf(levelOf([{ ...undeclaredEdge, undeclaredFileEdgeCount: 1 }], [finding("medium")]), "edge-2-1");
+    expect(String(medium.tooltip)).toContain("Undeclared: 1 file pair with");
+    expect(String(medium.tooltip)).toContain("(medium confidence: a build file or import may already add it)");
+    expect(String(dataOf(levelOf([undeclaredEdge], []), "edge-2-1").tooltip)).toContain("in b/B.csproj");
+    expect(String(dataOf(levelOf([{ ...undeclaredEdge, from: "c" }], []), "edge-3-1").tooltip)).toContain("in the project file");
+  });
+
+  it("leaves an edge without the field, or at 0, exactly as before", () => {
+    for (const edge of [{ ...undeclaredEdge, undeclaredFileEdgeCount: undefined }, { ...undeclaredEdge, undeclaredFileEdgeCount: 0 }]) {
+      const data = dataOf(levelOf([edge], []), "edge-2-1");
+      expect(data.undeclared).toBeUndefined();
+      expect(data.label).toBe("5");
+      expect(String(data.tooltip)).not.toContain("Undeclared");
+    }
+    expect(dataOf({ ...levelOf([undeclaredEdge]), dotnetReferences: undefined }, "edge-2-1").undeclared).toBe(true);
+  });
+
+  it("never hides an undeclared edge: not by the cap, not by min-imports, and draws it thick, solid and labelled", () => {
+    const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+    const many = levelOf([
+      ...Array.from({ length: 12 }, (_, index) => ({ from: "c", to: `t${index}`, fileEdgeCount: 9, kind: "down" })),
+      { ...undeclaredEdge, fileEdgeCount: 1, undeclaredFileEdgeCount: 1 },
+    ]);
+    expect(cappedUnitEdges(many as never).has("b\0a")).toBe(false);
+    const cy = cytoscape({ headless: true, styleEnabled: true, style: buildArchitectureStylesheet(colors), elements: toLevelElements(summaryOf(levelOf([undeclaredEdge, { from: "c", to: "a", fileEdgeCount: 1, kind: "down" }])), null) as cytoscape.ElementDefinition[] });
+    applyMinImports(cy, 50);
+    expect(cy.$("#edge-2-1").hasClass("weak")).toBe(false);
+    expect(cy.$("#edge-3-1").hasClass("weak")).toBe(true);
+    expect(cy.$("#edge-2-1").style("label")).toBe("! 3 · undeclared");
+    expect(cy.$("#edge-2-1").style("line-style")).toBe("solid");
+    expect(Number.parseFloat(cy.$("#edge-2-1").style("width"))).toBeGreaterThanOrEqual(4);
+    cy.destroy();
+  });
 });

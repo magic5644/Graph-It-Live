@@ -57,13 +57,16 @@ const OVERSCAN = 4;
 const FALLBACK_VIEWPORT = { width: 800, height: 600 };
 
 const plural = (count: number) => `${count} file pair${count === 1 ? "" : "s"}`;
-export const cellLabel = (row: Row, column: Row, count: number, origin?: MatrixCell["origin"]) => {
+export const cellLabel = (row: Row, column: Row, count: number, origin?: MatrixCell["origin"], undeclared = 0) => {
   if (row === column) return `${row.label}: ${plural(count)} inside`;
   if (origin === "declared") return `${row.label} → ${column.label}: declared ProjectReference, 0 observed file pairs`;
-  return `${row.label} imports ${column.label}: ${plural(count)}${origin === "both" ? ", declared" : ""}`;
+  const note = undeclared > 0 ? `, ${undeclared} undeclared (no ProjectReference path)` : "";
+  return `${row.label} imports ${column.label}: ${plural(count)}${origin === "both" ? ", declared" : ""}${note}`;
 };
+const undeclaredOf = (cell: MatrixCell) => cell.undeclaredFileEdgeCount ?? 0;
 const isDeclaredOnly = (cell: MatrixCell) => cell.origin === "declared" && cell.fileEdgeCount === 0;
 function cellText(cell: MatrixCell): string | number | null {
+  if (undeclaredOf(cell) > 0) return `${cell.fileEdgeCount}!`;
   if (cell.fileEdgeCount > 0) return cell.fileEdgeCount;
   return isDeclaredOnly(cell) ? "ref" : null;
 }
@@ -111,7 +114,8 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
     return cells;
   }, [matrix]);
   const declaredOnly = useMemo(() => matrix.cells.filter(isDeclaredOnly).length, [matrix]);
-  const declaredSuffix = declaredOnly > 0 ? `, ${declaredOnly} declared only` : "";
+  const undeclaredCells = useMemo(() => matrix.cells.filter((cell) => undeclaredOf(cell) > 0).length, [matrix]);
+  const declaredSuffix = (declaredOnly > 0 ? `, ${declaredOnly} declared only` : "") + (undeclaredCells > 0 ? `, ${undeclaredCells} undeclared` : "");
   const max = useMemo(() => Math.max(1, ...matrix.cells.map((cell) => cell.fileEdgeCount)), [matrix]);
 
   useLayoutEffect(() => {
@@ -243,7 +247,9 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
     if (cell.fileEdgeCount > 0 || isDeclaredOnly(cell)) {
       background = cell.row === cell.column ? "color-mix(in srgb, var(--vscode-descriptionForeground, #999) 35%, transparent)" : cellBackground(cell, max);
     }
-    const label = cellLabel(row, column, cell.fileEdgeCount, cell.origin) + (broken ? `, breaks ${broken.join(", ")}` : "");
+    // An undeclared pair: a warning frame, so it reads at every zoom (the `N!` text needs a cell wide enough).
+    const warningFrame = undeclaredOf(cell) > 0 ? "inset 0 0 0 2px var(--vscode-editorWarning-foreground, #cca700)" : undefined;
+    const label = cellLabel(row, column, cell.fileEdgeCount, cell.origin, undeclaredOf(cell)) + (broken ? `, breaks ${broken.join(", ")}` : "");
     return (
       <button
         key={`${cell.row}:${cell.column}`}
@@ -260,7 +266,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
           padding: 0, border: "none", background, color: "var(--vscode-foreground)", font: "inherit", fontSize: Math.min(11, size / 2),
           outline: isActive ? "2px solid var(--vscode-focusBorder, #007fd4)" : undefined, outlineOffset: -2, cursor: "pointer",
           // A broken rule: a red frame, so it reads apart from the red of a cycle's upward cells.
-          boxShadow: broken ? "inset 0 0 0 2px var(--vscode-errorForeground, #f14c4c)" : undefined,
+          boxShadow: broken ? "inset 0 0 0 2px var(--vscode-errorForeground, #f14c4c)" : warningFrame,
         }}
       >
         {size >= NUMBERS_FROM && cellText(cell)}
@@ -274,6 +280,7 @@ export function ArchitectureMatrix(props: Readonly<ArchitectureMatrixProps>): Re
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "2px 10px", borderBottom: "1px solid var(--vscode-widget-border)" }}>
         <span>
           Row imports column: N file pairs · <span style={{ color: "var(--vscode-errorForeground)" }}>red: above the diagonal (cycle)</span> · outlined: cycles
+          {undeclaredCells > 0 && <span style={{ color: "var(--vscode-editorWarning-foreground)" }}> · N!: undeclared C# project dependency</span>}
           {violations && Object.keys(violations).length > 0 && <span style={{ color: "var(--vscode-errorForeground)" }}> · red frame: breaks a rule</span>}
         </span>
         <label style={{ display: "flex", alignItems: "center", gap: 4 }}>

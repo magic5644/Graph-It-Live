@@ -5,7 +5,7 @@ const styleOf = (sheet: ReturnType<typeof buildArchitectureStylesheet>, selector
   (sheet.find(entry => "selector" in entry && entry.selector === selector) as { style: Record<string, unknown> } | undefined)?.style;
 
 const colors = {
-  foreground: "#111", background: "#222", border: "#333", edge: "#444", accent: "#555", error: "#666",
+  foreground: "#111", background: "#222", border: "#333", edge: "#444", accent: "#555", error: "#666", warning: "#888",
   findMatch: "rgb(1, 2, 3)", findMatchOpacity: 0.4, contrastBorder: "#777",
 };
 

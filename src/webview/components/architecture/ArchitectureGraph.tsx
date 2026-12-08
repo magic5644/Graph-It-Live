@@ -86,6 +86,7 @@ import { rasterizeSvg } from "./rasterizeSvg";
 import { parseColor, type Rgba, themeKindOf } from "./unitColors";
 import { isExtensionMessageOrigin } from "../../utils/messageOrigin";
 import { DiagramBreadcrumb } from "./DiagramBreadcrumb";
+import { DotnetFindingsPanel, findingsCounter } from "./DotnetFindings";
 import { DiagramTabs, diagramShownReport, focusSelectedTab, FollowToggle, largeUnitCycle, UnitCapBanner } from "./DiagramTabs";
 import { drawsAtCursor, FlowDiagramPanel, type FlowState, type FlowZoomMemory, NO_FLOW, pressFlowKeys, receiveFlow } from "./FlowDiagramPanel";
 import { ZOOM_KEYS, ZOOM_STEP, type ZoomAction, ZoomControls } from "./ZoomControls";
@@ -193,6 +194,12 @@ function renderedReport(
     legendNotes: textsOf('[aria-label="Legend notes"] li'),
     legendGroups: textsOf("[data-unit-group]"),
     projectWarningBanner: document.querySelector("[data-project-warnings]")?.textContent ?? undefined,
+    dotnetFindings: {
+      counter: document.querySelector("[data-findings-count]")?.textContent ?? undefined,
+      undeclaredRows: document.querySelectorAll("[data-undeclared-finding]").length,
+      unusedRows: document.querySelectorAll("[data-unused-finding]").length,
+      note: document.querySelector("[data-unused-note]")?.textContent ?? undefined,
+    },
     unitCapNote: document.querySelector("[data-unit-cap]")?.textContent ?? undefined,
     unitsHeader: document.querySelector("[data-units-header]")?.textContent ?? undefined,
     rulesError: document.querySelector("[data-rules-error]")?.textContent ?? undefined,
@@ -420,6 +427,7 @@ function themeColors() {
     edge: cssVar("--vscode-editorLineNumber-foreground", "#858585"),
     accent: cssVar("--vscode-focusBorder", "#007fd4"),
     error: cssVar("--vscode-errorForeground", "#f14c4c"),
+    warning: cssVar("--vscode-editorWarning-foreground", "#cca700"),
     findMatch: `rgb(${findMatch.r}, ${findMatch.g}, ${findMatch.b})`,
     findMatchOpacity: Math.max(0.35, findMatch.a),
     contrastBorder: cssVar("--vscode-contrastBorder", "#6fc3df"),
@@ -495,11 +503,17 @@ function UnitsSummary({ summary, minImports, onCycle }: Readonly<UnitsSummaryPro
   if (!level) return null;
   const hidden = hiddenUnitEdgeCount(level, minImports, summary.rules);
   const declared = declaredEdgeCounts(level).total;
+  const findings = findingsCounter(level.dotnetReferences);
   const cycles = `${plural(level.cycles, "cycle")}${level.unitsFrom === "elements" ? " between declared elements" : ""}`;
   return (
     <span>
       <UnitsSource summary={summary} />
         {" · "}{plural(level.layerCount, "layer")}{" · "}
+        {findings.undeclared + findings.unused > 0 && (
+          <span data-findings-count title="C# projects: undeclared dependencies and unused ProjectReferences (low confidence); list below the header">
+            {findings.undeclared} undeclared · {findings.unused} unused refs{" · "}
+          </span>
+        )}
         {declared > 0 && <span data-declared-count title="ProjectReference edges no code use backs">{plural(level.unitEdges.length, "edge")} ({declared} declared only){" · "}</span>}
         <span style={{ color: level.upwardEdges > 0 ? RED : undefined }} title="Unit edges to a unit on the same or a higher layer">{level.upwardEdges} upward</span>
         {" · "}
@@ -546,6 +560,7 @@ function UnitLegend({ summary, onUnit, legendRef, roleFilter, onRole }: Readonly
 }>) {
   const units = summary.units?.units ?? [];
   const declaredShown = summary.units !== undefined && declaredEdgeCounts(summary.units).total > 0;
+  const undeclaredShown = (summary.units?.dotnetReferences?.undeclared.length ?? 0) > 0;
   return (
     <details
       ref={legendRef} open
@@ -559,6 +574,7 @@ function UnitLegend({ summary, onUnit, legendRef, roleFilter, onRole }: Readonly
       {summary.units && <RoleLegend roleCounts={summary.units.roleCounts} roleFilter={roleFilter} onRole={onRole} />}
       <ul aria-label="Legend notes" style={{ listStyle: "none", padding: 0, margin: "2px 0", color: "var(--vscode-descriptionForeground)" }}>
         <li>Dashed border: role inferred (hover for the evidence)</li>
+        {undeclaredShown && <li>Thick edge &quot;! N · undeclared&quot;: a C# project uses another with no ProjectReference path (hover for the fix)</li>}
         {declaredShown && <li>Dotted edge &quot;ref&quot;: declared ProjectReference, not seen in code</li>}
         {summary.units?.rules && <li>Red dashed edge, &quot;breaks rule&quot;: new violation of a declared rule (hover an edge for its rules)</li>}
       </ul>
@@ -656,16 +672,21 @@ function RulesPanel({ rules, onRule }: Readonly<{ rules: ArchitectureRulesView; 
   );
 }
 
-/** .NET project files the reader skipped: one banner, the first file in it, every file one line each after Show all. */
+/** The whole-workspace entry of a .NET warning (no file of its own): a note, not a skipped project file. */
+const WORKSPACE_NOTE = ".";
+
+/** .NET project files the reader skipped: one banner, the first file in it, every file one line each after Show all; workspace notes (C# files in no project) follow as plain lines. */
 function ProjectWarningsBanner({ warnings }: Readonly<{ warnings: ProjectFileWarning[] | undefined }>) {
   const [all, setAll] = useState(false);
   if (!warnings?.length) return null;
-  const [first] = warnings;
+  const files = warnings.filter((warning) => warning.file !== WORKSPACE_NOTE);
+  const notes = warnings.filter((warning) => warning.file === WORKSPACE_NOTE);
   return (
     <div data-config-warning data-project-warnings style={{ ...bannerStyle, display: "block" }}>
-      {plural(warnings.length, "project file")} skipped: {first.file} ({first.reason})
-      {warnings.length > 1 && <>{" · "}<button type="button" onClick={() => setAll(!all)} style={linkStyle}>{all ? "hide" : "show all"}</button></>}
-      {all && <ul style={{ margin: "2px 0", paddingLeft: 16 }}>{warnings.map((warning) => <li key={`${warning.file}:${warning.reason}`}>{warning.file}: {warning.reason}</li>)}</ul>}
+      {files.length > 0 && <>{plural(files.length, "project file")} skipped: {files[0].file} ({files[0].reason})</>}
+      {files.length > 1 && <>{" · "}<button type="button" onClick={() => setAll(!all)} style={linkStyle}>{all ? "hide" : "show all"}</button></>}
+      {all && <ul style={{ margin: "2px 0", paddingLeft: 16 }}>{files.map((warning) => <li key={`${warning.file}:${warning.reason}`}>{warning.file}: {warning.reason}</li>)}</ul>}
+      {notes.map((note) => <div key={note.reason} data-project-note>{note.reason}</div>)}
     </div>
   );
 }
@@ -736,6 +757,7 @@ function SummaryHeader({ summary, level, onShowMore, unit, minImports, onRefresh
       </div>
       {summary.rules && <RulesPanel rules={summary.rules} onRule={onRule} />}
       {unitsLevel && <ProjectWarningsBanner warnings={summary.units?.projectWarnings} />}
+      {unitsLevel && <DotnetFindingsPanel findings={summary.units?.dotnetReferences} units={summary.units?.units ?? []} />}
       {context.truncated && (
         <div style={bannerStyle}>Only the first {context.maxFiles} files were analysed (maxFiles).</div>
       )}

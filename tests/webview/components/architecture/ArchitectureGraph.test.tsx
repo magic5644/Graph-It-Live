@@ -1246,6 +1246,59 @@ describe("ArchitectureGraph", () => {
       });
     });
 
+    describe("undeclared C# project dependencies (#898)", () => {
+      const findingsLevel = (): ArchitectureSummaryMessage => {
+        const [web, core] = withUnits.units!.units;
+        return {
+          ...withUnits,
+          units: {
+            ...withUnits.units!,
+            units: [{ ...web, projectFile: "apps/web/Web.csproj" }, core],
+            unitEdges: [{ from: "apps/web", to: "packages/core", fileEdgeCount: 4, undeclaredFileEdgeCount: 3, kind: "down" }],
+            cycles: 0,
+            cycleUnits: [],
+            dotnetReferences: {
+              undeclared: [{ sourceProject: "apps/web", targetProject: "packages/core", declaredIn: "apps/web/Web.csproj", fileEdgeCount: 3, confidence: "high", example: { source: "apps/web/a.cs", target: "packages/core/b.cs", line: 4 } }],
+              unused: [{ sourceProject: "apps/web", targetProject: "tools/x", declaredIn: "apps/web/Web.csproj", confidence: "low" }],
+            },
+          },
+        };
+      };
+
+      it("draws a thick labelled edge, counts findings in the header, adds a legend note, lists them, and reports it", async () => {
+        const postMessage = await setup(findingsLevel());
+        const edge = edgeById("edge-1-2")!;
+        expect(edge.data("label")).toBe("! 3 · undeclared");
+        expect(edge.data("tooltip")).toContain("Fix: add a ProjectReference to @ws/core in apps/web/Web.csproj");
+        expect(document.querySelector("[data-findings-count]")?.textContent).toBe("1 undeclared · 1 unused refs · ");
+        expect(screen.getByRole("list", { name: "Legend notes" }).textContent).toContain("Thick edge \"! N · undeclared\"");
+        expect(document.querySelector("[data-dotnet-findings]")?.textContent).toContain("1 undeclared · 1 unused (low confidence)");
+        expect(document.querySelectorAll("[data-undeclared-finding]")).toHaveLength(1);
+        expect(document.querySelectorAll("[data-unused-finding]")).toHaveLength(1);
+        expect(lastOf(postMessage, "architectureRendered")?.legendNotes?.join("\n")).toContain("! N · undeclared");
+      });
+
+      it("says C# files outside every project as a note, not as a skipped project file, and keeps a skipped file's wording", async () => {
+        const level = findingsLevel();
+        const note = { file: ".", reason: "8 C# file(s) belong to no project, resolved against the whole workspace" };
+        await setup({ ...level, units: { ...level.units!, projectWarnings: [note] } });
+        expect(document.querySelector("[data-project-warnings]")?.textContent).toBe(note.reason);
+        cleanup();
+        await setup({ ...level, units: { ...level.units!, projectWarnings: [{ file: "bad/Bad.csproj", reason: "malformed" }, note] } });
+        const banner = document.querySelector("[data-project-warnings]")!;
+        expect(banner.textContent).toBe(`1 project file skipped: bad/Bad.csproj (malformed)${note.reason}`);
+        expect(banner.querySelector("[data-project-note]")?.textContent).toBe(note.reason);
+        expect(screen.queryByRole("button", { name: "show all" })).toBeNull();
+      });
+
+      it("shows nothing of it on a level without findings", async () => {
+        await setup(withUnits);
+        expect(document.querySelector("[data-findings-count]")).toBeNull();
+        expect(document.querySelector("[data-dotnet-findings]")).toBeNull();
+        expect(screen.getByRole("list", { name: "Legend notes" }).textContent).not.toContain("undeclared");
+      });
+    });
+
     it("draws the units in layers with their counts and legend, and reports them", async () => {
       const postMessage = await setup(unseen());
       expect(elk.runner.layout).toHaveBeenCalledOnce();

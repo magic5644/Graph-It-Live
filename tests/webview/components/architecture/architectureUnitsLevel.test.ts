@@ -31,7 +31,7 @@ import {
 import { applyElkLayout, applyRoutes, toElkGraph } from "@/webview/components/architecture/elkLayout";
 import { buildArchitectureStylesheet } from "@/webview/components/cytoscape/CytoscapeTheme";
 
-const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
+const colors = { foreground: "#fff", background: "#000", border: "#888", edge: "#888", accent: "#08f", error: "#f00", warning: "#cca700", findMatch: "rgb(234, 92, 0)", findMatchOpacity: 0.4, contrastBorder: "#6fc3df" };
 
 // web → ui → core ↔ types (cycle), web → core; tool stands alone. Groups: web/pages (1), ui (2), core (3), types (4), tool (5).
 const units: ArchitectureUnitLevel = {

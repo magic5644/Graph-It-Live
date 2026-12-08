@@ -423,7 +423,8 @@ export function applyMinImports(cy: Core, minImports: number): number {
       // threshold, unit edges beyond the cap (`capped`) are the weak ones.
       // A declared edge has no count: the filter and the cap never hide it.
       const weak = minImports > 1 ? edge.data("fileEdgeCount") < minImports : edge.data("capped") === true;
-      edge.toggleClass("weak", !edge.data("fileEdge") && edge.data("declared") !== true && weak);
+      // An undeclared C# dependency is a finding, not a weak relation: the filter never hides it either.
+      edge.toggleClass("weak", !edge.data("fileEdge") && edge.data("declared") !== true && edge.data("undeclared") !== true && weak);
     });
   });
   return cy.edges().filter((edge) => !edge.data("fileEdge") && !edge.hasClass("weak") && !edge.hasClass("hidden")).length;
@@ -535,7 +536,11 @@ interface RankedEdge {
   fileEdgeCount: number;
   kind?: ArchitectureUnitEdgeKind;
   origin?: UnitEdgeOrigin;
+  undeclaredFileEdgeCount?: number;
 }
+
+/** File pairs of a unit edge between C# projects with no ProjectReference path (#898); the field is absent without .NET. */
+export const undeclaredCount = (edge: Pick<ArchitectureUnitEdge, "undeclaredFileEdgeCount">) => edge.undeclaredFileEdgeCount ?? 0;
 
 /** A ProjectReference with no observed use: no count, so no filter or cap applies. */
 export const isDeclaredOnly = (edge: Pick<ArchitectureUnitEdge, "origin">) => edge.origin === "declared";
@@ -552,7 +557,7 @@ function cappedKeys(edges: readonly RankedEdge[], nodes: number): Set<string> {
   const cap = UNIT_EDGES_PER_UNIT * nodes;
   return new Set(edges
     .toSorted((left, right) => right.fileEdgeCount - left.fileEdgeCount)
-    .filter((edge, rank) => rank >= cap && edge.kind === "down" && !isDeclaredOnly(edge))
+    .filter((edge, rank) => rank >= cap && edge.kind === "down" && !isDeclaredOnly(edge) && undeclaredCount(edge) === 0)
     .map((edge) => edge.key));
 }
 
@@ -745,6 +750,20 @@ function declaredData(data: ArchitectureElement["data"], edge: ArchitectureUnitE
   return { declared: true, label: "ref", width: 1, tooltip: `${data.fromName} → ${data.toName}\n${line}\nNo observed code use` };
 }
 
+/** What an undeclared edge adds to its tooltip: the pairs and the fix, the project file that must gain the ProjectReference. */
+function undeclaredLines(level: ArchitectureUnitLevel, edge: ArchitectureUnitEdge): string {
+  const count = undeclaredCount(edge);
+  if (count === 0) return "";
+  const finding = level.dotnetReferences?.undeclared.find((entry) => entry.sourceProject === edge.from && entry.targetProject === edge.to);
+  const file = finding?.declaredIn ?? level.units.find((unit) => unit.key === edge.from)?.projectFile ?? "the project file";
+  const medium = finding?.confidence === "medium" ? " (medium confidence: a build file or import may already add it)" : "";
+  return `\nUndeclared: ${plural(count, "file pair")} with no ProjectReference path\nFix: add a ProjectReference to ${unitName(level, edge.to)} in ${file}${medium}`;
+}
+
+/** Undeclared edges: `! N · undeclared` (the sign and the word, never colour alone); thick in the theme. */
+const undeclaredData = (edge: ArchitectureUnitEdge): ArchitectureElement["data"] =>
+  undeclaredCount(edge) === 0 ? {} : { undeclared: true, undeclaredFileEdgeCount: undeclaredCount(edge), label: `! ${undeclaredCount(edge)} · undeclared` };
+
 function decorateUnits(elements: ArchitectureElement[], level: ArchitectureUnitLevel): ArchitectureElement[] {
   const idOf = new Map(level.units.map((entry, index) => [entry.key, index + 1]));
   const edgeOf = new Map(level.unitEdges.map((edge) => [`edge-${idOf.get(edge.from)}-${idOf.get(edge.to)}`, edge]));
@@ -774,12 +793,12 @@ function decorateUnits(elements: ArchitectureElement[], level: ArchitectureUnitL
     return {
       ...element,
       data: {
-        ...element.data, ...declaredData(element.data, edge), unitEdge: true, fromUnit: edge.from, toUnit: edge.to, kind: edge.kind,
+        ...element.data, ...declaredData(element.data, edge), ...undeclaredData(edge), unitEdge: true, fromUnit: edge.from, toUnit: edge.to, kind: edge.kind,
         ...(edge.cycleKind === undefined ? {} : { cycleKind: edge.cycleKind }),
         ...(edge.typeOnlyEdgeCount !== undefined && edge.typeOnlyEdgeCount === edge.fileEdgeCount ? { typeOnly: true } : {}),
         capped: capped.has(`${edge.from}\0${edge.to}`),
         ...edgeRuleData(edge.rules),
-        tooltip: `${declaredData(element.data, edge).tooltip ?? element.data.tooltip}${cycleNote} · click files${ruleLines("Rules:", edge.rules)}`,
+        tooltip: `${declaredData(element.data, edge).tooltip ?? element.data.tooltip}${cycleNote} · click files${undeclaredLines(level, edge)}${ruleLines("Rules:", edge.rules)}`,
       },
     };
   });
@@ -1002,6 +1021,8 @@ export function measureUnitLevel(cy: Core, background?: Rgba) {
     inferredRoleBorders: units.filter((node) => node.style("border-style") === "dashed").length,
     ruledEdges: drawn.filter((edge) => edge.data("ruled") === true).length,
     declaredEdges: drawn.filter((edge) => edge.data("declared") === true && edge.style("line-style") === "dotted" && edge.style("label") === "ref").length,
+    undeclaredEdges: drawn.filter((edge) => edge.data("undeclared") === true && edge.style("line-style") === "solid" && Number.parseFloat(edge.style("width")) >= 4
+      && String(edge.style("label")).startsWith("! ")).length,
     shownUnits: units.not(".filtered").length,
   };
 }

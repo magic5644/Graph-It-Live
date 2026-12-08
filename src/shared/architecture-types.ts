@@ -472,6 +472,8 @@ export interface ArchitectureRenderedCommand {
     inferredRoleBorders?: number;
     /** Drawn dotted `ref` edges: ProjectReferences no code use backs. */
     declaredEdges?: number;
+    /** Drawn thick `! N · undeclared` edges: C# projects using another with no ProjectReference path (#898). */
+    undeclaredEdges?: number;
     /** Drawn unit edges carrying the declared rules that check them. */
     ruledEdges?: number;
   };
@@ -487,6 +489,8 @@ export interface ArchitectureRenderedCommand {
   legendGroups?: string[];
   /** The project-file warning banner, as drawn (undefined without one). */
   projectWarningBanner?: string;
+  /** The header's C# findings counter (`K undeclared · L unused refs`) and the rows of the findings list, as drawn (#898). */
+  dotnetFindings?: { counter?: string; undeclaredRows: number; unusedRows: number; note?: string };
   /** The unit cap message, as drawn. */
   unitCapNote?: string;
   /** Where the units come from, as the header says it (declared elements, detected projects, refused config). */
