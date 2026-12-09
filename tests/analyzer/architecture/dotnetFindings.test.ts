@@ -133,6 +133,27 @@ describe("workspaceUnits: C# findings", () => {
     expect(full).toEqual(skipped);
   });
 
+  it("a root project's undeclared finding names the unit of its unit edge", async () => {
+    write("R.csproj", csproj());
+    write("B/B.csproj", csproj());
+    const graph = await graphOf({ "r.cs": ["B/b.cs"], "B/b.cs": [] });
+    const { units } = workspaceUnits(graph, root);
+    const finding = units.dotnetReferences!.undeclared[0];
+    const edge = units.unitEdges.find((item) => item.from === finding.sourceProject && item.to === finding.targetProject);
+    expect(edge?.undeclaredFileEdgeCount).toBe(1);
+  });
+
+  it("skips the unused pass above 5000 references and says so", async () => {
+    const files: Record<string, string[]> = {};
+    for (let i = 0; i < 100; i += 1) {
+      write(`p${i}/p${i}.csproj`, csproj(...Array.from({ length: 52 }, (_, k) => `../p${(i + k + 1) % 100}/p${(i + k + 1) % 100}.csproj`)));
+      files[`p${i}/c.cs`] = [];
+    }
+    const { units } = workspaceUnits(await graphOf(files), root);
+    expect(units.dotnetReferences?.unused ?? []).toEqual([]);
+    expect(units.projectWarnings?.some((warning) => warning.reason.includes("5200 project references: unused references were not computed (limit 5000)"))).toBe(true);
+  });
+
   it("flags an unused reference and keeps the exit-neutral shape (no rules, no check)", async () => {
     write("A/A.csproj", csproj("../B/B.csproj", "../C/C.csproj"));
     write("B/B.csproj", csproj());

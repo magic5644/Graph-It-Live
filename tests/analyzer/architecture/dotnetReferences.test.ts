@@ -114,11 +114,11 @@ describe("undeclared references", () => {
     expect(findings(["A/a.cs", "S/s.cs"], [["A/a.cs", "S/s.cs"]]).undeclared).toEqual([]);
   });
 
-  it("names the root project \".\"", () => {
+  it("names the root project like its unit, (root)", () => {
     write("R.csproj", project());
     write("B/B.csproj", project());
     const [found] = findings(["r.cs", "B/b.cs"], [["r.cs", "B/b.cs"]]).undeclared;
-    expect(found.sourceProject).toBe(".");
+    expect(found.sourceProject).toBe("(root)");
     expect(found.declaredIn).toBe("R.csproj");
   });
 
@@ -214,5 +214,31 @@ describe("unused references of a project with no outgoing edge (#898)", () => {
     expect(dotnetReferenceFindings([], owners, graph).unused).toEqual([]);
     expect(dotnetReferenceFindings([], owners, graph, { ownedFiles: ["A/A.cs", "B/B.cs"] }).unused.map((item) => item.sourceProject)).toEqual(["A"]);
     expect(dotnetReferenceFindings([], owners, graph, { ownedFiles: ["A/A.cs"], unused: false }).unused).toEqual([]);
+  });
+});
+
+describe("hostile reference graphs (CWE-400, #898)", () => {
+  it("400 projects each referencing all the others: 20 000 references are read, the rest is warned about, the unused pass is skipped fast", () => {
+    for (let i = 0; i < 400; i += 1) {
+      const refs = Array.from({ length: 400 }, (_, j) => (j === i ? "" : `<ProjectReference Include="../p${j}/p${j}.csproj"/>`)).join("");
+      write(`p${i}/p${i}.csproj`, `<Project Sdk="Microsoft.NET.Sdk">${refs}</Project>`);
+    }
+    const start = Date.now();
+    const graph = readDotnetGraph(root);
+    const files = Array.from({ length: 400 }, (_, i) => `p${i}/c${i}.cs`);
+    const found = dotnetReferenceFindings([], createFileOwners(graph, files), graph, { ownedFiles: files });
+    expect(graph.refs).toHaveLength(20_000);
+    expect(graph.warnings.some((warning) => warning.reason.includes("project references not read (limit 1000 per project, 20000 in all)"))).toBe(true);
+    expect(found.unused).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+
+  it("an unused reference is still found next to a needed one (grouped by source)", () => {
+    write("A/A.csproj", project("../B/B.csproj", "../C/C.csproj"));
+    write("B/B.csproj", project("../C/C.csproj"));
+    write("C/C.csproj", project());
+    // A uses C only: A -> B is unused (B's closure holds C, reached through A -> C too).
+    const result = findings(["A/a.cs", "C/c.cs", "B/b.cs"], [["A/a.cs", "C/c.cs"]]);
+    expect(result.unused.map((item) => `${item.sourceProject}->${item.targetProject}`)).toEqual(["A->B"]);
   });
 });

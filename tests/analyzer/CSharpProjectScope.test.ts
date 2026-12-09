@@ -1,11 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createFileOwners } from "@/analyzer/architecture/dotnetFileOwners";
+import { dotnetReferenceFindings } from "@/analyzer/architecture/dotnetReferences";
+import { getDotnetGraph } from "@/analyzer/architecture/dotnetProjects";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
 import { LanguageService } from "@/analyzer/LanguageService";
 import { Spider } from "@/analyzer/Spider";
 import { normalizePath } from "@/shared/path";
-import { coldEdges, forwardEdges, removeCopies, tempFolder, writeFiles } from "./csharpHarness";
+import { coldEdges, csFiles as csFilesOf, forwardEdges, removeCopies, tempFolder, writeFiles } from "./csharpHarness";
 
 /** #898: a name binds among the projects of the file (owners + ProjectReference closure) first; the whole workspace second. */
 const project = (references: string[] = []) =>
@@ -24,6 +27,9 @@ const LAYOUT: Record<string, string> = {
   "loner/Loner.cs": "using N;\nnamespace Loner;\npublic class Loner { Lib2 x; }\n",
   "lib/Lib2.cs": "namespace N;\npublic class Lib2 { }\n",
 };
+
+const relatives = (root: string, files: readonly string[]) => files.map((file) => normalizePath(path.relative(root, file))).sort();
+const EVERY_CS = ["app/Use.cs", "lib/Lib2.cs", "lib/Some.cs", "loner/Loner.cs", "other/Some.cs"];
 
 describe("C# project scope (#898)", { timeout: 60_000 }, () => {
   const spiders: Spider[] = [];
@@ -87,6 +93,19 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
     expect(spider.getFilesOutsideProjects()).toEqual({ count: 0, examples: [] });
   });
 
+  it("a .NET model with no indexed .cs gives count 0, never the absent field of a workspace with no project", () => {
+    const root = tempFolder();
+    writeFiles(root, LAYOUT);
+    const notIndexed = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+    spiders.push(notIndexed);
+    expect(notIndexed.getFilesOutsideProjects()).toEqual({ count: 0, examples: [] });
+    const noCs = tempFolder();
+    writeFiles(noCs, { "App/App.csproj": project() });
+    const empty = new Spider({ rootDir: noCs, extensionPath: process.cwd(), enableReverseIndex: false });
+    spiders.push(empty);
+    expect(empty.getFilesOutsideProjects()).toEqual({ count: 0, examples: [] });
+  });
+
   describe("a .csproj event", () => {
     it("re-resolves the files whose scope changed, and the result equals a cold build", async () => {
       const { root, spider } = await indexed({ ...LAYOUT, "app/App.csproj": project(["../lib/Lib.csproj", "../other/Other.csproj"]) });
@@ -131,7 +150,7 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
       await parser.parseImports(path.join(root, "app/Use.cs"));
       // A fresh scan is an untrusted baseline: the first project event returns every file, the second none.
       const first = await parser.affectedBy(path.join(root, "app/App.csproj"));
-      expect(first).toHaveLength(5);
+      expect(relatives(root, first)).toEqual(EVERY_CS);
       expect(await parser.affectedBy(path.join(root, "app/App.csproj"))).toEqual([]);
     });
 
@@ -145,7 +164,7 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
 
       const restored = new CSharpParser(root, process.cwd());
       expect(restored.restoreDeclarations(saved as string)).toBe(true);
-      expect(await restored.affectedBy(path.join(root, "app/App.csproj"))).toHaveLength(5);
+      expect(relatives(root, await restored.affectedBy(path.join(root, "app/App.csproj")))).toEqual(EVERY_CS);
       expect(await restored.affectedBy(path.join(root, "app/App.csproj"))).toEqual([]);
     });
 
@@ -206,5 +225,54 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
     spiders.push(again);
     await again.buildFullIndex();
     expect(again.getFilesOutsideProjects()?.count).toBe(1);
+  });
+
+  describe("compile items and shared files", () => {
+    it("a Compile edit that moves a declaring file without a scope change equals a cold build", async () => {
+      const { root, spider } = await indexed({ ...LAYOUT });
+      expect(await edgesOf(spider, root, "app/Use.cs")).toEqual(["app/Use.cs -> lib/Some.cs [N.Some]"]);
+      // lib/Some.cs leaves lib and other/Some.cs joins it: app still sees {app, lib}, but the declaring sites changed.
+      writeFiles(root, { "lib/Lib.csproj": '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Remove="Some.cs" /><Compile Include="../other/Some.cs" /></ItemGroup></Project>\n' });
+      await spider.reanalyzeDependentsOf(path.join(root, "lib/Lib.csproj"), "change");
+      const cold = await coldEdges(root);
+      expect(await forwardEdges(spider, root)).toEqual(cold.forward);
+      expect(await edgesOf(spider, root, "app/Use.cs")).toEqual([]);
+      expect((await spider.getUnresolvedImports())?.filter((item) => item.ambiguous).map((item) => normalizePath(path.relative(root, item.importer)))).toContain("app/Use.cs");
+    });
+
+    it("a linked file with two owners sees the union of their closures (two namesakes: ambiguous), a one-owner file only its own", async () => {
+      const link = (ref: string) => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="${ref}" /><Compile Include="../shared/Shared.cs" /></ItemGroup></Project>\n`;
+      const files: Record<string, string> = {
+        "lib1/Lib1.csproj": project(),
+        "lib1/Some.cs": some,
+        "lib2/Lib2.csproj": project(),
+        "lib2/Some.cs": some,
+        "p1/P1.csproj": link("../lib1/Lib1.csproj"),
+        "p1/Own.cs": use,
+        "p2/P2.csproj": link("../lib2/Lib2.csproj"),
+        "shared/Shared.cs": "using N;\nnamespace Shared;\npublic class Shared { Some s; }\n",
+      };
+      const { root, spider } = await indexed(files);
+      expect(await edgesOf(spider, root, "p1/Own.cs")).toEqual(["p1/Own.cs -> lib1/Some.cs [N.Some]"]);
+      expect(await edgesOf(spider, root, "shared/Shared.cs")).toEqual([]);
+      const ambiguous = (await spider.getUnresolvedImports())?.filter((item) => item.ambiguous) ?? [];
+      expect(ambiguous.map((item) => normalizePath(path.relative(root, item.importer)))).toEqual(["shared/Shared.cs"]);
+      expect(await forwardEdges(spider, root)).toEqual((await coldEdges(root)).forward);
+    });
+
+    it("a framework name (Task) also declared in a project nobody references gives no edge and no undeclared finding", async () => {
+      const files: Record<string, string> = {
+        "app/App.csproj": project(),
+        "app/Work.cs": "using System.Threading.Tasks;\nnamespace App;\npublic class Work { Task t; }\n",
+        "other/Other.csproj": project(),
+        "other/Task.cs": "namespace Other;\npublic class Task { }\n",
+      };
+      const { root, spider } = await indexed(files);
+      const edges = (await Promise.all(csFilesOf(root).map(async (file) => (await spider.analyze(path.join(root, file))).map((dep) => ({ source: file, target: normalizePath(path.relative(root, dep.path)) }))))).flat();
+      const graph = getDotnetGraph(root);
+      const found = dotnetReferenceFindings(edges, createFileOwners(graph, csFilesOf(root)), graph, { ownedFiles: csFilesOf(root) });
+      expect(edges).toEqual([]);
+      expect(found.undeclared).toEqual([]);
+    });
   });
 });

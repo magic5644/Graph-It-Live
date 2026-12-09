@@ -128,7 +128,7 @@ describe("readDotnetGraph: .csproj references", () => {
   it("caps the references read per project, with one warning", () => {
     write("A/A.csproj", csproj(...Array.from({ length: 1002 }, (_, index) => `../P${index}/P${index}.csproj`)));
     const graph = readDotnetGraph(root);
-    expect(reasons(graph).filter((reason) => reason.includes("2 project references not read (limit 1000)"))).toHaveLength(1);
+    expect(reasons(graph).filter((reason) => reason.includes("2 project references not read (limit 1000 per project, 20000 in all)"))).toHaveLength(1);
   });
 });
 
