@@ -232,8 +232,10 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
         if (spentFrom === undefined || byCodeUnit(tripped.project.file, spentFrom.file) < 0) spentFrom = tripped.project;
       }
     }
+    // A Set: up to MAX_PROJECT_FILES projects can share one folder, `includes` per project would be quadratic (CWE-400).
+    const closestSet = new Set(closest);
     return [...new Set([...closest, ...events.keys()])].filter((project) => {
-      let owned = closest.includes(project) && project.compile.defaults && !underOutput(project, key);
+      let owned = closestSet.has(project) && project.compile.defaults && !underOutput(project, key);
       for (const item of (events.get(project) ?? []).toSorted((left, right) => left.order - right.order)) owned = item.op === "include";
       return owned;
     });
