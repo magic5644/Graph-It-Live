@@ -60,14 +60,26 @@ export function closureOf(graph: DotnetGraph, folder: string): ReadonlySet<strin
 /** The workspace root is "" in the project model; findings name it like its unit (`ROOT_UNIT`), so a finding matches its unit edge. */
 const label = (folder: string) => (folder === "" ? ROOT_UNIT : folder);
 
+const byFolders = new WeakMap<DotnetGraph, Map<string, DotnetProject[]>>();
+
+/** Projects of each folder, built once per graph (no scan of every project per pair). */
+function projectsIn(graph: DotnetGraph, folder: string): readonly DotnetProject[] {
+  let found = byFolders.get(graph);
+  if (found === undefined) {
+    found = Map.groupBy(graph.projects, (project) => project.folder);
+    byFolders.set(graph, found);
+  }
+  return found.get(folder) ?? [];
+}
+
 /** The `.csproj` of a folder: the first by code unit (a folder can hold several). */
 function projectFileOf(graph: DotnetGraph, folder: string): DotnetProject | undefined {
-  return graph.projects.filter((project) => project.folder === folder).toSorted((left, right) => byCodeUnit(left.file, right.file))[0];
+  return projectsIn(graph, folder).toSorted((left, right) => byCodeUnit(left.file, right.file))[0];
 }
 
 /** Something the reader cannot see may add a reference to this folder's projects: Directory.Build.props/targets, an `<Import>`, a refused reference. */
 function maybeHidden(graph: DotnetGraph, folder: string): boolean {
-  return graph.hasBuildProps(folder) || graph.projects.some((project) => project.folder === folder && (project.hasImport || project.incomplete));
+  return graph.hasBuildProps(folder) || projectsIn(graph, folder).some((project) => project.hasImport || project.incomplete);
 }
 
 interface Pair {
