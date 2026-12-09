@@ -20,7 +20,8 @@ const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\.ts$/, /^src\/analyzer\/spider\//, /[Ww]atcher[^/]*\.ts$/, /^tests\/vscode-e2e\//];
 // A C0 control character written as an escape, on a line that builds a path or writes a file: Windows refuses it in a file name.
 const WINDOWS_ILLEGAL = /\\(?:x[01][0-9a-fA-F]|u00[01][0-9a-fA-F])/;
-const PATH_CALL = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(|\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
+const PATH_JOIN = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(/;
+const FS_WRITE = /\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
 // Sonar issues per file content (git blob id): a new round re-analyses only the files it changed.
@@ -61,7 +62,7 @@ export function addedLines(diffText) {
 
 /** Lines added in test files that write a Windows-illegal file name. */
 export function windowsIllegalLines(diffText) {
-  return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && PATH_CALL.test(text)).map(({ file, line }) => `${file}:${line}`);
+  return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && (PATH_JOIN.test(text) || FS_WRITE.test(text))).map(({ file, line }) => `${file}:${line}`);
 }
 
 /** Sonar issues on added lines only: the new code SonarCloud judges a pull request on. */
@@ -116,79 +117,97 @@ function sonarLanguage(file) {
   return /\.[cm]?ts$/.test(file) ? 'ts' : 'js';
 }
 
-/** Local Sonar through the sonar CLI's MCP server, control file first, every changed code file (tests included). */
-async function checkSonar(files, base) {
-  const targets = files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts'));
-  if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
-  const addedByFile = new Map();
-  for (const { file, line } of addedLines(git('diff', '-U0', `${base}...HEAD`, '--', ...targets))) {
-    if (!addedByFile.has(file)) addedByFile.set(file, new Set());
-    addedByFile.get(file).add(line);
-  }
-  try {
-    tool('sonar', ['--version'], { stdio: 'ignore' });
-  } catch {
-    return { ok: false, detail: 'sonar CLI not found: install sonarqube-cli, or pass --skip sonar=<reason>' };
-  }
-  writeFileSync(path.join(ROOT, SONAR_CONTROL), SONAR_CONTROL_CODE);
+/** A JSON-RPC session with the sonar CLI's MCP server (analysis toolset): `issuesOf(file)` returns its issues, or null. */
+function openSonarSession() {
   const child = spawn('sonar', ['run', 'mcp', '--transport', 'stdio', '--toolsets', 'analysis'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'ignore'] }); // NOSONAR: S4036, local developer tool
   const pending = new Map();
   let buffer = '';
   let id = 0;
+  const deliver = (line) => {
+    try {
+      const message = JSON.parse(line);
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+    } catch {
+      // not a JSON-RPC line
+    }
+  };
   child.stdout.on('data', (data) => {
     buffer += data;
     for (let i = buffer.indexOf('\n'); i >= 0; i = buffer.indexOf('\n')) {
-      const line = buffer.slice(0, i);
+      deliver(buffer.slice(0, i));
       buffer = buffer.slice(i + 1);
-      try {
-        const message = JSON.parse(line);
-        pending.get(message.id)?.(message);
-        pending.delete(message.id);
-      } catch {
-        // not a JSON-RPC line
-      }
     }
   });
+  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   const rpc = (method, params) => new Promise((resolve) => {
     id += 1;
     pending.set(id, resolve);
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    send({ id, method, params });
   });
   const issuesOf = async (file) => {
     const reply = await rpc('tools/call', { name: 'analyze_code_snippet', arguments: { language: sonarLanguage(file), filePath: file, scope: TEST_FILE.test(file) ? 'TEST' : 'MAIN' } });
-    const text = reply.result?.content?.map((part) => part.text).join('') ?? '';
     try {
-      const parsed = JSON.parse(text);
+      const parsed = JSON.parse(reply.result?.content?.map((part) => part.text).join('') ?? '');
       return Array.isArray(parsed) ? parsed : (parsed.issues ?? null);
     } catch {
       return null;
     }
   };
+  const ready = rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'aidd-prepush', version: '1' } })
+    .then(() => send({ method: 'notifications/initialized' }));
+  return { ready, issuesOf, close: () => child.kill() };
+}
+
+/** Issues of one file, from the per-blob cache or the session (then cached). */
+async function cachedIssues(file, issuesOf) {
+  const blob = git('rev-parse', 'HEAD:' + file);
+  const cached = path.join(SONAR_CACHE, `${blob}-${TEST_FILE.test(file) ? 'test' : 'main'}.json`);
+  if (existsSync(cached)) return JSON.parse(readFileSync(cached, 'utf8'));
+  const issues = await issuesOf(file);
+  if (issues !== null) {
+    mkdirSync(SONAR_CACHE, { recursive: true });
+    writeFileSync(cached, JSON.stringify(issues));
+  }
+  return issues;
+}
+
+const describeIssue = (file, issue) => `${file}:${issue.textRange?.startLine ?? issue.startLine ?? '?'} ${issue.ruleKey ?? issue.rule} ${issue.primaryMessage ?? issue.message}`;
+
+/** Local Sonar, control file first, every changed code file (tests included), issues on added lines only. */
+async function checkSonar(files, base) {
+  const targets = files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts'));
+  if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
   try {
-    await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'aidd-prepush', version: '1' } });
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    tool('sonar', ['--version'], { stdio: 'ignore' });
+  } catch {
+    return { ok: false, detail: 'sonar CLI not found: install sonarqube-cli, or pass --skip sonar=<reason>' };
+  }
+  const addedByFile = new Map();
+  for (const { file, line } of addedLines(git('diff', '-U0', `${base}...HEAD`, '--', ...targets))) {
+    if (!addedByFile.has(file)) addedByFile.set(file, new Set());
+    addedByFile.get(file).add(line);
+  }
+  writeFileSync(path.join(ROOT, SONAR_CONTROL), SONAR_CONTROL_CODE);
+  const session = openSonarSession();
+  try {
+    await session.ready;
     // Analyzers download on the first run: retry the control until it reports its issues (at most ~3 min).
     let control = null;
     for (let attempt = 0; attempt < 18 && (control?.length ?? 0) === 0; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 10_000)); // NOSONAR: sequential wait for analyzers is intended
-      control = await issuesOf(SONAR_CONTROL); // NOSONAR: sequential retry is intended
+      control = await session.issuesOf(SONAR_CONTROL); // NOSONAR: sequential retry is intended
     }
     if ((control?.length ?? 0) === 0) return { ok: false, detail: 'Sonar control file reported no issue: analysis not trusted' };
     const findings = [];
     for (const file of targets) {
-      const blob = git('rev-parse', 'HEAD:' + file);
-      const cached = path.join(SONAR_CACHE, `${blob}-${TEST_FILE.test(file) ? 'test' : 'main'}.json`);
-      const issues = existsSync(cached) ? JSON.parse(readFileSync(cached, 'utf8')) : await issuesOf(file); // NOSONAR: one MCP session answers one call at a time
-      if (issues !== null && !existsSync(cached)) {
-        mkdirSync(SONAR_CACHE, { recursive: true });
-        writeFileSync(cached, JSON.stringify(issues));
-      }
+      const issues = await cachedIssues(file, session.issuesOf); // NOSONAR: one MCP session answers one call at a time
       if (issues === null) findings.push(`${file}: no analysis result`);
-      else for (const issue of newCodeIssues(issues, addedByFile.get(file) ?? new Set())) findings.push(`${file}:${issue.textRange?.startLine ?? issue.startLine ?? '?'} ${issue.ruleKey ?? issue.rule} ${issue.primaryMessage ?? issue.message}`);
+      else findings.push(...newCodeIssues(issues, addedByFile.get(file) ?? new Set()).map((issue) => describeIssue(file, issue)));
     }
     return { ok: findings.length === 0, detail: findings.length ? findings.join('; ') : `${targets.length} file(s), 0 issues on added lines (control: ${control.length} issues)` };
   } finally {
-    child.kill();
+    session.close();
     rmSync(path.join(ROOT, SONAR_CONTROL), { force: true });
   }
 }
