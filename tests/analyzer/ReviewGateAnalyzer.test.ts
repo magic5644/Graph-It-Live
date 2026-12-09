@@ -683,6 +683,14 @@ describe("mayBuildType", () => {
     ["a parameter with a default value", "export function f(r: Result = { a: 1 }) { return r; }\n"],
     ["a function type's parameter (whoever calls it builds the value)", "export function each(cb: (r: Result) => void) { cb({ a: 1 }); }\n"],
     ["a function type's parameter in a type argument", "const handlers: Array<(r: Result) => void> = [];\n"],
+    ["an empty container written an object literal with set", "const m = new Map<string, Result>();\nm.set('k', { a: 1 });\n"],
+    ["an empty container written an object literal with push", "const l = new Array<Result>();\nl.push({ a: 1 });\n"],
+    ["an empty container written by index", "const m = new Map<string, Result>();\nm['k'] = { a: 1 };\n"],
+    ["a container with entries", "const m = new Map<string, Result>([['k', { a: 1 }]]);\n"],
+    ["a container with no variable", "export const make = () => new Map<string, Result>();\n"],
+    ["a returned container with no clean empty container", "function f(): Map<string, Result> { return new Map(rows.map((r) => [r.k, { a: 1 }])); }\n"],
+    ["a field with a default value", "class S { r: Result = { a: 1 }; }\n"],
+    ["a field type in a function type", "interface S {\n  make: () => Result;\n}\n"],
   ])("counts %s as building the type", (_label, content) => {
     expect(mayBuildType(content, "Result", resultOnly)).toBe(true);
   });
@@ -702,6 +710,9 @@ describe("mayBuildType", () => {
     ["an optional, rest or constructor parameter", "class S { constructor(private readonly r?: Result) {} m(...rs: Result[]) {} }\n"],
     ["an arrow function's parameter", "const f = (r: Result) => r.a;\nlist.map((r: Result, i: number) => r.a + i);\n"],
     ["a generic method's parameter", "class S { put<K>(key: K, r: Result): void {} }\n"],
+    ["an interface field", "interface Holder {\n  readonly result?: Result;\n  other: Result[];\n}\n"],
+    ["an empty container whose values come from elsewhere", "const found = new Map<string, Result>();\nfound.set('k', value);\nlist.push({ file: 'a' });\n"],
+    ["a returned container next to such an empty container", "function f(): Map<string, Result> {\n  const found = new Map<string, Result>();\n  found.set('k', value);\n  return found;\n}\n"],
   ])("does not count %s", (_label, content) => {
     expect(mayBuildType(content, "Result", resultOnly)).toBe(false);
   });
