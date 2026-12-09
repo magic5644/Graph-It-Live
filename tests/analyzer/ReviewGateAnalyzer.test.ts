@@ -661,6 +661,7 @@ describe("ReviewGateAnalyzer - member-level impact", () => {
 });
 
 describe("mayBuildType", () => {
+  const SHAPE = { required: ["a"], all: ["a", "b", "c"] };
   /** `invoke` and `pair` only type their result: their type parameters type no parameter. */
   const resultOnly = (callee: string, index: number) => (callee === "invoke" && index === 0) || (callee === "pair" && index === 1);
 
@@ -689,10 +690,21 @@ describe("mayBuildType", () => {
     ["a container with entries", "const m = new Map<string, Result>([['k', { a: 1 }]]);\n"],
     ["a container with no variable", "export const make = () => new Map<string, Result>();\n"],
     ["a returned container with no clean empty container", "function f(): Map<string, Result> { return new Map(rows.map((r) => [r.k, { a: 1 }])); }\n"],
+    // The literal guard: a literal writing the type's required members makes every naming-only form count.
+    ["a write whose key holds a call", "const m = new Map<string, Result>();\nm.set(normalizePath(p), { a: 1 });\n"],
+    ["a literal written through a variable", "const m = new Map<string, Result>();\nconst o = { a: 1 };\nm.set(k, o);\n"],
+    ["a field of a type next to a literal of the type", "interface Ctx {\n  p: Result;\n}\nconst c: Ctx = { p: { a: 1 } };\n"],
+    ["a field of an inline type annotation", "const c: {\n  p: Result;\n} = { p: { a: 1 } };\n"],
+    ["a class field assigned later", "class K {\n  p: Result;\n  constructor() { this.p = { a: 1 }; }\n}\n"],
+    ["a returned container next to an unrelated clean container", "const seen = new Map<string, Result>();\nseen.set('k', value);\nfunction f(): Map<string, Result> { return new Map(rows.map((r) => [r.k, { a: 1 }])); }\n"],
+    ["a literal with a shorthand member", "const a = 1;\nconst r = { a };\nconst m = new Map<string, Result>();\nm.set('k', r);\n"],
+    ["a literal with a quoted key", "const m = new Map<string, Result>();\nm.set('k', { 'a': 1 });\n"],
+    ["a literal that spreads a value and writes a member", "const m = new Map<string, Result>();\nm.set('k', { ...base, b: 1 });\n"],
+    ["a literal with a computed key", "const m = new Map<string, Result>();\nm.set('k', { [KEY]: 1 });\n"],
     ["a field with a default value", "class S { r: Result = { a: 1 }; }\n"],
     ["a field type in a function type", "interface S {\n  make: () => Result;\n}\n"],
   ])("counts %s as building the type", (_label, content) => {
-    expect(mayBuildType(content, "Result", resultOnly)).toBe(true);
+    expect(mayBuildType(content, "Result", resultOnly, SHAPE)).toBe(true);
   });
 
   it.each([
@@ -713,8 +725,35 @@ describe("mayBuildType", () => {
     ["an interface field", "interface Holder {\n  readonly result?: Result;\n  other: Result[];\n}\n"],
     ["an empty container whose values come from elsewhere", "const found = new Map<string, Result>();\nfound.set('k', value);\nlist.push({ file: 'a' });\n"],
     ["a returned container next to such an empty container", "function f(): Map<string, Result> {\n  const found = new Map<string, Result>();\n  found.set('k', value);\n  return found;\n}\n"],
+    ["a spread that copies a value of the type", "const m = new Map<string, Result>();\nm.set('k', { ...base });\nm.set('j', { ...base, extra: 1 });\n"],
+    ["a destructuring that names the members", "const { a } = pick();\nconst m = new Map<string, Result>();\nm.set('k', value);\n"],
+    ["an import list that names the members", "import { a } from './x';\nconst m = new Map<string, Result>();\nm.set('k', value);\n"],
+    ["a call argument list", "const m = new Map<string, Result>();\nm.set(a, f(a, b));\n"],
+    // architectureUnits-like: other literals write other keys, a field and a map only name the type.
+    ["an architectureUnits-like file", [
+      "interface Graph {\n  projects: Result[];\n}",
+      "interface Assignment {\n  dotnet?: Graph;\n  readonly byUnit: Map<string, Result>;\n}",
+      "function build(g: Graph): Map<string, Result> {",
+      "  const found = new Map<string, Result>();",
+      "  for (const { folder } of g.projects) found.set(folder, value);",
+      "  return found;",
+      "}",
+      "export const unit = (name: string, folder: string) => ({ name, folder, files: [] });",
+      "",
+    ].join("\n")],
   ])("does not count %s", (_label, content) => {
-    expect(mayBuildType(content, "Result", resultOnly)).toBe(false);
+    expect(mayBuildType(content, "Result", resultOnly, SHAPE)).toBe(false);
+  });
+
+  it("counts every naming-only form when no required member is known", () => {
+    expect(mayBuildType("interface H {\n  r?: Result;\n}\n", "Result", resultOnly)).toBe(true);
+    expect(mayBuildType("interface H {\n  r?: Result;\n}\n", "Result", resultOnly, { required: [], all: ["a"] })).toBe(true);
+  });
+
+  it("needs every required member in one literal, not spread over several", () => {
+    const content = "interface H {\n  r?: Result;\n}\nconst x = { file: 1 };\nconst y = { name: 2 };\n";
+    expect(mayBuildType(content, "Result", resultOnly, { required: ["file", "name"], all: ["file", "name"] })).toBe(false);
+    expect(mayBuildType(`${content}const z = { file: 1, name: 2 };\n`, "Result", resultOnly, { required: ["file", "name"], all: ["file", "name"] })).toBe(true);
   });
 
   it("counts a call's type argument when nothing says the callee only types its result", () => {
