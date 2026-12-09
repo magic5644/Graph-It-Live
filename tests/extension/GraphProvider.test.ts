@@ -1172,3 +1172,292 @@ describe("GraphProvider view mode vs pending drill-down (#898)", () => {
     expect((provider as any)._drillDownSeq).toBe((provider as any)._drillDownCompleteSeq);
   });
 });
+
+describe("GraphProvider commands and refresh paths (#898)", () => {
+  const makeView = () => {
+    vi.clearAllMocks();
+    const context = {
+      extensionUri: { fsPath: "/extension" }, subscriptions: [],
+      workspaceState: { get: vi.fn(), update: vi.fn() },
+      globalState: { get: vi.fn(), update: vi.fn(), setKeysForSync: vi.fn() },
+      secrets: { get: vi.fn(), store: vi.fn(), delete: vi.fn(), onDidChange: vi.fn() },
+      extensionMode: vscode.ExtensionMode.Test, asAbsolutePath: vi.fn(), storageUri: undefined,
+      globalStorageUri: { fsPath: path.join(process.cwd(), ".test-storage") }, logUri: undefined, environmentVariableCollection: {},
+    } as unknown as vscode.ExtensionContext;
+    const provider = new GraphProvider({ fsPath: "/extension" } as vscode.Uri, context);
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "c" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    const self = provider as any;
+    return { provider, self, webview, state: self._stateManager };
+  };
+  const mainTs = path.join(testRootDir, "src", "main.ts");
+
+  describe("refreshGraph by view mode", () => {
+    it("rebuilds the architecture view", async () => {
+      const { provider, self, state } = makeView();
+      await state.setViewMode("architecture");
+      self._architectureViewService = { build: vi.fn().mockResolvedValue(undefined) };
+      Object.defineProperty(provider, "architectureViewService", { get: () => self._architectureViewService });
+      await provider.refreshGraph();
+      expect(self._architectureViewService.build).toHaveBeenCalledOnce();
+    });
+
+    it("force reindexes the call graph", async () => {
+      const { provider, self, state } = makeView();
+      await state.setViewMode("callgraph");
+      const service = { forceReindex: vi.fn().mockResolvedValue(undefined) };
+      self._callGraphViewService = service;
+      await provider.refreshGraph();
+      expect(service.forceReindex).toHaveBeenCalledOnce();
+    });
+
+    it.each(["symbol", "list"] as const)("re-runs the %s analysis of the current file", async (mode) => {
+      const { provider, self, state } = makeView();
+      await state.setViewMode(mode);
+      Object.defineProperty(state, "currentFilePath", { get: () => mainTs, configurable: true });
+      self.handleDrillDown = vi.fn().mockResolvedValue(undefined);
+      await provider.refreshGraph();
+      expect(self.handleDrillDown).toHaveBeenCalledWith(mainTs, true, mode);
+    });
+
+    it("tells the user to open a source file when symbol view has none", async () => {
+      const { provider, self, state } = makeView();
+      await state.setViewMode("symbol");
+      Object.defineProperty(state, "currentFilePath", { get: () => undefined, configurable: true });
+      self.handleDrillDown = vi.fn();
+      await provider.refreshGraph();
+      expect(self.handleDrillDown).not.toHaveBeenCalled();
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledWith(
+        "Graph-It-Live: open a source file to refresh the symbol view.",
+      );
+    });
+
+    it("clears running expansions and reloads the file view as a manual refresh", async () => {
+      const { provider, self } = makeView();
+      const abort = vi.spyOn(self._graphState, "abortAndClearExpansionControllers");
+      self.updateGraph = vi.fn().mockResolvedValue(undefined);
+      await provider.refreshGraph();
+      expect(abort).toHaveBeenCalledOnce();
+      expect(self.updateGraph).toHaveBeenCalledWith(false, "manual");
+    });
+
+    it("rethrows a failure instead of reporting success", async () => {
+      const { provider, self } = makeView();
+      self.updateGraph = vi.fn().mockRejectedValue(new Error("boom"));
+      await expect(provider.refreshGraph()).rejects.toThrow("boom");
+    });
+  });
+
+  describe("toggleViewMode", () => {
+    it.each([
+      ["file", "list", "Switched to List View", "setViewModeList"],
+      ["list", "symbol", "Switched to Symbol View", "setViewModeSymbol"],
+      ["symbol", "file", "Switched to File View", "setViewModeFile"],
+    ] as const)("from %s goes to %s", async (from, to, message, method) => {
+      const { provider, self, state } = makeView();
+      await state.setViewMode(from);
+      self[method] = vi.fn().mockResolvedValue(undefined);
+      await expect(provider.toggleViewMode()).resolves.toEqual({ mode: to, message });
+      expect(self[method]).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("expandAllNodes", () => {
+    it("expands, shows the progress overlay, then collapses on the second call", async () => {
+      const { provider, self, webview } = makeView();
+      let expanded = false; // workspaceState is a mock: keep the flag ourselves
+      vi.spyOn(self._graphState, "getExpandAll").mockImplementation(() => expanded);
+      vi.spyOn(self._graphState, "setExpandAll").mockImplementation(async (value: boolean) => { expanded = value; });
+      await expect(provider.expandAllNodes()).resolves.toEqual({ expanded: true, message: "All nodes expanded" });
+      expect(webview.postMessage).toHaveBeenCalledWith({ command: "setExpandAll", expandAll: true });
+      expect(webview.postMessage).toHaveBeenCalledWith({ command: "expansionProgress", nodeId: "expandAll", status: "started" });
+      webview.postMessage.mockClear();
+      await expect(provider.expandAllNodes()).resolves.toEqual({ expanded: false, message: "All nodes collapsed" });
+      expect(webview.postMessage).toHaveBeenCalledOnce();
+      expect(webview.postMessage).toHaveBeenCalledWith({ command: "setExpandAll", expandAll: false });
+    });
+
+    it("reports the view unavailable and warns when no view is open", async () => {
+      const { provider, self } = makeView();
+      self._view = undefined;
+      await expect(provider.expandAllNodes()).resolves.toEqual({ expanded: false, message: "Dependency Graph view unavailable" });
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("to expand the graph"));
+    });
+  });
+
+  describe("toggleUnusedFilter", () => {
+    it("activating sets the context key and rebuilds with usage analysis; deactivating only resets the filter", async () => {
+      const { provider, self, webview, state } = makeView();
+      self.updateGraph = vi.fn().mockResolvedValue(undefined);
+      let active = false; // workspaceState is a mock: keep the flag ourselves
+      vi.spyOn(state, "getUnusedFilterActive").mockImplementation(() => active);
+      vi.spyOn(state, "setUnusedFilterActive").mockImplementation(async (value: boolean) => { active = value; });
+      await provider.toggleUnusedFilter();
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("setContext", "graph-it-live.unusedFilterActive", true);
+      expect(self.updateGraph).toHaveBeenCalledWith(true, "usage-analysis");
+      self.updateGraph.mockClear();
+      await provider.toggleUnusedFilter();
+      expect(vscode.commands.executeCommand).toHaveBeenCalledWith("setContext", "graph-it-live.unusedFilterActive", false);
+      expect(self.updateGraph).not.toHaveBeenCalled();
+      expect(webview.postMessage).toHaveBeenCalledWith({ command: "updateFilter", filterUnused: false, unusedDependencyMode: "none" });
+    });
+  });
+
+  describe("node expansion messages", () => {
+    const service = (self: any) => getServiceOf<any>(self, graphProviderServiceTokens.nodeInteractionService);
+    const getServiceOf = <T,>(self: any, token: symbol): T => self._container.get(token);
+
+    it("streams batches then reports completed", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn(async (_id: string, _k: unknown, opts: any) => {
+        await opts.onBatch({ nodes: [], edges: [] }, { nodes: 3 });
+        return { command: "expandedGraph", nodeId: "/a", data: { nodes: [1, 2], edges: [] } };
+      });
+      await self.handleExpandNode("/a", []);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expandedGraph", nodeId: "/a" }));
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "in-progress", processed: 3 }));
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "completed", processed: 2 }));
+      expect(self._graphState.getExpansionController("/a")).toBeUndefined();
+    });
+
+    it("reports an error with the failure message", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn().mockRejectedValue(new Error("parse failed"));
+      await self.handleExpandNode("/a", []);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ status: "error", message: "parse failed" }));
+    });
+
+    it("reports cancelled when the same node is cancelled mid-flight, by id and for all", async () => {
+      const { self, webview } = makeView();
+      let release = () => {};
+      service(self).expandNode = vi.fn(async () => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { command: "expandedGraph", nodeId: "/a", data: { nodes: [], edges: [] } };
+      });
+      const pending = self.handleExpandNode("/a", []);
+      await self.handleCancelExpandNode("/a");
+      release();
+      await pending;
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled", message: "Cancelled" }));
+      expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ status: "completed" }));
+
+      const clear = vi.spyOn(self._graphState, "abortAndClearExpansionControllers");
+      await self.handleCancelExpandNode();
+      expect(clear).toHaveBeenCalledOnce();
+    });
+
+    it("does nothing without a view", async () => {
+      const { self } = makeView();
+      self._view = undefined;
+      service(self).expandNode = vi.fn();
+      await self.handleExpandNode("/a", []);
+      await self.handleFindReferencingFiles("/a");
+      expect(service(self).expandNode).not.toHaveBeenCalled();
+    });
+
+    it("posts referencing files, and swallows a lookup failure", async () => {
+      const { self, webview } = makeView();
+      const reply = { command: "referencingFiles", nodeId: "/a", data: { nodes: [], edges: [] } };
+      service(self).getReferencingFiles = vi.fn().mockResolvedValueOnce(reply).mockRejectedValueOnce(new Error("x"));
+      await self.handleFindReferencingFiles("/a", ["/b"]);
+      expect(webview.postMessage).toHaveBeenCalledWith(reply);
+      webview.postMessage.mockClear();
+      await expect(self.handleFindReferencingFiles("/a")).resolves.toBeUndefined();
+      expect(webview.postMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("handleOpenFile", () => {
+    it("tells the user which file could not be opened", async () => {
+      const { self } = makeView();
+      Object.defineProperty(self, "navigationService", { get: () => ({ openFile: vi.fn().mockRejectedValue(new Error("gone")) }), configurable: true });
+      await self.handleOpenFile(mainTs, 3);
+      expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(expect.stringMatching(/could not open src\/main\.ts: gone/));
+    });
+  });
+
+  describe("refreshCurrentGraphView", () => {
+    it("only refreshes in symbol mode with a file, and skips while an analysis runs", async () => {
+      const { provider, self, state } = makeView();
+      self.handleDrillDown = vi.fn().mockResolvedValue(undefined);
+      await state.setViewMode("file");
+      await provider.refreshCurrentGraphView();
+      expect(self.handleDrillDown).not.toHaveBeenCalled();
+
+      await state.setViewMode("symbol");
+      Object.defineProperty(state, "currentFilePath", { get: () => mainTs, configurable: true });
+      self._drillDownSeq = 5; self._drillDownCompleteSeq = 4;
+      await provider.refreshCurrentGraphView();
+      expect(self.handleDrillDown).not.toHaveBeenCalled();
+
+      self._drillDownCompleteSeq = 5;
+      await provider.refreshCurrentGraphView();
+      expect(self.handleDrillDown).toHaveBeenCalledWith(mainTs, true, "symbol");
+    });
+
+    it("does nothing without a view", async () => {
+      const { provider, self } = makeView();
+      self._view = undefined;
+      self.handleDrillDown = vi.fn();
+      await provider.refreshCurrentGraphView();
+      expect(self.handleDrillDown).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("prepareBranchWatchIndex failures", () => {
+    const snapshot = { headSha: "h", readablePaths: [] as string[] };
+
+    it("fails when there is no spider", async () => {
+      const { provider, self } = makeView();
+      Object.defineProperty(provider, "spider", { get: () => undefined, configurable: true });
+      await expect(self.prepareBranchWatchIndex(snapshot)).rejects.toThrow("no active graph workspace");
+    });
+
+    it("waits for a running index, then rebuilds a missing reverse index and fails when cancelled", async () => {
+      const { provider } = makeView();
+      const spider = provider.getSpiderForLmTools() as any;
+      let state = "indexing";
+      let listener: (s: { state: string }) => void = () => {};
+      Object.assign(spider, {
+        workspaceRoot: testRootDir,
+        getIndexStatus: () => ({ state }),
+        isReverseIndexEnabled: () => false,
+        clearCache: vi.fn(), disableReverseIndex: vi.fn(), enableReverseIndex: vi.fn(),
+        subscribeToIndexStatus: vi.fn((cb: typeof listener) => { listener = cb; return () => {}; }),
+        buildFullIndexInWorker: vi.fn().mockResolvedValue({ cancelled: true }),
+      });
+      const running = provider.prepareBranchWatchIndex(snapshot);
+      await vi.waitFor(() => expect(spider.subscribeToIndexStatus).toHaveBeenCalled());
+      state = "complete";
+      listener({ state: "complete" });
+      await expect(running).rejects.toThrow("was cancelled");
+      expect(spider.enableReverseIndex).toHaveBeenCalledOnce();
+      expect(spider.buildFullIndexInWorker).toHaveBeenCalledOnce();
+    });
+
+    it("rejects when the running index ends in error", async () => {
+      const { provider } = makeView();
+      const spider = provider.getSpiderForLmTools() as any;
+      Object.assign(spider, {
+        getIndexStatus: () => ({ state: "indexing" }),
+        subscribeToIndexStatus: vi.fn((cb: (s: { state: string }) => void) => { queueMicrotask(() => cb({ state: "error" })); return () => {}; }),
+      });
+      await expect(provider.prepareBranchWatchIndex(snapshot)).rejects.toThrow("Dependency index is unavailable.");
+    });
+
+    it("rejects after 30 s when the index never settles", async () => {
+      const { provider } = makeView();
+      const spider = provider.getSpiderForLmTools() as any;
+      Object.assign(spider, { getIndexStatus: () => ({ state: "counting" }), subscribeToIndexStatus: vi.fn(() => () => {}) });
+      vi.useFakeTimers();
+      try {
+        const running = provider.prepareBranchWatchIndex(snapshot);
+        const assertion = expect(running).rejects.toThrow("timed out");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await assertion;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+});
