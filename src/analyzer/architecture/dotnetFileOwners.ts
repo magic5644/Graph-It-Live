@@ -9,7 +9,7 @@
 import type { ProjectFileWarning } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { byCodeUnit } from "./architectureUnits";
-import { shown, type DotnetGraph, type DotnetProject } from "./dotnetProjects";
+import { MAX_PATH_SEGMENTS, shown, type DotnetGraph, type DotnetProject } from "./dotnetProjects";
 
 export interface FileOwners {
   /** Sorted workspace-relative folders of the projects owning the file ("" = workspace root); empty when no project owns it. */
@@ -92,6 +92,8 @@ const isCs = (key: string) => key.endsWith(".cs");
 interface Index {
   /** Lowercase folder -> projects of that folder. */
   byFolder: Map<string, DotnetProject[]>;
+  /** Folder depths (segments) holding a project, deepest first: a path is looked up at these depths only. */
+  depths: number[];
   /** Lowercase literal path -> its items. */
   literals: Map<string, Item[]>;
   wildcards: Item[];
@@ -104,7 +106,7 @@ function pushTo<K, T>(map: Map<K, T[]>, key: K, value: T): void {
 }
 
 function indexProjects(graph: DotnetGraph): Index {
-  const index: Index = { byFolder: new Map(), literals: new Map(), wildcards: [] };
+  const index: Index = { byFolder: new Map(), depths: [], literals: new Map(), wildcards: [] };
   // The Exclude patterns of a tag are one shared array: split once per tag, not per item.
   const split = new Map<readonly string[] | undefined, string[][]>();
   for (const project of graph.projects) {
@@ -122,13 +124,15 @@ function indexProjects(graph: DotnetGraph): Index {
       else pushTo(index.literals, segments.join("/"), item);
     }
   }
+  index.depths = [...new Set(graph.projects.map((project) => segmentsOf(project.folder).length))].toSorted((left, right) => right - left);
   return index;
 }
 
 /** Projects of the deepest folder at or above the file that holds any. */
 function closestProjects(index: Index, key: string): DotnetProject[] {
   const parts = key.split("/").slice(0, -1);
-  for (let depth = parts.length; depth >= 0; depth -= 1) {
+  for (const depth of index.depths) {
+    if (depth > parts.length) continue;
     const found = index.byFolder.get(parts.slice(0, depth).join("/"));
     if (found !== undefined) return found;
   }
@@ -141,6 +145,26 @@ function underOutput(project: DotnetProject, key: string): boolean {
   return rest.startsWith("bin/") || rest.startsWith("obj/");
 }
 
+/**
+ * Matching work (CWE-400), in character comparisons: a wildcard item against a path costs at most its pattern characters x
+ * the path's (every pattern segment against every path segment, each match quadratic in the two lengths); its Exclude
+ * patterns likewise. Charged up front over every indexed `.cs` file, so which items run never depends on call order.
+ * An upper bound at about 0.3 ns per unit on realistic globs, 2 ns on the worst shape: 1G units stay within a few seconds on the worst hostile shapes.
+ */
+const MATCH_WORK_BUDGET = 1_000_000_000;
+
+/** The wildcard items whose summed cost over `pathChars` path characters fits the budget, in model order, and the project of the first one dropped. */
+function withinBudget(wildcards: Item[], pathChars: number): { kept: Item[]; droppedFrom?: DotnetProject; dropped: number } {
+  let spent = 0;
+  for (const [at, item] of wildcards.entries()) {
+    spent += (chars(item.segments) + item.excludes.reduce((sum, exclude) => sum + chars(exclude), 0)) * pathChars;
+    if (spent > MATCH_WORK_BUDGET) return { kept: wildcards.slice(0, at), droppedFrom: item.project, dropped: wildcards.length - at };
+  }
+  return { kept: wildcards, dropped: 0 };
+}
+
+const chars = (segments: readonly string[]) => segments.reduce((sum, segment) => sum + segment.length + 1, 0);
+
 const matches = (item: Item, segments: readonly string[]) => matchSegments(item.segments, segments) && !item.excludes.some((exclude) => matchSegments(exclude, segments));
 
 export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<string>): FileOwners {
@@ -148,12 +172,27 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
   const indexed = new Set<string>();
   for (const file of indexedCsFiles) indexed.add(normalizePath(file).toLowerCase());
   const memo = new Map<string, readonly string[]>();
+  const warnings: ProjectFileWarning[] = [];
+
+  // Wildcard matching is bounded twice: paths past MAX_PATH_SEGMENTS match no wildcard item, and the items that fit the work budget run.
+  let pathChars = 0;
+  let deep = 0;
+  for (const key of indexed) {
+    if (!isCs(key)) continue;
+    const count = key.split("/").length;
+    if (count > MAX_PATH_SEGMENTS) deep += 1;
+    else pathChars += key.length;
+  }
+  const { kept, droppedFrom, dropped } = withinBudget(index.wildcards, pathChars);
+  index.wildcards = kept;
+  if (droppedFrom !== undefined) warnings.push({ file: droppedFrom.file, reason: `${dropped} wildcard compile item(s) not applied: matching them against ${indexed.size} files passes the work limit; files they name may read as owned by their default project. Use fewer, broader globs.` });
+  if (deep > 0 && kept.length > 0) warnings.push({ file: kept[0].project.file, reason: `${deep} file(s) nested deeper than ${MAX_PATH_SEGMENTS} segments match no wildcard compile item.` });
 
   /** The projects owning the file, in project-model order. */
   const owning = (key: string, closest: readonly DotnetProject[]): DotnetProject[] => {
     const segments = segmentsOf(key);
     const events = new Map<DotnetProject, Item[]>();
-    for (const item of [...(index.literals.get(segments.join("/")) ?? []), ...index.wildcards]) {
+    for (const item of [...(index.literals.get(segments.join("/")) ?? []), ...(segments.length > MAX_PATH_SEGMENTS ? [] : index.wildcards)]) {
       if (matches(item, segments)) pushTo(events, item.project, item);
     }
     return [...new Set([...closest, ...events.keys()])].filter((project) => {
@@ -181,7 +220,6 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
     return switchedOff === undefined ? `removed by ${shown(closest[0].file)}` : `default items off in ${shown(switchedOff.file)}`;
   };
 
-  const warnings: ProjectFileWarning[] = [];
   for (const project of graph.projects) {
     const missing = project.compile.items.filter((item) => item.op === "include" && !hasWildcard(item.pattern) && isCs(item.pattern.toLowerCase()) && !indexed.has(segmentsOf(item.pattern).join("/")));
     if (missing.length > 0) warnings.push({ file: project.file, reason: `${missing.length} compile item(s) match no analysed file (first: ${shown(missing[0].pattern, 100)}); check the paths.` });
