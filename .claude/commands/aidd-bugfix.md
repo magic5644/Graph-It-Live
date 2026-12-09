@@ -2,7 +2,7 @@
 description: AIDD bug loop without design phase — reproduce, fix with a regression test, QA, review, security, PR, light GATE-6. Use for a confirmed, reproducible bug with known scope. For a suspected bug use /aidd-bug-hunt; for a systemic cross-layer issue use /aidd-feature.
 argument-hint: <issue number or bug description>
 disable-model-invocation: true
-allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(bash scripts/aidd-gate-check.sh), Bash(npx vitest run *), Bash(npm run build), Bash(npm run lint), Bash(npm run check:types), Bash(gh issue view *), Bash(git status), Bash(git diff *), Bash(node scripts/aidd-state.mjs *)
+allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(bash scripts/aidd-gate-check.sh), Bash(npx vitest run *), Bash(npm run build), Bash(npm run aidd:prepush *), Bash(npm run lint), Bash(npm run check:types), Bash(gh issue view *), Bash(git status), Bash(git diff *), Bash(node scripts/aidd-state.mjs *)
 hooks:
   PreToolUse:
     - matcher: "Agent"
@@ -36,13 +36,13 @@ No design phase: the scope is already defined. Follow `.claude/rules/agent-workf
    - Critical rules still apply (no vscode in analyzer/MCP, `normalizePath`, etc.).
    - Windows cases when the fix touches paths/Sets/Maps.
    - Black-box failure cases when the bug is user-facing.
-4. `bash scripts/aidd-gate-check.sh` and `graph-it check-architecture`. BLOCK → step 3 without an agent (one correction round).
+4. `bash scripts/aidd-gate-check.sh` and `graph-it check-architecture`; `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit. BLOCK → step 3 without an agent (one correction round).
 5. **hugo-qa-engineer**: the reproducing test exists and passes; touched file ≥ 80%. BLOCK → step 3 (one correction round).
 6. In parallel:
    - **sophie-code-reviewer**: diff only; vscode imports, `normalizePath`, callbacks, edge cases, user contract. **theo-code-review-devil** if doubtful.
    - **nathan-security-analyst**: diff only; untrusted input (MCP payload, CLI args, webview messages): Zod, limits, paths (CWE-22, null bytes, workspace escape); no project data or absolute paths in logs or errors. **adrien-security-devil** if a BLOCK is disputed.
    - BLOCK → step 3 with a fresh agent (one correction round).
-7. `npm run build`, lint, typecheck, local Sonar 0 issues; `git push -u origin <branch> && gh pr create --milestone <current milestone>` in one call; wait for CI green and SonarCloud 0 new issues (at most two fix pushes, then stop and report).
+7. `npm run build`, lint, typecheck, then `npm run aidd:prepush -- --report .claude/aidd-state/<id>/prepush.json` on the commit to push, E2E included: file-event or E2E code needs a green `e2e-os.yml` run on Linux for that commit (the script prints the push and run commands). `done <id> pr --artifact prepush=<report>` refuses anything else. Then `git push -u origin <branch> && gh pr create --milestone <current milestone>` in one call; wait for CI green and SonarCloud 0 new issues (at most two fix pushes, then stop and report).
 8. **Light GATE-6**: the human confirms the bug is fixed; then `gh pr merge --rebase --delete-branch`.
 
 ## Not needed

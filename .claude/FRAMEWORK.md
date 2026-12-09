@@ -48,7 +48,7 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 
 Manual-only commands (`disable-model-invocation`, heavy or with side effects): `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-plan-mvp`, `/aidd-onboard`, `/aidd-sprint-end`. Claude may suggest them but never starts them itself.
 
-Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, local Sonar 0 issues → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
+Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (Review Gate, coverage, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
 
 ## Gates
 

@@ -27,7 +27,12 @@ const HANDOFF = [
 ].join('\n');
 
 let dir: string;
-const cli = (...args: string[]) => run(args, () => HANDOFF);
+const HEAD = 'a'.repeat(40);
+const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: { review: { ok: true }, sonar: { ok: true } } });
+const repo = { head: () => HEAD, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1) };
+const reports: Record<string, string> = { 'green.json': GREEN };
+const readText = (file: string) => reports[file] ?? HANDOFF;
+const cli = (...args: string[]) => run(args, readText, repo);
 const errorOf = (fn: () => unknown): AiddError => {
   try {
     fn();
@@ -39,6 +44,7 @@ const errorOf = (fn: () => unknown): AiddError => {
 const advanceTo = (id: string, step: string) => {
   for (let next = cli('status', id).next; next !== step; next = cli('status', id).next) {
     if (next.startsWith('GATE-')) cli('gate', id, next, 'approve');
+    else if (['checks', 'pr'].includes(next)) cli('done', id, next, '--artifact', 'prepush=green.json');
     else cli('done', id, next);
   }
 };
@@ -266,5 +272,40 @@ describe('input validation', () => {
     const state = createState('s', 'adr', 'epic-1');
     expect(nextStep(state)).toBe('options');
     expect(summary(state)).toMatchObject({ parent: 'epic-1', nextIsHumanGate: false, ciFixes: '0/2' });
+  });
+});
+
+describe('pre-push report and CI commits', () => {
+  it('refuses checks without a report, then accepts a green one for HEAD', () => {
+    cli('start', 'p', 'feature');
+    advanceTo('p', 'checks');
+    expect(errorOf(() => cli('done', 'p', 'checks')).message).toContain('aidd:prepush');
+    expect(cli('done', 'p', 'checks', '--artifact', 'prepush=green.json').next).toBe('qa');
+  });
+
+  it.each([
+    ['a failed check', JSON.stringify({ head: HEAD, ok: false, checks: { sonar: { ok: false }, review: { ok: true } } }), 'failed checks: sonar'],
+    ['ok true but a failed check', JSON.stringify({ head: HEAD, ok: true, checks: { e2e: { ok: false } } }), 'failed checks: e2e'],
+    ['another commit', JSON.stringify({ head: 'b'.repeat(40), ok: true, checks: {} }), 'rerun it'],
+    ['unreadable JSON', '{', 'unreadable'],
+  ])('refuses a report with %s', (_name, text, message) => {
+    reports['bad.json'] = text;
+    cli('start', 'r', 'bugfix');
+    advanceTo('r', 'checks');
+    const error = errorOf(() => cli('done', 'r', 'checks', '--artifact', 'prepush=bad.json'));
+    expect(error.message).toContain(message);
+    expect(cli('status', 'r').next).toBe('checks');
+  });
+
+  it('counts the commits pushed after the PR opened when CI completes', () => {
+    cli('start', 'c', 'quick-win');
+    advanceTo('c', 'pr');
+    expect(errorOf(() => cli('done', 'c', 'pr')).message).toContain('"pr" needs the pre-push report');
+    expect(cli('done', 'c', 'pr', '--artifact', 'prepush=green.json').artifacts.prHead).toBe(HEAD);
+    expect(cli('done', 'c', 'ci').ciCommits).toBe(4);
+  });
+
+  it('leaves ciCommits null when the PR head was never recorded', () => {
+    expect(summary(createState('n', 'feature')).ciCommits).toBeNull();
   });
 });

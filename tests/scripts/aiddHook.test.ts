@@ -13,12 +13,15 @@ import { run } from '../../scripts/aidd-state.mjs';
 
 let dir: string;
 let agentsDir: string;
-const state = (...args: string[]) => run(args);
+const HEAD = 'a'.repeat(40);
+const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: {} });
+const state = (...args: string[]) => run(args, (file) => (file === 'green.json' ? GREEN : ''), { head: () => HEAD, commitsSince: () => 0 });
 const agentCall = (subagent_type: string) => JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type, prompt: 'x' } });
 const bash = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
 const toGate6 = (id: string) => {
   for (let next = state('status', id).next; next !== 'GATE-6'; next = state('status', id).next) {
     if (next === 'branch') state('done', id, 'branch', '--artifact', 'branch=fix/42-cache');
+    else if (['checks', 'pr'].includes(next)) state('done', id, next, '--artifact', 'prepush=green.json');
     else state('done', id, next);
   }
 };
