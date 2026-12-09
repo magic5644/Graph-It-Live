@@ -25,7 +25,9 @@ const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
 // Three known issues (var, loose equality, unused variable): a Sonar run reporting none on it is not trusted.
 const SONAR_CONTROL_CODE = "export function zzControl(c: string): number {\n  var r = 0;\n  if (c == 'z') r = 1;\n  const unused = 5;\n  return r;\n}\n";
 
-const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+// git, gh, sonar and npx are developer tools found on the developer's PATH, by design of a local check.
+const tool = (command, args, options = {}) => execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...options }); // NOSONAR: S4036, local developer tool
+const git = (...args) => tool('git', args).trim();
 
 /** Files changed between the merge base and HEAD, still present. */
 export function changedFiles(base) {
@@ -69,7 +71,7 @@ export function needsE2e(files) {
 
 function checkReview(base) {
   const threshold = gateThreshold(readFileSync(path.join(ROOT, '.github/workflows/graph-it-review-gate.yml'), 'utf8'));
-  const out = execFileSync('node', ['dist/graph-it.js', 'review-pr', '--base', base, '--depth', '3', '--max-files', '200', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const out = execFileSync(process.execPath, ['dist/graph-it.js', 'review-pr', '--base', base, '--depth', '3', '--max-files', '200', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   const result = JSON.parse(out);
   const newErrors = String(result.architecture?.newErrors ?? 0);
   const code = runRiskGate(result.risk, threshold, newErrors);
@@ -83,7 +85,7 @@ function checkCoverage(files) {
   try {
     const include = sources.flatMap((file) => ['--coverage.include', file]);
     try {
-      execFileSync('npx', ['vitest', 'related', ...sources, '--run', '--coverage', '--coverage.reporter=json-summary', `--coverage.reportsDirectory=${dir}`, ...include], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+      execFileSync(process.execPath, [path.join(ROOT, 'node_modules/vitest/vitest.mjs'), 'related', ...sources, '--run', '--coverage', '--coverage.reporter=json-summary', `--coverage.reportsDirectory=${dir}`, ...include], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
     } catch (error) {
       return { ok: false, detail: `related tests failed: ${String(error.stderr ?? error.message).split('\n').filter(Boolean).slice(-3).join(' | ')}` };
     }
@@ -105,12 +107,12 @@ async function checkSonar(files) {
   const targets = files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts'));
   if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
   try {
-    execFileSync('sonar', ['--version'], { stdio: 'ignore' });
+    tool('sonar', ['--version'], { stdio: 'ignore' });
   } catch {
     return { ok: false, detail: 'sonar CLI not found: install sonarqube-cli, or pass --skip sonar=<reason>' };
   }
   writeFileSync(path.join(ROOT, SONAR_CONTROL), SONAR_CONTROL_CODE);
-  const child = spawn('sonar', ['run', 'mcp', '--transport', 'stdio', '--toolsets', 'analysis'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn('sonar', ['run', 'mcp', '--transport', 'stdio', '--toolsets', 'analysis'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'ignore'] }); // NOSONAR: S4036, local developer tool
   const pending = new Map();
   let buffer = '';
   let id = 0;
@@ -148,11 +150,11 @@ async function checkSonar(files) {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
     // Analyzers download on the first run: retry the control until it reports its issues (at most ~3 min).
     let control = null;
-    for (let attempt = 0; attempt < 18 && !(control?.length > 0); attempt++) {
+    for (let attempt = 0; attempt < 18 && (control?.length ?? 0) === 0; attempt++) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 10_000)); // NOSONAR: sequential wait for analyzers is intended
       control = await issuesOf(SONAR_CONTROL); // NOSONAR: sequential retry is intended
     }
-    if (!(control?.length > 0)) return { ok: false, detail: 'Sonar control file reported no issue: analysis not trusted' };
+    if ((control?.length ?? 0) === 0) return { ok: false, detail: 'Sonar control file reported no issue: analysis not trusted' };
     const findings = [];
     for (const file of targets) {
       const issues = await issuesOf(file); // NOSONAR: one MCP session answers one call at a time
@@ -178,7 +180,7 @@ function checkE2e(files, head) {
   const command = `git push -u origin ${branch} && gh workflow run e2e-os.yml --ref ${branch} -f os=ubuntu-latest -f suite='**/**.test.js'`;
   let runs = [];
   try {
-    runs = JSON.parse(execFileSync('gh', ['run', 'list', '--workflow', 'e2e-os.yml', '--commit', head, '--json', 'conclusion,status'], { cwd: ROOT, encoding: 'utf8' }));
+    runs = JSON.parse(tool('gh', ['run', 'list', '--workflow', 'e2e-os.yml', '--commit', head, '--json', 'conclusion,status']));
   } catch (error) {
     return { ok: false, detail: `cannot read e2e-os.yml runs (${String(error.message).split('\n')[0]}); touched: ${sensitive.join(', ')}` };
   }
@@ -212,7 +214,8 @@ export async function main(argv) {
   for (const [name, run] of Object.entries(checks)) {
     results[name] = skips[name] ? { ok: true, skipped: skips[name] } : await run(); // NOSONAR: checks run one after another on purpose (CPU-heavy)
     const r = results[name];
-    console.log(`${r.ok ? 'PASS' : 'FAIL'} ${name}: ${r.skipped ? `skipped (${r.skipped})` : r.detail}`);
+    const detail = r.skipped ? 'skipped (' + r.skipped + ')' : r.detail;
+    console.log(`${r.ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
   }
   const ok = Object.values(results).every((r) => r.ok);
   const out = { head, base, at: new Date().toISOString(), ok, checks: results };
@@ -221,7 +224,10 @@ export async function main(argv) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  main(process.argv.slice(2))
-    .then((out) => { process.exitCode = out.ok ? 0 : 1; })
-    .catch((error) => { console.error(error.message); process.exitCode = 2; });
+  try {
+    process.exitCode = (await main(process.argv.slice(2))).ok ? 0 : 1;
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
+  }
 }
