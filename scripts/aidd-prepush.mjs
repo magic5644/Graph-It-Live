@@ -4,7 +4,7 @@
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,8 +20,12 @@ const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\.ts$/, /^src\/analyzer\/spider\//, /[Ww]atcher[^/]*\.ts$/, /^tests\/vscode-e2e\//];
 // A C0 control character written as an escape, on a line that builds a path or writes a file: Windows refuses it in a file name.
 const WINDOWS_ILLEGAL = /\\(?:x[01][0-9a-fA-F]|u00[01][0-9a-fA-F])/;
-const PATH_CALL = /\b(?:join|resolve|mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
+const PATH_CALL = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(|\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
+// Sonar issues per file content (git blob id): a new round re-analyses only the files it changed.
+// shortcut: the key ignores the Sonar rule set version, clear the folder after a sonar CLI update.
+const SONAR_CACHE = path.join(os.tmpdir(), 'aidd-prepush-sonar');
 // Three known issues (var, loose equality, unused variable): a Sonar run reporting none on it is not trusted.
 const SONAR_CONTROL_CODE = "export function zzControl(c: string): number {\n  var r = 0;\n  if (c == 'z') r = 1;\n  const unused = 5;\n  return r;\n}\n";
 
@@ -39,9 +43,9 @@ export function gateThreshold(workflowText) {
   return /fail-on-risk:\s*['"]?(\w+)/.exec(workflowText)?.[1] ?? '';
 }
 
-/** Lines added in test files that write a Windows-illegal file name. */
-export function windowsIllegalLines(diffText) {
-  const found = [];
+/** Added lines of a unified diff (`git diff -U0`): file, line number in the new file, text. */
+export function addedLines(diffText) {
+  const added = [];
   let file = '';
   let line = 0;
   for (const text of diffText.split('\n')) {
@@ -49,10 +53,20 @@ export function windowsIllegalLines(diffText) {
     else if (text.startsWith('@@')) line = Number(/\+(\d+)/.exec(text)?.[1] ?? 0) - 1;
     else if (text.startsWith('+')) {
       line += 1;
-      if (WINDOWS_ILLEGAL.test(text) && PATH_CALL.test(text)) found.push(`${file}:${line}`);
+      added.push({ file, line, text: text.slice(1) });
     } else if (!text.startsWith('-')) line += 1;
   }
-  return found;
+  return added;
+}
+
+/** Lines added in test files that write a Windows-illegal file name. */
+export function windowsIllegalLines(diffText) {
+  return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && PATH_CALL.test(text)).map(({ file, line }) => `${file}:${line}`);
+}
+
+/** Sonar issues on added lines only: the new code SonarCloud judges a pull request on. */
+export function newCodeIssues(issues, added) {
+  return issues.filter((issue) => added.has(issue.textRange?.startLine ?? issue.startLine));
 }
 
 /** Touched source files below the coverage floor, from a vitest json-summary. */
@@ -103,9 +117,14 @@ function sonarLanguage(file) {
 }
 
 /** Local Sonar through the sonar CLI's MCP server, control file first, every changed code file (tests included). */
-async function checkSonar(files) {
+async function checkSonar(files, base) {
   const targets = files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts'));
   if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
+  const addedByFile = new Map();
+  for (const { file, line } of addedLines(git('diff', '-U0', `${base}...HEAD`, '--', ...targets))) {
+    if (!addedByFile.has(file)) addedByFile.set(file, new Set());
+    addedByFile.get(file).add(line);
+  }
   try {
     tool('sonar', ['--version'], { stdio: 'ignore' });
   } catch {
@@ -136,7 +155,7 @@ async function checkSonar(files) {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
   });
   const issuesOf = async (file) => {
-    const reply = await rpc('tools/call', { name: 'analyze_code_snippet', arguments: { language: sonarLanguage(file), filePath: file, scope: file.startsWith('tests/') ? 'TEST' : 'MAIN' } });
+    const reply = await rpc('tools/call', { name: 'analyze_code_snippet', arguments: { language: sonarLanguage(file), filePath: file, scope: TEST_FILE.test(file) ? 'TEST' : 'MAIN' } });
     const text = reply.result?.content?.map((part) => part.text).join('') ?? '';
     try {
       const parsed = JSON.parse(text);
@@ -157,11 +176,17 @@ async function checkSonar(files) {
     if ((control?.length ?? 0) === 0) return { ok: false, detail: 'Sonar control file reported no issue: analysis not trusted' };
     const findings = [];
     for (const file of targets) {
-      const issues = await issuesOf(file); // NOSONAR: one MCP session answers one call at a time
+      const blob = git('rev-parse', 'HEAD:' + file);
+      const cached = path.join(SONAR_CACHE, `${blob}-${TEST_FILE.test(file) ? 'test' : 'main'}.json`);
+      const issues = existsSync(cached) ? JSON.parse(readFileSync(cached, 'utf8')) : await issuesOf(file); // NOSONAR: one MCP session answers one call at a time
+      if (issues !== null && !existsSync(cached)) {
+        mkdirSync(SONAR_CACHE, { recursive: true });
+        writeFileSync(cached, JSON.stringify(issues));
+      }
       if (issues === null) findings.push(`${file}: no analysis result`);
-      else for (const issue of issues) findings.push(`${file}:${issue.textRange?.startLine ?? issue.startLine ?? '?'} ${issue.ruleKey ?? issue.rule} ${issue.primaryMessage ?? issue.message}`);
+      else for (const issue of newCodeIssues(issues, addedByFile.get(file) ?? new Set())) findings.push(`${file}:${issue.textRange?.startLine ?? issue.startLine ?? '?'} ${issue.ruleKey ?? issue.rule} ${issue.primaryMessage ?? issue.message}`);
     }
-    return { ok: findings.length === 0, detail: findings.length ? findings.join('; ') : `${targets.length} file(s), 0 issues (control: ${control.length} issues)` };
+    return { ok: findings.length === 0, detail: findings.length ? findings.join('; ') : `${targets.length} file(s), 0 issues on added lines (control: ${control.length} issues)` };
   } finally {
     child.kill();
     rmSync(path.join(ROOT, SONAR_CONTROL), { force: true });
@@ -206,7 +231,7 @@ export async function main(argv) {
   const checks = {
     review: () => checkReview(base),
     coverage: () => checkCoverage(files),
-    sonar: () => checkSonar(files),
+    sonar: () => checkSonar(files, base),
     windows: () => checkWindows(base),
     e2e: () => checkE2e(files, head),
   };
