@@ -1217,8 +1217,9 @@ export class ReviewGateAnalyzer {
     // A consumer the diff edits is kept as updated: at the head it may no longer name what it used.
     // A direct dependent that never writes the name imports it under an alias (barrels and aliases
     // resolve to the declaration): the alias is not followed, so it may build the type.
+    const shape = requiresBuilders ? await this.shapeOf(declaringPath, typeName, headRef, changes) : NO_SHAPE;
     const builds = (content: string, file: string) => mentions.test(content)
-      ? mayBuildType(content, typeName, this.typesResultOnly(file, content))
+      ? mayBuildType(content, typeName, this.typesResultOnly(file, content), shape)
       : direct.has(file);
     const narrowed = await this.keepConsumerFiles(impact, headRef, (content, file) =>
       changedFiles.has(file) || naming?.test(content) === true || (requiresBuilders && builds(content, file)), { keepReferences: false });
@@ -1247,6 +1248,25 @@ export class ReviewGateAnalyzer {
       return declaration !== undefined && parameter !== undefined
         && !declaration.parameters.some((candidate) => candidate.type.split(/[^\w$]+/).includes(parameter));
     };
+  }
+
+  /**
+   * The required members of `typeName` a literal of it must write: those of the head interface that this change
+   * does not touch. No required member (no naming-only relaxation) when the type is no exported interface or cannot be read.
+   */
+  private async shapeOf(declaringPath: string, typeName: string, headRef: string, changes: BreakingChange[]): Promise<TypeShape> {
+    const content = await this.readConsumerContent(this.toWorkspaceRelative(declaringPath), headRef);
+    if (content === null) return NO_SHAPE;
+    try {
+      const touched = new Set(changes.map((change) => memberName(change.symbolName)));
+      const members = (this.signatures.extractInterfaceMembers(declaringPath, content).get(typeName) ?? []).filter((member) => member.kind !== "index");
+      return {
+        required: members.filter((member) => !member.isOptional && !touched.has(member.name)).map((member) => member.name),
+        all: members.map((member) => member.name),
+      };
+    } catch {
+      return NO_SHAPE;
+    }
   }
 
   /** Whether another exported interface or type alias of `declaringPath` writes `typeName` (unreadable: assume yes). */
@@ -1698,6 +1718,8 @@ function escapeRegExp(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
+const NO_SHAPE: TypeShape = { required: [], all: [] };
+
 function memberName(symbolName: string): string {
   return symbolName.slice(symbolName.lastIndexOf(".") + 1);
 }
@@ -1742,54 +1764,158 @@ export function mayBuildType(
   content: string,
   typeName: string,
   typesResultOnly: (callee: string, index: number) => boolean = () => false,
+  shape: TypeShape = NO_SHAPE,
 ): boolean {
   const mentions = [...content.matchAll(new RegExp(String.raw`(?<![\w$])${escapeRegExp(typeName)}(?![\w$])`, "g"))];
-  // A container returned by a function is only named when its own `new Map<K, T>()` is never written an object literal.
-  const cleanContainer = mentions.some((mention) => emptyContainerWrites(content, mention.index) === false);
+  // Naming-only forms are trusted only when no literal in the file could be a T: with no known required member, or any literal that
+  // could be one, the file may build the T through the very field or container it names.
+  const relax = shape.required.length > 0 && !writesLiteralOf(content, shape);
   return mentions.some((mention) => {
     const end = mention.index + typeName.length;
     const after = content.slice(end).trimStart();
     if (isImportOrExportSpecifier(content, mention.index, after)) return false;
     if (isParameterAnnotation(content, mention.index, end)) return false;
-    if (isNamingOnly(content, mention.index, end, cleanContainer)) return false;
+    if (relax && isNamingOnly(content, mention.index, end)) return false;
     const call = typeArgumentCall(content, mention.index, after);
     return !call || !typesResultOnly(call.callee, call.index);
   });
 }
 
 /**
- * Mentions that write no T value (adding a required member breaks none of them): the type of a field
- * declared without a value (`dotnet?: T;`), an empty `new Map<K, T>()` nobody writes an object literal
- * into, and a Map/Set/Array return type when such a container exists in the file. Any other form counts.
- * shortcut: a returned container built by a literal the file never writes through a variable
- * (`return new Map(rows.map(() => [k, {…}]))`) is missed only next to a clean empty container; upgrade with a body walk.
+ * Mentions that write no T value: the type of a field declared without a value (`dotnet?: T;`), an empty
+ * `new Map<K, T>()` kept in a variable, and a Map/Set/Array return type. Callers prove no literal of T exists in the file.
  */
-function isNamingOnly(content: string, start: number, end: number, cleanContainer: boolean): boolean {
+function isNamingOnly(content: string, start: number, end: number): boolean {
   const lineStart = content.lastIndexOf("\n", start) + 1;
   const lineEnd = content.indexOf("\n", end);
   if (FIELD_HEAD.test(content.slice(lineStart, start)) && !/[=({]/.test(content.slice(end, lineEnd < 0 ? undefined : lineEnd))) return true;
-  if (emptyContainerWrites(content, start) === false) return true;
-  return cleanContainer && /\)\s*:\s*(?:Readonly)?(?:Map|Set|Array)<[^()]*$/.test(content.slice(Math.max(0, start - 120), start));
+  if (isEmptyContainer(content, start)) return true;
+  return /\)\s*:\s*(?:Readonly)?(?:Map|Set|Array)<[^()]*$/.test(content.slice(Math.max(0, start - 120), start));
 }
 
 /** A field head on its own line: `  dotnet?: `, `readonly projects: Map<string, ` (no `=`, `(` or `{`: not a variable, a parameter default or a function type). */
 const FIELD_HEAD = /^\s*(?:(?:readonly|public|private|protected)\s+)*[\w$]+\??\s*:[^=(){}]*$/;
 
-/**
- * For `T` inside `const v = new C<…, T>()` (empty arguments): whether the file writes an object literal into `v`
- * (`v.set(k, {…})`, `v.push({…})`, `v[k] = {…}`). `undefined` when the mention is not such a declaration.
- */
-function emptyContainerWrites(content: string, index: number): boolean | undefined {
+/** `T` inside `const v = new C<…, T>()`: an empty container kept in a variable, whose values come from elsewhere. */
+function isEmptyContainer(content: string, index: number): boolean {
   const close = closingAngle(content, index);
   const open = content.lastIndexOf("<", index);
-  if (open < 0 || close < 0 || !/^\(\s*\)/.test(content.slice(close + 1).trimStart())) return undefined;
+  if (open < 0 || close < 0 || !/^\(\s*\)/.test(content.slice(close + 1).trimStart())) return false;
   const head = content.slice(Math.max(0, open - 120), open);
   const created = /new\s+[\w$.]+\s*$/.exec(head);
-  const declared = created ? head.slice(0, created.index).trimEnd() : "";
-  const variable = declared.endsWith("=") ? declared.slice(0, -1).trimEnd().split(/[^\w$]/).at(-1) : undefined;
-  if (!variable) return undefined;
-  const name = escapeRegExp(variable);
-  return new RegExp(String.raw`(?<![\w$.])${name}(?:\.(?:set|push|add|unshift)\((?:[^(),{}]*,)?\s*\{|\[[^\]]*\]\s*=\s*\{)`).test(content);
+  return created !== null && head.slice(0, created.index).trimEnd().endsWith("=");
+}
+
+/** The members of a type, from its head declaration: `required` are those a literal must write (the newly required ones left out). */
+export interface TypeShape {
+  required: readonly string[];
+  all: readonly string[];
+}
+
+interface LiteralFrame {
+  open: string;
+  keys: Set<string>;
+  spread: boolean;
+  /** A computed key: the literal may write any member without naming it. */
+  computed: boolean;
+}
+
+/** What follows a `}` that closes a destructuring pattern or an import list, not a literal. */
+const PATTERN_AFTER = /\s*(?:=(?![=>])|(?:of|in|from)\b)/y;
+
+/**
+ * Whether some `{…}` of `content` could be a literal of the type: it writes every required member as a key (`a: 1`, `'a': 1`,
+ * shorthand `a`, method `a() {}`); or it spreads a value and writes only members of the type (a spread of a T already has
+ * the new member, so only a literal that writes members itself can lack it; an excess key is no T); or it computes a key.
+ * Interfaces and function bodies are scanned too: a false hit only keeps the file. One pass; strings and comments skipped (a template's `${}` is not).
+ * shortcut: no parser, so a regex literal holding a quote can derail the scan; upgrade with ts-morph if that bites.
+ */
+function writesLiteralOf(content: string, shape: TypeShape): boolean {
+  const scan: LiteralScan = { frames: [], previous: "" };
+  for (let index = 0; index < content.length; ) {
+    const token = tokenAt(content, index);
+    if (token.kind !== "space" && token.kind !== "comment") {
+      if (scanToken(scan, content, index, token, shape)) return true;
+      scan.previous = token.kind === "word" ? "a" : content[index];
+    }
+    index = token.end;
+  }
+  return false;
+}
+
+interface LiteralScan {
+  frames: LiteralFrame[];
+  previous: string;
+}
+
+/** Applies one code token to the scan; true when it closes a `{…}` that could be a literal of the type. */
+function scanToken(scan: LiteralScan, content: string, index: number, { kind, end }: Token, { required, all }: TypeShape): boolean {
+  const top = scan.frames.at(-1);
+  const literal = top?.open === "{" ? top : undefined;
+  const keyStart = literal !== undefined && (scan.previous === "{" || scan.previous === ",");
+  if (keyStart && (kind === "word" || kind === "string") && startsKey(content, end, kind)) {
+    literal.keys.add(kind === "string" ? content.slice(index + 1, end - 1) : content.slice(index, end));
+  } else if (kind === "spread" && literal) {
+    literal.spread = true;
+  } else if (kind === "open") {
+    if (content[index] === "[" && keyStart) literal.computed = true;
+    scan.frames.push({ open: content[index], keys: new Set(), spread: false, computed: false });
+  } else if (kind === "close") {
+    const frame = scan.frames.pop();
+    PATTERN_AFTER.lastIndex = end;
+    return frame?.open === "{" && !PATTERN_AFTER.test(content) && couldBeLiteral(frame, required, all);
+  }
+  return false;
+}
+
+interface Token {
+  kind: TokenKind;
+  end: number;
+}
+
+type TokenKind = "space" | "comment" | "string" | "word" | "spread" | "open" | "close" | "other";
+
+/** The token starting at `index` and where it ends. */
+function tokenAt(content: string, index: number): Token {
+  const char = content[index];
+  if (/\s/.test(char)) return { kind: "space", end: index + 1 };
+  if (content.startsWith("//", index) || content.startsWith("/*", index)) return { kind: "comment", end: commentEnd(content, index) };
+  if (char === "'" || char === '"' || char === "`") return { kind: "string", end: quoteEnd(content, index) };
+  if (/[A-Za-z_$]/.test(char)) return { kind: "word", end: identifierEnd(content, index) };
+  if (content.startsWith("...", index)) return { kind: "spread", end: index + 3 };
+  if ("{([".includes(char)) return { kind: "open", end: index + 1 };
+  return { kind: ")]}".includes(char) ? "close" : "other", end: index + 1 };
+}
+
+/** Whether what follows a name or a quoted text makes it an object key (`:`, a method's `(`, a shorthand's `,` or `}`). */
+function startsKey(content: string, end: number, kind: TokenKind): boolean {
+  const rest = content.slice(end, end + 20);
+  return kind === "string" ? /^\s*:/.test(rest) : /^\s*(?::(?!:)|\(|,|\})/.test(rest);
+}
+
+function couldBeLiteral(frame: LiteralFrame, required: readonly string[], all: readonly string[]): boolean {
+  if (frame.computed || required.every((member) => frame.keys.has(member))) return true;
+  return frame.spread && frame.keys.size > 0 && [...frame.keys].every((key) => all.includes(key));
+}
+
+function commentEnd(content: string, index: number): number {
+  const end = content.startsWith("//", index) ? content.indexOf("\n", index) : content.indexOf("*/", index);
+  return end < 0 ? content.length : end + 1;
+}
+
+/** Index after the quoted text starting at `index` (unterminated: the end of `content`). */
+function quoteEnd(content: string, index: number): number {
+  for (let position = index + 1; position < content.length; position++) {
+    if (content[position] === "\\") position++;
+    else if (content[position] === content[index]) return position + 1;
+  }
+  return content.length;
+}
+
+function identifierEnd(content: string, index: number): number {
+  let end = index + 1;
+  while (end < content.length && /[\w$]/.test(content[end])) end++;
+  return end;
 }
 
 /** A parameter's head up to its type: `units: `, `readonly u?: Pick<`, `...rest: ` (no `=`: a default value builds). */
