@@ -88,13 +88,22 @@ const MAX_COMPILE_ITEMS_TOTAL = 100_000;
 const MAX_WILDCARD_ITEMS = 200;
 const MAX_WILDCARD_ITEMS_TOTAL = 2000;
 /**
+ * Pattern and path depth (CWE-400). A wildcard pattern (Include or Exclude) past MAX_PATTERN_SEGMENTS segments after the
+ * project folder is refused; a file path past MAX_PATH_SEGMENTS segments matches no wildcard item (fileOwners warns).
+ * With both bounds one pattern-against-path test costs at most MAX_PATTERN_SEGMENTS x MAX_PATH_SEGMENTS segment matches.
+ */
+export const MAX_PATTERN_SEGMENTS = 32;
+export const MAX_PATH_SEGMENTS = 128;
+/** Characters of one wildcard segment (after `*` runs collapse); a longer one makes each match quadratic on 255-character names. */
+const MAX_WILDCARD_SEGMENT = 64;
+/**
  * Exclude parts (CWE-400). Two charges: `Exclude` parts read per tag (memory) and `Exclude` parts carried by each kept
- * item (matching work). Per file the matcher tries every item whose pattern matches, then its excludes, so the work per
- * file is at most MAX_EXCLUDE_WORK_TOTAL (4000) + wildcard items (2000) segment matches: linear in files, whatever the nesting.
+ * item (matching work). The matching work of all wildcard items and carried excludes together is bounded by the
+ * MATCH_WORK_BUDGET of dotnetFileOwners (about a second or two), whatever the number of files or the nesting.
  */
 const MAX_EXCLUDE_PARTS = 2000;
 const MAX_EXCLUDE_PARTS_TOTAL = 20_000;
-/** Exclude parts carried by kept items, all projects together: about 0.2 ms of matching per file at this cap. */
+/** Exclude parts carried by kept items, all projects together. */
 const MAX_EXCLUDE_WORK_TOTAL = 4000;
 /** `;`-separated parts read from one `Include` or `Exclude` value. */
 const MAX_PARTS_PER_TAG = 1000;
@@ -665,9 +674,23 @@ function resolvePattern(folder: string, raw: string): Resolved {
   const prefix = (firstWildcard < 0 ? segments : segments.slice(0, firstWildcard)).join("/");
   const resolved = resolveInclude(folder, prefix);
   if ("reason" in resolved) return { reason: resolved.reason.replace("project reference", "compile item") };
-  const rest = firstWildcard < 0 ? [] : segments.slice(firstWildcard).filter((segment) => segment !== "" && segment !== ".");
+  // `*` runs inside a segment and `**` runs between segments match what one does: collapsed, they cannot multiply matching work.
+  const rest = firstWildcard < 0 ? [] : collapseWildcards(segments.slice(firstWildcard).filter((segment) => segment !== "" && segment !== "."));
+  if (rest.length > MAX_PATTERN_SEGMENTS) return { reason: `compile item ${printable(raw)} has more than ${MAX_PATTERN_SEGMENTS} segments after its wildcard; skipped. Use a shorter glob.` };
+  if (rest.some((segment) => segment.length > MAX_WILDCARD_SEGMENT)) return { reason: `compile item ${printable(raw)} has a wildcard segment longer than ${MAX_WILDCARD_SEGMENT} characters; skipped. Use a shorter glob.` };
   const base = resolved.rel === "." ? "" : resolved.rel;
-  return { rel: [base, ...rest].filter((part) => part !== "").join("/") };
+  const rel = [base, ...rest].filter((part) => part !== "").join("/");
+  if (rest.length > 0 && rel.split("/").length > MAX_PATH_SEGMENTS) return { reason: `compile item ${printable(raw)} is nested deeper than ${MAX_PATH_SEGMENTS} segments; skipped.` };
+  return { rel };
+}
+
+function collapseWildcards(segments: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const segment of segments) {
+    const one = segment === "**" ? segment : segment.replaceAll(/\*{2,}/g, "*");
+    if (one !== "**" || out.at(-1) !== "**") out.push(one);
+  }
+  return out;
 }
 
 const sameParts = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((part, at) => part === right[at]);

@@ -400,4 +400,103 @@ describe("compile item limits", () => {
     expect(graph.projects[0].compile.items).toEqual([]);
     expect(reasons().join("\n")).toContain("compile item leaves the workspace");
   });
+
+  describe("wildcard cost (CWE-400, round 4)", () => {
+    // Generous for the slowest runner and for --coverage (about 7x slower); before the fix these shapes took minutes.
+    const HOSTILE_MS = 20_000;
+    const patternsOf = () => readDotnetGraph(root).projects.flatMap((project) => project.compile.items.map((item) => item.pattern));
+
+    it("collapses `*` runs and `**` runs: 2000 star-run items read as one", () => {
+      write("A/A.csproj", sdk(group(Array.from({ length: 2000 }, (_, i) => `<Compile Include="**/${"*".repeat(i + 1)}.cs" />`).join(""))));
+      expect(patternsOf()).toEqual(["A/**/*.cs"]);
+      write("B/B.csproj", sdk(group(`<Compile Include="${"**/".repeat(300)}f.cs" /><Compile Include="x/**/**/y/*****.cs" />`)));
+      expect(patternsOf()).toEqual(["A/**/*.cs", "B/**/f.cs", "B/x/**/y/*.cs"]);
+    });
+
+    it("keeps what a collapsed glob means", () => {
+      write("A/A.csproj", sdk(group('<Compile Include="**/**/a***b.cs" />')));
+      const { owners: found } = owners(["A/x/y/aXXb.cs", "A/x/y/ab.cs", "A/x/y/ac.cs"]);
+      expect(found.ownersOf("A/x/y/aXXb.cs")).toEqual(["A"]);
+      expect(found.ownersOf("A/x/y/ab.cs")).toEqual(["A"]);
+    });
+
+    it("refuses a pattern with more than 32 segments after its wildcard, in an Include and in an Exclude", () => {
+      const deep = `**/${"a/".repeat(40)}b.cs`;
+      write("A/A.csproj", sdk(group(`<Compile Include="${deep}" /><Compile Include="**/*.cs" Exclude="${deep}" />`)));
+      expect(reasons().filter((reason) => reason.includes("has more than 32 segments after its wildcard"))).toHaveLength(2);
+      expect(patternsOf()).toEqual(["A/**/*.cs"]);
+    });
+
+    it("refuses a wildcard segment longer than 64 characters", () => {
+      write("A/A.csproj", sdk(group(`<Compile Include="**/${"*a".repeat(40)}.cs" />`)));
+      expect(reasons().join("\n")).toContain("has a wildcard segment longer than 64 characters");
+      expect(patternsOf()).toEqual([]);
+    });
+
+    it("a file nested deeper than 128 segments matches no wildcard item, one warning, the default owner stays", () => {
+      write("A/A.csproj", sdk(group('<Compile Remove="**/*.cs" />')));
+      const deep = `A/${"d/".repeat(130)}x.cs`;
+      const shallow = "A/s/y.cs";
+      const found = owners([deep, shallow]);
+      expect(found.owners.ownersOf(deep)).toEqual(["A"]);
+      expect(found.owners.ownersOf(shallow)).toEqual([]);
+      expect(found.owners.warnings.map((warning) => warning.reason)).toEqual(["1 file(s) nested deeper than 128 segments match no wildcard compile item."]);
+    });
+
+    it("star-run items x 3000 files inside the folders stay fast and warn nothing", () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/${"*".repeat(i + 1)}.cs" />`).join(""))));
+      const files = Array.from({ length: 3000 }, (_, i) => `P${i % 10}/a/b/s${i % 7}/f${i}.cs`);
+      const { value, ms } = timed(() => {
+        const found = owners(files);
+        for (const file of files) found.owners.ownersOf(file);
+        return found;
+      });
+      expect(value.owners.warnings).toEqual([]);
+      expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("deep path items x deep file paths (450 segments) are refused or skipped, fast", () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/${"a/".repeat(450 - (i % 3))}b${i}.cs" />`).join(""))));
+      const files = Array.from({ length: 2000 }, (_, i) => `P0/${"a/".repeat(450)}f${i}.cs`);
+      const { value, ms } = timed(() => {
+        const found = owners(files);
+        for (const file of files) found.owners.ownersOf(file);
+        return found;
+      });
+      expect(value.graph.projects.every((project) => project.compile.items.length === 0)).toBe(true);
+      expect(value.graph.warnings.some((warning) => warning.reason.includes("has more than 32 segments after its wildcard"))).toBe(true);
+      expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("2000 distinct wildcard items x many files: items past the work budget are not applied, one warning, owners still answer", () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/*${"?".repeat(i % 3)}f${p}x${i}*.cs" />`).join(""))));
+      const files = Array.from({ length: 6000 }, (_, i) => `P${i % 10}/d0/d1/d2/d3/d4/d5/s${i % 7}/file${i}.cs`);
+      const { value, ms } = timed(() => {
+        const found = owners(files);
+        for (const file of files) found.owners.ownersOf(file);
+        return found;
+      });
+      const budget = value.owners.warnings.filter((warning) => warning.reason.includes("wildcard compile item(s) not applied"));
+      expect(budget).toHaveLength(1);
+      expect(budget[0].reason).toMatch(/^\d+ wildcard compile item\(s\) not applied: matching them against 6000 files passes the work limit; /);
+      expect(value.owners.ownersOf(files[0])).toEqual(["P0"]);
+      expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("long names x long patterns (62-character segments against 240-character names) stay bounded", () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/${"*a".repeat(30)}b${"?".repeat(i % 3)}${i}.cs" />`).join(""))));
+      const files = Array.from({ length: 4000 }, (_, i) => `P0/d/${"a".repeat(240)}${i}.cs`);
+      const { ms } = timed(() => {
+        const found = owners(files);
+        for (const file of files) found.owners.ownersOf(file);
+      });
+      expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("a normal setup keeps every wildcard item: no budget warning", () => {
+      write("A/A.csproj", sdk(group('<Compile Remove="**/Gen/**" /><Compile Include="../Shared/**/*.cs" /><Compile Remove="**/*.g.cs" />')));
+      const files = Array.from({ length: 2000 }, (_, i) => `A/s${i % 9}/f${i}.cs`);
+      expect(owners(files).owners.warnings).toEqual([]);
+    });
+  });
 });
