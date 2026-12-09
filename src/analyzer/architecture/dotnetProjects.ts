@@ -90,10 +90,12 @@ const MAX_WILDCARD_ITEMS_TOTAL = 2000;
 /**
  * Exclude parts (CWE-400). Two charges: `Exclude` parts read per tag (memory) and `Exclude` parts carried by each kept
  * item (matching work). Per file the matcher tries every item whose pattern matches, then its excludes, so the work per
- * file is at most MAX_EXCLUDE_WORK_TOTAL + wildcard items (2000) segment matches: linear in files, whatever the nesting.
+ * file is at most MAX_EXCLUDE_WORK_TOTAL (4000) + wildcard items (2000) segment matches: linear in files, whatever the nesting.
  */
 const MAX_EXCLUDE_PARTS = 2000;
 const MAX_EXCLUDE_PARTS_TOTAL = 20_000;
+/** Exclude parts carried by kept items, all projects together: about 0.2 ms of matching per file at this cap. */
+const MAX_EXCLUDE_WORK_TOTAL = 4000;
 /** `;`-separated parts read from one `Include` or `Exclude` value. */
 const MAX_PARTS_PER_TAG = 1000;
 /** Warnings one project gets about its compile items before the rest is counted in one line. */
@@ -610,7 +612,7 @@ function build(root: string): Model {
       if (!listed.has(target)) listed.set(target, { solution: shown(path.posix.basename(solution)), group: group === undefined ? undefined : shown(group) });
     }
   }
-  const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL, excludeRead: MAX_EXCLUDE_PARTS_TOTAL, excludeWork: MAX_EXCLUDE_PARTS_TOTAL };
+  const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL, excludeRead: MAX_EXCLUDE_PARTS_TOTAL, excludeWork: MAX_EXCLUDE_WORK_TOTAL };
   const projects = [...listed.keys(), ...readable.filter((file) => !listed.has(file))].map((file): DotnetProject => {
     const scan = texts.get(file)!;
     const folder = dirOf(file);
@@ -752,7 +754,7 @@ class CompileCollector {
 
   /** The warnings that count what the caps left out; call once, at the end. */
   finish(): CompileItem[] {
-    if (this.dropped > 0) this.note(`${this.dropped} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`);
+    if (this.dropped > 0) this.note(`${this.dropped} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all, ${MAX_EXCLUDE_PARTS} Exclude patterns carried per project, ${MAX_EXCLUDE_WORK_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`);
     if (this.droppedExcludes > 0) this.note(`${this.droppedExcludes} compile item tag(s) not read: their Exclude patterns pass the limit (${MAX_EXCLUDE_PARTS} Exclude patterns per project, ${MAX_EXCLUDE_PARTS_TOTAL} in all); files they name may read as owned by no other project. Use fewer Exclude patterns.`);
     if (this.silenced > 0) this.warn(this.file, `${this.silenced} more compile item warnings not shown (limit ${MAX_ITEM_WARNINGS}).`);
     return this.items;

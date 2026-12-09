@@ -344,7 +344,9 @@ describe("compile item limits", () => {
     const { value, ms } = timed(() => readDotnetGraph(root));
     const kept = value.projects.map((project) => project.compile.items.length);
     expect(Math.max(...kept)).toBe(2);
-    expect(kept.reduce((sum, count) => sum + count, 0)).toBe(20);
+    // 20 tags in 10 projects pass the read limits; the 4000 Exclude parts kept items may carry in all keep 4 (2 projects), the other 8 projects warn.
+    expect(kept.reduce((sum, count) => sum + count, 0)).toBe(4);
+    expect(value.warnings.filter((warning) => warning.reason.includes("4000 in all); files"))).toHaveLength(8);
     const dropped = value.warnings.filter((warning) => warning.reason.includes("Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all)"));
     expect(dropped).toHaveLength(30);
     expect(dropped[0].reason).toBe("38 compile item tag(s) not read: their Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all); files they name may read as owned by no other project. Use fewer Exclude patterns.");
@@ -363,7 +365,7 @@ describe("compile item limits", () => {
       for (const file of files) found.owners.ownersOf(file);
       return found.graph;
     });
-    expect(value.projects.reduce((sum, project) => sum + project.compile.items.reduce((n, item) => n + (item.exclude?.length ?? 0), 0), 0)).toBeLessThanOrEqual(20_000);
+    expect(value.projects.reduce((sum, project) => sum + project.compile.items.reduce((n, item) => n + (item.exclude?.length ?? 0), 0), 0)).toBeLessThanOrEqual(4000);
     expect(ms).toBeLessThan(BOUND_MS);
   });
 
@@ -381,7 +383,7 @@ describe("compile item limits", () => {
       for (const file of files) found.owners.ownersOf(file);
       return found.graph;
     });
-    expect(value.projects.flatMap((project) => project.compile.items.map((item) => item.exclude?.length ?? 0)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20_000);
+    expect(value.projects.flatMap((project) => project.compile.items.map((item) => item.exclude?.length ?? 0)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(4000);
     expect(ms).toBeLessThan(BOUND_MS * 3);
   });
 
