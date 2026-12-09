@@ -1108,3 +1108,52 @@ describe("GraphProvider external Vue templates (#646)", () => {
     expect(self.architectureViewService.markStale).not.toHaveBeenCalled();
   });
 });
+
+describe("GraphProvider view mode vs pending drill-down (#898)", () => {
+  const makeProvider = () => {
+    vi.clearAllMocks();
+    // workspaceState.update is an IPC round trip in VS Code: resolve it on a later macrotask.
+    const later = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const context = {
+      extensionUri: { fsPath: "/extension" }, subscriptions: [],
+      workspaceState: { get: vi.fn(), update: vi.fn(later) },
+      globalState: { get: vi.fn(), update: vi.fn(), setKeysForSync: vi.fn() },
+      secrets: { get: vi.fn(), store: vi.fn(), delete: vi.fn(), onDidChange: vi.fn() },
+      extensionMode: vscode.ExtensionMode.Test, asAbsolutePath: vi.fn(), storageUri: undefined,
+      globalStorageUri: { fsPath: path.join(process.cwd(), ".test-storage") }, logUri: undefined, environmentVariableCollection: {},
+    } as unknown as vscode.ExtensionContext;
+    const provider = new GraphProvider({ fsPath: "/extension" } as vscode.Uri, context);
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "c" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    return { provider, state: (provider as any)._stateManager };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+  it("an explicit setViewModeFile survives a drill-down started just before it", async () => {
+    const { provider, state } = makeProvider();
+    await state.setViewMode("symbol");
+    state.selectedSymbolId = path.join(testRootDir, "src", "utils.ts") + ":format";
+
+    const opened = provider.handleDrillDown(path.join(testRootDir, "src", "utils.ts"), true);
+    await provider.setViewModeFile();
+    await opened.catch(() => undefined);
+    await settle();
+    expect(state.viewMode).toBe("file");
+  });
+
+  it("a current drill-down in symbol mode still ends in symbol and leaves the analysis flag clear", async () => {
+    const { provider, state } = makeProvider();
+    await state.setViewMode("file");
+
+    await provider.handleDrillDown(path.join(testRootDir, "src", "utils.ts"), false, "symbol").catch(() => undefined);
+    await settle();
+    expect(state.viewMode).toBe("symbol");
+    expect((provider as any)._drillDownSeq).toBe((provider as any)._drillDownCompleteSeq);
+  });
+
+  it("an explicit switch leaves no analysis in progress for later refreshes", async () => {
+    const { provider } = makeProvider();
+    await provider.setViewModeFile();
+    expect((provider as any)._drillDownSeq).toBe((provider as any)._drillDownCompleteSeq);
+  });
+});
