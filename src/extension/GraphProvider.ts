@@ -1251,6 +1251,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
    */
   public async setViewModeCallgraph(): Promise<void> {
     log.info("Switching to call graph view mode");
+    this._cancelPendingDrillDowns();
     await this._stateManager.setViewMode("callgraph");
     await this._updateViewModeContext();
   }
@@ -1264,6 +1265,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (!view) return;
 
     log.info("Switching to architecture view mode");
+    this._cancelPendingDrillDowns();
     await this._stateManager.setViewMode("architecture");
     await this._updateViewModeContext();
     await view.webview.postMessage({ command: "switchViewMode", mode: "architecture" });

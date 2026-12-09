@@ -1141,6 +1141,21 @@ describe("GraphProvider view mode vs pending drill-down (#898)", () => {
     expect(state.viewMode).toBe("file");
   });
 
+  it.each([
+    ["callgraph", "setViewModeCallgraph"],
+    ["architecture", "setViewModeArchitecture"],
+  ] as const)("an explicit switch to %s survives a drill-down started just before it", async (mode, method) => {
+    const { provider, state } = makeProvider();
+    await state.setViewMode("symbol");
+    state.selectedSymbolId = path.join(testRootDir, "src", "utils.ts") + ":format";
+
+    const opened = provider.handleDrillDown(path.join(testRootDir, "src", "utils.ts"), true);
+    await provider[method]();
+    await opened.catch(() => undefined);
+    await settle();
+    expect(state.viewMode).toBe(mode);
+  });
+
   it("a current drill-down in symbol mode still ends in symbol and leaves the analysis flag clear", async () => {
     const { provider, state } = makeProvider();
     await state.setViewMode("file");
