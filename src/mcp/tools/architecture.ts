@@ -14,7 +14,7 @@ import { architectureCoupling } from "../../analyzer/architecture/architectureCo
 import { groupLevel, unitLevel, type ArchitectureLevel } from "../../analyzer/architecture/architectureMatrix";
 import { checkWorkspaceArchitecture } from "../../analyzer/architecture/architectureRules";
 import { folderLevel } from "../../analyzer/architecture/architectureUnits";
-import type { ArchitectureUnits } from "../../shared/architecture-model";
+import { DOTNET_REFERENCES_CAP, type ArchitectureUnits } from "../../shared/architecture-model";
 import { loadWorkspaceUnits } from "../../analyzer/architecture/workspaceUnits";
 import { defaultDiagramFile, diagramLevel } from "../../analyzer/diagram/diagramStyle";
 import { readDiagramSpec, specFlowRequest, specLevel, specSequenceRequest, type LoadedSpec } from "../../analyzer/diagram/diagramSpecImport";
@@ -79,8 +79,6 @@ function cappedProjectWarnings(warnings: ArchitectureUnits["projectWarnings"]) {
   };
 }
 
-/** Undeclared and unused references returned in full up to this many each; the rest stays behind graph-it check-architecture. */
-export const DOTNET_REFERENCES_CAP = 50;
 
 /** The C# reference findings (none: no key), each list capped, with how to read the rest (#898). */
 function cappedDotnetReferences(findings: ArchitectureUnits["dotnetReferences"]) {

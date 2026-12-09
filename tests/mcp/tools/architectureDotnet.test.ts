@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readDotnetGraph } from "../../../src/analyzer/architecture/dotnetProjects";
 import { workerState } from "../../../src/mcp/shared/state";
 import { renderToolMarkdown } from "../../../src/mcp/markdownViews";
-import { DOTNET_REFERENCES_CAP, executeExploreArchitecture, PROJECT_WARNINGS_CAP } from "../../../src/mcp/tools/architecture";
+import { DOTNET_REFERENCES_CAP } from "../../../src/shared/architecture-model";
+import { executeExploreArchitecture, PROJECT_WARNINGS_CAP } from "../../../src/mcp/tools/architecture";
 
 let root: string;
 
