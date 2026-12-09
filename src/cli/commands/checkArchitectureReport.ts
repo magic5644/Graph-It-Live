@@ -7,9 +7,8 @@
  */
 
 import type { WorkspaceArchitectureCheck } from "../../analyzer/architecture/architectureRules.js";
-import { UNUSED_REFERENCE_NOTE, type DotnetReferenceFindings, type ProjectFileWarning, type UndeclaredReference, type UnusedReference } from "../../shared/architecture-model.js";
+import { DOTNET_REFERENCES_CAP, UNUSED_REFERENCE_NOTE, type DotnetReferenceFindings, type ProjectFileWarning, type UndeclaredReference, type UnusedReference } from "../../shared/architecture-model.js";
 import { visibleText } from "../../analyzer/utils/skippedFiles.js";
-import { DOTNET_REFERENCES_CAP } from "../../mcp/tools/architecture.js";
 import { defuseCommand, markdownLiteral } from "../../shared/markdownText.js";
 import { normalizePath } from "../../shared/path.js";
 

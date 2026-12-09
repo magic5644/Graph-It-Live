@@ -182,6 +182,9 @@ export interface UnusedReference {
  * What every surface says next to an unused reference: the analysis reads type names, so a reference used only through
  * an extension method call (`WriteTo.Console()`), configuration, reflection or the build leaves no trace to find.
  */
+/** Undeclared and unused references listed in full up to this many each (MCP, CLI text and markdown); the rest stays behind graph-it check-architecture json. */
+export const DOTNET_REFERENCES_CAP = 50;
+
 export const UNUSED_REFERENCE_NOTE =
   "Low confidence, never fails the check: the analysis reads type names, so a reference used only through extension-method calls (`WriteTo.Console()`), configuration or reflection, or kept for the build (analyzers, `ReferenceOutputAssembly=\"false\"`), looks unused.";
 

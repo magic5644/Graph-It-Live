@@ -7,10 +7,9 @@
 
 import { unitMatrix } from "../../analyzer/architecture/architectureMatrix.js";
 import { visibleText } from "../../analyzer/utils/skippedFiles.js";
-import { DOTNET_REFERENCES_CAP } from "../../mcp/tools/architecture.js";
 import { evidenceCell, linksCell, markdownCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
 import { defuseCommand } from "../../shared/markdownText.js";
-import type { ArchitectureCoupling, ArchitectureMatrix, ArchitectureUnit, ArchitectureUnits, CommunityGroupAggregation, ProjectFileWarning } from "../../shared/architecture-model.js";
+import { DOTNET_REFERENCES_CAP, type ArchitectureCoupling, type ArchitectureMatrix, type ArchitectureUnit, type ArchitectureUnits, type CommunityGroupAggregation, type ProjectFileWarning } from "../../shared/architecture-model.js";
 
 type Cell = string | number | null;
 
