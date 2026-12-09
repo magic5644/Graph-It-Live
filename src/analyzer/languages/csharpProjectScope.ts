@@ -31,7 +31,7 @@ export class CSharpProjects {
 
   private install(graph: DotnetGraph): DotnetGraph {
     this.graph = graph;
-    // The indexed list only feeds warnings the units report; the parser never shows them.
+    // The indexed list only feeds the unmatched-literal warnings the units report; owners never depend on it (the work cap is per file).
     this.owners = createFileOwners(graph, []);
     this.ownerMemo.clear();
     this.scopeMemo.clear();
