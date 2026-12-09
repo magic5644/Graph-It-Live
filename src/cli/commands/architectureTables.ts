@@ -6,6 +6,8 @@
  */
 
 import { unitMatrix } from "../../analyzer/architecture/architectureMatrix.js";
+import { visibleText } from "../../analyzer/utils/skippedFiles.js";
+import { DOTNET_REFERENCES_CAP } from "../../mcp/tools/architecture.js";
 import { evidenceCell, linksCell, markdownCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
 import { defuseCommand } from "../../shared/markdownText.js";
 import type { ArchitectureCoupling, ArchitectureMatrix, ArchitectureUnit, ArchitectureUnits, CommunityGroupAggregation, ProjectFileWarning } from "../../shared/architecture-model.js";
@@ -24,7 +26,8 @@ export interface ArchitectureView {
   tables: ViewTable[];
 }
 
-const text = (value: Cell): string => (value === null ? "" : String(value));
+/** Control and format characters written visibly: a newline then `::error::` must not start a CI command. */
+const text = (value: Cell): string => (value === null ? "" : visibleText(String(value)));
 
 function renderTextTable({ title, headers, rows }: ViewTable): string[] {
   if (rows.length === 0) return [`${title}: none`];
@@ -59,6 +62,12 @@ function exampleOf({ source, target, line }: { source: string; target: string; l
   return line === undefined ? `${source} -> ${target}` : `${source} -> ${target}:${line}`;
 }
 
+/** At most DOTNET_REFERENCES_CAP rows, then one "… N more" row; json and toon stay complete. */
+function cappedRows(rows: Cell[][], width: number): Cell[][] {
+  if (rows.length <= DOTNET_REFERENCES_CAP) return rows;
+  return [...rows.slice(0, DOTNET_REFERENCES_CAP), [`… ${rows.length - DOTNET_REFERENCES_CAP} more`, ...Array.from({ length: width - 1 }, () => "")]];
+}
+
 function dotnetReferenceTables(findings: ArchitectureUnits["dotnetReferences"]): ViewTable[] {
   if (findings === undefined) return [];
   const tables: ViewTable[] = [];
@@ -66,11 +75,11 @@ function dotnetReferenceTables(findings: ArchitectureUnits["dotnetReferences"]):
     tables.push({
       title: "Undeclared project dependencies",
       headers: ["From", "To", "File pairs", "Confidence", "Declared in", "Example"],
-      rows: findings.undeclared.map((item) => [item.sourceProject, item.targetProject, item.fileEdgeCount, item.confidence, item.declaredIn, exampleOf(item.example)]),
+      rows: cappedRows(findings.undeclared.map((item) => [item.sourceProject, item.targetProject, item.fileEdgeCount, item.confidence, item.declaredIn, exampleOf(item.example)]), 6),
     });
   }
   if (findings.unused.length > 0) {
-    tables.push({ title: "Unused project references (low confidence)", headers: ["From", "To", "Declared in"], rows: findings.unused.map((item) => [item.sourceProject, item.targetProject, item.declaredIn]) });
+    tables.push({ title: "Unused project references (low confidence)", headers: ["From", "To", "Declared in"], rows: cappedRows(findings.unused.map((item) => [item.sourceProject, item.targetProject, item.declaredIn]), 3) });
   }
   return tables;
 }

@@ -208,5 +208,20 @@ describe("architecture units .NET findings (#898)", () => {
   it("prints no column and no table for a workspace with no finding", () => {
     expect(renderArchitectureView(unitsView(units), "text")).not.toMatch(/Undeclared|Unused/);
   });
+
+  it("writes control characters visibly and caps both finding tables at 50 rows", () => {
+    const evil = "A\n::error::x\u001B[0m";
+    const many = Array.from({ length: 52 }, (_, index) => ({ sourceProject: index === 0 ? evil : `P${index}`, targetProject: "T", declaredIn: "d", fileEdgeCount: 1, example: { source: "a", target: "b" }, confidence: "high" as const }));
+    const unused = many.map(({ sourceProject, targetProject, declaredIn, confidence }) => ({ sourceProject, targetProject, declaredIn, confidence }));
+    const view = unitsView({ ...withFindings, dotnetReferences: { undeclared: many, unused } });
+    for (const format of ["text", "markdown"] as const) {
+      const out = renderArchitectureView(view, format);
+      // eslint-disable-next-line no-control-regex
+      expect(out).not.toMatch(/\u001B/);
+      expect(out).toMatch(/A\\+u\{A\}::error::x/);
+      expect(out).not.toContain("P51");
+      expect(out.match(/… 2 more/g)).toHaveLength(2);
+    }
+  });
 });
 
