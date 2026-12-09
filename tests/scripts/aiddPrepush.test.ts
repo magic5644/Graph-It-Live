@@ -39,14 +39,16 @@ describe('coverageFailures', () => {
 });
 
 describe('windowsIllegalLines', () => {
+  // Escapes built at run time, so this file does not itself write what the check looks for.
+  const esc = (code: string) => '\\' + code;
   const diff = [
     'diff --git a/tests/a.test.ts b/tests/a.test.ts',
     '+++ b/tests/a.test.ts',
     '@@ -10,0 +11,4 @@',
-    String.raw`+  mkdirSync(path.join(root, 'bad\x1bname'));`,
-    String.raw`+  const label = 'only a label \x1b';`,
+    `+  mkdirSync(path.join(root, 'bad${esc('x1b')}name'));`,
+    `+  const label = 'only a label ${esc('x1b')}';`,
     String.raw`+  writeFileSync(path.join(root, 'ok\u202ename.cs'), '');`,
-    String.raw`+  writeFileSync(join(root, 'bad\u0007.cs'), '');`,
+    `+  writeFileSync(join(root, 'bad${esc('u0007')}.cs'), '');`,
   ].join('\n');
 
   it('names each added line that writes a C0 control character into a path, with its line number', () => {
@@ -54,7 +56,7 @@ describe('windowsIllegalLines', () => {
   });
 
   it('ignores removed lines and an empty diff', () => {
-    expect(windowsIllegalLines(String.raw`+++ b/t.ts` + '\n@@ -1 +0,0 @@\n' + String.raw`-mkdirSync(join(r, 'x\x1b'))`)).toEqual([]);
+    expect(windowsIllegalLines(`+++ b/t.ts\n@@ -1 +0,0 @@\n-mkdirSync(join(r, 'x${esc('x1b')}'))`)).toEqual([]);
     expect(windowsIllegalLines('')).toEqual([]);
   });
 });

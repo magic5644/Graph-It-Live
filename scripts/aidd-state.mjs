@@ -288,9 +288,10 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   handoff <id> <agent> <file>           store a five-field handoff for an agent
   close <id>                            all steps done (the last done, skip or gate approve closes it already)`;
 
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim(); // NOSONAR: S4036, git from the developer's PATH by design
 const gitRepo = {
-  head: () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  commitsSince: (sha) => Number(execFileSync('git', ['rev-list', '--count', `${sha}..HEAD`], { encoding: 'utf8' }).trim()),
+  head: () => git('rev-parse', 'HEAD'),
+  commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
 };
 
 export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo = gitRepo) {
