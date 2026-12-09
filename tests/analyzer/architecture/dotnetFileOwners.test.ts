@@ -279,7 +279,8 @@ describe("filesOutsideProjects", () => {
 
 /** Hostile project files (CWE-400, #898): generated here, each read and matched inside a generous bound. */
 describe("compile item limits", () => {
-  const BOUND_MS = 2000;
+  // Catches a hang (unbounded shapes took minutes), not a speed: slowest CI runner and --coverage (about 7x slower) fit.
+  const BOUND_MS = 10_000;
   const reasons = () => readDotnetGraph(root).warnings.map((warning) => warning.reason);
   const timed = <T,>(work: () => T): { value: T; ms: number } => {
     const start = Date.now();
@@ -352,7 +353,7 @@ describe("compile item limits", () => {
     const dropped = value.warnings.filter((warning) => warning.reason.includes("Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all)"));
     expect(dropped).toHaveLength(30);
     expect(dropped[0].reason).toBe("38 compile item tag(s) not read: their Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all); files they name may read as owned by no other project. Use fewer Exclude patterns.");
-    expect(ms).toBeLessThan(BOUND_MS * 3);
+    expect(ms).toBeLessThan(BOUND_MS * 2);
   });
 
   it("10 projects x 200 wildcard items x 1000 Excludes with files inside the folders: matching stays linear", () => {
@@ -386,7 +387,7 @@ describe("compile item limits", () => {
       return found.graph;
     });
     expect(value.projects.flatMap((project) => project.compile.items.map((item) => item.exclude?.length ?? 0)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(4000);
-    expect(ms).toBeLessThan(BOUND_MS * 3);
+    expect(ms).toBeLessThan(BOUND_MS * 2);
   });
 
   it("at most 10 warnings per project for its compile items, then one counts the rest", () => {
