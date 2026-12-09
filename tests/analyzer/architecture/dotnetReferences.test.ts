@@ -242,3 +242,19 @@ describe("hostile reference graphs (CWE-400, #898)", () => {
     expect(result.unused.map((item) => `${item.sourceProject}->${item.targetProject}`)).toEqual(["A->B"]);
   });
 });
+
+describe("undeclaredOf on many projects", () => {
+  it("2000 projects with cross-project pairs: no scan of every project per pair", () => {
+    const count = 2000;
+    for (let at = 0; at < count; at += 1) {
+      write(`P${at}/P${at}.csproj`, project());
+      write(`P${at}/A.cs`);
+    }
+    const files = Array.from({ length: count }, (_, at) => `P${at}/A.cs`);
+    const edges: [string, string][] = Array.from({ length: count }, (_, at) => [`P${at}/A.cs`, `P${(at + 1) % count}/A.cs`]);
+    const start = Date.now();
+    const result = findings(files, edges);
+    expect(result.undeclared).toHaveLength(count);
+    expect(Date.now() - start).toBeLessThan(5000);
+  }, 60_000);
+});

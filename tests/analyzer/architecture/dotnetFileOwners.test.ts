@@ -320,7 +320,7 @@ describe("compile item limits", () => {
     expect(graph.warnings.filter((warning) => warning.reason.includes("compile item(s) not read")).map((warning) => warning.file)).toEqual(["P5/P5.csproj"]);
   });
 
-  it("3000 Include parts x 3000 Exclude parts: 1000 parts of each are read (200 wildcard items kept), two warnings, one shared Exclude array", () => {
+  it("3000 Include parts x 3000 Exclude parts: 1000 parts of each are read, 2 items fit the 2000 Exclude budget, warnings, one shared Exclude array", () => {
     const list = (prefix: string) => Array.from({ length: 3000 }, (_, i) => `${prefix}${i}/**`).join(";");
     write("A/A.csproj", sdk(group(`<Compile Include="${list("y")}" Exclude="${list("x")}" />`)));
     const { value, ms } = timed(() => {
@@ -329,11 +329,60 @@ describe("compile item limits", () => {
       return found.graph;
     });
     const items = value.projects[0].compile.items;
-    expect(items).toHaveLength(200);
+    expect(items).toHaveLength(2);
     expect(items[0].exclude).toHaveLength(1000);
-    expect(items[199].exclude).toBe(items[0].exclude);
+    expect(items[1].exclude).toBe(items[0].exclude);
     expect(reasons().filter((reason) => reason.includes("2000 Include pattern(s)") || reason.includes("2000 Exclude pattern(s)"))).toHaveLength(2);
+    expect(reasons().filter((reason) => reason.includes("998 compile item(s) not read"))).toHaveLength(1);
     expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it("many projects x many tags x 1000 Exclude parts: tags past 2000 parts per project and 20000 in all are dropped with one warning each", () => {
+    const excl = Array.from({ length: 1000 }, (_, i) => `x${i}/**`).join(";");
+    const tags = Array.from({ length: 40 }, (_, i) => `<Compile Include="d${i}/*.cs" Exclude="${excl}" />`).join("");
+    for (let at = 0; at < 30; at += 1) write(`P${at}/P${at}.csproj`, sdk(group(tags)));
+    const { value, ms } = timed(() => readDotnetGraph(root));
+    const kept = value.projects.map((project) => project.compile.items.length);
+    expect(Math.max(...kept)).toBe(2);
+    expect(kept.reduce((sum, count) => sum + count, 0)).toBe(20);
+    const dropped = value.warnings.filter((warning) => warning.reason.includes("Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all)"));
+    expect(dropped).toHaveLength(30);
+    expect(dropped[0].reason).toBe("38 compile item tag(s) not read: their Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all); files they name may read as owned by no other project. Use fewer Exclude patterns.");
+    expect(ms).toBeLessThan(BOUND_MS * 3);
+  });
+
+  it("10 projects x 200 wildcard items x 1000 Excludes with files inside the folders: matching stays linear", () => {
+    const excl = Array.from({ length: 1000 }, (_, i) => `x${i}/**`).join(";");
+    const files: string[] = [];
+    for (let at = 0; at < 10; at += 1) {
+      write(`P${at}/P${at}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/f${i}*.cs" Exclude="${excl}" />`).join(""))));
+      for (let i = 0; i < 500; i += 1) files.push(`P${at}/d${i % 20}/f${i % 200}x${i}.cs`);
+    }
+    const { value, ms } = timed(() => {
+      const found = owners(files);
+      for (const file of files) found.owners.ownersOf(file);
+      return found.graph;
+    });
+    expect(value.projects.reduce((sum, project) => sum + project.compile.items.reduce((n, item) => n + (item.exclude?.length ?? 0), 0), 0)).toBeLessThanOrEqual(20_000);
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it("nested projects with **/*.cs at each level: the shared Exclude budget bounds the work", () => {
+    const excl = Array.from({ length: 1000 }, (_, i) => `x${i}/**`).join(";");
+    const files: string[] = [];
+    let dir = "";
+    for (let level = 0; level < 12; level += 1) {
+      dir = `${dir}n${level}/`;
+      write(`${dir}N${level}.csproj`, sdk(group(`<Compile Include="**/*.cs" Exclude="${excl}" /><Compile Include="**/*.cs" Exclude="${excl}x" />`)));
+      for (let i = 0; i < 300; i += 1) files.push(`${dir}f${i}.cs`);
+    }
+    const { value, ms } = timed(() => {
+      const found = owners(files);
+      for (const file of files) found.owners.ownersOf(file);
+      return found.graph;
+    });
+    expect(value.projects.flatMap((project) => project.compile.items.map((item) => item.exclude?.length ?? 0)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(20_000);
+    expect(ms).toBeLessThan(BOUND_MS * 3);
   });
 
   it("at most 10 warnings per project for its compile items, then one counts the rest", () => {

@@ -87,6 +87,13 @@ const MAX_COMPILE_ITEMS = 20_000;
 const MAX_COMPILE_ITEMS_TOTAL = 100_000;
 const MAX_WILDCARD_ITEMS = 200;
 const MAX_WILDCARD_ITEMS_TOTAL = 2000;
+/**
+ * Exclude parts (CWE-400). Two charges: `Exclude` parts read per tag (memory) and `Exclude` parts carried by each kept
+ * item (matching work). Per file the matcher tries every item whose pattern matches, then its excludes, so the work per
+ * file is at most MAX_EXCLUDE_WORK_TOTAL + wildcard items (2000) segment matches: linear in files, whatever the nesting.
+ */
+const MAX_EXCLUDE_PARTS = 2000;
+const MAX_EXCLUDE_PARTS_TOTAL = 20_000;
 /** `;`-separated parts read from one `Include` or `Exclude` value. */
 const MAX_PARTS_PER_TAG = 1000;
 /** Warnings one project gets about its compile items before the rest is counted in one line. */
@@ -603,7 +610,7 @@ function build(root: string): Model {
       if (!listed.has(target)) listed.set(target, { solution: shown(path.posix.basename(solution)), group: group === undefined ? undefined : shown(group) });
     }
   }
-  const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL };
+  const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL, excludeRead: MAX_EXCLUDE_PARTS_TOTAL, excludeWork: MAX_EXCLUDE_PARTS_TOTAL };
   const projects = [...listed.keys(), ...readable.filter((file) => !listed.has(file))].map((file): DotnetProject => {
     const scan = texts.get(file)!;
     const folder = dirOf(file);
@@ -667,6 +674,10 @@ const sameParts = (left: readonly string[], right: readonly string[]) => left.le
 interface ItemBudget {
   items: number;
   wildcards: number;
+  /** Exclude parts still readable in all projects. */
+  excludeRead: number;
+  /** Exclude parts still carriable by kept items in all projects. */
+  excludeWork: number;
 }
 
 /** The compile items of one project as they are read: caps, warnings (10 per project, then one count) and the dropped repeat of the previous item. */
@@ -674,6 +685,9 @@ class CompileCollector {
   readonly items: CompileItem[] = [];
   private wildcards = 0;
   private dropped = 0;
+  private droppedExcludes = 0;
+  private excludeRead = MAX_EXCLUDE_PARTS;
+  private excludeWork = MAX_EXCLUDE_PARTS;
   private warned = 0;
   private silenced = 0;
 
@@ -702,20 +716,34 @@ class CompileCollector {
     });
   }
 
-  private isFull(wildcard: boolean): boolean {
-    return this.items.length >= MAX_COMPILE_ITEMS || this.budget.items <= 0 || (wildcard && (this.wildcards >= MAX_WILDCARD_ITEMS || this.budget.wildcards <= 0));
+  /** The `Exclude` patterns of a tag, or undefined (counted, one warning at the end) when the read budget cannot hold its parts. */
+  readExcludes(value: string): string[] | undefined {
+    const count = Math.min(MAX_PARTS_PER_TAG, value.split(";").filter((part) => part.trim() !== "").length);
+    if (count > this.excludeRead || count > this.budget.excludeRead) {
+      this.droppedExcludes += 1;
+      return undefined;
+    }
+    this.excludeRead -= count;
+    this.budget.excludeRead -= count;
+    return this.resolveAll(value, "Exclude");
+  }
+
+  private isFull(wildcard: boolean, excludes: number): boolean {
+    return excludes > this.excludeWork || excludes > this.budget.excludeWork || this.items.length >= MAX_COMPILE_ITEMS || this.budget.items <= 0 || (wildcard && (this.wildcards >= MAX_WILDCARD_ITEMS || this.budget.wildcards <= 0));
   }
 
   add(op: CompileItem["op"], pattern: string, excludes: readonly string[]): void {
     const last = this.items.at(-1);
     if (last?.op === op && last.pattern === pattern && sameParts(last.exclude ?? [], excludes)) return;
     const wildcard = WILDCARD.test(pattern);
-    if (this.isFull(wildcard)) {
+    if (this.isFull(wildcard, excludes.length)) {
       this.dropped += 1;
       return;
     }
     this.items.push({ op, pattern, ...(excludes.length > 0 ? { exclude: excludes } : {}) });
     this.budget.items -= 1;
+    this.excludeWork -= excludes.length;
+    this.budget.excludeWork -= excludes.length;
     if (wildcard) {
       this.wildcards += 1;
       this.budget.wildcards -= 1;
@@ -725,6 +753,7 @@ class CompileCollector {
   /** The warnings that count what the caps left out; call once, at the end. */
   finish(): CompileItem[] {
     if (this.dropped > 0) this.note(`${this.dropped} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`);
+    if (this.droppedExcludes > 0) this.note(`${this.droppedExcludes} compile item tag(s) not read: their Exclude patterns pass the limit (${MAX_EXCLUDE_PARTS} Exclude patterns per project, ${MAX_EXCLUDE_PARTS_TOTAL} in all); files they name may read as owned by no other project. Use fewer Exclude patterns.`);
     if (this.silenced > 0) this.warn(this.file, `${this.silenced} more compile item warnings not shown (limit ${MAX_ITEM_WARNINGS}).`);
     return this.items;
   }
@@ -734,7 +763,8 @@ class CompileCollector {
 function compileItems(file: string, folder: string, raw: ProjectScan["compile"], warn: (file: string, reason: string) => void, budget: ItemBudget): CompileItem[] {
   const collector = new CompileCollector(file, folder, warn, budget);
   for (const { op, value, exclude } of raw) {
-    const excludes = exclude === undefined ? [] : collector.resolveAll(exclude, "Exclude");
+    const excludes = exclude === undefined ? [] : collector.readExcludes(exclude);
+    if (excludes === undefined) continue;
     for (const pattern of collector.resolveAll(value, "Include")) collector.add(op, pattern, excludes);
   }
   return collector.finish();
