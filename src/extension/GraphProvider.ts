@@ -772,7 +772,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         "for symbol analysis",
       );
 
-      const resolved = await this._resolveDrillDownTarget(filePath, targetViewMode);
+      const resolved = await this._resolveDrillDownTarget(filePath, targetViewMode, drillDownSeq);
       if (!resolved || this._isDisposing) return;
       const { resolvedFilePath, rootNodeId } = resolved;
 
@@ -838,7 +838,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
    */
   private async _resolveDrillDownTarget(
     filePath: string,
-    targetViewMode?: "symbol" | "list",
+    targetViewMode: "symbol" | "list" | undefined,
+    drillDownSeq: number,
   ): Promise<{ resolvedFilePath: string; rootNodeId: string } | null> {
     // Parse symbol ID (e.g. './utils:format') to separate file path from symbol name
     const { actualFilePath: requestedPath, symbolName } =
@@ -859,6 +860,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     const rootNodeId = symbolName
       ? `${resolvedFilePath}:${symbolName}`
       : resolvedFilePath;
+
+    // An explicit view-mode switch (or newer drill-down) during the awaits above wins.
+    if (drillDownSeq !== this._drillDownSeq) return null;
 
     // Update state — set mode explicitly if targetViewMode provided
     await this._stateManager.setViewMode(targetViewMode ?? "symbol");
@@ -1154,6 +1158,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** Invalidate in-flight drill-downs so none can overwrite an explicit mode switch. */
+  private _cancelPendingDrillDowns(): void {
+    this._drillDownCompleteSeq = ++this._drillDownSeq;
+  }
+
   /**
    * Switch directly to file view mode
    */
@@ -1162,6 +1171,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (!view) return;
 
     log.info("Switching to file view mode");
+    this._cancelPendingDrillDowns();
     await this._stateManager.setViewMode("file");
     await this._updateViewModeContext();
 
@@ -1192,6 +1202,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (!view) return;
 
     log.info("Switching to list view mode");
+    this._cancelPendingDrillDowns();
     await this._stateManager.setViewMode("list");
     await this._updateViewModeContext();
 
@@ -1217,6 +1228,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (!view) return;
 
     log.info("Switching to symbol view mode");
+    this._cancelPendingDrillDowns();
     await this._stateManager.setViewMode("symbol");
     await this._updateViewModeContext();
 
