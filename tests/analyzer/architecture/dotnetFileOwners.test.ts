@@ -3,6 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFileOwners, filesOutsideProjects, matchGlob } from "@/analyzer/architecture/dotnetFileOwners";
+import { CSharpProjects } from "@/analyzer/languages/csharpProjectScope";
+import { normalizePath } from "@/shared/path";
 import { readDotnetGraph } from "@/analyzer/architecture/dotnetProjects";
 
 let root: string;
@@ -468,19 +470,75 @@ describe("compile item limits", () => {
       expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
-    it("2000 distinct wildcard items x many files: items past the work budget are not applied, one warning, owners still answer", () => {
-      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/*${"?".repeat(i % 3)}f${p}x${i}*.cs" />`).join(""))));
-      const files = Array.from({ length: 6000 }, (_, i) => `P${i % 10}/d0/d1/d2/d3/d4/d5/s${i % 7}/file${i}.cs`);
+    /** 10 projects x 200 distinct items reaching out of their folder (`..\\**`): empty literal prefix, so every file meets all 2000. */
+    const writeHostile = () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="..\\**\\*?f${p}x${i}*.cs" />`).join(""))));
+    };
+    const hostileFiles = (count: number) => Array.from({ length: count }, (_, i) => `P${i % 10}/d0/d1/d2/d3/d4/d5/s${i % 7}/file${i}.cs`);
+
+    it("2000 distinct wildcard items x many files: each file is decided without them past the step cap, one warning, owners still answer", () => {
+      writeHostile();
+      const files = hostileFiles(6000);
       const { value, ms } = timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
         return found;
       });
-      const budget = value.owners.warnings.filter((warning) => warning.reason.includes("wildcard compile item(s) not applied"));
-      expect(budget).toHaveLength(1);
-      expect(budget[0].reason).toMatch(/^\d+ wildcard compile item\(s\) not applied: matching them against 6000 files passes the work limit; /);
+      const limit = value.owners.warnings.filter((warning) => warning.reason.includes("decided without their wildcard compile items"));
+      expect(limit).toHaveLength(1);
+      expect(limit[0].reason).toMatch(/^6000 file\(s\) were decided without their wildcard compile items: matching them passes the per-file work limit \(first project: P\d\/P\d\.csproj\)/);
+      expect(limit[0].file).toMatch(/^P\d\/P\d\.csproj$/);
       expect(value.owners.ownersOf(files[0])).toEqual(["P0"]);
       expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("the parser path (csharpProjectScope) is bounded and names the same owners as the units path, also when the cap trips", () => {
+      writeHostile();
+      const files = hostileFiles(3000);
+      const units = owners(files).owners;
+      const scope = new CSharpProjects(root);
+      const { ms } = timed(() => {
+        for (const file of files) scope.ownersOf(normalizePath(path.join(root, file)));
+      });
+      expect(ms).toBeLessThan(HOSTILE_MS);
+      for (const file of files) expect(scope.ownersOf(normalizePath(path.join(root, file)))).toEqual(units.ownersOf(file));
+      expect(units.warnings.some((warning) => warning.reason.includes("decided without"))).toBe(true);
+    });
+
+    it("a file decided under the cap does not depend on which files were asked before", () => {
+      writeHostile();
+      const files = hostileFiles(50);
+      const forward = owners(files).owners;
+      const backward = owners(files).owners;
+      const reversed = [...files].reverse().map((file) => backward.ownersOf(file)).reverse();
+      expect(files.map((file) => forward.ownersOf(file))).toEqual(reversed);
+    });
+
+    it("a project with no match-anywhere item only meets the items under its own folders: 60 x 3 realistic globs at 20k files lose none", () => {
+      for (let p = 0; p < 60; p += 1) write(`P${p}/P${p}.csproj`, sdk(group('<Compile Include="Shared/**/*.cs" /><Compile Include="..\\Common\\**\\*.cs" /><Compile Remove="Generated/*.cs" />')));
+      const files = Array.from({ length: 20_000 }, (_, i) => (i % 100 === 0 ? `Common/c${i}.cs` : i % 10 === 0 ? `P${i % 60}/Generated/g${i}.cs` : `P${i % 60}/Shared/s${i % 5}/f${i}.cs`));
+      const { value, ms } = timed(() => {
+        const found = owners(files);
+        for (const file of files) found.owners.ownersOf(file);
+        return found;
+      });
+      expect(value.owners.warnings).toEqual([]);
+      expect(value.owners.ownersOf("Common/c0.cs")).toHaveLength(60);
+      expect(value.owners.ownersOf("P7/Generated/g10.cs")).toEqual([]);
+      expect(value.owners.ownersOf("P11/Shared/s1/f11.cs")).toEqual(["P11"]);
+      expect(ms).toBeLessThan(HOSTILE_MS);
+    });
+
+    it("ancestors of a 126-segment path are found without slicing: the closest project and a deep wildcard prefix both answer", () => {
+      const deepDir = Array.from({ length: 124 }, (_, i) => `d${i}`).join("/");
+      write("A/A.csproj", sdk(group('<Compile Remove="d0/**/*.g.cs" />')));
+      write(`A/${deepDir}/B.csproj`, sdk(group('<Compile Remove="**/*.g.cs" />')));
+      const files = [`A/${deepDir}/x.cs`, `A/${deepDir}/y.g.cs`, "A/d0/z.g.cs", "A/d0/z.cs"];
+      const { owners: found } = owners(files);
+      expect(found.ownersOf(files[0])).toEqual([`A/${deepDir}`]);
+      expect(found.ownersOf(files[1])).toEqual([]);
+      expect(found.ownersOf(files[2])).toEqual([]);
+      expect(found.ownersOf(files[3])).toEqual(["A"]);
     });
 
     it("long names x long patterns (62-character segments against 240-character names) stay bounded", () => {

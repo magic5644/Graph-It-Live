@@ -98,8 +98,8 @@ export const MAX_PATH_SEGMENTS = 128;
 const MAX_WILDCARD_SEGMENT = 64;
 /**
  * Exclude parts (CWE-400). Two charges: `Exclude` parts read per tag (memory) and `Exclude` parts carried by each kept
- * item (matching work). The matching work of all wildcard items and carried excludes together is bounded by the
- * MATCH_WORK_BUDGET of dotnetFileOwners (about a second or two), whatever the number of files or the nesting.
+ * item (matching work). The matching work of wildcard items and carried excludes is bounded per file by the
+ * MATCH_STEPS_PER_FILE of dotnetFileOwners, so files x that cap in all, whatever the nesting.
  */
 const MAX_EXCLUDE_PARTS = 2000;
 const MAX_EXCLUDE_PARTS_TOTAL = 20_000;
