@@ -33,6 +33,7 @@ const log = getLogger('ReverseIndex');
  * v8: a target imported statically and through import() is static; `import type` plus import() is dynamic (#741).
  * v9: Python imports under `if TYPE_CHECKING:` carry `typeOnly` (#745).
  * v10: C# file edges come from the types a file declares and uses, not from folders (#886).
+ * v11: C# names bind among the projects of the file first (owners and ProjectReference closure), then the workspace (#898).
  */
 const INDEX_VERSION = 11;
 

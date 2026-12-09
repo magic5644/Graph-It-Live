@@ -6,7 +6,7 @@
  */
 
 import type { DotnetReferenceFindings, UndeclaredReference, UnusedReference } from "../../shared/architecture-model";
-import { byCodeUnit } from "./architectureUnits";
+import { byCodeUnit, ROOT_UNIT } from "./architectureUnits";
 import type { FileOwners } from "./dotnetFileOwners";
 import type { DotnetGraph, DotnetProject } from "./dotnetProjects";
 
@@ -23,7 +23,11 @@ function successors(graph: DotnetGraph): Map<string, string[]> {
   let found = adjacencies.get(graph);
   if (found === undefined) {
     found = new Map();
-    for (const { fromFolder, toFolder } of graph.refs) found.set(fromFolder, [...(found.get(fromFolder) ?? []), toFolder]);
+    for (const { fromFolder, toFolder } of graph.refs) {
+      const list = found.get(fromFolder);
+      if (list === undefined) found.set(fromFolder, [toFolder]);
+      else list.push(toFolder);
+    }
     adjacencies.set(graph, found);
   }
   return found;
@@ -53,8 +57,8 @@ export function closureOf(graph: DotnetGraph, folder: string): ReadonlySet<strin
   return seen;
 }
 
-/** The workspace root is "" in the project model; findings show it as ".". */
-const label = (folder: string) => (folder === "" ? "." : folder);
+/** The workspace root is "" in the project model; findings name it like its unit (`ROOT_UNIT`), so a finding matches its unit edge. */
+const label = (folder: string) => (folder === "" ? ROOT_UNIT : folder);
 
 /** The `.csproj` of a folder: the first by code unit (a folder can hold several). */
 function projectFileOf(graph: DotnetGraph, folder: string): DotnetProject | undefined {
@@ -121,20 +125,35 @@ function undeclaredOf(pairs: readonly Pair[], graph: DotnetGraph): UndeclaredRef
   }).toSorted((left, right) => byCodeUnit(left.sourceProject, right.sourceProject) || byCodeUnit(left.targetProject, right.targetProject));
 }
 
+/** Above this many project-to-project references the unused pass is skipped (its cost grows with references x closure size); callers say so. */
+export const MAX_UNUSED_REFS = 5000;
+
+/** The distinct projects each of `targets` reaches: how many of the closures hold each project. */
+function reachCounts(graph: DotnetGraph, targets: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const target of targets) for (const reached of closureOf(graph, target)) counts.set(reached, (counts.get(reached) ?? 0) + 1);
+  return counts;
+}
+
 /**
  * A direct reference A -> B no file of A needs: A's files use nothing of B, and every project of closure(B) they do use is
  * also reached through A's other references. A project owning no analysed file is not judged (nothing to conclude).
  */
 function unusedOf(graph: DotnetGraph, used: ReadonlyMap<string, ReadonlySet<string>>, owning: ReadonlySet<string>): UnusedReference[] {
   const found: UnusedReference[] = [];
-  for (const ref of graph.refs) {
-    if (!owning.has(ref.fromFolder)) continue;
-    const usedByA = used.get(ref.fromFolder) ?? new Set<string>();
-    if (usedByA.has(ref.toFolder)) continue;
-    const others = graph.refs.filter((other) => other.fromFolder === ref.fromFolder && other.toFolder !== ref.toFolder);
-    const reachedElsewhere = (target: string) => others.some((other) => closureOf(graph, other.toFolder).has(target));
-    const needed = [...closureOf(graph, ref.toFolder)].some((target) => usedByA.has(target) && !reachedElsewhere(target));
-    if (!needed) found.push({ sourceProject: label(ref.fromFolder), targetProject: label(ref.toFolder), declaredIn: ref.declaredIn, confidence: "low" });
+  if (graph.refs.length > MAX_UNUSED_REFS) return found;
+  const bySource = Map.groupBy(graph.refs, (ref) => ref.fromFolder);
+  for (const [source, refs] of bySource) {
+    if (!owning.has(source)) continue;
+    const usedByA = used.get(source) ?? new Set<string>();
+    // How many of A's references reach each project: "reached elsewhere" is that count minus the reference's own closure.
+    const reached = reachCounts(graph, refs.map((ref) => ref.toFolder));
+    for (const ref of refs) {
+      if (usedByA.has(ref.toFolder)) continue;
+      const own = closureOf(graph, ref.toFolder);
+      const needed = [...own].some((target) => usedByA.has(target) && (reached.get(target) ?? 0) - 1 === 0);
+      if (!needed) found.push({ sourceProject: label(ref.fromFolder), targetProject: label(ref.toFolder), declaredIn: ref.declaredIn, confidence: "low" });
+    }
   }
   return found.toSorted((left, right) => byCodeUnit(left.sourceProject, right.sourceProject) || byCodeUnit(left.targetProject, right.targetProject));
 }

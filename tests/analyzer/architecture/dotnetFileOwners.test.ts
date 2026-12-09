@@ -274,3 +274,79 @@ describe("filesOutsideProjects", () => {
     expect(filesOutsideProjects(found, ["A/X.cs"])).toEqual({ count: 0, examples: [] });
   });
 });
+
+/** Hostile project files (CWE-400, #898): generated here, each read and matched inside a generous bound. */
+describe("compile item limits", () => {
+  const BOUND_MS = 2000;
+  const reasons = () => readDotnetGraph(root).warnings.map((warning) => warning.reason);
+  const timed = <T,>(work: () => T): { value: T; ms: number } => {
+    const start = Date.now();
+    const value = work();
+    return { value, ms: Date.now() - start };
+  };
+
+  it("drops consecutive identical items silently", () => {
+    write("A/A.csproj", sdk(group('<Compile Include="**/*.cs" />'.repeat(40_000))));
+    const graph = readDotnetGraph(root);
+    expect(graph.projects[0].compile.items).toEqual([{ op: "include", pattern: "A/**/*.cs" }]);
+    expect(graph.warnings).toEqual([]);
+  });
+
+  it("40 000 distinct wildcard items: the first 200 are kept, one warning counts the rest, matching stays fast", () => {
+    write("A/A.csproj", sdk(group(Array.from({ length: 40_000 }, (_, i) => `<Compile Include="d${i % 100}/**/f${i}*.cs" />`).join(""))));
+    const files = Array.from({ length: 5000 }, (_, i) => `A/d${i % 100}/s${i % 7}/f${i}.cs`);
+    const { value, ms } = timed(() => {
+      const found = owners(files);
+      for (const file of files) found.owners.ownersOf(file);
+      return found.graph;
+    });
+    expect(value.projects[0].compile.items).toHaveLength(200);
+    expect(reasons().filter((reason) => reason.includes("39800 compile item(s) not read"))).toHaveLength(1);
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it("20 000 distinct literal items per project: the surplus is warned about once", () => {
+    write("A/A.csproj", sdk(group(Array.from({ length: 25_000 }, (_, i) => `<Compile Include="f${i}.cs" />`).join(""))));
+    const { value, ms } = timed(() => readDotnetGraph(root));
+    expect(value.projects[0].compile.items).toHaveLength(20_000);
+    expect(value.warnings.map((warning) => warning.reason).filter((reason) => reason.includes("5000 compile item(s) not read"))).toHaveLength(1);
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it("the total cap spans projects", () => {
+    for (let at = 0; at < 6; at += 1) write(`P${at}/P${at}.csproj`, sdk(group(Array.from({ length: 20_000 }, (_, i) => `<Compile Include="f${i}.cs" />`).join(""))));
+    const graph = readDotnetGraph(root);
+    expect(graph.projects.reduce((sum, project) => sum + project.compile.items.length, 0)).toBe(100_000);
+    expect(graph.warnings.filter((warning) => warning.reason.includes("compile item(s) not read")).map((warning) => warning.file)).toEqual(["P5/P5.csproj"]);
+  });
+
+  it("3000 Include parts x 3000 Exclude parts: 1000 parts of each are read (200 wildcard items kept), two warnings, one shared Exclude array", () => {
+    const list = (prefix: string) => Array.from({ length: 3000 }, (_, i) => `${prefix}${i}/**`).join(";");
+    write("A/A.csproj", sdk(group(`<Compile Include="${list("y")}" Exclude="${list("x")}" />`)));
+    const { value, ms } = timed(() => {
+      const found = owners(["A/a.cs", "A/y1/b.cs"]);
+      found.owners.ownersOf("A/y1/b.cs");
+      return found.graph;
+    });
+    const items = value.projects[0].compile.items;
+    expect(items).toHaveLength(200);
+    expect(items[0].exclude).toHaveLength(1000);
+    expect(items[199].exclude).toBe(items[0].exclude);
+    expect(reasons().filter((reason) => reason.includes("2000 Include pattern(s)") || reason.includes("2000 Exclude pattern(s)"))).toHaveLength(2);
+    expect(ms).toBeLessThan(BOUND_MS);
+  });
+
+  it("at most 10 warnings per project for its compile items, then one counts the rest", () => {
+    write("A/A.csproj", sdk(group(Array.from({ length: 50 }, (_, i) => `<Compile Include="/abs${i}/X.cs" />`).join(""))));
+    const mine = reasons();
+    expect(mine.filter((reason) => reason.includes("leaves the workspace"))).toHaveLength(10);
+    expect(mine).toContain("40 more compile item warnings not shown (limit 10).");
+  });
+
+  it.each(["/**/*.cs", "\\**\\*.cs", "/etc/*.cs", "//srv/**"])("refuses a rooted wildcard pattern %s before it is split", (pattern) => {
+    write("A/A.csproj", sdk(group(`<Compile Include="${pattern}" />`)));
+    const graph = readDotnetGraph(root);
+    expect(graph.projects[0].compile.items).toEqual([]);
+    expect(reasons().join("\n")).toContain("compile item leaves the workspace");
+  });
+});

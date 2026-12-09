@@ -29,7 +29,7 @@ import {
 import { assignUnits, buildArchitectureUnits, byCodeUnit, type UnitAssignment, type UnitSource } from "./architectureUnits";
 import { createFileOwners, filesOutsideProjects } from "./dotnetFileOwners";
 import { DotnetSolutionError, getDotnetGraph, shown, type DotnetGraph } from "./dotnetProjects";
-import { dotnetReferenceFindings } from "./dotnetReferences";
+import { dotnetReferenceFindings, MAX_UNUSED_REFS } from "./dotnetReferences";
 import { matchesWildcard } from "./unitRoles";
 
 /** Element unit of the files no element selects: never dropped, always warned about. */
@@ -291,12 +291,14 @@ function withDotnetFindings(units: ArchitectureUnits, graph: ArchitectureGraph, 
   const owners = createFileOwners(dotnet, csFiles);
   // A graph cut by --maxFiles lacks files and edges: "matches no analysed file", the unowned count and unused references would be false.
   const cut = graph.context.truncated;
-  const findings = dotnetReferenceFindings(graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative, line: edge.line })), owners, dotnet, { ownedFiles: csFiles, unused: !cut });
+  const tooManyRefs = dotnet.refs.length > MAX_UNUSED_REFS;
+  const findings = dotnetReferenceFindings(graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative, line: edge.line })), owners, dotnet, { ownedFiles: csFiles, unused: !cut && !tooManyRefs });
   const outside = cut ? 0 : filesOutsideProjects(owners, csFiles).count;
   const extra = cut
     ? [{ file: ".", reason: "Unused project references, files that belong to no project and compile items matching no file were not computed: --maxFiles left files out of the analysis." }]
     : [
       ...owners.warnings.map(({ file, reason }) => ({ file: shown(file), reason: shown(reason, 400) })),
+      ...(tooManyRefs ? [{ file: ".", reason: `${dotnet.refs.length} project references: unused references were not computed (limit ${MAX_UNUSED_REFS}).` }] : []),
       ...(outside > 0 ? [{ file: ".", reason: `${outside} C# file(s) belong to no project, resolved against the whole workspace` }] : []),
     ];
   const hasFindings = findings.undeclared.length > 0 || findings.unused.length > 0;

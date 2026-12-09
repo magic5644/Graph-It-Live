@@ -75,9 +75,9 @@ export class LanguageService {
     return analyzer instanceof CSharpParser ? analyzer : undefined;
   }
 
-  /** The `.cs` files among `files` that no .NET project owns; undefined when there is none or no .NET project (#898). */
+  /** The `.cs` files among `files` that no .NET project owns; undefined only when the workspace has no .NET project (an empty list gives count 0, #898). */
   filesOutsideProjects(files: readonly string[]): { count: number; examples: { file: string; reason: string }[] } | undefined {
-    return files.length === 0 ? undefined : this.csharpParser()?.filesOutsideProjects(files);
+    return this.csharpParser()?.filesOutsideProjects(files);
   }
 
   /** True when the C# file belongs to no project of a .NET workspace (#898). */

@@ -97,15 +97,29 @@ interface Index {
   wildcards: Item[];
 }
 
+function pushTo<K, T>(map: Map<K, T[]>, key: K, value: T): void {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+}
+
 function indexProjects(graph: DotnetGraph): Index {
   const index: Index = { byFolder: new Map(), literals: new Map(), wildcards: [] };
+  // The Exclude patterns of a tag are one shared array: split once per tag, not per item.
+  const split = new Map<readonly string[] | undefined, string[][]>();
   for (const project of graph.projects) {
     const folder = project.folder.toLowerCase();
-    index.byFolder.set(folder, [...(index.byFolder.get(folder) ?? []), project]);
+    pushTo(index.byFolder, folder, project);
     for (const [order, { op, pattern, exclude }] of project.compile.items.entries()) {
-      const item: Item = { project, op, order, segments: segmentsOf(pattern), excludes: (exclude?.split(";") ?? []).map(segmentsOf) };
+      let excludes = split.get(exclude);
+      if (excludes === undefined) {
+        excludes = (exclude ?? []).map(segmentsOf);
+        split.set(exclude, excludes);
+      }
+      const segments = segmentsOf(pattern);
+      const item: Item = { project, op, order, segments, excludes };
       if (hasWildcard(pattern)) index.wildcards.push(item);
-      else index.literals.set(segmentsOf(pattern).join("/"), [...(index.literals.get(segmentsOf(pattern).join("/")) ?? []), item]);
+      else pushTo(index.literals, segments.join("/"), item);
     }
   }
   return index;
@@ -140,7 +154,7 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
     const segments = segmentsOf(key);
     const events = new Map<DotnetProject, Item[]>();
     for (const item of [...(index.literals.get(segments.join("/")) ?? []), ...index.wildcards]) {
-      if (matches(item, segments)) events.set(item.project, [...(events.get(item.project) ?? []), item]);
+      if (matches(item, segments)) pushTo(events, item.project, item);
     }
     return [...new Set([...closest, ...events.keys()])].filter((project) => {
       let owned = closest.includes(project) && project.compile.defaults && !underOutput(project, key);

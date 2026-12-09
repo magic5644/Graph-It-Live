@@ -118,6 +118,7 @@ export class CSharpProjects {
       this.install(next);
       return { changed: true, scope: new Set(), moved: new Set() };
     }
+    // shortcut: `files` is the list at call time; a file indexed while this runs keeps its old-model binding until its next change (narrow window), upgrade by re-queuing files indexed during a reload.
     const was = new Map(files.map((item) => [item, { owners: this.ownersOf(item).join(","), fingerprint: this.fingerprintOf(item) }]));
     this.install(next);
     const scope = new Set<string>();

@@ -38,7 +38,8 @@ export interface DotnetProject {
 export interface CompileItem {
   op: "include" | "remove";
   pattern: string;
-  exclude?: string;
+  /** `Exclude` patterns of the tag; one array shared by every item of the tag. */
+  exclude?: readonly string[];
 }
 
 export interface DotnetRef {
@@ -77,8 +78,19 @@ const MAX_SOLUTION_FILES = 500;
 const MAX_SHOWN = 200;
 const MAX_DIRECTORIES = 20_000;
 const MAX_REFS_PER_PROJECT = 1000;
+/** `ProjectReference`s read across the workspace; the surplus is warned about and the project reads as incomplete. */
+const MAX_REFS_TOTAL = 20_000;
 const MAX_XML_DEPTH = 200;
 const MAX_WARNINGS = 500;
+// Compile items (#898, CWE-400): matching costs items x indexed files, so literals and wildcards are capped apart.
+const MAX_COMPILE_ITEMS = 20_000;
+const MAX_COMPILE_ITEMS_TOTAL = 100_000;
+const MAX_WILDCARD_ITEMS = 200;
+const MAX_WILDCARD_ITEMS_TOTAL = 2000;
+/** `;`-separated parts read from one `Include` or `Exclude` value. */
+const MAX_PARTS_PER_TAG = 1000;
+/** Warnings one project gets about its compile items before the rest is counted in one line. */
+const MAX_ITEM_WARNINGS = 10;
 const FOLDER_TYPE_GUID = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 
 const blank = (part: string) => part.replaceAll(/[^\n]/g, " ");
@@ -471,7 +483,7 @@ function readModel(workspaceRoot: string): Model {
   }
 }
 
-// One project model per root and thread (#898): the parser and the units read the same one, so a file's owners and the findings agree.
+// One project model per root and thread (#898): the parser refreshes it on `.csproj` events and the units on each call, so a file's owners and the findings agree except in the window between a change and the next event.
 const models = new Map<string, { model: Model; stamps: Map<string, string> }>();
 const registryKey = (root: string) => normalizePath(path.resolve(root));
 
@@ -591,6 +603,7 @@ function build(root: string): Model {
       if (!listed.has(target)) listed.set(target, { solution: shown(path.posix.basename(solution)), group: group === undefined ? undefined : shown(group) });
     }
   }
+  const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL };
   const projects = [...listed.keys(), ...readable.filter((file) => !listed.has(file))].map((file): DotnetProject => {
     const scan = texts.get(file)!;
     const folder = dirOf(file);
@@ -599,7 +612,7 @@ function build(root: string): Model {
       name: shown(path.posix.basename(file).replace(/\.csproj$/i, "")),
       folder,
       ...listed.get(file),
-      compile: { defaults: scan.sdk && !scan.defaultsOff, items: compileItems(file, folder, scan.compile, warn) },
+      compile: { defaults: scan.sdk && !scan.defaultsOff, items: compileItems(file, folder, scan.compile, warn, itemBudget) },
       sdk: scan.sdk,
       hasImport: scan.hasImport,
       incomplete: false,
@@ -635,7 +648,8 @@ const WILDCARD = /[*?]/;
 function resolvePattern(folder: string, raw: string): Resolved {
   if (raw.length > MAX_PATTERN) return { reason: `compile item longer than ${MAX_PATTERN} characters; skipped.` };
   if (PROPERTY.test(raw)) return { reason: `compile item ${printable(raw)} has an unresolved MSBuild property; skipped.` };
-  if (/^[A-Za-z]:/.test(raw)) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. Move the file inside the workspace.` };
+  // Before any split: a rooted `/**/*.cs` would otherwise lose its root with the empty first segment.
+  if (ABSOLUTE.test(raw) || /^[A-Za-z]:/.test(raw)) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. Move the file inside the workspace.` };
   const segments = raw.replaceAll("\\", "/").split("/");
   const firstWildcard = segments.findIndex((segment) => WILDCARD.test(segment));
   if (firstWildcard >= 0 && segments.slice(firstWildcard).includes("..")) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. A wildcard cannot be followed by "..".` };
@@ -647,20 +661,83 @@ function resolvePattern(folder: string, raw: string): Resolved {
   return { rel: [base, ...rest].filter((part) => part !== "").join("/") };
 }
 
-/** The compile items of one project, patterns resolved; a refused or skipped one gives a warning and is left out (a skipped `Remove` keeps the file owned). */
-function compileItems(file: string, folder: string, raw: ProjectScan["compile"], warn: (file: string, reason: string) => void): CompileItem[] {
-  const items: CompileItem[] = [];
-  const resolveAll = (value: string) => value.split(";").map((part) => part.trim()).filter((part) => part !== "").flatMap((part) => {
-    const resolved = resolvePattern(folder, part);
-    if ("rel" in resolved) return [resolved.rel];
-    warn(file, resolved.reason);
-    return [];
-  });
-  for (const { op, value, exclude } of raw) {
-    const excludes = exclude === undefined ? [] : resolveAll(exclude);
-    for (const pattern of resolveAll(value)) items.push({ op, pattern, ...(excludes.length > 0 ? { exclude: excludes.join(";") } : {}) });
+const sameParts = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((part, at) => part === right[at]);
+
+/** Compile items still allowed across the workspace in this run. */
+interface ItemBudget {
+  items: number;
+  wildcards: number;
+}
+
+/** The compile items of one project as they are read: caps, warnings (10 per project, then one count) and the dropped repeat of the previous item. */
+class CompileCollector {
+  readonly items: CompileItem[] = [];
+  private wildcards = 0;
+  private dropped = 0;
+  private warned = 0;
+  private silenced = 0;
+
+  constructor(
+    private readonly file: string,
+    private readonly folder: string,
+    private readonly warn: (file: string, reason: string) => void,
+    private readonly budget: ItemBudget,
+  ) {}
+
+  private note(reason: string): void {
+    if (this.warned < MAX_ITEM_WARNINGS) this.warn(this.file, reason);
+    else this.silenced += 1;
+    this.warned += 1;
   }
-  return items;
+
+  /** The workspace-relative patterns of a `;` list; a refused one is warned about, parts past the cap are counted. */
+  resolveAll(value: string, tag: string): string[] {
+    const parts = value.split(";").map((part) => part.trim()).filter((part) => part !== "");
+    if (parts.length > MAX_PARTS_PER_TAG) this.note(`${parts.length - MAX_PARTS_PER_TAG} ${tag} pattern(s) of one compile item not read (limit ${MAX_PARTS_PER_TAG}).`);
+    return parts.slice(0, MAX_PARTS_PER_TAG).flatMap((part) => {
+      const resolved = resolvePattern(this.folder, part);
+      if ("rel" in resolved) return [resolved.rel];
+      this.note(resolved.reason);
+      return [];
+    });
+  }
+
+  private isFull(wildcard: boolean): boolean {
+    return this.items.length >= MAX_COMPILE_ITEMS || this.budget.items <= 0 || (wildcard && (this.wildcards >= MAX_WILDCARD_ITEMS || this.budget.wildcards <= 0));
+  }
+
+  add(op: CompileItem["op"], pattern: string, excludes: readonly string[]): void {
+    const last = this.items.at(-1);
+    if (last?.op === op && last.pattern === pattern && sameParts(last.exclude ?? [], excludes)) return;
+    const wildcard = WILDCARD.test(pattern);
+    if (this.isFull(wildcard)) {
+      this.dropped += 1;
+      return;
+    }
+    this.items.push({ op, pattern, ...(excludes.length > 0 ? { exclude: excludes } : {}) });
+    this.budget.items -= 1;
+    if (wildcard) {
+      this.wildcards += 1;
+      this.budget.wildcards -= 1;
+    }
+  }
+
+  /** The warnings that count what the caps left out; call once, at the end. */
+  finish(): CompileItem[] {
+    if (this.dropped > 0) this.note(`${this.dropped} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`);
+    if (this.silenced > 0) this.warn(this.file, `${this.silenced} more compile item warnings not shown (limit ${MAX_ITEM_WARNINGS}).`);
+    return this.items;
+  }
+}
+
+/** The compile items of one project, patterns resolved; a refused or skipped one gives a warning and is left out (a skipped `Remove` keeps the file owned). */
+function compileItems(file: string, folder: string, raw: ProjectScan["compile"], warn: (file: string, reason: string) => void, budget: ItemBudget): CompileItem[] {
+  const collector = new CompileCollector(file, folder, warn, budget);
+  for (const { op, value, exclude } of raw) {
+    const excludes = exclude === undefined ? [] : collector.resolveAll(exclude, "Exclude");
+    for (const pattern of collector.resolveAll(value, "Include")) collector.add(op, pattern, excludes);
+  }
+  return collector.finish();
 }
 
 /**
@@ -694,10 +771,16 @@ function projectEdges(
   warn: (file: string, reason: string) => void,
 ): DotnetRef[] {
   const refs = new Map<string, DotnetRef>();
+  let remaining = MAX_REFS_TOTAL;
   for (const project of projects) {
     const includes = texts.get(project.file)!.includes;
-    if (includes.length > MAX_REFS_PER_PROJECT) warn(project.file, `${includes.length - MAX_REFS_PER_PROJECT} project references not read (limit ${MAX_REFS_PER_PROJECT}).`);
-    for (const include of includes.slice(0, MAX_REFS_PER_PROJECT)) {
+    const allowed = Math.min(MAX_REFS_PER_PROJECT, remaining);
+    if (includes.length > allowed) {
+      warn(project.file, `${includes.length - allowed} project references not read (limit ${MAX_REFS_PER_PROJECT} per project, ${MAX_REFS_TOTAL} in all).`);
+      project.incomplete = true;
+    }
+    remaining -= Math.min(includes.length, allowed);
+    for (const include of includes.slice(0, allowed)) {
       const reason = resolveReference(root, project, include, lookup, failed, refs);
       if (reason === undefined) continue;
       warn(project.file, reason);
