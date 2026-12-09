@@ -1786,9 +1786,9 @@ function emptyContainerWrites(content: string, index: number): boolean | undefin
   const head = content.slice(Math.max(0, open - 120), open);
   const created = /new\s+[\w$.]+\s*$/.exec(head);
   const declared = created ? head.slice(0, created.index).trimEnd() : "";
-  const variable = declared.endsWith("=") ? /([\w$]+)$/.exec(declared.slice(0, -1).trimEnd()) : null;
+  const variable = declared.endsWith("=") ? declared.slice(0, -1).trimEnd().split(/[^\w$]/).at(-1) : undefined;
   if (!variable) return undefined;
-  const name = escapeRegExp(variable[1]);
+  const name = escapeRegExp(variable);
   return new RegExp(String.raw`(?<![\w$.])${name}(?:\.(?:set|push|add|unshift)\((?:[^(),{}]*,)?\s*\{|\[[^\]]*\]\s*=\s*\{)`).test(content);
 }
 
