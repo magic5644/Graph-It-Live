@@ -2,7 +2,7 @@
 description: AIDD full feature loop for one story — spec, GATE-5, implementation with tests, QA, review, security, package, PR, demo, GATE-6. Use for M/L stories, cross-layer work, a new MCP tool or an architecture change. Not for S one-layer stories (/aidd-quick-win) or bugs (/aidd-bugfix).
 argument-hint: <issue number or story>
 disable-model-invocation: true
-allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(bash scripts/aidd-gate-check.sh), Bash(npx vitest run *), Bash(npm run build), Bash(npm run lint), Bash(npm run check:types), Bash(gh issue view *), Bash(git status), Bash(git diff *), Bash(node scripts/aidd-state.mjs *)
+allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(bash scripts/aidd-gate-check.sh), Bash(npx vitest run *), Bash(npm run build), Bash(npm run aidd:prepush *), Bash(npm run lint), Bash(npm run check:types), Bash(gh issue view *), Bash(git status), Bash(git diff *), Bash(node scripts/aidd-state.mjs *)
 hooks:
   PreToolUse:
     - matcher: "Agent"
@@ -29,7 +29,7 @@ The main conversation orchestrates and holds the gates. Every agent call follows
 2. Run `graph-it architecture --format toon` once; point later agents to the result.
 3. **camille-ux-designer** if `package.json` `contributes` or a webview panel changes; **ines-performance-analyst** if indexing, cache, WASM loading or > 1000 files/nodes is involved.
 4. **paul-spec-writer**: spec with interfaces, estimate and the developer's hand-back checks.
-5. **julien-spec-devil**: PASS/BLOCK per spec. A second round of fixes is made by the main conversation, not a new Paul.
+5. **julien-spec-devil**: PASS/BLOCK per spec. If the story reads files from the workspace (source, project, solution or cache files) or adds untrusted input, **nathan-security-analyst** reviews the spec in the same step: the spec names one work bound per input class (file count, items, nesting depth, work per file) with its test, decided before code. Step 11 then checks the code keeps those bounds; it does not design new ones. A second round of fixes is made by the main conversation, not a new Paul.
 6. **Ask the human → GATE-5.**
 
 ## Implementation (after GATE-5)
@@ -39,16 +39,16 @@ The main conversation orchestrates and holds the gates. Every agent call follows
 9. Deterministic checks (no agent):
    - `bash scripts/aidd-gate-check.sh` and `graph-it check-architecture` (0 violations, 0 unmatched)
    - `graph-it review-pr --base main --format toon` (breaking changes, impact, missing test candidates)
-   - `npx vitest run <touched test files> --coverage` → every touched file ≥ 80%
+   - `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit.
    - Any BLOCK → back to step 8 with a fresh agent (one correction round).
 10. **hugo-qa-engineer**: coverage and edge cases. BLOCK → step 8.
-11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round). After three rounds on this story, stop and ask the human.
+11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (against the bounds set in the spec) (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round). After three rounds on this story, stop and ask the human.
 12. **alex-devops-engineer**: package and CI check. If `package.json`/`package-lock.json` changed → **sam-dependency-auditor** first.
 13. **leo-documentation-writer** if a public API, CLI command, MCP tool, setting or VS Code command changed.
 
 ## Delivery
 
-14. `npm run build`, `npm run lint`, `npm run check:types`, local Sonar analysis with 0 issues.
+14. `npm run build`, lint, typecheck, then `npm run aidd:prepush -- --report .claude/aidd-state/<id>/prepush.json` on the commit to push, E2E included: file-event or E2E code needs a green `e2e-os.yml` run on Linux for that commit (the script prints the push and run commands). `done <id> pr --artifact prepush=<report>` refuses anything else.
 15. Push and open the PR in the same call: `git push -u origin <branch> && gh pr create --milestone <current milestone>`; the PR body contains the *User-facing check* evidence.
 16. Wait for CI green and SonarCloud 0 new issues on the PR; fix root causes, never rerun. At most two fix pushes, then stop and report.
 17. **eva-release-manager**: demo script and release notes.

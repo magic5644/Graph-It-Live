@@ -1,0 +1,82 @@
+/**
+ * Pre-push check of the AIDD "checks" step (scripts/aidd-prepush.mjs): the pure parts that decide
+ * a failure (gate threshold, coverage floor, Windows-illegal test file names, E2E-sensitive paths).
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { COVERAGE_MIN, coverageFailures, gateThreshold, needsE2e, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+
+describe('gateThreshold', () => {
+  it('reads fail-on-risk from the workflow, quoted or not', () => {
+    expect(gateThreshold('        with:\n          fail-on-risk: high\n')).toBe('high');
+    expect(gateThreshold("fail-on-risk: 'critical'")).toBe('critical');
+  });
+
+  it('is empty when the workflow sets no threshold', () => {
+    expect(gateThreshold('with:\n  comment: true\n')).toBe('');
+  });
+});
+
+describe('coverageFailures', () => {
+  const summary = {
+    total: { lines: { pct: 90 } },
+    '/repo/src/a/ok.ts': { lines: { pct: COVERAGE_MIN } },
+    'C:\\repo\\src\\a\\low.ts': { lines: { pct: 70.82 } },
+  };
+
+  it('passes a file at the floor and names one below it, Windows keys included', () => {
+    expect(coverageFailures(summary, ['src/a/ok.ts', 'src/a/low.ts'])).toEqual(['src/a/low.ts: 70.82 % lines']);
+  });
+
+  it('fails a touched file no test imports', () => {
+    expect(coverageFailures(summary, ['src/a/none.ts'])).toEqual(['src/a/none.ts: no coverage (no test imports it)']);
+  });
+
+  it('does not match a file by a longer name ending the same way', () => {
+    expect(coverageFailures({ '/repo/src/xok.ts': { lines: { pct: 100 } } }, ['src/ok.ts'])).toHaveLength(1);
+  });
+});
+
+describe('windowsIllegalLines', () => {
+  const diff = [
+    'diff --git a/tests/a.test.ts b/tests/a.test.ts',
+    '+++ b/tests/a.test.ts',
+    '@@ -10,0 +11,4 @@',
+    String.raw`+  mkdirSync(path.join(root, 'bad\x1bname'));`,
+    String.raw`+  const label = 'only a label \x1b';`,
+    String.raw`+  writeFileSync(path.join(root, 'ok\u202ename.cs'), '');`,
+    String.raw`+  writeFileSync(join(root, 'bad\u0007.cs'), '');`,
+  ].join('\n');
+
+  it('names each added line that writes a C0 control character into a path, with its line number', () => {
+    expect(windowsIllegalLines(diff)).toEqual(['tests/a.test.ts:11', 'tests/a.test.ts:14']);
+  });
+
+  it('ignores removed lines and an empty diff', () => {
+    expect(windowsIllegalLines(String.raw`+++ b/t.ts` + '\n@@ -1 +0,0 @@\n' + String.raw`-mkdirSync(join(r, 'x\x1b'))`)).toEqual([]);
+    expect(windowsIllegalLines('')).toEqual([]);
+  });
+});
+
+describe('needsE2e', () => {
+  it('flags file-event and E2E code only', () => {
+    expect(needsE2e([
+      'src/extension/GraphProvider.ts',
+      'src/analyzer/Spider.ts',
+      'src/analyzer/spider/SpiderIndexingService.ts',
+      'src/mcp/shared/fileWatcher.ts',
+      'tests/vscode-e2e/suite/x.test.ts',
+      'src/analyzer/SpiderBuilder.ts',
+      'src/analyzer/languages/CSharpParser.ts',
+      'docs/CLI.md',
+    ])).toEqual([
+      'src/extension/GraphProvider.ts',
+      'src/analyzer/Spider.ts',
+      'src/analyzer/spider/SpiderIndexingService.ts',
+      'src/mcp/shared/fileWatcher.ts',
+      'tests/vscode-e2e/suite/x.test.ts',
+      'src/analyzer/SpiderBuilder.ts',
+    ]);
+  });
+});

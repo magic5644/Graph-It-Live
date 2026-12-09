@@ -2361,6 +2361,7 @@
     "test:mcp": "vitest run tests/cli/serveTools.e2e.test.ts",
     "test:cli:e2e": "bash scripts/test-cli-e2e.sh",
     "lint": "eslint src scripts/bench-agent",
+    "aidd:prepush": "node scripts/aidd-prepush.mjs",
     "lint:fix": "eslint src --fix",
     "check:types": "npm run check:types:clean",
     "check:types:clean": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true });\" && tsc --noEmit && npm run check:types:fixtures",

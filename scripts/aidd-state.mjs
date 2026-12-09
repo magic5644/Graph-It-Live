@@ -2,6 +2,7 @@
 // Deterministic AIDD workflow state: step order, loop bounds, tier changes, human gates,
 // agent handoffs and crash-safe resume. Used by the /aidd-* commands (.claude/commands/).
 // Exit codes: 0 ok, 2 invalid use, 3 bound reached or gate refused (stop and ask the human).
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,9 +83,30 @@ export function begin(state, step, agent) {
   log(state, 'begin', `${step} ${agent}`);
 }
 
-export function complete(state, step, artifacts = {}) {
+// checks (after implementation) and pr (the commit pushed) pass only on a green scripts/aidd-prepush.mjs report for HEAD.
+export const PREPUSH_STEPS = new Set(['checks', 'pr']);
+
+export function verifyPrepush(state, step, artifacts, readText, head) {
+  const file = artifacts.prepush;
+  if (!file) throw new AiddError(`"${step}" needs the pre-push report: npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json, then "done ${state.id} ${step} --artifact prepush=<report>".`);
+  let report;
+  try {
+    report = JSON.parse(readText(file));
+  } catch (error) {
+    throw new AiddError(`Pre-push report ${file} unreadable (${error.message}).`);
+  }
+  const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
+  if (!report.ok || failed.length > 0) throw new AiddError(`Pre-push report ${file} has failed checks: ${failed.join(', ') || 'ok is false'}.`);
+  if (report.head !== head) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
+}
+
+export function complete(state, step, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (isGate(step)) throw new AiddError(`${step} is a human gate: use "gate ${state.id} ${step} approve|reject".`);
+  if (repo && PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
+  // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
+  if (repo && step === 'pr') artifacts = { ...artifacts, prHead: repo.head() };
+  if (repo && step === 'ci' && state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
   state.done.push(step);
   Object.assign(state.artifacts, artifacts);
   state.running = null;
@@ -198,6 +220,7 @@ export function summary(state) {
     rounds: state.rounds,
     totalRounds: `${state.totalRounds}/${LIMITS.total + state.overrides}`,
     ciFixes: `${state.ciFixes}/${LIMITS.ci + state.overrides}`,
+    ciCommits: state.ciCommits ?? null,
     tierChanges: state.tierChanges,
     gates: state.gates,
     artifacts: state.artifacts,
@@ -256,7 +279,7 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   start <id> <tier> [--parent <id>]     tiers: ${Object.keys(WORKFLOWS).join(', ')}
   status [<id>]                         no id: list open items (resume after a stop or crash)
   begin <id> <step> <agent>             mark a step running before invoking its agent
-  done <id> <step> [--artifact k=path]  complete the next step
+  done <id> <step> [--artifact k=path]  complete the next step ("checks" and "pr" need --artifact prepush=<aidd-prepush report>)
   skip <id> <step> --reason <text>      skip an optional step
   gate <id> <GATE-n> approve|reject     record the human decision
   round <id> <step> [--reason <text>]   a check, review or devil blocked: rewind (bounded)
@@ -265,7 +288,12 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   handoff <id> <agent> <file>           store a five-field handoff for an agent
   close <id>                            all steps done (the last done, skip or gate approve closes it already)`;
 
-export function run(argv, readText = (file) => readFileSync(file, 'utf8')) {
+const gitRepo = {
+  head: () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  commitsSince: (sha) => Number(execFileSync('git', ['rev-list', '--count', `${sha}..HEAD`], { encoding: 'utf8' }).trim()),
+};
+
+export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo = gitRepo) {
   const [command, id, ...rest] = argv;
   if (command === 'status' && !id) return listOpen();
   if (!command || !id) throw new AiddError(USAGE);
@@ -279,7 +307,7 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8')) {
   const actions = {
     status: () => {},
     begin: () => begin(state, rest[0], rest[1] ?? 'main'),
-    done: () => complete(state, rest[0], Object.fromEntries(rest.flatMap((arg, i) => (rest[i - 1] === '--artifact' ? [arg.split('=')] : [])))),
+    done: () => complete(state, rest[0], Object.fromEntries(rest.flatMap((arg, i) => (rest[i - 1] === '--artifact' ? [arg.split('=')] : []))), { ...repo, readText }),
     skip: () => skip(state, rest[0], option(rest, '--reason')),
     gate: () => gate(state, rest[0], rest[1]),
     round: () => round(state, rest[0], option(rest, '--reason')),

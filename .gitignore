@@ -241,3 +241,5 @@ skills-lock.json
 
 # Local-only Remotion promo video project
 /promo-video/
+# Sonar control file written and removed by scripts/aidd-prepush.mjs
+/src/zzAiddSonarControl.ts
