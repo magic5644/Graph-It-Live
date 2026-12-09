@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, coverageFailures, gateThreshold, needsE2e, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, coverageFailures, gateThreshold, needsE2e, newCodeIssues, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('gateThreshold', () => {
   it('reads fail-on-risk from the workflow, quoted or not', () => {
@@ -49,6 +49,7 @@ describe('windowsIllegalLines', () => {
     `+  const label = 'only a label ${esc('x1b')}';`,
     String.raw`+  writeFileSync(path.join(root, 'ok\u202ename.cs'), '');`,
     `+  writeFileSync(join(root, 'bad${esc('u0007')}.cs'), '');`,
+    `+  expect(warningsOf('a${esc('u0000')}b').join('\\n')).toContain('NUL');`,
   ].join('\n');
 
   it('names each added line that writes a C0 control character into a path, with its line number', () => {
@@ -58,6 +59,24 @@ describe('windowsIllegalLines', () => {
   it('ignores removed lines and an empty diff', () => {
     expect(windowsIllegalLines(`+++ b/t.ts\n@@ -1 +0,0 @@\n-mkdirSync(join(r, 'x${esc('x1b')}'))`)).toEqual([]);
     expect(windowsIllegalLines('')).toEqual([]);
+  });
+});
+
+describe('addedLines and newCodeIssues', () => {
+  const diff = ['+++ b/src/a.ts', '@@ -3,2 +3,0 @@', '-old', '-old', '@@ -9 +7,2 @@', '+one', '+two', '+++ b/src/b.ts', '@@ -0,0 +1 @@', '+first'].join('\n');
+
+  it('numbers added lines in the new file across hunks and files', () => {
+    expect(addedLines(diff)).toEqual([
+      { file: 'src/a.ts', line: 7, text: 'one' },
+      { file: 'src/a.ts', line: 8, text: 'two' },
+      { file: 'src/b.ts', line: 1, text: 'first' },
+    ]);
+  });
+
+  it('keeps only issues on added lines, whatever field carries the line', () => {
+    const issues = [{ textRange: { startLine: 7 } }, { startLine: 8 }, { textRange: { startLine: 3 } }, {}];
+    expect(newCodeIssues(issues, new Set([7, 8]))).toEqual(issues.slice(0, 2));
+    expect(newCodeIssues(issues, new Set())).toEqual([]);
   });
 });
 
