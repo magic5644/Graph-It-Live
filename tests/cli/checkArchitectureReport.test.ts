@@ -200,5 +200,26 @@ describe("check-architecture .NET reference sections (#898)", () => {
     expect(onlyUnused).toContain("0 undeclared, 1 unused");
     expect(onlyUnused).not.toContain("Undeclared dependencies");
   });
+
+  it("writes control characters of a project name visibly: one line, no command, no ANSI", () => {
+    const evil = "A\n::error::pwn\u001B[31m";
+    const hostile = { sourceProject: evil, targetProject: evil, declaredIn: evil, fileEdgeCount: 1, example: { source: evil, target: evil }, confidence: "high" as const };
+    const text = renderCheckArchitectureText({ ...check(), dotnetReferences: { undeclared: [hostile], unused: [hostile] } });
+    // eslint-disable-next-line no-control-regex
+    expect(text).not.toMatch(/\u001B/);
+    expect(text.split("\n").some((line) => line.trimStart().startsWith("::"))).toBe(false);
+    expect(text).toContain(String.raw`A\u{A}::error::pwn\u{1B}[31m`);
+    expect(renderCheckArchitectureMarkdown({ ...check(), dotnetReferences: { undeclared: [hostile], unused: [] } })).not.toMatch(/\u001B|\n::error/);
+  });
+
+  it("caps each list at 50 with a '... N more' line in text and markdown", () => {
+    const many = Array.from({ length: 53 }, (_, index) => ({ sourceProject: `P${index}`, targetProject: "T", declaredIn: "x.csproj", fileEdgeCount: 1, example: { source: "a", target: "b" }, confidence: "high" as const }));
+    const unused = many.map(({ sourceProject, targetProject, declaredIn, confidence }) => ({ sourceProject, targetProject, declaredIn, confidence }));
+    for (const out of [renderCheckArchitectureText({ ...check(), dotnetReferences: { undeclared: many, unused } }), renderCheckArchitectureMarkdown({ ...check(), dotnetReferences: { undeclared: many, unused } })]) {
+      expect(out).toContain("P49");
+      expect(out).not.toContain("P50");
+      expect(out.match(/… 3 more/g)).toHaveLength(2);
+    }
+  });
 });
 

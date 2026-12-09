@@ -8,6 +8,8 @@
 
 import type { WorkspaceArchitectureCheck } from "../../analyzer/architecture/architectureRules.js";
 import { UNUSED_REFERENCE_NOTE, type DotnetReferenceFindings, type ProjectFileWarning, type UndeclaredReference, type UnusedReference } from "../../shared/architecture-model.js";
+import { visibleText } from "../../analyzer/utils/skippedFiles.js";
+import { DOTNET_REFERENCES_CAP } from "../../mcp/tools/architecture.js";
 import { defuseCommand, markdownLiteral } from "../../shared/markdownText.js";
 import { normalizePath } from "../../shared/path.js";
 
@@ -84,6 +86,12 @@ function listSection(title: string, note: string, items: Item[]): Section[] {
   return items.length === 0 ? [] : [{ title, note, groups: [{ items }] }];
 }
 
+/** At most DOTNET_REFERENCES_CAP findings, then a "… N more" line (json and toon stay complete). */
+function cappedItems(items: Item[]): Item[] {
+  if (items.length <= DOTNET_REFERENCES_CAP) return items;
+  return [...items.slice(0, DOTNET_REFERENCES_CAP), { text: `… ${items.length - DOTNET_REFERENCES_CAP} more` }];
+}
+
 function contextSection(check: Check): Section {
   const items = Object.entries(check.context)
     .filter(([, value]) => value !== undefined)
@@ -103,9 +111,9 @@ function sections(check: Check, verbose: boolean): Section[] {
     ...listSection("Project file warnings", "Skipped or partly read: warnings never fail the check.",
       (check.projectWarnings ?? []).map((warning) => ({ warning }))),
     ...listSection("Undeclared dependencies", "A project uses another project it does not reference: add the ProjectReference, or stop using it. Never fails the check.",
-      (check.dotnetReferences?.undeclared ?? []).map((undeclared) => ({ undeclared }))),
+      cappedItems((check.dotnetReferences?.undeclared ?? []).map((undeclared) => ({ undeclared })))),
     ...listSection("Unused project references", UNUSED_REFERENCE_NOTE,
-      (check.dotnetReferences?.unused ?? []).map((unused) => ({ unused }))),
+      cappedItems((check.dotnetReferences?.unused ?? []).map((unused) => ({ unused })))),
     ...(verbose ? [contextSection(check)] : []),
   ];
 }
@@ -128,9 +136,11 @@ function undeclaredText(finding: UndeclaredReference, path: (value: string) => s
 }
 
 /** `file:line → target (rule)`, each path through `path` (plain, or a markdown code span). */
-function itemText(item: Item, path: (value: string) => string): string {
-  if ("warning" in item) return `${path(oneLine(item.warning.file))}: ${oneLine(item.warning.reason)}`;
-  if ("text" in item) return item.text;
+function itemText(item: Item, render: (value: string) => string): string {
+  // Names come from project files: control characters (ESC, newline) are written visibly, never printed.
+  const path = (value: string) => render(visibleText(value));
+  if ("warning" in item) return `${path(item.warning.file)}: ${visibleText(item.warning.reason)}`;
+  if ("text" in item) return visibleText(item.text);
   if ("undeclared" in item) return undeclaredText(item.undeclared, path);
   if ("unused" in item) return `${path(item.unused.sourceProject)} → ${path(item.unused.targetProject)}: declared in ${path(item.unused.declaredIn)} (${item.unused.confidence} confidence)`;
   const location = path(item.line === undefined ? normalizePath(item.file) : `${normalizePath(item.file)}:${item.line}`);
