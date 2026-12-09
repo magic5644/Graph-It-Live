@@ -25,5 +25,7 @@ export function workspaceFactory(prefix: string): (files: Record<string, string>
   };
 }
 
+const projectReference = (ref: string) => `<ProjectReference Include="${ref}" />`;
+
 export const csproj = (...refs: string[]) =>
-  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map((ref) => `<ProjectReference Include="${ref}" />`).join("")}</ItemGroup></Project>\n`;
+  `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>${refs.map(projectReference).join("")}</ItemGroup></Project>\n`;
