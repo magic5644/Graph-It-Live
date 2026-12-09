@@ -5,6 +5,7 @@ import { SymbolAnalysisCache } from './cache/SymbolAnalysisCache';
 import { Cache } from './Cache';
 import { FileReader } from './FileReader';
 import { IndexerStatus, type IndexerStatusSnapshot } from './IndexerStatus';
+import { markUnsettled } from './utils/unsettledResults';
 import { LanguageService } from './LanguageService';
 import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
@@ -519,9 +520,31 @@ export class Spider {
     return this.dependencyAnalyzer.analyze(filePath);
   }
 
-  /** Same dependencies as analyze(), read from the reverse index while the file is unchanged. */
+  /**
+   * Same dependencies as analyze(), read from the reverse index while the file is unchanged. A file the index does not
+   * hold fresh (new, or edited with no file event) is analysed and then handled as a 'create' event would: the files
+   * that use what it declares, and the importers it may resolve, are re-analysed before the next call returns. A
+   * workspace-wide pass (architecture graph) asks again for the results `isUnsettled` flags.
+   */
   async analyzeFromIndex(filePath: string): Promise<Dependency[]> {
-    return this.dependencyAnalyzer.analyzeFromIndex(filePath);
+    if (this.pendingDependents.size > 0 || this.dependentsDrain !== null) await this.drainDependents();
+    const fresh = await this.reverseIndexManager.getFreshDependencies(filePath);
+    if (fresh) return fresh;
+    // Without a reverse index nothing is stored, so no edge can go stale: analysis is lazy.
+    if (!this.reverseIndexManager.isEnabled()) return this.analyze(filePath);
+    // Tracked like a queuing event: a drain waits for it, else its late write of a pre-declaration result could
+    // overwrite the re-analysis of this same file.
+    const working = this.analyzeAndQueue(filePath);
+    this.queuingDependents.add(working);
+    void working.finally(() => this.queuingDependents.delete(working)).catch(() => {});
+    return markUnsettled(await working);
+  }
+
+  private async analyzeAndQueue(filePath: string): Promise<Dependency[]> {
+    const dependencies = await this.analyze(filePath);
+    // Not itself: it was just analysed, and queueing it would loop on a file whose edges never settle.
+    await this.queueDependentsOf(filePath, 'create', false);
+    return dependencies;
   }
 
   clearCache(): void {
@@ -572,20 +595,20 @@ export class Spider {
     return queued;
   }
 
-  private async queueDependentsOf(filePath: string, event: 'create' | 'change' | 'delete'): Promise<string[]> {
+  private async queueDependentsOf(filePath: string, event: 'create' | 'change' | 'delete', includeSelf = true): Promise<string[]> {
     const queued = new Set<string>();
     if (event === 'create') for (const importer of this.reverseIndexManager.getUnresolvedImportersOf(filePath)) queued.add(normalizePath(importer));
     try {
       const declares = LanguageService.isSupported(filePath) && this.languageService.getAnalyzer(filePath).affectedBy !== undefined;
       if (declares) {
         for (const file of await this.languageService.affectedBy(filePath)) queued.add(normalizePath(file));
-        if (event !== 'delete') queued.add(normalizePath(filePath));
+        if (event !== 'delete' && includeSelf) queued.add(normalizePath(filePath));
       }
     } catch (error) {
       // The index could not be read: warn, and still re-analyse what is known.
       log.warn(`Cannot list the files affected by ${filePath}:`, error);
     }
-    if (this.coldBuild !== null) queued.add(normalizePath(filePath));
+    if (this.coldBuild !== null && includeSelf) queued.add(normalizePath(filePath));
     for (const file of queued) this.pendingDependents.add(file);
     return [...queued];
   }

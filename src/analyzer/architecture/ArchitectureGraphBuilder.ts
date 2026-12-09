@@ -5,6 +5,7 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import { isUnsettled } from '../utils/unsettledResults';
 import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { computeNodeMetadata } from "../NodeMetadataBuilder";
@@ -228,13 +229,24 @@ export async function buildArchitectureGraph(
   const normalizedFiles = files.map(normalizePath);
   let analyzed = 0;
   // Analyze in parallel, then register in file order so node/edge order stays deterministic.
-  const results = await mapWithConcurrency(normalizedFiles, ANALYZE_CONCURRENCY, async (filePath) => {
+  const analyzeOne = async (filePath: string) => {
     options.signal?.throwIfAborted();
-    const result = await analyzeArchitectureFile(workspaceRoot, filePath, analyzeFile);
+    return analyzeArchitectureFile(workspaceRoot, filePath, analyzeFile);
+  };
+  const results = await mapWithConcurrency(normalizedFiles, ANALYZE_CONCURRENCY, async (filePath) => {
+    const result = await analyzeOne(filePath);
     analyzed++;
     options.onProgress?.(analyzed, files.length);
     return result;
   });
+  // A file analysed outside the index may declare names that earlier files used before they were known: the analyzer
+  // re-resolves those files on the next call, so ask again for the results it flags (none when the index is warm).
+  const unsettled = normalizedFiles.flatMap((_filePath, index) => {
+    const result = results[index];
+    return Array.isArray(result) && isUnsettled(result) ? [index] : [];
+  });
+  const settled = await mapWithConcurrency(unsettled, ANALYZE_CONCURRENCY, (index) => analyzeOne(normalizedFiles[index]));
+  for (const [position, index] of unsettled.entries()) results[index] = settled[position];
   for (const [index, filePath] of normalizedFiles.entries()) {
     const result = results[index];
     if (Array.isArray(result)) {
