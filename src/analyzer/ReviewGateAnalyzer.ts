@@ -1744,13 +1744,52 @@ export function mayBuildType(
   typesResultOnly: (callee: string, index: number) => boolean = () => false,
 ): boolean {
   const mentions = [...content.matchAll(new RegExp(String.raw`(?<![\w$])${escapeRegExp(typeName)}(?![\w$])`, "g"))];
+  // A container returned by a function is only named when its own `new Map<K, T>()` is never written an object literal.
+  const cleanContainer = mentions.some((mention) => emptyContainerWrites(content, mention.index) === false);
   return mentions.some((mention) => {
-    const after = content.slice(mention.index + typeName.length).trimStart();
+    const end = mention.index + typeName.length;
+    const after = content.slice(end).trimStart();
     if (isImportOrExportSpecifier(content, mention.index, after)) return false;
-    if (isParameterAnnotation(content, mention.index, mention.index + typeName.length)) return false;
+    if (isParameterAnnotation(content, mention.index, end)) return false;
+    if (isNamingOnly(content, mention.index, end, cleanContainer)) return false;
     const call = typeArgumentCall(content, mention.index, after);
     return !call || !typesResultOnly(call.callee, call.index);
   });
+}
+
+/**
+ * Mentions that write no T value (adding a required member breaks none of them): the type of a field
+ * declared without a value (`dotnet?: T;`), an empty `new Map<K, T>()` nobody writes an object literal
+ * into, and a Map/Set/Array return type when such a container exists in the file. Any other form counts.
+ * shortcut: a returned container built by a literal the file never writes through a variable
+ * (`return new Map(rows.map(() => [k, {…}]))`) is missed only next to a clean empty container; upgrade with a body walk.
+ */
+function isNamingOnly(content: string, start: number, end: number, cleanContainer: boolean): boolean {
+  const lineStart = content.lastIndexOf("\n", start) + 1;
+  const lineEnd = content.indexOf("\n", end);
+  if (FIELD_HEAD.test(content.slice(lineStart, start)) && !/[=({]/.test(content.slice(end, lineEnd < 0 ? undefined : lineEnd))) return true;
+  if (emptyContainerWrites(content, start) === false) return true;
+  return cleanContainer && /\)\s*:\s*(?:Readonly)?(?:Map|Set|Array)<[^()]*$/.test(content.slice(Math.max(0, start - 120), start));
+}
+
+/** A field head on its own line: `  dotnet?: `, `readonly projects: Map<string, ` (no `=`, `(` or `{`: not a variable, a parameter default or a function type). */
+const FIELD_HEAD = /^\s*(?:(?:readonly|public|private|protected)\s+)*[\w$]+\??\s*:[^=(){}]*$/;
+
+/**
+ * For `T` inside `const v = new C<…, T>()` (empty arguments): whether the file writes an object literal into `v`
+ * (`v.set(k, {…})`, `v.push({…})`, `v[k] = {…}`). `undefined` when the mention is not such a declaration.
+ */
+function emptyContainerWrites(content: string, index: number): boolean | undefined {
+  const close = closingAngle(content, index);
+  const open = content.lastIndexOf("<", index);
+  if (open < 0 || close < 0 || !/^\(\s*\)/.test(content.slice(close + 1).trimStart())) return undefined;
+  const head = content.slice(Math.max(0, open - 120), open);
+  const created = /new\s+[\w$.]+\s*$/.exec(head);
+  const declared = created ? head.slice(0, created.index).trimEnd() : "";
+  const variable = declared.endsWith("=") ? /([\w$]+)$/.exec(declared.slice(0, -1).trimEnd()) : null;
+  if (!variable) return undefined;
+  const name = escapeRegExp(variable[1]);
+  return new RegExp(String.raw`(?<![\w$.])${name}(?:\.(?:set|push|add|unshift)\((?:[^(),{}]*,)?\s*\{|\[[^\]]*\]\s*=\s*\{)`).test(content);
 }
 
 /** A parameter's head up to its type: `units: `, `readonly u?: Pick<`, `...rest: ` (no `=`: a default value builds). */
