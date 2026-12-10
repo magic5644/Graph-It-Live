@@ -40,5 +40,6 @@ export async function httpErrorMessage(api: string, response: Response): Promise
     // Not JSON: keep the first line of the text body.
   }
   const line = typeof detail === 'string' ? detail.split('\n')[0].trim().slice(0, 200) : '';
-  return `${api} error ${response.status}${line ? `: ${line}` : ''}`;
+  const suffix = line ? `: ${line}` : '';
+  return `${api} error ${response.status}${suffix}`;
 }

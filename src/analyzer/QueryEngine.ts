@@ -200,8 +200,10 @@ export class QueryEngine {
       );
 
       // Parse the JSON array from the LLM response
-      const match = /\[[\s\S]*\]/.exec(result.text.trim());
-      const parsed = match ? parseJsonOrUndefined(match[0]) : undefined;
+      const text = result.text;
+      const start = text.indexOf('[');
+      const end = text.lastIndexOf(']');
+      const parsed = start !== -1 && end > start ? parseJsonOrUndefined(text.slice(start, end + 1)) : undefined;
       if (Array.isArray(parsed) && parsed.every(k => typeof k === 'string')) {
         return { keywords: parsed.filter(k => k.length > 0), usedLlm: true };
       }
