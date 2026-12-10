@@ -110,6 +110,38 @@ describe('query command', () => {
     }
   });
 
+  it.each(['text', 'json', 'toon'] as const)(
+    'warns on stderr when the configured LLM failed, and keeps stdout clean (%s)',
+    async (format) => {
+      mocks.resolveLlmClient.mockResolvedValue({ providerName: 'anthropic' });
+      const failed = { llmProvider: 'none', keywordExtractionMs: 5, bfsMs: 10, totalMs: 15, tokenEstimate: 120, truncated: false, llmError: 'Anthropic API error 401: invalid x-api-key' };
+      mocks.executeQueryNaturalLanguage.mockResolvedValueOnce(
+        format === 'toon' ? makeToonResult({ meta: failed }) : makeJsonResult({ meta: failed }),
+      );
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+      const output = await run(['how does the indexer work'], makeRuntime(), format);
+
+      expect(stderr).toHaveBeenCalledWith(
+        'LLM keyword extraction failed (anthropic: Anthropic API error 401: invalid x-api-key). ' +
+          'Used the keyword heuristic instead; check the API key, model and quota, or unset the provider.\n',
+      );
+      expect(output).not.toContain('keyword extraction failed');
+      if (format === 'json') expect(() => JSON.parse(output)).not.toThrow();
+      stderr.mockRestore();
+    },
+  );
+
+  it('does not warn when the LLM answered', async () => {
+    mocks.executeQueryNaturalLanguage.mockResolvedValueOnce(makeJsonResult());
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+    await run(['how does the indexer work'], makeRuntime(), 'text');
+
+    expect(stderr).not.toHaveBeenCalled();
+    stderr.mockRestore();
+  });
+
   // -------------------------------------------------------------------------
   // 2. --format toon → result.toon is returned
   // -------------------------------------------------------------------------

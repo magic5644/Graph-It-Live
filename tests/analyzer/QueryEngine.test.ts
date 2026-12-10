@@ -7,7 +7,7 @@
  * FTS5 is available in the bundled sql.js WASM.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ---------------------------------------------------------------------------
 // Real sql.js WASM — resolve via Node module resolution so it works in
@@ -347,6 +347,38 @@ describe('QueryEngine.extractKeywords', () => {
     // Should return heuristic result, not throw
     expect(Array.isArray(keywords)).toBe(true);
   });
+
+  it('says why it fell back when the reply is not a JSON array (no silent fallback)', async () => {
+    const engine = new QueryEngine(db, new MockLlmClient('["Spi'));
+    const result = await engine.extractKeywordsWithSource('Spider crawl files');
+    expect(result).toEqual({
+      keywords: await new QueryEngine(db, null).extractKeywords('Spider crawl files'),
+      usedLlm: false,
+      llmError: 'reply was not a JSON array of keywords',
+    });
+  });
+
+  it('says why it fell back when the client throws', async () => {
+    const failing = new MockLlmClient('');
+    vi.spyOn(failing, 'complete').mockRejectedValue(new Error('Anthropic API reply stopped with max_tokens'));
+    const result = await new QueryEngine(db, failing).extractKeywordsWithSource('Spider crawl files');
+    expect(result.usedLlm).toBe(false);
+    expect(result.llmError).toBe('Anthropic API reply stopped with max_tokens');
+    expect(result.keywords.length).toBeGreaterThan(0);
+  });
+
+  it('reports a non-Error rejection as text', async () => {
+    const failing = new MockLlmClient('');
+    vi.spyOn(failing, 'complete').mockRejectedValue('boom');
+    const result = await new QueryEngine(db, failing).extractKeywordsWithSource('Spider crawl files');
+    expect(result.llmError).toBe('boom');
+  });
+
+  it('has no llmError when there is no LLM or the LLM answered', async () => {
+    expect(await new QueryEngine(db, null).extractKeywordsWithSource('Spider')).not.toHaveProperty('llmError');
+    expect(await new QueryEngine(db, new MockLlmClient('["Spider"]')).extractKeywordsWithSource('Spider'))
+      .toEqual({ keywords: ['Spider'], usedLlm: true });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -617,6 +649,22 @@ describe('QueryEngine.query (end-to-end)', () => {
   });
 
   afterEach(() => db.close());
+
+  it('reports llmProvider none and the reason when the LLM fails', async () => {
+    const failing = new MockLlmClient('');
+    vi.spyOn(failing, 'complete').mockRejectedValue(new Error('Anthropic API error 401: invalid x-api-key'));
+
+    const result = await new QueryEngine(db, failing).query({
+      question: 'How does Spider crawl files?',
+      workspaceRoot: '/workspace',
+      depth: 1,
+      tokenBudget: 4000,
+    });
+
+    expect(result.meta.llmProvider).toBe('none');
+    expect(result.meta.llmError).toBe('Anthropic API error 401: invalid x-api-key');
+    expect(result.extractedKeywords.length).toBeGreaterThan(0);
+  });
 
   it('returns a QueryResult with correct meta.llmProvider for mock LLM', async () => {
     const mockLlm = new MockLlmClient('["Spider","crawl"]');

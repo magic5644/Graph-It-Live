@@ -56,6 +56,8 @@ export interface QueryResult {
     totalMs: number;
     tokenEstimate: number;
     truncated: boolean;
+    /** Why the configured LLM was not used (keywords then come from the heuristic). */
+    llmError?: string;
   };
 }
 

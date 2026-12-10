@@ -26,5 +26,19 @@ export interface LlmCompletionResult {
 export interface LlmClient {
   readonly providerName: LlmProviderName;
   isAvailable(): Promise<boolean>;
+  /** Throws a one-line, user-readable error when the provider fails, refuses, or cuts the reply. */
   complete(messages: LlmMessage[], options?: LlmCompletionOptions): Promise<LlmCompletionResult>;
+}
+
+/** One-line HTTP error: the API's own `error.message` when the body has one, never the raw JSON. */
+export async function httpErrorMessage(api: string, response: Response): Promise<string> {
+  const body = await response.text().catch(() => '');
+  let detail: unknown = body;
+  try {
+    detail = (JSON.parse(body) as { error?: { message?: unknown } }).error?.message ?? '';
+  } catch {
+    // Not JSON: keep the first line of the text body.
+  }
+  const line = typeof detail === 'string' ? detail.split('\n')[0].trim().slice(0, 200) : '';
+  return `${api} error ${response.status}${line ? `: ${line}` : ''}`;
 }

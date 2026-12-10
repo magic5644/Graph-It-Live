@@ -86,6 +86,7 @@ export interface QueryNaturalLanguageResult {
     totalMs: number;
     tokenEstimate: number;
     truncated: boolean;
+    llmError?: string;
   };
 }
 

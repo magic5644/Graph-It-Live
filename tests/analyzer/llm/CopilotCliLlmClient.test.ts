@@ -30,6 +30,7 @@ import {
   buildCopilotPrompt,
   cleanCopilotOutput,
   CopilotCliLlmClient,
+  copilotFailure,
 } from '../../../src/analyzer/llm/CopilotCliLlmClient';
 
 const COPILOT_OUTPUT = [
@@ -161,11 +162,35 @@ describe('CopilotCliLlmClient.complete', () => {
     expect(path.dirname(options.cwd as string)).toBe(path.resolve(os.tmpdir()));
   });
 
-  it('rejects when the binary cannot be spawned', async () => {
-    mocks.execFileAsync.mockRejectedValueOnce(new Error('ENOENT'));
+  it('rejects with a readable message when the binary cannot be spawned', async () => {
+    mocks.execFileAsync.mockRejectedValueOnce(Object.assign(new Error('spawn missing-binary ENOENT'), { code: 'ENOENT' }));
 
     await expect(
       new CopilotCliLlmClient('missing-binary').complete([{ role: 'user', content: 'hi' }]),
-    ).rejects.toThrow('ENOENT');
+    ).rejects.toThrow('Copilot CLI not found: install it or set GRAPH_IT_COPILOT_BIN');
+  });
+
+  it('rejects without echoing the prompt when the CLI exits non-zero', async () => {
+    mocks.execFileAsync.mockRejectedValueOnce(Object.assign(
+      new Error('Command failed: copilot -p SECRET-PROMPT --available-tools'),
+      { code: 1, stderr: '\nError: not logged in, run /login\nmore detail' },
+    ));
+
+    const error = await new CopilotCliLlmClient('copilot')
+      .complete([{ role: 'user', content: 'SECRET-PROMPT' }])
+      .catch((e: Error) => e);
+    expect((error as Error).message).toBe('Copilot CLI failed with code 1: Error: not logged in, run /login');
+  });
+
+  it('rejects with the timeout when the CLI is killed', async () => {
+    mocks.execFileAsync.mockRejectedValueOnce(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }));
+
+    await expect(
+      new CopilotCliLlmClient('copilot', 5_000).complete([{ role: 'user', content: 'hi' }]),
+    ).rejects.toThrow('Copilot CLI timed out after 5 s');
+  });
+
+  it('copilotFailure() falls back to a bare message when nothing is known', () => {
+    expect(copilotFailure(new Error('x'), 1000)).toBe('Copilot CLI failed');
   });
 });

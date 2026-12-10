@@ -6,7 +6,7 @@
  * Compatible with OpenAI, Azure OpenAI, LM Studio, Ollama, etc.
  */
 
-import type { LlmClient, LlmCompletionOptions, LlmCompletionResult, LlmMessage } from './LlmClient';
+import { httpErrorMessage, type LlmClient, type LlmCompletionOptions, type LlmCompletionResult, type LlmMessage } from './LlmClient';
 import { sessionStats } from '@/shared/sessionStats';
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -60,13 +60,13 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
     });
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => String(response.status));
-      throw new Error(`OpenAI API error ${response.status}: ${errText}`);
+      throw new Error(await httpErrorMessage('OpenAI API', response));
     }
 
     const data = (await response.json()) as OpenAiResponseBody;
 
-    const text = data.choices?.[0]?.message?.content ?? '';
+    const choice = data.choices?.[0];
+    const text = choice?.message?.content ?? '';
     const tokensUsed = data.usage?.total_tokens;
 
     if (tokensUsed !== undefined) {
@@ -75,6 +75,12 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
         tokensUsed,
         timestamp: Date.now(),
       });
+    }
+
+    // `length` (cut by max_tokens) or `content_filter` leaves no usable answer. Some local
+    // servers omit finish_reason, so only a reported reason other than `stop` is an error.
+    if (choice?.finish_reason !== undefined && choice.finish_reason !== 'stop') {
+      throw new Error(`OpenAI API reply stopped with ${choice.finish_reason}`);
     }
 
     return { text, tokensUsed };
