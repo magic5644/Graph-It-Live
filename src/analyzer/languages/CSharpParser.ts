@@ -257,6 +257,11 @@ export class CSharpParser implements ILanguageAnalyzer {
     return this.projects.fileOwners(files);
   }
 
+  /** `.csproj` files of the workspace that could not be read, with the reason (#899). */
+  unreadableProjects(): { file: string; reason: string }[] {
+    return this.projects.unreadableProjects();
+  }
+
   isOutsideAnyProject(file: string): boolean {
     return this.projects.isOutside(normalizePath(file));
   }

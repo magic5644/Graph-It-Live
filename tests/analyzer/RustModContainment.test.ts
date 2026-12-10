@@ -9,7 +9,7 @@ import { addedFileCycles, BranchWatchAnalyzer } from '@/analyzer/BranchWatchAnal
 import { RustParser } from '@/analyzer/languages/RustParser';
 import { Spider } from '@/analyzer/Spider';
 import { normalizePath } from '@/analyzer/types';
-import { detectCircularDependencies } from '@/mcp/shared/helpers';
+import { findCircularDependencies } from '@/mcp/shared/helpers';
 import { detectCycleEdges, detectCycles } from '@/shared/cycleUtils';
 
 /** A Rust `mod x;` is containment, not a use: it never closes a file cycle (#595). */
@@ -151,7 +151,7 @@ describe('Rust mod declarations are containment (#595)', () => {
     const graph = await spider.crawl(at('pathattr/src/lib.rs'), { maxDepth: 10 });
     expect(graph.edges.map((e) => [rel(e.source), rel(e.target), e.relationType]))
       .toContainEqual(['pathattr/src/sys/unix.rs', 'pathattr/src/lib.rs', undefined]);
-    expect(detectCircularDependencies(graph.edges)).toEqual([]);
+    expect(findCircularDependencies(graph.edges).cycles).toEqual([]);
   }, 60_000);
 
   it('keeps mod edges in the crawl, marked containment, and reports no facade cycle', async () => {
@@ -163,13 +163,13 @@ describe('Rust mod declarations are containment (#595)', () => {
       ['facade/src/net/mod.rs', 'facade/src/net/tcp.rs', 'containment'],
       ['facade/src/net/tcp.rs', 'facade/src/net/mod.rs', undefined],
     ]));
-    expect(detectCircularDependencies(graph.edges)).toEqual([]);
+    expect(findCircularDependencies(graph.edges).cycles).toEqual([]);
     expect(detectCycleEdges(graph.edges).size).toBe(0);
   }, 60_000);
 
   it('still reports a real usage cycle between sibling modules', async () => {
     const graph = await spider.crawl(at('usage/src/lib.rs'), { maxDepth: 10 });
-    const cycles = detectCircularDependencies(graph.edges).map((cycle) => cycle.map(rel));
+    const cycles = findCircularDependencies(graph.edges).cycles.map((cycle) => cycle.map(rel));
     expect(cycles).toContainEqual(['usage/src/a.rs', 'usage/src/b.rs', 'usage/src/a.rs']);
     expect([...detectCycleEdges(graph.edges)]).toHaveLength(2);
   }, 60_000);

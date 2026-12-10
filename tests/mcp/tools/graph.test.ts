@@ -62,7 +62,7 @@ describe("graph tools", () => {
       const spiderMock = {
         config: { maxDepth: 5 },
         updateConfig: vi.fn(),
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, depFile],
           edges: [{ source: entryFile, target: depFile }],
@@ -92,7 +92,7 @@ describe("graph tools", () => {
       const b = normalizePath(path.join(tempDir, "b.ts"));
       const c = normalizePath(path.join(tempDir, "c.ts"));
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [a, b, c],
@@ -116,7 +116,7 @@ describe("graph tools", () => {
       const spiderMock = {
         config: { maxDepth: 5 },
         updateConfig: vi.fn(),
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, depFile],
           edges: [{ source: entryFile, target: depFile }],
@@ -148,7 +148,7 @@ describe("graph tools", () => {
       const spiderMock = {
         config: { maxDepth: 5 },
         updateConfig: vi.fn(),
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [fileA, fileB],
           edges: [],
@@ -181,7 +181,7 @@ describe("graph tools", () => {
       setupWorkerState({
         config: { maxDepth: 5 },
         updateConfig: vi.fn(),
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({ nodes: [fileA, fileB], edges: [{ source: fileA, target: fileB }] })),
         verifyDependencyUsage: vi.fn(async () => true),
       });
@@ -205,7 +205,7 @@ describe("graph tools", () => {
       const spiderMock = {
         config: { maxDepth: 5 },
         updateConfig: vi.fn(),
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({ nodes, edges })),
         verifyDependencyUsage: vi.fn(async () => {
           active++;
@@ -230,7 +230,7 @@ describe("graph tools", () => {
         target: path.join(tempDir, `dep-${index}.ts`),
       }));
       const spiderMock = {
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...edges.map((edge) => edge.target)],
           edges,
@@ -253,7 +253,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const deps = manyFiles();
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...deps],
           edges: deps.map((dep) => ({ source: entryFile, target: dep })),
@@ -285,7 +285,7 @@ describe("graph tools", () => {
       const windowsStyle = (filePath: string) => filePath.replaceAll("/", "\\");
       const deps = manyFiles().slice(0, 3);
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...deps],
           edges: deps.map((dep) => ({ source: windowsStyle(entryFile), target: windowsStyle(dep) })),
@@ -305,7 +305,7 @@ describe("graph tools", () => {
         ...deps.map((dep) => ({ source: entryFile, target: dep })),
         ...deps.slice(1).map((dep, index) => ({ source: dep, target: deps[index] })),
       ];
-      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile, ...deps], edges: graphEdges })) });
+      setupWorkerState({ getSkippedFiles: () => [], getFileOwners: () => undefined, crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile, ...deps], edges: graphEdges })) });
 
       const seenNodes: string[] = [];
       const seenEdges: string[] = [];
@@ -331,7 +331,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const deps = manyFiles();
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...deps],
           edges: deps.map((dep) => ({ source: entryFile, target: dep })),
@@ -351,7 +351,7 @@ describe("graph tools", () => {
       const cycle = Array.from({ length: 200 }, (_, i) => path.join(tempDir, `long-cycle-member-${i}.ts`));
       setupWorkerState({
         // The cycle members are not crawl nodes, so the cycle stays on the first page.
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile],
@@ -366,7 +366,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const cycle = Array.from({ length: 200 }, (_, i) => path.join(tempDir, `long-cycle-member-${i}.ts`));
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...cycle],
@@ -393,7 +393,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const deps = manyFiles().slice(0, 3);
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({ nodes: [entryFile, ...deps], edges: deps.map((dep) => ({ source: entryFile, target: dep })) })),
       });
 
@@ -405,7 +405,7 @@ describe("graph tools", () => {
 
     it("reports truncated=false when the crawl fits the budget", async () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
-      setupWorkerState({ getSkippedFiles: () => [], crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile], edges: [] })) });
+      setupWorkerState({ getSkippedFiles: () => [], getFileOwners: () => undefined, crawl: vi.fn(() => Promise.resolve({ nodes: [entryFile], edges: [] })) });
 
       const result = await executeCrawlDependencyGraph({ entryFile, tokenBudget: 4_000 });
 
@@ -417,7 +417,7 @@ describe("graph tools", () => {
       const entryFile = await createTempFile(tempDir, "entry.ts", "");
       const deps = manyFiles();
       setupWorkerState({
-        getSkippedFiles: () => [],
+        getSkippedFiles: () => [], getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...deps],
           edges: deps.map((dep) => ({ source: entryFile, target: dep })),

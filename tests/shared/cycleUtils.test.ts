@@ -1,6 +1,6 @@
 import { normalizePath } from '@/shared/path';
 import { describe, expect, it } from 'vitest';
-import { cycleScopes, cycleScopesTruncated, cycleEdgesByScope, MAX_SCOPED_CYCLES, MAX_SCOPED_FILES, cycleKinds, detectCycleEdges, detectCycles, getCyclicEdgeIds, cycleEdgesByKind, withoutContainment } from '@/shared/cycleUtils';
+import { countScopes, cycleScopes, cycleScopesTruncated, cycleEdgesByScope, MAX_SCOPED_CYCLES, MAX_SCOPED_FILES, cycleKinds, detectCycleEdges, detectCycles, getCyclicEdgeIds, cycleEdgesByKind, withoutContainment } from '@/shared/cycleUtils';
 
 describe('cycle detection', () => {
   const overlapping = [
@@ -147,23 +147,35 @@ describe('cycleScopes and cycleEdgesByScope (#899)', () => {
     expect(scopes).toEqual([
       { scope: 'intra-project', projects: ['p'] },
       { scope: 'cross-project', projects: ['p', 'q'] },
-      { scope: 'unowned', projects: [], unownedFiles: ['/r/free.cs'] },
+      { scope: 'unowned', projects: [], unownedFiles: ['/r/free.cs'], unownedReasons: ['no-csproj'] },
       { scope: 'intra-project', projects: ['p'] },
       { scope: 'cross-project', projects: ['p', 'q'] },
       null,
-      { scope: 'unowned', projects: [], unownedFiles: ['/r/x.ts'] },
+      { scope: 'unowned', projects: [], unownedFiles: ['/r/x.ts'], unownedReasons: ['no-csproj'] },
       { scope: 'intra-project', projects: ['w'] },
     ]);
   });
 
-  it('scopes: undefined without owners or when every entry is null; cap 33 owners is unowned', () => {
+  it('scopes: undefined only without owners (F3); present with owners whatever the cycles hold; 33 owners is unowned', () => {
     expect(cycleScopes([ring('/r/p/a.cs', '/r/p/b.cs')], undefined)).toBeUndefined();
-    expect(cycleScopes([ring('/r/x.ts', '/r/y.ts')], owners)).toBeUndefined();
-    expect(cycleScopes([], owners)).toBeUndefined();
+    expect(cycleScopes([ring('/r/x.ts', '/r/y.ts')], owners)).toEqual([null]);
+    expect(cycleScopes([], owners)).toEqual([]);
     const many = Array.from({ length: 33 }, (_, i) => `p${i}`);
     expect(cycleScopes([ring('/r/m.cs', '/r/p/a.cs')], { '/r/m.cs': many, '/r/p/a.cs': ['p0'] })?.[0])
-      .toEqual({ scope: 'unowned', projects: [], unownedFiles: ['/r/m.cs'] });
+      .toEqual({ scope: 'unowned', projects: [], unownedFiles: ['/r/m.cs'], unownedReasons: ['too-many-owners'] });
     expect(cycleScopes([ring('/r/m.cs', '/r/p/a.cs')], { '/r/m.cs': many.slice(0, 32), '/r/p/a.cs': ['p0'] })?.[0]?.scope).toBe('intra-project');
+  });
+
+  it('unowned reasons: no .csproj, unreadable .csproj above the file (folder prefix only), too many owners', () => {
+    const unowned = { '/r/a/x.cs': [], '/r/b/y.cs': [], '/r/ab/z.cs': [] };
+    const info = cycleScopes([['/r/a/x.cs', '/r/b/y.cs', '/r/ab/z.cs', '/r/a/x.cs']], unowned, ['/r/a/'])?.[0];
+    expect(info?.unownedReasons).toEqual(['unreadable-csproj', 'no-csproj', 'no-csproj']);
+    expect(cycleScopes([['/r/a/x.cs', '/r/a/x.cs']], unowned, ['/r'])?.[0]?.unownedReasons).toEqual(['unreadable-csproj']);
+  });
+
+  it('countScopes: intra, and cross-project plus unowned as cross', () => {
+    expect(countScopes(['intra-project', 'cross-project', 'unowned', null, 'intra-project'])).toEqual({ intra: 2, cross: 2 });
+    expect(countScopes([])).toEqual({ intra: 0, cross: 0 });
   });
 
   it('single-project app: every cycle edge is intra, nothing red', () => {

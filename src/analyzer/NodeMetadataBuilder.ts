@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import type { CommunityMode, GraphData, GraphNodeMetadata } from '../shared/graph-types.js';
-import { hasTooManyOwners, type FileOwnerMap } from '../shared/cycleUtils.js';
+import { detectCycles, hasTooManyOwners, type FileOwnerMap } from '../shared/cycleUtils.js';
 import { normalizePath } from '../shared/path.js';
 import { detectLouvainCommunityAssignments } from './community/LouvainCommunityDetector.js';
 import { detectPathCommunityAssignments } from './community/PathCommunityDetector.js';
@@ -18,8 +18,10 @@ import { detectPathCommunityAssignments } from './community/PathCommunityDetecto
  * loc: not computed here (would require FS read) — absent on all nodes.
  * communityId/communityKey: folder-based for `path` (default), import-structure-based for `louvain`.
  *
- * projectOwners (#899): written from `owners` when given, only for keys it holds (`[]` kept = unowned); a file over
- * MAX_OWNERS_PER_FILE owners gets `[]` (unowned, "too many owning projects"), never a truncated list.
+ * projectOwners (#899): written from `owners` when given, only for keys it holds (`[]` kept = unowned) and only for nodes in a
+ * cycle (a strongly connected group of `graphData.edges`: scopes are judged there, so the payload stays small on a big graph).
+ * A file over MAX_OWNERS_PER_FILE owners gets `[]` plus `projectOwnersCapped: true` ("more than 32 owning projects"), never a
+ * truncated list. Ceiling: the cycle test runs on all edges, a superset of the runtime cycles the webview scopes.
  *
  * CRITICAL ARCHITECTURE RULE: NO import from 'vscode' — pure Node.js only.
  */
@@ -40,6 +42,7 @@ export function computeNodeMetadata(
   );
 
   const nodeMetadata: Record<string, GraphNodeMetadata> = {};
+  const cycleNodes = owners ? detectCycles(graphData.edges.map(({ source, target }) => ({ source: normalizePath(source), target: normalizePath(target) }))) : undefined;
 
   for (const filePath of nodes) {
     const key = normalizePath(filePath);
@@ -49,7 +52,11 @@ export function computeNodeMetadata(
 
     const meta: GraphNodeMetadata = { hubScore };
     if (ext) meta.fileExtension = ext;
-    if (owners && Object.hasOwn(owners, key)) meta.projectOwners = hasTooManyOwners(owners[key]) ? [] : [...owners[key]];
+    if (owners && cycleNodes?.has(key) && Object.hasOwn(owners, key)) {
+      const capped = hasTooManyOwners(owners[key]);
+      meta.projectOwners = capped ? [] : [...owners[key]];
+      if (capped) meta.projectOwnersCapped = true;
+    }
     nodeMetadata[key] = meta;
   }
 

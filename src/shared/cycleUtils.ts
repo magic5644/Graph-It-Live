@@ -118,16 +118,19 @@ export function cycleKinds(cycles: readonly (readonly string[])[], edges: Readon
 export type CycleScope = "intra-project" | "cross-project" | "unowned";
 /** Absolute normalized file -> owner project folders. Key present = `.cs` file (`[]` = unowned); key absent = non-`.cs` file. */
 export type FileOwnerMap = Readonly<Record<string, readonly string[]>>;
-export interface CycleScopeInfo { scope: CycleScope; projects: string[]; unownedFiles?: string[] }
+/** Why a file counts as unowned: no `.csproj` above it takes it, a `.csproj` above it could not be read, or it has more than MAX_OWNERS_PER_FILE owners. */
+export type UnownedReason = "no-csproj" | "unreadable-csproj" | "too-many-owners";
+/** `unownedReasons` is index-aligned with `unownedFiles`. */
+export interface CycleScopeInfo { scope: CycleScope; projects: string[]; unownedFiles?: string[]; unownedReasons?: UnownedReason[] }
 
-/** A file with more owners than this is `unowned` (reason "too many owning projects"), never truncated. */
+/** A file with more owners than this is `unowned` (reason "too-many-owners": "more than 32 owning projects"), never truncated. */
 export const MAX_OWNERS_PER_FILE = 32;
 /** `cycleScopes` scores at most this many cycles (the rest are `null`) ... */
 export const MAX_SCOPED_CYCLES = 1000;
 /** ... and at most this many files per cycle. */
 export const MAX_SCOPED_FILES = 1000;
 
-/** True when `owners` is over the per-file cap (consumers word the reason "too many owning projects"). */
+/** True when `owners` is over the per-file cap (consumers word the reason "more than 32 owning projects"). */
 export function hasTooManyOwners(owners: readonly string[]): boolean {
   return owners.length > MAX_OWNERS_PER_FILE;
 }
@@ -158,13 +161,22 @@ function scoringOwners(owners: FileOwnerMap, file: string): readonly string[] | 
   return hasTooManyOwners(owners[key]) ? [] : owners[key];
 }
 
-function scopeOfCycle(cycle: readonly string[], owners: FileOwnerMap): CycleScopeInfo | null {
+/** Reason a file is unowned: over the owner cap, below a `.csproj` that could not be read, else no `.csproj` takes it. */
+function unownedReason(owners: FileOwnerMap, file: string, unreadableFolders: readonly string[]): UnownedReason {
+  const key = normalizeKey(file);
+  if (Object.hasOwn(owners, key) && hasTooManyOwners(owners[key])) return "too-many-owners";
+  return unreadableFolders.some((folder) => key.startsWith(`${folder}/`)) ? "unreadable-csproj" : "no-csproj";
+}
+
+function scopeOfCycle(cycle: readonly string[], owners: FileOwnerMap, unreadableFolders: readonly string[]): CycleScopeInfo | null {
   const files = cycle.length > 1 && cycle[0] === cycle.at(-1) ? cycle.slice(0, -1) : cycle;
   if (files.length > MAX_SCOPED_FILES) return null;
   const owned = files.map((file) => scoringOwners(owners, file));
   if (owned.every((entry) => entry === undefined)) return null;
   const unownedFiles = files.filter((_, index) => !owned[index]?.length);
-  if (unownedFiles.length > 0) return { scope: "unowned", projects: [], unownedFiles };
+  if (unownedFiles.length > 0) {
+    return { scope: "unowned", projects: [], unownedFiles, unownedReasons: unownedFiles.map((file) => unownedReason(owners, file, unreadableFolders)) };
+  }
   const lists = owned as readonly (readonly string[])[];
   const common = new Set(lists[0]);
   for (const list of lists) for (const folder of common) if (!list.includes(folder)) common.delete(folder);
@@ -174,12 +186,23 @@ function scopeOfCycle(cycle: readonly string[], owners: FileOwnerMap): CycleScop
 
 /**
  * Scope of each cycle (files in order, first repeated last; input never mutated) (#899). `null` = no `.cs` file in the cycle,
- * or over the caps; `undefined` when `owners` is undefined (no .NET model) or every entry is `null`.
+ * or over the caps; `undefined` only when `owners` is undefined (no .NET model), whatever the other cycles hold.
+ * `unreadableFolders`: absolute normalized folders of `.csproj` files that could not be read (reason "unreadable-csproj").
  */
-export function cycleScopes(cycles: readonly (readonly string[])[], owners: FileOwnerMap | undefined): (CycleScopeInfo | null)[] | undefined {
+export function cycleScopes(
+  cycles: readonly (readonly string[])[],
+  owners: FileOwnerMap | undefined,
+  unreadableFolders: readonly string[] = [],
+): (CycleScopeInfo | null)[] | undefined {
   if (owners === undefined) return undefined;
-  const scopes = cycles.map((cycle, index) => (index < MAX_SCOPED_CYCLES ? scopeOfCycle(cycle, owners) : null));
-  return scopes.every((entry) => entry === null) ? undefined : scopes;
+  const folders = unreadableFolders.map(normalizeKey);
+  return cycles.map((cycle, index) => (index < MAX_SCOPED_CYCLES ? scopeOfCycle(cycle, owners, folders) : null));
+}
+
+/** Scored cycles inside one project, and the other scored ones (cross-project or unowned). */
+export function countScopes(scopes: readonly (CycleScope | null)[]): { intra: number; cross: number } {
+  const intra = scopes.filter((scope) => scope === "intra-project").length;
+  return { intra, cross: scopes.filter((scope) => scope !== null).length - intra };
 }
 
 interface ScopeVerdict { hasCs: boolean; intra: boolean; unowned?: string }

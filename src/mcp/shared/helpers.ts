@@ -7,13 +7,14 @@
 
 import * as path from "node:path";
 import { SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS } from "../../shared/constants";
-import { type CycleScope, type FileOwnerMap, cycleScopes, cycleScopesTruncated, withoutContainment } from "../../shared/cycleUtils";
+import { type CycleScope, type FileOwnerMap, type UnownedReason, countScopes, cycleScopes, cycleScopesTruncated, withoutContainment } from "../../shared/cycleUtils";
 import {
   toWorkspaceRelativePath,
   validateFileExists,
   validateWorkspacePath,
 } from "../../shared/pathSecurity";
 import { normalizePath, normalizePathForComparison } from "../../shared/path";
+import { sanitizeText } from "../../shared/sanitizeText";
 import { estimateTokens } from "../../shared/toon";
 import { detectLanguageFromExtension } from "../../shared/utils/languageDetection";
 import type { EdgeInfo, NodeInfo } from "../types";
@@ -149,7 +150,8 @@ export function updateNodeCounts(nodes: NodeInfo[], edges: EdgeInfo[]): void {
  */
 export function pageOwners(nodePaths: string[], groups: string[][]): number[] {
   const indexByPath = new Map(nodePaths.map((nodePath, index) => [normalizePath(nodePath), index]));
-  return groups.map((group) => Math.max(0, ...group.map((member) => indexByPath.get(normalizePath(member)) ?? 0)));
+  // reduce, not Math.max(...): a spread of a very large cycle overflows the call stack.
+  return groups.map((group) => group.reduce((latest, member) => Math.max(latest, indexByPath.get(normalizePath(member)) ?? 0), 0));
 }
 
 /**
@@ -202,6 +204,8 @@ interface CycleCollection {
   cycles: string[][];
   count: number;
   files: number;
+  /** Back edges whose cycle holds `focus` (exact, whole graph); 0 without a focus. */
+  focusCount: number;
 }
 
 function collectCyclesFrom(
@@ -209,6 +213,7 @@ function collectCyclesFrom(
   graph: Map<string, Set<string>>,
   visited: Set<string>,
   found: CycleCollection,
+  focus?: string,
 ): void {
   // node -> index in path: a back edge finds its cycle start in O(1).
   const position = new Map<string, number>([[startNode, 0]]);
@@ -243,6 +248,8 @@ function collectCyclesFrom(
     } else if (position.has(neighbor)) {
       found.count++;
       const cycleStart = position.get(neighbor) as number;
+      // The cycle is path[cycleStart..]: it holds `focus` exactly when focus sits on the path at or after its start.
+      if (focus !== undefined && (position.get(focus) ?? -1) >= cycleStart) found.focusCount++;
       const length = path.length - cycleStart + 1;
       if (found.cycles.length < MAX_REPORTED_CYCLES && found.files + length <= MAX_REPORTED_CYCLE_FILES) {
         found.cycles.push([...path.slice(cycleStart), neighbor]);
@@ -255,10 +262,13 @@ function collectCyclesFrom(
 /**
  * Circular dependencies by DFS: one cycle per back edge. `cycles` lists at most MAX_REPORTED_CYCLES (and
  * MAX_REPORTED_CYCLE_FILES files); `cycleCount` counts every back edge; `truncated` when some cycle is not listed.
+ * `focus` (a node written as in `edges`): `focusCycleCount` is the exact number of those back-edge cycles that hold it,
+ * listed or not.
  */
 export function findCircularDependencies(
   edges: { source: string; target: string }[],
-): { cycles: string[][]; cycleCount: number; truncated: boolean } {
+  focus?: string,
+): { cycles: string[][]; cycleCount: number; truncated: boolean; focusCycleCount: number } {
   const graph = new Map<string, Set<string>>();
 
   // Build adjacency list
@@ -269,59 +279,71 @@ export function findCircularDependencies(
     graph.get(edge.source)?.add(edge.target);
   }
 
-  const found: CycleCollection = { cycles: [], count: 0, files: 0 };
+  const found: CycleCollection = { cycles: [], count: 0, files: 0, focusCount: 0 };
   const visited = new Set<string>();
 
   // Run DFS from each unvisited node
   for (const startNode of graph.keys()) {
-    if (!visited.has(startNode)) collectCyclesFrom(startNode, graph, visited, found);
+    if (!visited.has(startNode)) collectCyclesFrom(startNode, graph, visited, found, focus);
   }
 
-  return { cycles: found.cycles, cycleCount: found.count, truncated: found.count > found.cycles.length };
-}
-
-/** Listed circular dependencies (see findCircularDependencies). */
-export function detectCircularDependencies(
-  edges: { source: string; target: string }[],
-): string[][] {
-  return findCircularDependencies(edges).cycles;
+  return { cycles: found.cycles, cycleCount: found.count, truncated: found.count > found.cycles.length, focusCycleCount: found.focusCount };
 }
 
 /** Names listed per cycle in the result (markdown shows fewer). */
 export const MAX_CYCLE_NAMES = 50;
 const MAX_NAME_LENGTH = 256;
 
-const capName = (name: string): string => (name.length > MAX_NAME_LENGTH ? `${name.slice(0, MAX_NAME_LENGTH)}…` : name);
+/** Names are source-derived: control and bidi characters are replaced (same sanitizer as the CLI text and diagrams). */
+const capName = (name: string): string => {
+  const clean = sanitizeText(name);
+  return clean.length > MAX_NAME_LENGTH ? `${clean.slice(0, MAX_NAME_LENGTH)}…` : clean;
+};
+
+/** `.csproj` warnings listed at most in `cycleScopeWarnings`. */
+export const MAX_SCOPE_WARNINGS = 20;
 
 export interface CycleScopeFields {
   cycleScopes: (CycleScope | null)[];
   cycleProjects: (string[] | null)[];
   cycleUnownedFiles: (string[] | null)[];
+  /** Per unowned file, same order as `cycleUnownedFiles` (consumers word each reason). */
+  cycleUnownedReasons: (UnownedReason[] | null)[];
   cycleProjectsTruncated: boolean[];
   intraProjectCycleCount: number;
   crossProjectCycleCount: number;
   cycleScopesTruncated?: true;
+  /** `.csproj` files that could not be read (`<relative file>: <reason>`, sanitized, at most MAX_SCOPE_WARNINGS). */
+  cycleScopeWarnings?: string[];
 }
 
-/** Scope fields of `cycles`, index-aligned with them; undefined when no cycle has a scope (no .NET project, or no `.cs` file in any cycle). */
+/**
+ * Scope fields of `cycles`, index-aligned with them; undefined only without a .NET model (`owners` undefined), whatever the
+ * cycles hold. `unreadable`: workspace-relative `.csproj` files the reader could not use (Spider.getUnreadableProjects).
+ */
 export function buildCycleScopeFields(
   cycles: readonly (readonly string[])[],
   owners: FileOwnerMap | undefined,
   rootDir: string,
+  unreadable: readonly { file: string; reason: string }[] = [],
 ): CycleScopeFields | undefined {
-  const scopes = cycleScopes(cycles, owners);
+  const unreadableFolders = unreadable.map(({ file }) => normalizePath(path.join(rootDir, path.dirname(file))));
+  const scopes = cycleScopes(cycles, owners, unreadableFolders);
   if (!scopes) return undefined;
   const names = (list: readonly string[], relative: boolean) =>
     list.slice(0, MAX_CYCLE_NAMES).map((name) => capName(relative ? getRelativePath(name, rootDir) : name));
+  const counts = countScopes(scopes.map((info) => info?.scope ?? null));
   const fields: CycleScopeFields = {
     cycleScopes: scopes.map((info) => info?.scope ?? null),
     cycleProjects: scopes.map((info) => (info ? names(info.projects, false) : null)),
     cycleUnownedFiles: scopes.map((info) => (info?.unownedFiles ? names(info.unownedFiles, true) : null)),
+    cycleUnownedReasons: scopes.map((info) => info?.unownedReasons?.slice(0, MAX_CYCLE_NAMES) ?? null),
     cycleProjectsTruncated: scopes.map((info) => (info?.projects.length ?? 0) > MAX_CYCLE_NAMES || (info?.unownedFiles?.length ?? 0) > MAX_CYCLE_NAMES),
-    intraProjectCycleCount: scopes.filter((info) => info?.scope === "intra-project").length,
-    crossProjectCycleCount: scopes.filter((info) => info !== null && info.scope !== "intra-project").length,
+    intraProjectCycleCount: counts.intra,
+    crossProjectCycleCount: counts.cross,
   };
   if (cycleScopesTruncated(cycles)) fields.cycleScopesTruncated = true;
+  if (unreadable.length > 0) fields.cycleScopeWarnings = unreadable.slice(0, MAX_SCOPE_WARNINGS).map(({ file, reason }) => capName(`${file}: ${reason}`));
   return fields;
 }
 

@@ -12,7 +12,7 @@ import {
   buildEdgeInfo,
   buildNodeInfo,
   convertSpiderToLspFormat,
-  detectCircularDependencies,
+  findCircularDependencies,
   pageOwners,
   fitToTokenBudget,
   getRelativePath,
@@ -277,7 +277,7 @@ describe("MCP Worker Helpers", () => {
     });
   });
 
-  describe("detectCircularDependencies", () => {
+  describe("findCircularDependencies (listed cycles)", () => {
     it("ignores Rust mod containment edges but keeps usage cycles (#595)", () => {
       const edges = [
         { source: "C:/w/src/lib.rs", target: "C:/w/src/a.rs", relationType: "containment" },
@@ -285,9 +285,9 @@ describe("MCP Worker Helpers", () => {
         { source: "C:/w/src/lib.rs", target: "C:/w/src/b.rs", relationType: "containment" },
         { source: "C:/w/src/b.rs", target: "C:/w/src/lib.rs" },
       ];
-      expect(detectCircularDependencies(edges)).toEqual([]);
+      expect(findCircularDependencies(edges).cycles).toEqual([]);
       edges.push({ source: "C:/w/src/a.rs", target: "C:/w/src/b.rs" }, { source: "C:/w/src/b.rs", target: "C:/w/src/a.rs" });
-      expect(detectCircularDependencies(edges)).toEqual([["C:/w/src/a.rs", "C:/w/src/b.rs", "C:/w/src/a.rs"]]);
+      expect(findCircularDependencies(edges).cycles).toEqual([["C:/w/src/a.rs", "C:/w/src/b.rs", "C:/w/src/a.rs"]]);
     });
 
     it("should detect simple cycle", () => {
@@ -297,7 +297,7 @@ describe("MCP Worker Helpers", () => {
         { source: "C", target: "A" }, // Cycle: A -> B -> C -> A
       ];
 
-      const cycles = detectCircularDependencies(edges);
+      const cycles = findCircularDependencies(edges).cycles;
 
       expect(cycles).toHaveLength(1);
       expect(cycles[0]).toEqual(["A", "B", "C", "A"]);
@@ -305,7 +305,7 @@ describe("MCP Worker Helpers", () => {
 
     it("should detect self-loop", () => {
       const edges = [{ source: "A", target: "A" }];
-      const cycles = detectCircularDependencies(edges);
+      const cycles = findCircularDependencies(edges).cycles;
 
       expect(cycles).toHaveLength(1);
       expect(cycles[0]).toEqual(["A", "A"]);
@@ -319,7 +319,7 @@ describe("MCP Worker Helpers", () => {
         { source: "D", target: "C" }, // Cycle 2: C -> D -> C
       ];
 
-      const cycles = detectCircularDependencies(edges);
+      const cycles = findCircularDependencies(edges).cycles;
 
       expect(cycles.length).toBeGreaterThanOrEqual(2);
     });
@@ -330,12 +330,12 @@ describe("MCP Worker Helpers", () => {
         { source: "B", target: "C" },
       ];
 
-      const cycles = detectCircularDependencies(edges);
+      const cycles = findCircularDependencies(edges).cycles;
       expect(cycles).toHaveLength(0);
     });
 
     it("should handle empty graph", () => {
-      const cycles = detectCircularDependencies([]);
+      const cycles = findCircularDependencies([]).cycles;
       expect(cycles).toHaveLength(0);
     });
 
@@ -345,7 +345,7 @@ describe("MCP Worker Helpers", () => {
         target: `node-${index + 1}`,
       }));
 
-      expect(detectCircularDependencies(edges)).toEqual([]);
+      expect(findCircularDependencies(edges).cycles).toEqual([]);
     });
   });
 

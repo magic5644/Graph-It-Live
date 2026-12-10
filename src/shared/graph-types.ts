@@ -42,9 +42,11 @@ export interface GraphNodeMetadata {
   communityKey?: string;
   /**
    * Owning .csproj folders (workspace-relative, `/`, sorted) of a `.cs` file when a .NET model exists (#899): `[]` = no owning
-   * project (unowned). Absent = non-.cs file or no .NET model — consumers MUST NOT use ?? [].
+   * project (unowned). Only written for nodes in a cycle. Absent = non-.cs file, no .NET model or not in a cycle — consumers MUST NOT use ?? [].
    */
   projectOwners?: string[];
+  /** Set with `projectOwners: []` when the file has more than 32 owning projects (not "no .csproj"). Only on nodes in a cycle. */
+  projectOwnersCapped?: true;
 }
 
 export interface GraphData {
