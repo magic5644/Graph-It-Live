@@ -148,7 +148,7 @@ describe("crawl_dependency_graph cycle scopes (#899)", () => {
 
     const named = result.cycleProjects!.reduce((sum, list) => sum + (list?.length ?? 0), 0);
     expect(named).toBeLessThanOrEqual(2000);
-    expect(result.cycleProjectsTruncated!.filter(Boolean).length).toBe(1);
+    expect(result.cycleProjectsTruncated!.filter(Boolean)).toHaveLength(1);
     expect(result.cycleScopes).toHaveLength(41);
   });
 });
