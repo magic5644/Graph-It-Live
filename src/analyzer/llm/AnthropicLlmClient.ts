@@ -8,7 +8,11 @@
 import { httpErrorMessage, type LlmClient, type LlmCompletionOptions, type LlmCompletionResult, type LlmMessage } from './LlmClient';
 import { sessionStats } from '@/shared/sessionStats';
 
-const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
+const DEFAULT_MODEL = 'claude-haiku-5-5';
+// Keyword extraction is a short, simple route. Measured on Haiku 5.5 over 30 real
+// questions: no thinking blocks, at most 46 output tokens, so `max_tokens` 256 holds;
+// `low` cut p90 latency from 2.2 s to 1.3 s with the same keywords as the default effort.
+const EFFORT = 'low';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
 
@@ -55,9 +59,9 @@ export class AnthropicLlmClient implements LlmClient {
       body.system = systemMessages.map(m => m.content).join('\n');
     }
 
-    if (options?.jsonSchema) {
-      body.output_config = { format: { type: 'json_schema', schema: options.jsonSchema } };
-    }
+    body.output_config = options?.jsonSchema
+      ? { format: { type: 'json_schema', schema: options.jsonSchema }, effort: EFFORT }
+      : { effort: EFFORT };
 
     const response = await fetch(API_URL, {
       method: 'POST',

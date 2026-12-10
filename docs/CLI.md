@@ -2005,7 +2005,7 @@ graph-it query "<question>" [options]
 | Variable | Description |
 |----------|-------------|
 | `GRAPH_IT_LLM_PROVIDER` | Pin a provider: `anthropic`, `openai-compatible` (alias `openai`), or `copilot-cli`. When set, no other provider is tried. |
-| `ANTHROPIC_API_KEY` | Use Anthropic (`claude-haiku-4-5`) |
+| `ANTHROPIC_API_KEY` | Use Anthropic (`claude-haiku-5-5`) |
 | `OPENAI_API_KEY` | Use OpenAI-compatible provider |
 | `OPENAI_BASE_URL` | Base URL for OpenAI-compatible endpoint |
 | `OPENAI_MODEL` | Model name for OpenAI-compatible provider |
@@ -2842,7 +2842,7 @@ graph-it query "what calls CallGraphIndexer" --depth 3
 
 **LLM configuration:**
 - `GRAPH_IT_LLM_PROVIDER` → pins the provider (`anthropic`, `openai-compatible`, `copilot-cli`)
-- `ANTHROPIC_API_KEY` → uses `claude-haiku-4-5`
+- `ANTHROPIC_API_KEY` → uses `claude-haiku-5-5`
 - `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` → uses OpenAI-compatible provider
 - `GRAPH_IT_LLM_PROVIDER=copilot-cli` → uses the local GitHub Copilot CLI (no API key)
 - Nothing configured → heuristic fallback (warning printed to stderr)

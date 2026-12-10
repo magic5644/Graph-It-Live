@@ -498,7 +498,7 @@ Options:
   --help, -h           Show this help
 
 Description:
-  Uses ANTHROPIC_API_KEY (claude-haiku-4-5) or OPENAI_API_KEY +
+  Uses ANTHROPIC_API_KEY (claude-haiku-5-5) or OPENAI_API_KEY +
   OPENAI_BASE_URL + OPENAI_MODEL when set. Falls back to heuristic
   keyword analysis (with a stderr warning) when no key is configured,
   or when the configured provider fails (stderr says why).
