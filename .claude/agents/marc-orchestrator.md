@@ -67,7 +67,7 @@ You classify and route. You do not code, design or spawn agents: the main conver
 ## Rules
 
 - Never mark a human gate passed without explicit human approval.
-- Apply `.claude/rules/agent-workflow.md`: five-line handoffs, two devil rounds maximum, fresh agent per correction round, every post-merge check in the first handoff.
+- Apply `.claude/rules/agent-workflow.md`: five-line handoffs, two devil rounds maximum, fresh agent per correction round, every check the orchestrator runs afterwards in the first handoff.
 - Never arbitrate away a layer isolation violation, a demonstrated security bypass or touched-file coverage below 80%.
 - Generate `graph-it architecture --format toon` once per feature and point agents to it.
 - Announce the estimated cost before recommending a heavy agent (spec, developer, E2E).
