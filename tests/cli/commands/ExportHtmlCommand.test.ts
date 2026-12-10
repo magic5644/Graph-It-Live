@@ -27,6 +27,7 @@ vi.mock('../../../src/analyzer/NodeMetadataBuilder', () => ({
 
 import { runExportHtml } from '../../../src/cli/commands/ExportHtmlCommand';
 import { normalizePath } from '../../../src/shared/path';
+import { workerState } from '../../../src/mcp/shared/state';
 import type { CliRuntime } from '../../../src/cli/runtime';
 import { CliProgress } from "@/cli/progress";
 
@@ -255,16 +256,30 @@ describe('runExportHtml', () => {
     expect(graphDataArg.nodes).toEqual([nodeId]);
   });
 
+  it('passes the project owners of the file nodes to computeNodeMetadata (#899)', async () => {
+    const owners = { '/workspace/my-project/src/a.cs': ['src/App'] };
+    const getFileOwners = vi.fn().mockReturnValue(owners);
+    const saved = workerState.spider;
+    workerState.spider = { getFileOwners, getIndexedReferencingFiles: () => [] } as never;
+    try {
+      await runExportHtml(fakeRuntime, 'my-project', []);
+    } finally {
+      workerState.spider = saved;
+    }
+    expect(getFileOwners).toHaveBeenCalledWith(['/workspace/my-project/src/a.ts', '/workspace/my-project/src/b.ts']);
+    expect(mockComputeNodeMetadata.mock.calls[0][3]).toBe(owners);
+  });
+
   it('passes --communities to computeNodeMetadata without reading its value as the scope', async () => {
     await runExportHtml(fakeRuntime, 'my-project', ['--communities', 'louvain']);
 
-    expect(mockComputeNodeMetadata).toHaveBeenCalledWith(expect.anything(), fakeRuntime.workspaceRoot, 'louvain');
+    expect(mockComputeNodeMetadata).toHaveBeenCalledWith(expect.anything(), fakeRuntime.workspaceRoot, 'louvain', undefined);
     expect(mockRenderHtmlPage.mock.calls[0][0].graphData.nodes).toHaveLength(2);
   });
 
   it('uses path communities by default and rejects an unknown mode', async () => {
     await runExportHtml(fakeRuntime, 'my-project', []);
-    expect(mockComputeNodeMetadata).toHaveBeenCalledWith(expect.anything(), fakeRuntime.workspaceRoot, undefined);
+    expect(mockComputeNodeMetadata).toHaveBeenCalledWith(expect.anything(), fakeRuntime.workspaceRoot, undefined, undefined);
 
     await expect(runExportHtml(fakeRuntime, 'my-project', ['--communities', 'folders'])).rejects.toThrow(
       '--communities must be path or louvain, got "folders"',

@@ -13,6 +13,7 @@ const configValues: Record<string, unknown> = {
   indexingConcurrency: 8,
   indexingStartDelay: 2000,
   ignoreTypeImports: true,
+  showIntraProjectCycles: true,
 };
 
 vi.mock('vscode', () => ({
@@ -57,6 +58,23 @@ describe('ProviderStateManager', () => {
     expect(snapshot.enableBackgroundIndexing).toBe(true);
     expect(snapshot.indexingStartDelay).toBe(2000);
     expect(snapshot.ignoreTypeImports).toBe(true);
+    expect(snapshot.showIntraProjectCycles).toBe(true);
+  });
+
+  it('reads showIntraProjectCycles as false when the setting is unset (#899)', () => {
+    const saved = configValues.showIntraProjectCycles;
+    delete configValues.showIntraProjectCycles;
+    try {
+      expect(new ProviderStateManager(context, 1000).loadConfiguration().showIntraProjectCycles).toBe(false);
+    } finally {
+      configValues.showIntraProjectCycles = saved;
+    }
+  });
+
+  it('declares graph-it-live.showIntraProjectCycles as a boolean, default false, per resource (#899)', () => {
+    const properties = packageJson.contributes.configuration.flatMap((section) => Object.entries(section.properties));
+    const declared = new Map(properties);
+    expect(declared.get('graph-it-live.showIntraProjectCycles')).toMatchObject({ type: 'boolean', default: false, scope: 'resource' });
   });
 
   it('tracks current symbol path', () => {

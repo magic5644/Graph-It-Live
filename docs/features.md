@@ -25,6 +25,7 @@ Use the same graph data to navigate code, review refactors, generate codemaps, a
 
 - Visualize file-to-file imports across a workspace.
 - Detect circular dependencies and highlight cycles. A cycle whose every import is type-only (`import type`, Python `if TYPE_CHECKING:`) is drawn dotted and labelled `type-only`, apart from runtime cycles; `graph-it-live.ignoreTypeImports` hides type-only edges at once.
+- C# cycles are told apart by project (#899). A cycle whose files all share one `.csproj` is legal in C#: it is not red, and `graph-it-live.showIntraProjectCycles` draws it as a dotted grey `in project` edge. A cycle across projects, or with a file no project owns, stays red. The rule is per strongly connected group: an edge inside one project is red too when its group also holds a file of another project or a file no project owns (it may be red although it lies on no cross-project cycle; no cross-project cycle is ever hidden). `graph-it cycles` and MCP `crawl_dependency_graph` list the scope of each cycle (`cycleScopes`, `cycleProjects`); cycle listing is bounded (`cyclesTruncated`) and scope is computed for the first 1000 cycles (`cycleScopesTruncated`). Workspaces without a .NET project see no change.
 
 <div align="center">
 <img src="../media/file-graph-type-only-cycle.png" alt="File graph from main.ts: cart.ts and pricing.ts import each other at runtime, a red dashed edge labelled cycle with red cycle badges; order.ts and customer.ts import only types from each other, a grey dotted edge labelled type-only without a badge" width="800"/>

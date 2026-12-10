@@ -103,6 +103,7 @@ vi.mock("../../src/analyzer/Spider", () => {
         .mockResolvedValue([path.join(spiderRootDir, "src", "utils.ts")]),
       crawl: vi.fn().mockResolvedValue({ nodes: [], edges: [] }),
       updateConfig: vi.fn(),
+      getFileOwners: vi.fn(),
       // New methods for reverse index
       buildFullIndex: vi
         .fn()
@@ -911,6 +912,51 @@ describe("GraphProvider", () => {
     expect(calls.find(([msg]: [any]) => msg.command === "updateGraph")![0]).toMatchObject({ hideTypeOnly: true });
   });
 
+  // #899: graph-it-live.showIntraProjectCycles is a live view setting and its E2E context key reports the split.
+  it("sends showIntraProjectCycles with the graph and exposes the cycle edges by scope", async () => {
+    (provider as any)["_configSnapshot"].showIntraProjectCycles = true;
+    const metadata = (owners: string[]) => ({ hubScore: 0, fileExtension: "cs", communityId: 0, projectOwners: owners });
+    const graphData = {
+      nodes: ["/w/A.cs", "/w/B.cs", "/w/X.cs"],
+      edges: [
+        { source: "/w/A.cs", target: "/w/B.cs" }, { source: "/w/B.cs", target: "/w/A.cs" },
+        { source: "/w/A.cs", target: "/w/X.cs" }, { source: "/w/X.cs", target: "/w/A.cs" },
+      ],
+      nodeMetadata: { "/w/A.cs": metadata(["P"]), "/w/B.cs": metadata(["P"]), "/w/X.cs": metadata(["Q"]) },
+    };
+    (provider as any)._container.register(graphProviderServiceTokens.graphViewService, () => ({ buildGraphData: vi.fn().mockResolvedValue(graphData) }));
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+
+    await (provider as any)._sendGraphUpdate(path.join(testRootDir, "src", "main.ts"), false, "unknown");
+
+    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "updateGraph", showIntraProjectCycles: true }));
+    // The SCC of A holds a file of another project: every edge is a defect (conservative rule, never hides a cross cycle).
+    expect(provider.getFileGraphCycles()).toEqual({ show: true, intraEdges: [], defectEdges: expect.arrayContaining(["/w/A.cs->/w/B.cs", "/w/A.cs->/w/X.cs"]) });
+  });
+
+  it("reports an intra-project cycle edge and an empty split without owners", async () => {
+    (provider as any)["_configSnapshot"].showIntraProjectCycles = false;
+    const data = (nodeMetadata: Record<string, unknown> | undefined) => ({
+      nodes: ["/w/A.cs", "/w/B.cs"],
+      edges: [{ source: "/w/A.cs", target: "/w/B.cs" }, { source: "/w/B.cs", target: "/w/A.cs" }],
+      nodeMetadata,
+    });
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    const send = async (graph: unknown) => {
+      (provider as any)._container.register(graphProviderServiceTokens.graphViewService, () => ({ buildGraphData: vi.fn().mockResolvedValue(graph) }));
+      await (provider as any)._sendGraphUpdate(path.join(testRootDir, "src", "main.ts"), false, "unknown");
+    };
+    const owned = { hubScore: 0, fileExtension: "cs", communityId: 0, projectOwners: ["P"] };
+
+    await send(data({ "/w/A.cs": owned, "/w/B.cs": owned }));
+    expect(provider.getFileGraphCycles()).toEqual({ show: false, intraEdges: expect.arrayContaining(["/w/A.cs->/w/B.cs", "/w/B.cs->/w/A.cs"]), defectEdges: [] });
+
+    await send(data(undefined));
+    expect(provider.getFileGraphCycles()).toEqual({ show: false, intraEdges: [], defectEdges: [] });
+  });
+
   // #770: a failed analysis replaces the stale graph with an error state and one notification, with relative paths.
   it("shows an analysis error in the view and in one notification", async () => {
     const mainTsPath = path.join(testRootDir, "src", "main.ts");
@@ -1007,7 +1053,7 @@ describe("GraphProvider", () => {
     provider.updateConfig();
     expect(handleCommunityModeChange).toHaveBeenCalledOnce();
     // A settings change sends the type-only filter live, no restart (#745).
-    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "updateFilter", hideTypeOnly: expect.any(Boolean) }));
+    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "updateFilter", hideTypeOnly: expect.any(Boolean), showIntraProjectCycles: expect.any(Boolean) }));
 
     await provider.handleFileChange(np(path.join(testRootDir, "src", "main.ts")), "change");
     expect(markStale).toHaveBeenCalledOnce();

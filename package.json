@@ -2119,6 +2119,12 @@
             "default": false,
             "description": "Hide the edges whose every import is type-only (TypeScript import type, Python if TYPE_CHECKING:) in the dependency graph. Applies at once; the index keeps them, so impact analysis and dependents still count them."
           },
+          "graph-it-live.showIntraProjectCycles": {
+            "type": "boolean",
+            "default": false,
+            "scope": "resource",
+            "description": "Mark the cycles inside one C# project (legal in C#) on the dependency graph with a dotted grey edge. Off: they are drawn as plain edges. Cross-project cycles are always marked. CLI and MCP always report both."
+          },
           "graph-it-live.enableMcpServer": {
             "type": "boolean",
             "default": false,

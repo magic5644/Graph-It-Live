@@ -259,6 +259,18 @@ describe("formatOutput - toon", () => {
     expect(out).toBe("# filePath=src/index.ts cycleCount=0");
   });
 
+  it("encodes the scope arrays of cycles, null entries included (#899)", () => {
+    const out = formatOutput({
+      filePath: "src/a.cs", cycleCount: 2, confirmedCycles: [["src/a.cs", "src/b.cs"], ["src/a.cs", "src/c.ts"]], cycleKinds: ["runtime", "runtime"],
+      cycleScopes: ["intra-project", null], cycleProjects: [["src/P"], null], cycleUnownedFiles: [null, null],
+      cycleProjectsTruncated: [false, false], intraProjectCycleCount: 1, crossProjectCycleCount: 0,
+    }, "toon", "cycles");
+    // One row per cycle, so the arrays stay index-aligned; a null entry is an empty row, never dropped.
+    expect(out).toContain("cycleScopes(value)\n[intra-project]\n[]\n");
+    expect(out).toContain("cycleProjects(value)\n[src/P]\n[]\n");
+    expect(out).toContain("intraProjectCycleCount=1");
+  });
+
   it("emits the scalar header for check with no unused symbols, not a JSON fallback", () => {
     const checkData = {
       filePath: "/workspace/src/index.ts",

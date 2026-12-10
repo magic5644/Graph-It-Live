@@ -25,6 +25,7 @@ describe('GraphViewService - Symbol Filtering', () => {
       hasReverseIndex: vi.fn(),
       getReverseIndex: vi.fn(),
       getCallerCount: vi.fn(),
+      getFileOwners: vi.fn(),
       verifyDependencyUsageBatch: vi.fn(),
     } as unknown as Spider;
 

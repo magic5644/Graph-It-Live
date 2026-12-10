@@ -11,6 +11,7 @@ export interface ProviderConfigSnapshot extends BackgroundIndexingConfig {
   maxDepth: number;
   indexingConcurrency: number;
   ignoreTypeImports: boolean;
+  showIntraProjectCycles: boolean;
   unusedDependencyMode: UnusedDependencyMode;
   unusedAnalysisConcurrency: number;
   unusedAnalysisMaxEdges: number;
@@ -104,6 +105,7 @@ export class ProviderStateManager {
       enableBackgroundIndexing: config.get<boolean>('enableBackgroundIndexing', true),
       indexingStartDelay: config.get<number>('indexingStartDelay', this.defaultIndexingDelay),
       ignoreTypeImports: config.get<boolean>('ignoreTypeImports', false),
+      showIntraProjectCycles: config.get<boolean>('showIntraProjectCycles', false),
       unusedDependencyMode: config.get<'none' | 'hide' | 'dim'>('unusedDependencyMode', 'hide'),
       ...tuning,
       performanceProfile: profile,

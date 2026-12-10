@@ -35,6 +35,7 @@ describe('React framework transport', () => {
       getIndexedReferencingFiles: vi.fn().mockReturnValue([{ path: component }, { path: plain }]),
       hasReverseIndex: vi.fn().mockReturnValue(false),
       getCallerCount: vi.fn().mockReturnValue(0),
+      getFileOwners: vi.fn(),
       verifyDependencyUsage: vi.fn().mockResolvedValue(true),
     } as unknown as Spider;
   }

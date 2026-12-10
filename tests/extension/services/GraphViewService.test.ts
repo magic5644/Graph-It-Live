@@ -16,6 +16,7 @@ describe('GraphViewService - Performance Optimization', () => {
       }),
       hasReverseIndex: vi.fn(async () => false),
       getCallerCount: vi.fn(() => 0),
+      getFileOwners: vi.fn(),
     };
 
     const mockLogger = {
@@ -60,6 +61,7 @@ describe('GraphViewService - Performance Optimization', () => {
       }),
       hasReverseIndex: vi.fn(async () => false),
       getCallerCount: vi.fn(() => 0),
+      getFileOwners: vi.fn(),
     };
 
     const mockLogger = {
@@ -84,5 +86,24 @@ describe('GraphViewService - Performance Optimization', () => {
     // Call again without existing data - should crawl again
     await service.buildGraphData('test.ts', true);
     expect(crawlCount).toBe(2);
+  });
+
+  it('passes the project owners of the nodes to the node metadata (#899)', async () => {
+    const getFileOwners = vi.fn().mockReturnValue({ '/w/src/A.cs': ['src/App'], '/w/src/B.cs': [] });
+    const mockSpider = {
+      workspaceRoot: '/w',
+      crawl: vi.fn(async () => ({ nodes: ['/w/src/A.cs', '/w/src/B.cs', '/w/src/c.ts'], edges: [], nodeLabels: {} })),
+      hasReverseIndex: vi.fn(async () => false),
+      getCallerCount: vi.fn(() => 0),
+      getFileOwners,
+    };
+    const service = new GraphViewService(mockSpider as any, { info: vi.fn(), warn: vi.fn(), debug: vi.fn() }, { unusedAnalysisConcurrency: 1, unusedAnalysisMaxEdges: 0 });
+
+    const data = await service.buildGraphData('/w/src/A.cs', false);
+
+    expect(getFileOwners).toHaveBeenCalledWith(['/w/src/A.cs', '/w/src/B.cs', '/w/src/c.ts']);
+    expect(data.nodeMetadata?.['/w/src/A.cs'].projectOwners).toEqual(['src/App']);
+    expect(data.nodeMetadata?.['/w/src/B.cs'].projectOwners).toEqual([]);
+    expect(data.nodeMetadata?.['/w/src/c.ts'].projectOwners).toBeUndefined();
   });
 });

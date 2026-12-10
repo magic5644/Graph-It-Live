@@ -6,6 +6,7 @@ const createSpider = () => ({
   crawl: vi.fn(),
   hasReverseIndex: vi.fn(),
   getCallerCount: vi.fn(),
+  getFileOwners: vi.fn(),
 }) as unknown as Spider;
 
 const createLogger = () => ({
