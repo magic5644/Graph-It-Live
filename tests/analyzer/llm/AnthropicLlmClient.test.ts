@@ -128,7 +128,18 @@ describe('AnthropicLlmClient', () => {
     expect(sentBody.max_tokens).toBe(128);
     expect(sentBody).not.toHaveProperty('temperature');
     expect(sentBody.messages).toEqual([{ role: 'user', content: 'hello' }]);
-    expect(sentBody).not.toHaveProperty('output_config');
+    expect(sentBody.output_config).toEqual({ effort: 'low' });
+  });
+
+  it('complete() uses claude-haiku-5-5 by default, with no date suffix', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(makeOkResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    await new AnthropicLlmClient('sk-ant-key').complete([{ role: 'user', content: 'hello' }]);
+
+    const sentBody = JSON.parse((mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string);
+    expect(sentBody.model).toBe('claude-haiku-5-5');
+    expect(sentBody).not.toHaveProperty('thinking');
   });
 
   it('complete() sends jsonSchema as output_config.format', async () => {
@@ -144,7 +155,7 @@ describe('AnthropicLlmClient', () => {
     );
 
     const sentBody = JSON.parse((mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string);
-    expect(sentBody.output_config).toEqual({ format: { type: 'json_schema', schema } });
+    expect(sentBody.output_config).toEqual({ format: { type: 'json_schema', schema }, effort: 'low' });
   });
 
   it('complete() separates system messages into body.system field', async () => {
