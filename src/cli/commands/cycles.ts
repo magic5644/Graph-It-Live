@@ -39,9 +39,9 @@ export async function run(
     maxDepth: 50,
   });
 
-  // The crawl keys its nodes with normalizePath (Spider.crawl): compare the same form, or Windows paths never match.
+  // Compare normalized forms on both sides: on Windows a raw path and a normalized one differ in separators and drive case.
   const entry = normalizePath(targetFile);
-  const keep = (index: number) => graph.circularDependencies[index].includes(entry);
+  const keep = (index: number) => graph.circularDependencies[index].some((node) => normalizePath(node) === entry);
   const indices = graph.circularDependencies.flatMap((_, index) => (keep(index) ? [index] : []));
   // Exact even when the crawl lists a bounded number of cycles: the crawl counts them on the raw edges (containment excluded).
   const cycleCount = graph.cyclesTruncated ? (graph.entryCycleCount ?? indices.length) : indices.length;

@@ -61,6 +61,19 @@ describe('cycles command', () => {
     expect(parsed.confirmedCycles[0][0]).toBe('src/index.ts');
   });
 
+  it('finds the cycles of the target whatever the separators of the crawl nodes (Windows paths)', async () => {
+    const workspaceRoot = tempWorkspace();
+    const target = path.resolve(workspaceRoot, 'src/index.ts');
+    const other = path.resolve(workspaceRoot, 'src/b.ts');
+    const windowsForm = (file: string) => file.replaceAll('/', '\\');
+    mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({
+      circularDependencies: [[windowsForm(target), windowsForm(other), windowsForm(target)]],
+      cycleKinds: ['runtime'],
+    });
+    const out = JSON.parse(await run(['src/index.ts'], { workspaceRoot, ensureIndexed: vi.fn().mockResolvedValue(undefined) } as never, 'json'));
+    expect(out.cycleCount).toBe(1);
+  });
+
   describe('scope (#899)', () => {
     const rt = (workspaceRoot: string) => ({ workspaceRoot, ensureIndexed: vi.fn().mockResolvedValue(undefined) }) as never;
     const crawl = (root: string, extra: Record<string, unknown>) => {
