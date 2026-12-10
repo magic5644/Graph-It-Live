@@ -460,7 +460,15 @@ function noteTag(scan: ProjectScan, tag: Tag, body: () => string): void {
 function scanProject(text: string): ProjectScan {
   const masked = maskXml(text);
   const scan: ProjectScan = { includes: [], compile: [], sdk: false, hasImport: false, defaultsOff: false };
-  scan.failure = scanXml(masked, { open: (tag) => noteTag(scan, tag, () => masked.slice(tag.end, masked.indexOf("<", tag.end)).trim()) });
+  let root: string | undefined;
+  scan.failure = scanXml(masked, {
+    open: (tag) => {
+      root ??= tag.name;
+      noteTag(scan, tag, () => masked.slice(tag.end, masked.indexOf("<", tag.end)).trim());
+    },
+  });
+  // An empty, plain-text or foreign-root file is balanced XML but no project: skip it with a warning, never read it as "no project".
+  if (scan.failure === undefined && root !== "Project") scan.failure = root === undefined ? "no XML element, the file is empty or plain text" : `root element <${printable(root)}> instead of <Project>`;
   return scan;
 }
 

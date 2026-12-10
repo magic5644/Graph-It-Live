@@ -215,6 +215,10 @@ describe("readDotnetGraph: malformed and unreadable files", () => {
     ["unterminated CDATA", "<Project><![CDATA[ x", "unterminated comment or CDATA at line 1"],
     ["unterminated declaration", "<?xml version=\"1.0\"", "unterminated declaration at line 1"],
     ["too deep", `${"<a>".repeat(250)}${"</a>".repeat(250)}`, "nesting too deep at line 1"],
+    ["empty file (truncated to zero bytes)", "", "no XML element, the file is empty or plain text"],
+    ["plain text", "not a project", "no XML element, the file is empty or plain text"],
+    ["XML declaration only", "<?xml version=\"1.0\"?>", "no XML element, the file is empty or plain text"],
+    ["foreign root element", "<Foo><ProjectReference Include=\"../B/B.csproj\" /></Foo>", "root element <Foo> instead of <Project>"],
   ])("skips a malformed .csproj (%s) with a warning naming the problem, the others are drawn", (_name, text, problem) => {
     write("A/A.csproj", text);
     write("B/B.csproj", csproj("../C/C.csproj"));
@@ -230,13 +234,6 @@ describe("readDotnetGraph: malformed and unreadable files", () => {
     write("B/B.csproj", "<Project>");
     const graph = readDotnetGraph(root);
     expect(graph.warnings.map((warning) => warning.file)).toEqual(["B/B.csproj"]);
-  });
-
-  it("skips an empty file as a project without reference, never throws", () => {
-    write("A/A.csproj", "");
-    const graph = readDotnetGraph(root);
-    expect(graph.projects).toHaveLength(1);
-    expect(graph.refs).toEqual([]);
   });
 
   it("skips a binary file (NUL byte) and a file over 2 MiB, each with its warning", () => {
@@ -279,7 +276,7 @@ describe("readDotnetGraph: malformed and unreadable files", () => {
   });
 
   it("caps the project files read, with one warning", () => {
-    for (let index = 0; index < 2002; index += 1) write(`p${index}/P.csproj`, "");
+    for (let index = 0; index < 2002; index += 1) write(`p${index}/P.csproj`, "<Project></Project>");
     const graph = readDotnetGraph(root);
     expect(graph.projects).toHaveLength(2000);
     expect(reasons(graph)).toEqual([".: 2 project files not read (limit 2000)."]);
