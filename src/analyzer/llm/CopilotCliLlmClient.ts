@@ -86,7 +86,8 @@ export function copilotFailure(error: unknown, timeoutMs: number): string {
   if (e.code === 'ENOENT') return 'Copilot CLI not found: install it or set GRAPH_IT_COPILOT_BIN';
   const firstLine = typeof e.stderr === 'string' ? (e.stderr.split('\n').find(line => line.trim()) ?? '').trim().slice(0, 200) : '';
   const exit = typeof e.code === 'number' ? ` with code ${e.code}` : '';
-  return `Copilot CLI failed${exit}${firstLine ? `: ${firstLine}` : ''}`;
+  const detail = firstLine ? `: ${firstLine}` : '';
+  return `Copilot CLI failed${exit}${detail}`;
 }
 
 export class CopilotCliLlmClient implements LlmClient {
