@@ -9,6 +9,7 @@ import {
   findCircularDependencies,
 } from "../../../src/mcp/shared/helpers";
 import { renderToolMarkdown } from "../../../src/mcp/markdownViews";
+import { MAX_SCOPE_WARNINGS, scopeWarnings } from "../../../src/mcp/shared/helpers";
 import { formatToolResponse } from "../../../src/mcp/responseFormatter";
 import { createSuccessResponse } from "../../../src/mcp/types";
 import { mcpToolDescription } from "../../../src/mcp/toolDescriptions";
@@ -356,5 +357,19 @@ describe("bounded cycle listing", () => {
     expect(result.cycleCount).toBe(50_000);
     expect(result.truncated).toBe(true);
     expect(result.cycles.reduce((sum, cycle) => sum + cycle.length, 0)).toBeLessThanOrEqual(MAX_REPORTED_CYCLE_FILES);
+  });
+});
+
+describe("scopeWarnings (#899)", () => {
+  it("lists every unreadable .csproj up to the cap", () => {
+    expect(scopeWarnings([{ file: "A/A.csproj", reason: "truncated" }])).toEqual(["A/A.csproj: truncated"]);
+    expect(scopeWarnings([])).toEqual([]);
+  });
+
+  it("never cuts silently: past the cap one line says how many more", () => {
+    const many = Array.from({ length: MAX_SCOPE_WARNINGS + 480 }, (_, i) => ({ file: `p${i}/P.csproj`, reason: "bad" }));
+    const lines = scopeWarnings(many);
+    expect(lines).toHaveLength(MAX_SCOPE_WARNINGS + 1);
+    expect(lines.at(-1)).toBe("+480 more project files skipped");
   });
 });

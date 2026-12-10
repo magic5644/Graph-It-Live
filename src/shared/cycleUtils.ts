@@ -161,7 +161,8 @@ function scoringOwners(owners: FileOwnerMap, file: string): readonly string[] | 
   return hasTooManyOwners(owners[key]) ? [] : owners[key];
 }
 
-/** Reason a file is unowned: over the owner cap, below a `.csproj` that could not be read, else no `.csproj` takes it. */
+/** Reason a file is unowned: over the owner cap, below a `.csproj` that could not be read, else no `.csproj` takes it.
+ * shortcut: unreadable folders come from the shown (escaped, capped) warning path, so a folder with control characters or over 200 chars reads "no-csproj"; compare raw paths if that ever matters. */
 function unownedReason(owners: FileOwnerMap, file: string, unreadableFolders: readonly string[]): UnownedReason {
   const key = normalizeKey(file);
   if (Object.hasOwn(owners, key) && hasTooManyOwners(owners[key])) return "too-many-owners";

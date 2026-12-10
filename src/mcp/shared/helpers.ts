@@ -303,6 +303,14 @@ const capName = (name: string): string => {
 /** `.csproj` warnings listed at most in `cycleScopeWarnings`. */
 export const MAX_SCOPE_WARNINGS = 20;
 
+/** The first MAX_SCOPE_WARNINGS unreadable `.csproj` lines, then one line saying how many more: never a silent cut. */
+export function scopeWarnings(unreadable: readonly { file: string; reason: string }[]): string[] {
+  const lines = unreadable.slice(0, MAX_SCOPE_WARNINGS).map(({ file, reason }) => capName(`${file}: ${reason}`));
+  const more = unreadable.length - MAX_SCOPE_WARNINGS;
+  if (more > 0) lines.push(`+${more} more project files skipped`);
+  return lines;
+}
+
 export interface CycleScopeFields {
   cycleScopes: (CycleScope | null)[];
   cycleProjects: (string[] | null)[];
@@ -313,7 +321,7 @@ export interface CycleScopeFields {
   intraProjectCycleCount: number;
   crossProjectCycleCount: number;
   cycleScopesTruncated?: true;
-  /** `.csproj` files that could not be read (`<relative file>: <reason>`, sanitized, at most MAX_SCOPE_WARNINGS). */
+  /** `.csproj` files that could not be read (`<relative file>: <reason>`, sanitized, at most MAX_SCOPE_WARNINGS, then one `+N more ...` line). */
   cycleScopeWarnings?: string[];
 }
 
@@ -343,7 +351,7 @@ export function buildCycleScopeFields(
     crossProjectCycleCount: counts.cross,
   };
   if (cycleScopesTruncated(cycles)) fields.cycleScopesTruncated = true;
-  if (unreadable.length > 0) fields.cycleScopeWarnings = unreadable.slice(0, MAX_SCOPE_WARNINGS).map(({ file, reason }) => capName(`${file}: ${reason}`));
+  if (unreadable.length > 0) fields.cycleScopeWarnings = scopeWarnings(unreadable);
   return fields;
 }
 
