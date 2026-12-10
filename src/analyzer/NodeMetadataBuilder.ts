@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import type { CommunityMode, GraphData, GraphNodeMetadata } from '../shared/graph-types.js';
+import { hasTooManyOwners, type FileOwnerMap } from '../shared/cycleUtils.js';
 import { normalizePath } from '../shared/path.js';
 import { detectLouvainCommunityAssignments } from './community/LouvainCommunityDetector.js';
 import { detectPathCommunityAssignments } from './community/PathCommunityDetector.js';
@@ -17,12 +18,16 @@ import { detectPathCommunityAssignments } from './community/PathCommunityDetecto
  * loc: not computed here (would require FS read) — absent on all nodes.
  * communityId/communityKey: folder-based for `path` (default), import-structure-based for `louvain`.
  *
+ * projectOwners (#899): written from `owners` when given, only for keys it holds (`[]` kept = unowned); a file over
+ * MAX_OWNERS_PER_FILE owners gets `[]` (unowned, "too many owning projects"), never a truncated list.
+ *
  * CRITICAL ARCHITECTURE RULE: NO import from 'vscode' — pure Node.js only.
  */
 export function computeNodeMetadata(
   graphData: GraphData,
   workspaceRoot?: string,
   communityMode: CommunityMode = 'path',
+  owners?: FileOwnerMap,
 ): void {
   const nodes = graphData.nodes;
   if (nodes.length === 0) return;
@@ -44,6 +49,7 @@ export function computeNodeMetadata(
 
     const meta: GraphNodeMetadata = { hubScore };
     if (ext) meta.fileExtension = ext;
+    if (owners && Object.hasOwn(owners, key)) meta.projectOwners = hasTooManyOwners(owners[key]) ? [] : [...owners[key]];
     nodeMetadata[key] = meta;
   }
 

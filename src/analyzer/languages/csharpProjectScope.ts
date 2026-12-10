@@ -56,6 +56,20 @@ export class CSharpProjects {
     return owners;
   }
 
+  /**
+   * Owners of each `.cs` file among `files` (#899): a key per `.cs` file (`[]` = unowned, also outside the root), none for other
+   * files. Undefined when the workspace has no .NET model, so "no model" never reads as "unowned".
+   */
+  fileOwners(files: readonly string[]): Record<string, readonly string[]> | undefined {
+    if (!this.ensure().found || this.owners === null) return undefined;
+    const result: Record<string, readonly string[]> = {};
+    for (const file of files) {
+      const key = normalizePath(file);
+      if (isCs(key)) result[key] = this.ownersOf(key);
+    }
+    return result;
+  }
+
   /** The project folders `file` sees: its owners and their closures. Null when it has no owner (nothing is hidden from it). */
   private scopeOf(file: string): ReadonlySet<string> | null {
     const known = this.scopeMemo.get(file);

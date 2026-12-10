@@ -88,6 +88,25 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
     expect(spider.isOutsideAnyProject(path.join(root, "app/App.csproj"))).toBe(false);
   });
 
+  it("getFileOwners (#899): a key per .cs file, [] when unowned, none for other files, undefined without a model", async () => {
+    const { root, spider } = await indexed({ ...LAYOUT, "free/Free.cs": use });
+    const abs = (file: string) => normalizePath(path.join(root, file));
+    const owners = spider.getFileOwners([abs("app/Use.cs"), abs("lib/Some.cs"), abs("free/Free.cs"), abs("app/App.csproj"), abs("ui/app.ts")]);
+    expect(owners).toEqual({ [abs("app/Use.cs")]: ["app"], [abs("lib/Some.cs")]: ["lib"], [abs("free/Free.cs")]: [] });
+    expect(spider.getFileOwners([abs("ui/app.ts")])).toBeUndefined();
+    // a linked or outside file is unowned, never silently owned
+    expect(spider.getFileOwners([normalizePath(path.join(path.dirname(root), "elsewhere/X.cs"))])).toEqual({ [normalizePath(path.join(path.dirname(root), "elsewhere/X.cs"))]: [] });
+    const plain = await indexed({ "a/Some.cs": some });
+    expect(plain.spider.getFileOwners([normalizePath(path.join(plain.root, "a/Some.cs"))])).toBeUndefined();
+  });
+
+  it("getFileOwners keys are normalized (Windows separators and drive case)", async () => {
+    const { root, spider } = await indexed(LAYOUT);
+    const raw = path.join(root, "app/Use.cs").replaceAll("/", "\\");
+    expect(spider.getFileOwners([raw])).toBeDefined();
+    expect(Object.keys(spider.getFileOwners([raw]) ?? {})).toEqual([normalizePath(raw)]);
+  });
+
   it("every file owned: the count is 0, not absent", async () => {
     const { spider } = await indexed(LAYOUT);
     expect(spider.getFilesOutsideProjects()).toEqual({ count: 0, examples: [] });

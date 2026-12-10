@@ -114,6 +114,130 @@ export function cycleKinds(cycles: readonly (readonly string[])[], edges: Readon
   return cycles.map((cycle) => (cycle.slice(1).every((file, index) => typeOnly.has(`${cycle[index]}\0${file}`)) ? "type-only" : "runtime"));
 }
 
+/** Scope of a cycle that holds a `.cs` file (#899): inside one project, across projects, or with a file no project owns. */
+export type CycleScope = "intra-project" | "cross-project" | "unowned";
+/** Absolute normalized file -> owner project folders. Key present = `.cs` file (`[]` = unowned); key absent = non-`.cs` file. */
+export type FileOwnerMap = Readonly<Record<string, readonly string[]>>;
+export interface CycleScopeInfo { scope: CycleScope; projects: string[]; unownedFiles?: string[] }
+
+/** A file with more owners than this is `unowned` (reason "too many owning projects"), never truncated. */
+export const MAX_OWNERS_PER_FILE = 32;
+/** `cycleScopes` scores at most this many cycles (the rest are `null`) ... */
+export const MAX_SCOPED_CYCLES = 1000;
+/** ... and at most this many files per cycle. */
+export const MAX_SCOPED_FILES = 1000;
+
+/** True when `owners` is over the per-file cap (consumers word the reason "too many owning projects"). */
+export function hasTooManyOwners(owners: readonly string[]): boolean {
+  return owners.length > MAX_OWNERS_PER_FILE;
+}
+
+/** True when `cycleScopes` left some cycle unscored because of its caps (consumers set `cycleScopesTruncated`). */
+export function cycleScopesTruncated(cycles: readonly (readonly string[])[]): boolean {
+  return cycles.length > MAX_SCOPED_CYCLES || cycles.slice(0, MAX_SCOPED_CYCLES).some((cycle) => cycle.length > MAX_SCOPED_FILES + 1);
+}
+
+/**
+ * Same result as `normalizePath` (src/shared/path.ts) for owner keys; kept here because that module imports `node:path`
+ * and this one is bundled into the webview.
+ */
+function normalizeKey(file: string): string {
+  let key = file.replaceAll("\\", "/");
+  const unc = key.startsWith("//");
+  key = unc ? `//${key.slice(2).replaceAll(/\/+/g, "/")}` : key.replaceAll(/\/+/g, "/");
+  if (/^[A-Za-z]:\//.test(key)) key = key[0].toLowerCase() + key.slice(1);
+  return key.length > 1 && key.endsWith("/") && !/^[a-zA-Z]:\/$/.test(key) ? key.slice(0, -1) : key;
+}
+
+const byName = (a: string, b: string) => (a < b ? -1 : Number(a > b));
+
+/** Owners of a file for scoring: undefined = foreign (no key), [] = unowned or over the cap. */
+function scoringOwners(owners: FileOwnerMap, file: string): readonly string[] | undefined {
+  const key = normalizeKey(file);
+  if (!Object.hasOwn(owners, key)) return undefined;
+  return hasTooManyOwners(owners[key]) ? [] : owners[key];
+}
+
+function scopeOfCycle(cycle: readonly string[], owners: FileOwnerMap): CycleScopeInfo | null {
+  const files = cycle.length > 1 && cycle[0] === cycle.at(-1) ? cycle.slice(0, -1) : cycle;
+  if (files.length > MAX_SCOPED_FILES) return null;
+  const owned = files.map((file) => scoringOwners(owners, file));
+  if (owned.every((entry) => entry === undefined)) return null;
+  const unownedFiles = files.filter((_, index) => !owned[index]?.length);
+  if (unownedFiles.length > 0) return { scope: "unowned", projects: [], unownedFiles };
+  const lists = owned as readonly (readonly string[])[];
+  const common = new Set(lists[0]);
+  for (const list of lists) for (const folder of common) if (!list.includes(folder)) common.delete(folder);
+  if (common.size > 0) return { scope: "intra-project", projects: [...common].sort(byName) };
+  return { scope: "cross-project", projects: [...new Set(lists.flat())].sort(byName) };
+}
+
+/**
+ * Scope of each cycle (files in order, first repeated last; input never mutated) (#899). `null` = no `.cs` file in the cycle,
+ * or over the caps; `undefined` when `owners` is undefined (no .NET model) or every entry is `null`.
+ */
+export function cycleScopes(cycles: readonly (readonly string[])[], owners: FileOwnerMap | undefined): (CycleScopeInfo | null)[] | undefined {
+  if (owners === undefined) return undefined;
+  const scopes = cycles.map((cycle, index) => (index < MAX_SCOPED_CYCLES ? scopeOfCycle(cycle, owners) : null));
+  return scopes.every((entry) => entry === null) ? undefined : scopes;
+}
+
+interface ScopeVerdict { hasCs: boolean; intra: boolean; unowned?: string }
+
+const intersect = (common: ReadonlySet<string> | null, own: readonly string[]): Set<string> =>
+  new Set(common === null ? own : own.filter((folder) => common.has(folder)));
+
+/** Verdict of one strongly connected component: has a `.cs` file, one project owns every file, first file nobody owns. */
+function verdictOf(members: readonly string[], owners: FileOwnerMap): ScopeVerdict {
+  let hasCs = false;
+  let unowned: string | undefined;
+  let common: Set<string> | null = null;
+  for (const file of members) {
+    const own = scoringOwners(owners, file);
+    hasCs ||= own !== undefined;
+    if (!own?.length) unowned ??= file;
+    else common = intersect(common, own);
+  }
+  return { hasCs, intra: unowned === undefined && common !== null && common.size > 0, unowned };
+}
+
+/** Files of each component that holds a cycle edge. */
+function membersOf(components: Map<string, number>, wanted: Set<number | undefined>): Map<number, string[]> {
+  const members = new Map<number, string[]>();
+  for (const [file, component] of components) {
+    if (!wanted.has(component)) continue;
+    const list = members.get(component) ?? [];
+    list.push(file);
+    members.set(component, list);
+  }
+  return members;
+}
+
+/**
+ * Cycle edges (`source->target`) split by file scope (#899), over the strongly connected components of the whole graph
+ * (uncapped, iterative). Pass the runtime edges: type-only handling is the caller's. An edge is `intra` when its component holds
+ * a `.cs` file and one project owns every file of it, else `defect`; a component with no `.cs` file gets no flag.
+ * `unowned`: defect edge key -> first file of its component no project owns (or a non-`.cs` file).
+ * Conservative: an intra edge whose component also holds a foreign file is `defect`.
+ */
+export function cycleEdgesByScope(edges: ReadonlyArray<CycleEdge>, owners: FileOwnerMap): { intra: Set<string>; defect: Set<string>; unowned: Map<string, string> } {
+  const { cycleEdges, components } = edgesInCycles(edges);
+  const result = { intra: new Set<string>(), defect: new Set<string>(), unowned: new Map<string, string>() };
+  const verdicts = new Map<number, ScopeVerdict>();
+  for (const [component, members] of membersOf(components, new Set(cycleEdges.map(({ source }) => components.get(source))))) {
+    verdicts.set(component, verdictOf(members, owners));
+  }
+  for (const { source, target } of cycleEdges) {
+    const verdict = verdicts.get(components.get(source) as number);
+    if (!verdict?.hasCs) continue;
+    const key = `${source}->${target}`;
+    if (verdict.intra) result.intra.add(key);
+    else result.defect.add(key);
+    if (!verdict.intra && verdict.unowned !== undefined) result.unowned.set(key, verdict.unowned);
+  }
+  return result;
+}
+
 /**
  * Legacy wrapper: returns the set of node IDs involved in at least one cycle.
  * Kept for backward compatibility with the ReactFlow file-level cycle renderer.

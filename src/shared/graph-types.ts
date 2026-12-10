@@ -40,6 +40,11 @@ export interface GraphNodeMetadata {
   communityId?: number;
   /** Domain identity, independent of numeric assignment order; empty = no domain. */
   communityKey?: string;
+  /**
+   * Owning .csproj folders (workspace-relative, `/`, sorted) of a `.cs` file when a .NET model exists (#899): `[]` = no owning
+   * project (unowned). Absent = non-.cs file or no .NET model — consumers MUST NOT use ?? [].
+   */
+  projectOwners?: string[];
 }
 
 export interface GraphData {

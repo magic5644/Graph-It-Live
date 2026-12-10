@@ -29,6 +29,8 @@ import type {
 export interface ShowGraphMessage {
   command: "updateGraph";
   filePath: string;
+  /** `graph-it-live.showIntraProjectCycles`: draw C# cycles inside one project (#899); absent = false. */
+  showIntraProjectCycles?: boolean;
   data: GraphData;
   expandAll?: boolean;
   isRefresh?: boolean;
@@ -77,6 +79,8 @@ export interface UpdateFilterMessage {
   unusedDependencyMode: "none" | "hide" | "dim";
   /** `graph-it-live.ignoreTypeImports`: hide the edges whose every import is type-only, live (#745). */
   hideTypeOnly?: boolean;
+  /** `graph-it-live.showIntraProjectCycles` live (#899); absent = false. */
+  showIntraProjectCycles?: boolean;
 }
 
 export interface RefreshingMessage {
