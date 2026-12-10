@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { normalizePath } from '../../shared/path.js';
 import { sanitizeText } from '../../analyzer/diagram/architectureDiagram';
 import { workerState } from '../../mcp/shared/state';
+import { scopeWarnings } from '../../mcp/shared/helpers';
 import { executeCrawlDependencyGraph } from '../../mcp/tools';
 import { type UnownedReason, MAX_OWNERS_PER_FILE, MAX_SCOPED_CYCLES, countScopes } from '../../shared/cycleUtils';
 import { CliError, ExitCode } from '../errors';
@@ -110,9 +111,8 @@ const plural = (count: number) => `${count} ${count === 1 ? 'cycle' : 'cycles'}`
 
 /** One stderr line per .csproj the reader skipped: those files own nothing, so a cycle can read "unowned" because of them. */
 function warnUnreadableProjects(): void {
-  for (const { file, reason } of workerState.spider?.getUnreadableProjects() ?? []) {
-    process.stderr.write(`warning: ${sanitizeText(file)}: ${sanitizeText(reason)}\n`);
-  }
+  // Same bounded list as MCP `cycleScopeWarnings`: sanitized, capped, then one `+N more` line.
+  for (const line of scopeWarnings(workerState.spider?.getUnreadableProjects() ?? [])) process.stderr.write(`warning: ${line}\n`);
 }
 
 const UNOWNED_WORDING: Record<UnownedReason, string> = {
