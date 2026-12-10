@@ -86,6 +86,11 @@ export class LanguageService {
     return files.some((file) => file.toLowerCase().endsWith(".cs")) ? this.csharpParser()?.fileOwners(files) : undefined;
   }
 
+  /** `.csproj` files that could not be read (workspace-relative, with the reason); [] without a C# parser (#899). */
+  unreadableProjects(): { file: string; reason: string }[] {
+    return this.csharpParser()?.unreadableProjects() ?? [];
+  }
+
   /** True when the C# file belongs to no project of a .NET workspace (#898). */
   isOutsideAnyProject(file: string): boolean {
     return path.extname(file).toLowerCase() === ".cs" && (this.csharpParser()?.isOutsideAnyProject(file) ?? false);

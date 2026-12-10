@@ -774,6 +774,11 @@ export class Spider {
     return this.languageService.fileOwners(files);
   }
 
+  /** `.csproj` files that could not be read (workspace-relative, with the reason): the cause of a `.cs` file read as unowned (#899). */
+  getUnreadableProjects(): { file: string; reason: string }[] {
+    return this.languageService.unreadableProjects();
+  }
+
   /** True when the file is a C# file of a .NET workspace that no project owns (#898). */
   isOutsideAnyProject(filePath: string): boolean {
     return this.languageService.isOutsideAnyProject(filePath);

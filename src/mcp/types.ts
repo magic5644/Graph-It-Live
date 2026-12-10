@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { z } from "zod/v4";
 import { COMMUNITY_MODES } from "../shared/graph-types";
-import type { CycleKind, CycleScope } from "../shared/cycleUtils";
+import type { CycleKind, CycleScope, UnownedReason } from "../shared/cycleUtils";
 import {
   DEFAULT_SEQUENCE_DEPTH, DEFAULT_SEQUENCE_MESSAGES, defaultDiagramFile, DIAGRAM_FORMATS, DIAGRAM_THEMES, DIAGRAM_VIEWS, diagramLevel, MAX_FLOW_STEPS, MAX_SEQUENCE_MESSAGES,
 } from "../analyzer/diagram/diagramStyle";
@@ -1288,12 +1288,16 @@ export interface CrawlDependencyGraphResult {
   cycleKinds: CycleKind[];
   /** Set when more cycles exist than the bounded listing holds: `cycleCount` stays exact */
   cyclesTruncated?: true;
-  /** Scope of each circular dependency, same order (#899): `null` = no `.cs` file in it. Only in a workspace with a .NET project and a cycle holding a `.cs` file */
+  /** Scope of each circular dependency, same order (#899): `null` = no `.cs` file in it. Present in any workspace with a .NET project (even with no cycle), absent otherwise */
   cycleScopes?: (CycleScope | null)[];
   /** Project folders (workspace-relative, at most 50, names cut at 256 characters) of each cycle, same order */
   cycleProjects?: (string[] | null)[];
   /** Files no project owns in each `unowned` cycle (workspace-relative, at most 50), else `null`, same order */
   cycleUnownedFiles?: (string[] | null)[];
+  /** Per unowned file, same order as `cycleUnownedFiles`: "no-csproj", "unreadable-csproj" (a .csproj above it could not be read) or "too-many-owners" (more than 32 owning projects) */
+  cycleUnownedReasons?: (UnownedReason[] | null)[];
+  /** `.csproj` files the reader could not use, as `<relative file>: <reason>` (sanitized, at most 20) */
+  cycleScopeWarnings?: string[];
   /** Per cycle, same order: its project or unowned-file list was cut at 50 */
   cycleProjectsTruncated?: boolean[];
   /** Scored cycles inside one project (whole crawl) */

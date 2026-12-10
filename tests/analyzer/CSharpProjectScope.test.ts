@@ -107,6 +107,16 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
     expect(Object.keys(spider.getFileOwners([raw]) ?? {})).toEqual([normalizePath(raw)]);
   });
 
+  it("getUnreadableProjects (#899 F1): a truncated .csproj is listed with its reason, a read one is not", async () => {
+    const { spider } = await indexed({ ...LAYOUT, "broken/Broken.csproj": '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup>', "broken/B.cs": use });
+    const unreadable = spider.getUnreadableProjects();
+    expect(unreadable.map(({ file }) => file)).toEqual(["broken/Broken.csproj"]);
+    expect(unreadable[0].reason).toContain("malformed .csproj");
+    const clean = await indexed(LAYOUT);
+    expect(clean.spider.getUnreadableProjects()).toEqual([]);
+    expect((await indexed({ "a/Some.cs": some })).spider.getUnreadableProjects()).toEqual([]);
+  });
+
   it("every file owned: the count is 0, not absent", async () => {
     const { spider } = await indexed(LAYOUT);
     expect(spider.getFilesOutsideProjects()).toEqual({ count: 0, examples: [] });

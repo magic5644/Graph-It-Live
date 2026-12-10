@@ -21,8 +21,9 @@ const pair = (a: string, b: string) => [
   { source: b, target: a },
 ];
 
-function setup(nodes: string[], edges: { source: string; target: string }[], owners: Record<string, string[]> | undefined) {
+function setup(nodes: string[], edges: { source: string; target: string }[], owners: Record<string, string[]> | undefined, unreadable: { file: string; reason: string }[] = []) {
   workerState.spider = {
+    getUnreadableProjects: () => unreadable,
     getSkippedFiles: () => [],
     crawl: vi.fn(async () => ({ nodes, edges })),
     getFileOwners: vi.fn(() => owners),
@@ -94,7 +95,7 @@ describe("crawl_dependency_graph cycle scopes (#899)", () => {
     );
   });
 
-  it("adds no scope field for a pure TS cycle in a .NET workspace", async () => {
+  it("keeps the scope fields for a pure TS cycle in a .NET workspace (F3: independent of other files)", async () => {
     const [x, y, z] = [f("x.ts"), f("y.ts"), f("z.cs")];
     setup([x, y, z], pair(x, y), { [z]: ["src/A"] });
     vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
@@ -102,9 +103,53 @@ describe("crawl_dependency_graph cycle scopes (#899)", () => {
     const result = await executeCrawlDependencyGraph({ entryFile: x });
 
     expect(result.cycleCount).toBe(1);
-    for (const key of ["cycleScopes", "cycleProjects", "cycleUnownedFiles", "cycleProjectsTruncated", "intraProjectCycleCount", "crossProjectCycleCount"]) {
-      expect(result).not.toHaveProperty(key);
+    expect(result).toMatchObject({ cycleScopes: [null], intraProjectCycleCount: 0, crossProjectCycleCount: 0 });
+  });
+
+  it("keeps the scope fields, empty, when a .NET workspace has no cycle", async () => {
+    const z = f("z.cs");
+    setup([z], [], { [z]: ["src/A"] });
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    const result = await executeCrawlDependencyGraph({ entryFile: z });
+
+    expect(result).toMatchObject({ cycleScopes: [], cycleProjects: [], intraProjectCycleCount: 0 });
+  });
+
+  it("words a file below an unreadable .csproj and exposes the sanitized warning (F1)", async () => {
+    setup(csFiles, pair(a1, c1), { [a1]: ["src/A"], [c1]: [] }, [{ file: "d.csproj", reason: "malformed .csproj\u001b[31m" }]);
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    const result = await executeCrawlDependencyGraph({ entryFile: a1 });
+
+    expect(result.cycleUnownedReasons).toEqual([["unreadable-csproj"]]);
+    expect(result.cycleScopeWarnings).toEqual(["d.csproj: malformed .csproj\uFFFD[31m"]);
+  });
+
+  it("names a file with more than 32 owners as such (N1)", async () => {
+    setup([a1, c1], pair(a1, c1), { [a1]: ["src/A"], [c1]: Array.from({ length: 33 }, (_, i) => `p${i}`) });
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    expect((await executeCrawlDependencyGraph({ entryFile: a1 })).cycleUnownedReasons).toEqual([["too-many-owners"]]);
+  });
+
+  it("bounds the scope names of one page (N3) and flags the cut cycles", async () => {
+    const many = Array.from({ length: 50 }, (_, i) => `src/P${i}`);
+    const files = Array.from({ length: 41 }, (_, i) => [f(`a${i}.cs`), f(`b${i}.cs`)]);
+    const owners: Record<string, string[]> = {};
+    for (const [a, b] of files) {
+      owners[a] = many.slice(0, 25);
+      owners[b] = many.slice(25);
     }
+    setup(files.flat(), files.flatMap(([a, b]) => pair(a, b)), owners);
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    const result = await executeCrawlDependencyGraph({ entryFile: files[0][0] });
+
+    const named = result.cycleProjects!.reduce((sum, list) => sum + (list?.length ?? 0), 0);
+    expect(named).toBeLessThanOrEqual(2000);
+    expect(result.cycleProjectsTruncated!.filter(Boolean).length).toBe(1);
+    expect(result.cycleScopes).toHaveLength(41);
   });
 });
 
@@ -129,6 +174,12 @@ describe("buildCycleScopeFields", () => {
     const a = f("a.cs");
     const cycles = Array.from({ length: 1001 }, () => [a, a]);
     expect(buildCycleScopeFields(cycles, { [a]: ["src/A"] }, root)?.cycleScopesTruncated).toBe(true);
+  });
+
+  it("sanitizes names like the CLI (N2)", () => {
+    const a = f("a\u001b[2Jx.cs");
+    const fields = buildCycleScopeFields([[a, a]], { [a]: [] }, root)!;
+    expect(fields.cycleUnownedFiles[0]![0]).toBe("a\uFFFD[2Jx.cs");
   });
 
   it("is undefined without owners", () => {
@@ -214,7 +265,26 @@ describe("bounded cycle listing", () => {
       cycles: [["A", "B", "C", "A"], ["A", "B", "A"]],
       cycleCount: 2,
       truncated: false,
+      focusCycleCount: 0,
     });
+  });
+
+  it("counts exactly the back-edge cycles that hold the focus, listed or not (F2)", () => {
+    const edges = [{ source: "A", target: "B" }, { source: "B", target: "C" }, { source: "C", target: "A" }, { source: "B", target: "A" }, { source: "C", target: "D" }, { source: "D", target: "C" }];
+    // cycles: A-B-C-A, A-B-A, C-D-C
+    expect(findCircularDependencies(edges, "A").focusCycleCount).toBe(2);
+    expect(findCircularDependencies(edges, "B").focusCycleCount).toBe(2);
+    expect(findCircularDependencies(edges, "C").focusCycleCount).toBe(2);
+    expect(findCircularDependencies(edges, "D").focusCycleCount).toBe(1);
+    expect(findCircularDependencies(edges, "Z").focusCycleCount).toBe(0);
+  });
+
+  it("counts focus cycles past the listing cap", () => {
+    const edges = Array.from({ length: MAX_REPORTED_CYCLES + 5 }, (_, i) => pair("hub", `s${i}`)).flat();
+    const result = findCircularDependencies(edges, "hub");
+    expect(result.cycles).toHaveLength(MAX_REPORTED_CYCLES);
+    expect(result.focusCycleCount).toBe(MAX_REPORTED_CYCLES + 5);
+    expect(findCircularDependencies(edges, "s7").focusCycleCount).toBe(1);
   });
 
   it("caps 5000 cycles but counts them all", () => {

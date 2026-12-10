@@ -92,7 +92,7 @@ describe('GraphViewService - Performance Optimization', () => {
     const getFileOwners = vi.fn().mockReturnValue({ '/w/src/A.cs': ['src/App'], '/w/src/B.cs': [] });
     const mockSpider = {
       workspaceRoot: '/w',
-      crawl: vi.fn(async () => ({ nodes: ['/w/src/A.cs', '/w/src/B.cs', '/w/src/c.ts'], edges: [], nodeLabels: {} })),
+      crawl: vi.fn(async () => ({ nodes: ['/w/src/A.cs', '/w/src/B.cs', '/w/src/c.ts'], edges: [{ source: '/w/src/A.cs', target: '/w/src/B.cs' }, { source: '/w/src/B.cs', target: '/w/src/A.cs' }, { source: '/w/src/A.cs', target: '/w/src/c.ts' }], nodeLabels: {} })),
       hasReverseIndex: vi.fn(async () => false),
       getCallerCount: vi.fn(() => 0),
       getFileOwners,

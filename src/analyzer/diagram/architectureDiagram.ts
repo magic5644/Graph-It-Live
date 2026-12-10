@@ -8,6 +8,7 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import { sanitizeText } from "../../shared/sanitizeText";
 import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
 import type { ArchitectureUnit, ArchitectureUnitEdgeKind, UnitCycleKind, UnitRole, UnitRoleInfo } from "../../shared/architecture-model";
 import { ELK_LAYERED_OPTIONS, layerPartition } from "../../shared/elkLayered";
@@ -276,8 +277,8 @@ const cells = (text: string) => Array.from(text).reduce((sum, char) => sum + (WI
 /** Upper bound of a text's drawn width at `fontSize`. */
 export const textWidth = (text: string, fontSize: number) => cells(text) * SIZES.monoAdvance * fontSize;
 
-/** Text XML accepts, read as stored: lone surrogates, control characters, bidi overrides and the noncharacters U+FFFE/U+FFFF replaced with U+FFFD. */
-export const sanitizeText = (text: string) => text.toWellFormed().replaceAll(/[\p{Cc}\u202A-\u202E\u2066-\u2069\uFFFE\uFFFF]/gu, String.fromCodePoint(0xfffd));
+/** Text XML accepts (see shared/sanitizeText): the one sanitizer, also used by the MCP scope fields. */
+export { sanitizeText };
 
 /** A label safe to draw, cut to `max` cells with "…". */
 export function fitLabel(label: string, max: number = SIZES.maxLabelChars): string {

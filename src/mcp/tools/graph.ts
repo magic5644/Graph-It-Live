@@ -103,8 +103,10 @@ export async function crawlDependencyGraph(
     const { dependencyCount, dependentCount } = buildEdgeCounts(graph.edges);
     const { cycles: circularDependencies, cycleCount, truncated: cyclesTruncated } = findCircularDependencies(graph.edges);
     const cycleKinds = classifyCycles(circularDependencies, graph.edges);
-    const scopeFields = circularDependencies.length > 0
-      ? buildCycleScopeFields(circularDependencies, spider.getFileOwners(graph.nodes.map(normalizePath)), config.rootDir)
+    // Present whenever the workspace has a .NET model, even with no cycle at all; absent otherwise.
+    const fileOwners = spider.getFileOwners(graph.nodes.map(normalizePath));
+    const scopeFields = fileOwners
+      ? buildCycleScopeFields(circularDependencies, fileOwners, config.rootDir, spider.getUnreadableProjects())
       : undefined;
 
     // Compute hubScore + communityId — same logic as CLI and extension
@@ -182,15 +184,36 @@ export async function crawlDependencyGraph(
 
 /** Scope arrays follow the cycles of the page (same filter as cycleKinds); the counts stay whole-crawl. */
 function pagedScopeFields(fields: CycleScopeFields, keep: (_: unknown, index: number) => boolean) {
-  const { cycleScopes, cycleProjects, cycleUnownedFiles, cycleProjectsTruncated, ...rest } = fields;
+  const { cycleScopes, cycleProjects, cycleUnownedFiles, cycleUnownedReasons, cycleProjectsTruncated, ...rest } = fields;
+  const projects = cycleProjects.filter(keep);
+  const unownedFiles = cycleUnownedFiles.filter(keep);
+  const unownedReasons = cycleUnownedReasons.filter(keep);
+  const truncated = cycleProjectsTruncated.filter(keep);
+  // Names of the whole page are bounded (cycles x 50 names x 256 characters is tens of MB): later cycles lose their names first.
+  let budget = MAX_SCOPE_NAMES_PER_PAGE;
+  projects.forEach((list, index) => {
+    const used = (list?.length ?? 0) + (unownedFiles[index]?.length ?? 0);
+    if (used <= budget) {
+      budget -= used;
+      return;
+    }
+    projects[index] = list && [];
+    unownedFiles[index] = unownedFiles[index] && [];
+    unownedReasons[index] = unownedReasons[index] && [];
+    truncated[index] = true;
+  });
   return {
     cycleScopes: cycleScopes.filter(keep),
-    cycleProjects: cycleProjects.filter(keep),
-    cycleUnownedFiles: cycleUnownedFiles.filter(keep),
-    cycleProjectsTruncated: cycleProjectsTruncated.filter(keep),
+    cycleProjects: projects,
+    cycleUnownedFiles: unownedFiles,
+    cycleUnownedReasons: unownedReasons,
+    cycleProjectsTruncated: truncated,
     ...rest,
   };
 }
+
+/** Scope names (projects plus unowned files) sent per page; the cycles past it keep their scope but name nothing. */
+export const MAX_SCOPE_NAMES_PER_PAGE = 2000;
 
 function createAbortError(): Error {
   const error = new Error("Tool invocation cancelled");

@@ -70,6 +70,13 @@ export class CSharpProjects {
     return result;
   }
 
+  /** `.csproj` files the reader could not use (unreadable, malformed, skipped), workspace-relative with the reason; [] without a model. */
+  unreadableProjects(): { file: string; reason: string }[] {
+    const graph = this.ensure();
+    const read = new Set(graph.projects.map((project) => project.file.toLowerCase()));
+    return graph.warnings.filter((warning) => /\.csproj$/i.test(warning.file) && !read.has(warning.file.toLowerCase()));
+  }
+
   /** The project folders `file` sees: its owners and their closures. Null when it has no owner (nothing is hidden from it). */
   private scopeOf(file: string): ReadonlySet<string> | null {
     const known = this.scopeMemo.get(file);
