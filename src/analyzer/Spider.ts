@@ -769,6 +769,11 @@ export class Spider {
     return this.languageService.filesOutsideProjects(this.reverseIndexManager.getIndexedFiles().filter((file) => file.toLowerCase().endsWith(".cs")));
   }
 
+  /** Owners of each `.cs` file among `files` (workspace-relative project folders, `[]` = unowned); undefined without a .NET project or `.cs` file (#899). */
+  getFileOwners(files: readonly string[]): Record<string, readonly string[]> | undefined {
+    return this.languageService.fileOwners(files);
+  }
+
   /** True when the file is a C# file of a .NET workspace that no project owns (#898). */
   isOutsideAnyProject(filePath: string): boolean {
     return this.languageService.isOutsideAnyProject(filePath);

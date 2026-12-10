@@ -1,5 +1,6 @@
+import { normalizePath } from '@/shared/path';
 import { describe, expect, it } from 'vitest';
-import { cycleKinds, detectCycleEdges, detectCycles, getCyclicEdgeIds, cycleEdgesByKind, withoutContainment } from '@/shared/cycleUtils';
+import { cycleScopes, cycleScopesTruncated, cycleEdgesByScope, MAX_SCOPED_CYCLES, MAX_SCOPED_FILES, cycleKinds, detectCycleEdges, detectCycles, getCyclicEdgeIds, cycleEdgesByKind, withoutContainment } from '@/shared/cycleUtils';
 
 describe('cycle detection', () => {
   const overlapping = [
@@ -115,5 +116,115 @@ describe('type-only cycles (#745)', () => {
     const edges = [edge('a', 'b', true), edge('b', 'a', true), edge('b', 'c'), edge('c', 'b', true)];
     expect(cycleKinds([['a', 'b', 'a'], ['b', 'c', 'b']], edges)).toEqual(['type-only', 'runtime']);
     expect(cycleKinds([], edges)).toEqual([]);
+  });
+});
+
+describe('cycleScopes and cycleEdgesByScope (#899)', () => {
+  it('looks owners up under the same key as normalizePath', () => {
+    for (const file of ['C:\\r\\w.cs', '//srv//share/x.cs', '/r//a/', 'c:/', '/r/a.cs']) {
+      const key = normalizePath(file);
+      expect(cycleScopes([[file]], { [key]: ['p'] })?.[0]?.scope, file).toBe('intra-project');
+    }
+  });
+
+  const e = (source: string, target: string) => ({ source, target });
+  const ring = (...files: string[]) => [...files, files[0]];
+  const pair = (a: string, b: string) => [e(a, b), e(b, a)];
+  const owners = {
+    '/r/p/a.cs': ['p'], '/r/p/b.cs': ['p'], '/r/q/c.cs': ['q'], '/r/free.cs': [],
+    '/r/common/m.cs': ['p', 'q'], '/r/p/n.cs': ['p', 'z'], 'c:/r/w.cs': ['w'], 'c:/r/v.cs': ['w'],
+  };
+
+  it('scopes: intra, cross, unowned, multi-owner, no .cs, windows keys, input untouched', () => {
+    const cycles = [
+      ring('/r/p/a.cs', '/r/p/b.cs'), ring('/r/p/a.cs', '/r/q/c.cs'), ring('/r/p/a.cs', '/r/free.cs'),
+      ring('/r/common/m.cs', '/r/p/n.cs'), ring('/r/common/m.cs', '/r/q/c.cs', '/r/p/a.cs'),
+      ring('/r/x.ts', '/r/y.ts'), ring('/r/p/a.cs', '/r/x.ts'), ring('C:\\r\\w.cs', 'C:\\r\\v.cs'),
+    ];
+    const copy = JSON.stringify(cycles);
+    const scopes = cycleScopes(cycles, owners);
+    expect(JSON.stringify(cycles)).toBe(copy);
+    expect(scopes).toEqual([
+      { scope: 'intra-project', projects: ['p'] },
+      { scope: 'cross-project', projects: ['p', 'q'] },
+      { scope: 'unowned', projects: [], unownedFiles: ['/r/free.cs'] },
+      { scope: 'intra-project', projects: ['p'] },
+      { scope: 'cross-project', projects: ['p', 'q'] },
+      null,
+      { scope: 'unowned', projects: [], unownedFiles: ['/r/x.ts'] },
+      { scope: 'intra-project', projects: ['w'] },
+    ]);
+  });
+
+  it('scopes: undefined without owners or when every entry is null; cap 33 owners is unowned', () => {
+    expect(cycleScopes([ring('/r/p/a.cs', '/r/p/b.cs')], undefined)).toBeUndefined();
+    expect(cycleScopes([ring('/r/x.ts', '/r/y.ts')], owners)).toBeUndefined();
+    expect(cycleScopes([], owners)).toBeUndefined();
+    const many = Array.from({ length: 33 }, (_, i) => `p${i}`);
+    expect(cycleScopes([ring('/r/m.cs', '/r/p/a.cs')], { '/r/m.cs': many, '/r/p/a.cs': ['p0'] })?.[0])
+      .toEqual({ scope: 'unowned', projects: [], unownedFiles: ['/r/m.cs'] });
+    expect(cycleScopes([ring('/r/m.cs', '/r/p/a.cs')], { '/r/m.cs': many.slice(0, 32), '/r/p/a.cs': ['p0'] })?.[0]?.scope).toBe('intra-project');
+  });
+
+  it('single-project app: every cycle edge is intra, nothing red', () => {
+    const r = cycleEdgesByScope([...pair('/r/p/a.cs', '/r/p/b.cs'), e('/r/p/b.cs', '/r/q/c.cs')], owners);
+    expect([...r.intra].sort()).toEqual(['/r/p/a.cs->/r/p/b.cs', '/r/p/b.cs->/r/p/a.cs']);
+    expect(r.defect.size).toBe(0);
+  });
+
+  it('cross-project cycle and unowned cycle are defect; unowned names the file', () => {
+    const cross = cycleEdgesByScope(pair('/r/p/a.cs', '/r/q/c.cs'), owners);
+    expect(cross.defect.size).toBe(2);
+    expect(cross.unowned.size).toBe(0);
+    const un = cycleEdgesByScope([...pair('/r/p/a.cs', '/r/free.cs')], owners);
+    expect(un.defect.size).toBe(2);
+    expect(un.unowned.get('/r/p/a.cs->/r/free.cs')).toBe('/r/free.cs');
+    const foreign = cycleEdgesByScope(pair('/r/p/a.cs', '/r/x.ts'), owners);
+    expect(foreign.unowned.get('/r/x.ts->/r/p/a.cs')).toBe('/r/x.ts');
+  });
+
+  it('mixed: A<->B in P plus A->B->C(Q)->A are all red (over-red limit), a .cs-free SCC gets no flag', () => {
+    const edges = [...pair('/r/p/a.cs', '/r/p/b.cs'), e('/r/p/b.cs', '/r/q/c.cs'), e('/r/q/c.cs', '/r/p/a.cs'), ...pair('/r/x.ts', '/r/y.ts')];
+    const r = cycleEdgesByScope(edges, owners);
+    expect(r.intra.size).toBe(0);
+    expect(r.defect.size).toBe(4);
+    expect(r.defect.has('/r/x.ts->/r/y.ts')).toBe(false);
+  });
+
+  it('multi-owner: common owner is intra, none common is defect; containment edges are ignored', () => {
+    expect(cycleEdgesByScope(pair('/r/common/m.cs', '/r/p/n.cs'), owners).intra.size).toBe(2);
+    expect(cycleEdgesByScope(pair('/r/common/m.cs', '/r/p/n.cs').concat([e('/r/q/c.cs', '/r/p/n.cs'), e('/r/p/n.cs', '/r/q/c.cs')]), owners).defect.size).toBe(4);
+    const contained = [e('/r/p/a.cs', '/r/q/c.cs'), { ...e('/r/q/c.cs', '/r/p/a.cs'), relationType: 'containment' }];
+    expect(cycleEdgesByScope(contained, owners).defect.size).toBe(0);
+  });
+
+  it('parity D3b: edge flag is uncapped while the cycle scoring stops at its cap', () => {
+    const cross = Array.from({ length: MAX_SCOPED_CYCLES + 5 }, (_, i) => ring('/r/p/a.cs', `/r/q/c${i}.cs`));
+    expect(cycleScopesTruncated(cross)).toBe(true);
+    expect(cycleScopes(cross, owners)?.[MAX_SCOPED_CYCLES]).toBeNull();
+    expect(cycleScopesTruncated([ring('/r/p/a.cs', '/r/p/b.cs')])).toBe(false);
+    expect(cycleScopesTruncated([Array.from({ length: MAX_SCOPED_FILES + 2 }, (_, i) => `/r/${i}.cs`)])).toBe(true);
+    const o: Record<string, string[]> = { '/r/p/a.cs': ['p'] };
+    const edges = cross.flatMap((c) => { o[c[1]] = ['q']; return pair(c[0], c[1]); });
+    expect(cycleEdgesByScope(edges, o).defect.size).toBe(edges.length);
+  });
+
+  it('stress: one SCC of 50k files, 200k edges, 2000 owners x 20k files, 5k cycles', () => {
+    const start = Date.now();
+    const n = 50_000;
+    const big: Record<string, string[]> = {};
+    const edges: { source: string; target: string }[] = [];
+    for (let i = 0; i < n; i++) {
+      big[`/r/f${i}.cs`] = ['p', `o${i % 2000}`];
+      for (const step of [1, 7, 31, 101]) edges.push(e(`/r/f${i}.cs`, `/r/f${(i + step) % n}.cs`));
+    }
+    expect(edges.length).toBe(200_000);
+    const r = cycleEdgesByScope(edges, big);
+    expect(r.intra.size).toBe(edges.length);
+    const many = Array.from({ length: 5000 }, (_, i) => ring(`/r/f${i}.cs`, `/r/f${i + 1}.cs`));
+    const scoped = cycleScopes(many, big);
+    expect(scoped).toHaveLength(5000);
+    expect(scoped?.filter((s) => s !== null)).toHaveLength(MAX_SCOPED_CYCLES);
+    expect(Date.now() - start).toBeLessThan(20_000);
   });
 });

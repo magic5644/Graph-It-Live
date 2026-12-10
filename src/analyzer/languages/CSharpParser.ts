@@ -252,6 +252,11 @@ export class CSharpParser implements ILanguageAnalyzer {
     return this.projects.outside([...files].map((file) => normalizePath(file)));
   }
 
+  /** Owner project folders of each `.cs` file among `files`; undefined when the workspace has no .NET project (#899). */
+  fileOwners(files: readonly string[]): Record<string, readonly string[]> | undefined {
+    return this.projects.fileOwners(files);
+  }
+
   isOutsideAnyProject(file: string): boolean {
     return this.projects.isOutside(normalizePath(file));
   }

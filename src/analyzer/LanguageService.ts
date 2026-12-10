@@ -80,6 +80,12 @@ export class LanguageService {
     return this.csharpParser()?.filesOutsideProjects(files);
   }
 
+  /** Owner project folders of each `.cs` file among `files`; undefined when the workspace has no .NET project (#899). */
+  fileOwners(files: readonly string[]): Record<string, readonly string[]> | undefined {
+    // No `.cs` file asked: nothing to own, and no C# parser is created for a TS-only graph.
+    return files.some((file) => file.toLowerCase().endsWith(".cs")) ? this.csharpParser()?.fileOwners(files) : undefined;
+  }
+
   /** True when the C# file belongs to no project of a .NET workspace (#898). */
   isOutsideAnyProject(file: string): boolean {
     return path.extname(file).toLowerCase() === ".cs" && (this.csharpParser()?.isOutsideAnyProject(file) ?? false);

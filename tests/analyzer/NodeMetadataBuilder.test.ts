@@ -274,4 +274,26 @@ describe('computeNodeMetadata', () => {
     computeNodeMetadata(data);
     expect(data.nodeMetadata).toBeUndefined();
   });
+
+  it('projectOwners (#899): kept [] for unowned, absent without a key or without owners, capped at 32', () => {
+    const cs = '/p/a.cs';
+    const free = '/p/free.cs';
+    const ts = '/p/x.ts';
+    const many = '/p/many.cs';
+    const manyOwners = Array.from({ length: 33 }, (_, i) => `proj${i}`);
+    const owners = { [cs]: ['app'], [free]: [], [many]: manyOwners };
+    const data: GraphData = { nodes: [cs, free, ts, many], edges: [] };
+    computeNodeMetadata(data, '/p', 'path', owners);
+    expect(data.nodeMetadata?.[cs].projectOwners).toEqual(['app']);
+    expect(data.nodeMetadata?.[free].projectOwners).toEqual([]);
+    expect(data.nodeMetadata?.[many].projectOwners).toEqual([]);
+    expect('projectOwners' in (data.nodeMetadata?.[ts] ?? {})).toBe(false);
+    expect(owners[cs]).toEqual(['app']);
+    const plain: GraphData = { nodes: [cs], edges: [] };
+    computeNodeMetadata(plain, '/p');
+    expect('projectOwners' in (plain.nodeMetadata?.[cs] ?? {})).toBe(false);
+    const exactly: GraphData = { nodes: [many], edges: [] };
+    computeNodeMetadata(exactly, '/p', 'path', { [many]: manyOwners.slice(0, 32) });
+    expect(exactly.nodeMetadata?.[many].projectOwners).toHaveLength(32);
+  });
 });
