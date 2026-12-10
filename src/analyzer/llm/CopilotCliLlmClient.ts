@@ -79,6 +79,16 @@ export function buildCopilotPrompt(messages: LlmMessage[]): string {
     .trim();
 }
 
+/** One-line reason for a failed CLI run; never the raw `Command failed: copilot -p <prompt>` message. */
+export function copilotFailure(error: unknown, timeoutMs: number): string {
+  const e = error as { code?: unknown; killed?: boolean; signal?: string | null; stderr?: unknown };
+  if (e.killed || e.signal === 'SIGTERM') return `Copilot CLI timed out after ${Math.round(timeoutMs / 1000)} s`;
+  if (e.code === 'ENOENT') return 'Copilot CLI not found: install it or set GRAPH_IT_COPILOT_BIN';
+  const firstLine = typeof e.stderr === 'string' ? (e.stderr.split('\n').find(line => line.trim()) ?? '').trim().slice(0, 200) : '';
+  const exit = typeof e.code === 'number' ? ` with code ${e.code}` : '';
+  return `Copilot CLI failed${exit}${firstLine ? `: ${firstLine}` : ''}`;
+}
+
 export class CopilotCliLlmClient implements LlmClient {
   readonly providerName = 'copilot-cli' as const;
 
@@ -106,11 +116,16 @@ export class CopilotCliLlmClient implements LlmClient {
     const prompt = buildCopilotPrompt(messages);
 
     // `--available-tools` with no value disables every tool: the CLI only answers.
-    const { stdout } = await execFileAsync(
-      this.binary,
-      ['-p', prompt, '--available-tools', '--no-color'],
-      { timeout: this.timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, cwd: neutralCwd() },
-    );
+    let stdout: string;
+    try {
+      ({ stdout } = await execFileAsync(
+        this.binary,
+        ['-p', prompt, '--available-tools', '--no-color'],
+        { timeout: this.timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, cwd: neutralCwd() },
+      ));
+    } catch (error) {
+      throw new Error(copilotFailure(error, this.timeoutMs), { cause: error });
+    }
 
     // Token usage is only printed in the human-readable trailer, not machine-readable.
     return { text: cleanCopilotOutput(stdout) };

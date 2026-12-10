@@ -140,6 +140,12 @@ export async function run(
   };
 
   const result = await executeQueryNaturalLanguage(params, llmClient);
+  if (result.meta.llmError && llmClient) {
+    process.stderr.write(
+      `LLM keyword extraction failed (${llmClient.providerName}: ${result.meta.llmError}). ` +
+        "Used the keyword heuristic instead; check the API key, model and quota, or unset the provider.\n",
+    );
+  }
 
   switch (queryFormat) {
     case "text":

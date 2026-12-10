@@ -39,6 +39,14 @@ const KEYWORDS_SCHEMA = {
   additionalProperties: false,
 };
 
+function parseJsonOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 const UNSCOPED_FILE_MATCHER: CompiledFileScope = {
   sqlGlob: '*',
   matches: () => true,
@@ -101,10 +109,10 @@ export class QueryEngine {
 
     // 1. Extract keywords
     const t1 = Date.now();
-    const keywords = await this.extractKeywords(request.question);
+    const { keywords, usedLlm, llmError } = await this.extractKeywordsWithSource(request.question);
     const keywordExtractionMs = Date.now() - t1;
 
-    const llmProvider = this.llmClient?.providerName ?? 'none';
+    const llmProvider = usedLlm && this.llmClient ? this.llmClient.providerName : 'none';
 
     // 2. Score seed nodes via FTS5
     const t2 = Date.now();
@@ -151,6 +159,7 @@ export class QueryEngine {
         totalMs,
         tokenEstimate,
         truncated,
+        ...(llmError === undefined ? {} : { llmError }),
       },
     };
   }
@@ -160,38 +169,48 @@ export class QueryEngine {
   // -------------------------------------------------------------------------
 
   async extractKeywords(question: string): Promise<string[]> {
-    if (this.llmClient !== null) {
-      try {
-        const result = await this.llmClient.complete(
-          [
-            {
-              role: 'system',
-              content:
-                'You are a code search assistant. Extract technical keywords from the user\'s question, in English (translate non-English words), as identifier stems likely to appear in code names (e.g. "reference", "compute", "parse"). Return a JSON array of strings only, no explanation.',
-            },
-            {
-              role: 'user',
-              content: `Question: ${question}\n\nReturn 3-7 technical keywords as a JSON array.`,
-            },
-          ],
-          { maxTokens: 256, temperature: 0.0, jsonSchema: KEYWORDS_SCHEMA },
-        );
+    return (await this.extractKeywordsWithSource(question)).keywords;
+  }
 
-        const text = result.text.trim();
-        // Parse the JSON array from the LLM response
-        const match = /\[[\s\S]*\]/.exec(text);
-        if (match) {
-          const parsed: unknown = JSON.parse(match[0]);
-          if (Array.isArray(parsed) && parsed.every(k => typeof k === 'string')) {
-            return (parsed as string[]).filter(k => k.length > 0);
-          }
-        }
-      } catch {
-        // Fall through to heuristic
+  /**
+   * Keywords plus where they came from. When the configured LLM fails or its reply
+   * cannot be read, the heuristic answers and `llmError` says why (no silent fallback).
+   */
+  async extractKeywordsWithSource(
+    question: string,
+  ): Promise<{ keywords: string[]; usedLlm: boolean; llmError?: string }> {
+    if (this.llmClient === null) {
+      return { keywords: extractQueryKeywords(question), usedLlm: false };
+    }
+    let llmError: string;
+    try {
+      const result = await this.llmClient.complete(
+        [
+          {
+            role: 'system',
+            content:
+              'You are a code search assistant. Extract technical keywords from the user\'s question, in English (translate non-English words), as identifier stems likely to appear in code names (e.g. "reference", "compute", "parse"). Return a JSON array of strings only, no explanation.',
+          },
+          {
+            role: 'user',
+            content: `Question: ${question}\n\nReturn 3-7 technical keywords as a JSON array.`,
+          },
+        ],
+        { maxTokens: 256, temperature: 0.0, jsonSchema: KEYWORDS_SCHEMA },
+      );
+
+      // Parse the JSON array from the LLM response
+      const match = /\[[\s\S]*\]/.exec(result.text.trim());
+      const parsed = match ? parseJsonOrUndefined(match[0]) : undefined;
+      if (Array.isArray(parsed) && parsed.every(k => typeof k === 'string')) {
+        return { keywords: parsed.filter(k => k.length > 0), usedLlm: true };
       }
+      llmError = 'reply was not a JSON array of keywords';
+    } catch (error) {
+      llmError = error instanceof Error ? error.message : String(error);
     }
 
-    return extractQueryKeywords(question);
+    return { keywords: extractQueryKeywords(question), usedLlm: false, llmError };
   }
 
   // -------------------------------------------------------------------------

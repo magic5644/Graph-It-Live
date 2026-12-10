@@ -277,6 +277,31 @@ describe('OpenAiCompatibleLlmClient', () => {
     ).rejects.toThrow('OpenAI API error 503');
   });
 
+  it('complete() reports the API error message, not the raw JSON body', async () => {
+    const body = JSON.stringify({ error: { message: 'Incorrect API key provided', type: 'invalid_request_error' } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeErrorResponse(401, body)));
+
+    const error = await new OpenAiCompatibleLlmClient('sk-bad').complete([{ role: 'user', content: 'hi' }]).catch((e: Error) => e);
+    expect((error as Error).message).toBe('OpenAI API error 401: Incorrect API key provided');
+  });
+
+  it.each(['length', 'content_filter'])('complete() throws when finish_reason is %s', async (finishReason) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeOkResponse({
+      choices: [{ message: { content: '["Spi' }, finish_reason: finishReason }],
+    })));
+
+    await expect(
+      new OpenAiCompatibleLlmClient('sk-key').complete([{ role: 'user', content: 'hi' }]),
+    ).rejects.toThrow(`OpenAI API reply stopped with ${finishReason}`);
+  });
+
+  it('complete() accepts a reply without finish_reason (local servers omit it)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeOkResponse({ choices: [{ message: { content: 'ok' } }] })));
+
+    const result = await new OpenAiCompatibleLlmClient('sk-key').complete([{ role: 'user', content: 'hi' }]);
+    expect(result.text).toBe('ok');
+  });
+
   // -------------------------------------------------------------------------
   // complete() — session stats wiring
   // -------------------------------------------------------------------------

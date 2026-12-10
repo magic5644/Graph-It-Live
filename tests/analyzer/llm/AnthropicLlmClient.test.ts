@@ -14,11 +14,11 @@ import { sessionStats } from '../../../src/shared/sessionStats';
 // Helpers
 // ---------------------------------------------------------------------------
 
-function makeOkResponse(body: unknown): Response {
+function makeOkResponse(body: object): Response {
   return {
     ok: true,
     status: 200,
-    json: async () => body,
+    json: async () => ({ stop_reason: 'end_turn', ...body }),
     text: async () => JSON.stringify(body),
   } as unknown as Response;
 }
@@ -265,6 +265,40 @@ describe('AnthropicLlmClient', () => {
     await expect(
       client.complete([{ role: 'user', content: 'hi' }]),
     ).rejects.toThrow('Anthropic API error 503');
+  });
+
+  it('complete() reports the API error message, not the raw JSON body', async () => {
+    const body = JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeErrorResponse(401, body)));
+
+    const error = await new AnthropicLlmClient('sk-ant-bad').complete([{ role: 'user', content: 'hi' }]).catch((e: Error) => e);
+    expect((error as Error).message).toBe('Anthropic API error 401: invalid x-api-key');
+  });
+
+  it.each(['max_tokens', 'refusal'])('complete() throws when the reply stops with %s', async (stopReason) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeOkResponse({ content: [], stop_reason: stopReason })));
+
+    await expect(
+      new AnthropicLlmClient('sk-ant-key').complete([{ role: 'user', content: 'hi' }]),
+    ).rejects.toThrow(`Anthropic API reply stopped with ${stopReason}`);
+  });
+
+  it('complete() throws when the reply has no stop_reason', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeOkResponse({ content: [], stop_reason: undefined })));
+
+    await expect(
+      new AnthropicLlmClient('sk-ant-key').complete([{ role: 'user', content: 'hi' }]),
+    ).rejects.toThrow('no stop_reason');
+  });
+
+  it('complete() still records token usage when the reply is cut', async () => {
+    sessionStats.reset();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeOkResponse({
+      content: [], stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 256 },
+    })));
+
+    await new AnthropicLlmClient('sk-ant-key').complete([{ role: 'user', content: 'hi' }]).catch(() => undefined);
+    expect(sessionStats.snapshot().llmUsage).toEqual({ calls: 1, tokensUsed: 266 });
   });
 
   // -------------------------------------------------------------------------

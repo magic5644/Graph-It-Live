@@ -5,7 +5,7 @@
  * Uses fetch (Node 22 native) — no SDK dependency required.
  */
 
-import type { LlmClient, LlmCompletionOptions, LlmCompletionResult, LlmMessage } from './LlmClient';
+import { httpErrorMessage, type LlmClient, type LlmCompletionOptions, type LlmCompletionResult, type LlmMessage } from './LlmClient';
 import { sessionStats } from '@/shared/sessionStats';
 
 const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
@@ -14,6 +14,7 @@ const ANTHROPIC_VERSION = '2023-06-01';
 
 interface AnthropicResponseBody {
   content: Array<{ type: string; text?: string }>;
+  stop_reason?: string;
   usage?: { input_tokens: number; output_tokens: number };
   error?: { message: string };
 }
@@ -69,8 +70,7 @@ export class AnthropicLlmClient implements LlmClient {
     });
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => String(response.status));
-      throw new Error(`Anthropic API error ${response.status}: ${errText}`);
+      throw new Error(await httpErrorMessage('Anthropic API', response));
     }
 
     const data = (await response.json()) as AnthropicResponseBody;
@@ -83,6 +83,11 @@ export class AnthropicLlmClient implements LlmClient {
 
     if (tokensUsed !== undefined) {
       sessionStats.recordLlmUsage({ provider: 'anthropic', tokensUsed, timestamp: Date.now() });
+    }
+
+    // A reply cut by max_tokens (thinking counts toward it) or refused holds no usable answer.
+    if (data.stop_reason !== 'end_turn') {
+      throw new Error(`Anthropic API reply stopped with ${data.stop_reason ?? 'no stop_reason'}`);
     }
 
     return { text, tokensUsed };
