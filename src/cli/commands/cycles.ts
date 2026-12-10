@@ -39,7 +39,9 @@ export async function run(
     maxDepth: 50,
   });
 
-  const keep = (index: number) => graph.circularDependencies[index].includes(targetFile);
+  // The crawl keys its nodes with normalizePath (Spider.crawl): compare the same form, or Windows paths never match.
+  const entry = normalizePath(targetFile);
+  const keep = (index: number) => graph.circularDependencies[index].includes(entry);
   const indices = graph.circularDependencies.flatMap((_, index) => (keep(index) ? [index] : []));
   // Exact even when the crawl lists a bounded number of cycles: the crawl counts them on the raw edges (containment excluded).
   const cycleCount = graph.cyclesTruncated ? (graph.entryCycleCount ?? indices.length) : indices.length;

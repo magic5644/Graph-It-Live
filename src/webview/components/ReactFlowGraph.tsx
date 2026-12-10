@@ -353,6 +353,42 @@ function useAutoFitView(params: {
   }, [nodesInitialized, nodeCount, fitView, containerRef]);
 }
 
+const CYCLE_BADGE_TITLE = "Distinct cycle participants in the analyzed graph, including collapsed or hidden nodes. This is not the number of cycles.";
+
+/** Cycle badge tooltip; says why a C# edge can be red although it sits on an intra-project cycle (#899). */
+const cycleBadgeTitle = (hasCsDefects: boolean) =>
+  hasCsDefects ? `${CYCLE_BADGE_TITLE} A C# cycle edge is red when it shares a strongly connected group with a cross-project or unowned file.` : CYCLE_BADGE_TITLE;
+
+/** Legend row of the intra-project cycles (#899), shown only while the setting is on and some exist. */
+const IntraCyclesBadge: React.FC<{ files: number }> = ({ files }) =>
+  files > 0 ? (
+    <div
+      data-testid="intra-cycles-badge"
+      title="Cycles inside one C# project are legal. Set graph-it-live.showIntraProjectCycles to false to draw them as plain edges."
+      style={{
+        background: "var(--vscode-editor-background)",
+        padding: "8px 12px",
+        borderRadius: 4,
+        border: "1px solid var(--vscode-widget-border)",
+        fontSize: 11,
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      <div
+        style={{
+          width: 10,
+          height: 10,
+          borderRadius: "50%",
+          border: "2px dotted var(--vscode-descriptionForeground)",
+          boxSizing: "border-box",
+        }}
+      />
+      <span>Intra-project cycle, legal in C# ({files} files)</span>
+    </div>
+  ) : null;
+
 // Inner component that uses ReactFlow hooks
 const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   data,
@@ -1343,7 +1379,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
         {graph.cycles.size > 0 && (
           <div
             data-testid="cycles-badge"
-            title={`Distinct cycle participants in the analyzed graph, including collapsed or hidden nodes. This is not the number of cycles.${graph.hasCsDefects ? " A C# cycle edge is red when it shares a strongly connected group with a cross-project or unowned file." : ""}`}
+            title={cycleBadgeTitle(graph.hasCsDefects)}
             style={{
               background: "var(--vscode-editor-background)",
               padding: "8px 12px",
@@ -1366,33 +1402,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
             <span>Circular dependency ({graph.cycles.size} {mode === "symbol" ? "symbols" : "files"} in analyzed graph)</span>
           </div>
         )}
-        {showIntraProjectCycles && graph.intraCycleFiles.size > 0 && (
-          <div
-            data-testid="intra-cycles-badge"
-            title="Cycles inside one C# project are legal. Set graph-it-live.showIntraProjectCycles to false to draw them as plain edges."
-            style={{
-              background: "var(--vscode-editor-background)",
-              padding: "8px 12px",
-              borderRadius: 4,
-              border: "1px solid var(--vscode-widget-border)",
-              fontSize: 11,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <div
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: "50%",
-                border: "2px dotted var(--vscode-descriptionForeground)",
-                boxSizing: "border-box",
-              }}
-            />
-            <span>Intra-project cycle, legal in C# ({graph.intraCycleFiles.size} files)</span>
-          </div>
-        )}
+        {showIntraProjectCycles && <IntraCyclesBadge files={graph.intraCycleFiles.size} />}
         {mode === 'file' && showCommunities && <CommunityLegend
           communities={communities}
           communityMode={communityMode}
