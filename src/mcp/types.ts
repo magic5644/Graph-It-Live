@@ -1288,7 +1288,9 @@ export interface CrawlDependencyGraphResult {
   cycleKinds: CycleKind[];
   /** Set when more cycles exist than the bounded listing holds: `cycleCount` stays exact */
   cyclesTruncated?: true;
-  /** Scope of each circular dependency, same order (#899): `null` = no `.cs` file in it. Present in any workspace with a .NET project (even with no cycle), absent otherwise */
+  /** With `cyclesTruncated`: exact number of cycles through `entryFile` (#899), counted on the raw edges */
+  entryCycleCount?: number;
+  /** Scope of each circular dependency, same order (#899): `null` = no `.cs` file in it. Present when the crawled graph holds a `.cs` file of a workspace with a .NET project (even with no cycle), absent otherwise */
   cycleScopes?: (CycleScope | null)[];
   /** Project folders (workspace-relative, at most 50, names cut at 256 characters) of each cycle, same order */
   cycleProjects?: (string[] | null)[];

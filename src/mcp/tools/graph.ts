@@ -101,7 +101,9 @@ export async function crawlDependencyGraph(
 
     // Build initial counts and detect cycles
     const { dependencyCount, dependentCount } = buildEdgeCounts(graph.edges);
-    const { cycles: circularDependencies, cycleCount, truncated: cyclesTruncated } = findCircularDependencies(graph.edges);
+    // Focus = the entry as written in the raw edges, which keep containment (the result edges do not).
+    const entryNode = graph.nodes.find((node) => normalizePath(node) === normalizePath(entryFile)) ?? entryFile;
+    const { cycles: circularDependencies, cycleCount, truncated: cyclesTruncated, focusCycleCount } = findCircularDependencies(graph.edges, entryNode);
     const cycleKinds = classifyCycles(circularDependencies, graph.edges);
     // Present whenever the workspace has a .NET model, even with no cycle at all; absent otherwise.
     const fileOwners = spider.getFileOwners(graph.nodes.map(normalizePath));
@@ -157,7 +159,7 @@ export async function crawlDependencyGraph(
       nodes: nodes.slice(start, end),
       edges: edges.filter((_, index) => owners[index] >= start && owners[index] < end),
       cycleCount,
-      ...(cyclesTruncated ? { cyclesTruncated: true as const } : {}),
+      ...(cyclesTruncated ? { cyclesTruncated: true as const, entryCycleCount: focusCycleCount } : {}),
       circularDependencies: circularDependencies.filter(onPage(end)),
       cycleKinds: cycleKinds.filter(onPage(end)),
       ...(scopeFields ? pagedScopeFields(scopeFields, onPage(end)) : {}),
