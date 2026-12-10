@@ -103,7 +103,7 @@ describe('cycles command', () => {
       });
       const text = await run(['src/index.ts'], rt(root), 'text');
       expect(text.split('\n')).toEqual([
-        'src/index.ts: 2 cycles: 1 intra-project (legal in C#), 1 cross-project',
+        'src/index.ts: 2 cycles: 1 intra-project (legal in C#), 1 owner unknown',
         'src/index.ts -> src/b.ts -> src/index.ts  [runtime, intra-project: src/P]',
         'src/index.ts -> src/impl/one.ts -> src/index.ts  [runtime, owner unknown: src/impl/one.ts (no .csproj)]',
       ]);
