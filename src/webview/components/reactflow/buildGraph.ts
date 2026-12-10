@@ -1,5 +1,5 @@
 import type { Edge, Node } from "reactflow";
-import { cycleEdgesByKind } from "../../../shared/cycleUtils";
+import { cycleEdgesByKind, cycleEdgesByScope, type FileOwnerMap } from "../../../shared/cycleUtils";
 import { getLogger } from "../../../shared/logger";
 import type {
   GraphData,
@@ -43,6 +43,10 @@ export interface BuildGraphResult {
   nodes: Node<FileNodeData | SymbolNodeData>[];
   edges: Edge[];
   cycles: Set<string>;
+  /** Files that sit on a legal C# cycle inside one project (#899): drawn apart, never in `cycles`. */
+  intraCycleFiles: Set<string>;
+  /** A red C# cycle edge exists: the legend note says why it is red (#899). */
+  hasCsDefects: boolean;
   edgesTruncated: boolean;
   renderEdgesTruncated: boolean;
   nodesTruncated: boolean;
@@ -236,6 +240,47 @@ function buildRelationshipMaps(
   return { children, parents };
 }
 
+/** The cycle edges of a C# graph by scope (#899); every set is empty when no node carries project owners. */
+interface CycleScopes {
+  /** Runtime cycle edges inside one project. */
+  intra: Set<string>;
+  /** Defect edges of a component that holds a `.cs` file (tooltip reason). */
+  cs: Set<string>;
+  /** Defect edge -> first file of its component no project owns. */
+  unowned: Map<string, string>;
+  showIntra: boolean;
+}
+
+/** Why a C# cycle edge is red; a file nobody owns is named. */
+function cycleReason(unownedFile: string | undefined): string {
+  const base = "Cycle across projects: shares a strongly connected group with a cross-project or unowned file";
+  return unownedFile ? `${base}. Owner unknown: ${unownedFile} is in no .csproj, so the cycle is treated as cross-project.` : base;
+}
+
+/** `FileOwnerMap` of the nodes that carry owners (`[]` kept = unowned `.cs`); undefined when none does (non-.NET graph). */
+function fileOwnersOf(data: GraphData): FileOwnerMap | undefined {
+  const owners: Record<string, readonly string[]> = {};
+  let any = false;
+  for (const [file, meta] of Object.entries(data.nodeMetadata ?? {})) {
+    if (meta.projectOwners === undefined) continue;
+    owners[normalizePath(file)] = meta.projectOwners;
+    any = true;
+  }
+  return any ? owners : undefined;
+}
+
+/** Splits the runtime cycle edges into intra-project and defect ones; a graph without owners keeps them all as defects. */
+function scopeCycleEdges(runtime: Set<string>, edges: ReadonlyArray<{ source: string; target: string }>, data: GraphData, showIntra: boolean): { defect: Set<string>; scopes: CycleScopes } {
+  const owners = fileOwnersOf(data);
+  const scopes: CycleScopes = { intra: new Set(), cs: new Set(), unowned: new Map(), showIntra };
+  if (!owners) return { defect: runtime, scopes };
+  const { intra, defect, unowned } = cycleEdgesByScope(edges.filter(({ source, target }) => runtime.has(`${source}->${target}`)), owners);
+  scopes.intra = intra;
+  scopes.cs = defect;
+  scopes.unowned = unowned;
+  return { defect: new Set([...runtime].filter((key) => !intra.has(key))), scopes };
+}
+
 /** Dots of a type-only edge, as the shared legend draws it (diagramStyle LEGEND). */
 const TYPE_ONLY_DASH = "2 3";
 
@@ -250,6 +295,7 @@ function createVisibleEdges(
   unusedEdges: string[],
   unusedDependencyMode: "none" | "hide" | "dim",
   filterUnused: boolean,
+  scopes: CycleScopes,
 ): Edge[] {
   const seenEdgeIds = new Set<string>();
   const unusedEdgeSet = new Set(unusedEdges);
@@ -274,6 +320,7 @@ function createVisibleEdges(
       const isUnused = unusedEdgeSet.has(id);
       const isCircular = cycleEdges.has(id);
       const edgeStyle = createEdgeStyleUtil(isCircular);
+      const unownedFile = scopes.unowned.get(id);
 
       // In dim mode, apply reduced opacity and dashed style to unused edges
       let styleOverrides: Partial<Edge> = {};
@@ -304,6 +351,17 @@ function createVisibleEdges(
             fill: "var(--vscode-editor-background)",
             fillOpacity: 0.9,
           },
+          ...(scopes.cs.has(id) ? { ariaLabel: cycleReason(unownedFile) } : {}),
+        };
+      } else if (scopes.showIntra && scopes.intra.has(id)) {
+        // A cycle inside one C# project is legal: dotted grey and worded, never the defect colour (#899).
+        styleOverrides = {
+          style: { ...edgeStyle.style, strokeDasharray: TYPE_ONLY_DASH },
+          animated: false,
+          label: "in project",
+          labelStyle: { fill: "var(--vscode-descriptionForeground)", fontSize: 9 },
+          labelBgStyle: { fill: "var(--vscode-editor-background)", fillOpacity: 0.9 },
+          ariaLabel: "Cycle inside one C# project, legal in C#",
         };
       } else if (typeOnlyCycles.has(id)) {
         // A cycle erased at runtime: dotted and labelled, never the runtime cycle's error colour.
@@ -400,6 +458,7 @@ export function buildReactFlowGraph(params: {
     filterUnused = true,
     showCommunities = true,
     hideTypeOnly = false,
+    showIntraProjectCycles = false,
     mode = "file",
     symbolData,
     layout = "hierarchical",
@@ -413,6 +472,8 @@ export function buildReactFlowGraph(params: {
       nodes: [],
       edges: [],
       cycles: new Set<string>(),
+      intraCycleFiles: new Set<string>(),
+      hasCsDefects: false,
       edgesTruncated: false,
       renderEdgesTruncated: false,
       nodesTruncated: false,
@@ -435,13 +496,17 @@ export function buildReactFlowGraph(params: {
     ...rest, source: normalizePath(source), target: normalizePath(target),
   }));
   // Runtime cycles keep the error style and the node badge; a cycle whose every import is type-only is drawn apart (#745).
-  const { runtime: cycleEdges, typeOnly: typeOnlyCycles } = cycleEdgesByKind(normalizedEdges);
+  const { runtime, typeOnly: typeOnlyCycles } = cycleEdgesByKind(normalizedEdges);
+  // C# only (#899): an intra-project cycle is legal, so it leaves the defect set (red edge, node ring, legend count).
+  const { defect: cycleEdges, scopes } = scopeCycleEdges(runtime, normalizedEdges, data, showIntraProjectCycles);
   const cycles = new Set<string>();
+  const intraCycleFiles = new Set<string>();
   for (const { source, target } of normalizedEdges) {
-    if (cycleEdges.has(`${source}->${target}`)) {
-      cycles.add(source);
-      cycles.add(target);
-    }
+    const key = `${source}->${target}`;
+    const into = scopes.intra.has(key) ? intraCycleFiles : cycles;
+    if (!scopes.intra.has(key) && !cycleEdges.has(key)) continue;
+    into.add(source);
+    into.add(target);
   }
 
   const getLabel = (path: string) =>
@@ -621,6 +686,7 @@ export function buildReactFlowGraph(params: {
     unusedEdges,
     unusedDependencyMode,
     filterUnused,
+    scopes,
   );
 
   const renderEdgesTruncated = edges.length > GRAPH_LIMITS.MAX_RENDER_EDGES;
@@ -646,6 +712,8 @@ export function buildReactFlowGraph(params: {
     nodes: layouted.nodes as Node<FileNodeData | SymbolNodeData>[],
     edges: layouted.edges,
     cycles,
+    intraCycleFiles,
+    hasCsDefects: scopes.cs.size > 0,
     edgesTruncated,
     renderEdgesTruncated,
     nodesTruncated,

@@ -220,6 +220,7 @@ const App: React.FC = () => {
   const [filterUnused, setFilterUnused] = React.useState<boolean>(false);
   const [showCommunities, setShowCommunities] = React.useState<boolean>(true);
   const [hideTypeOnly, setHideTypeOnly] = React.useState<boolean>(false);
+  const [showIntraProjectCycles, setShowIntraProjectCycles] = React.useState<boolean>(false);
   const [communityMode, setCommunityMode] = React.useState<CommunityMode>("path");
   const [layout, setLayout] = React.useState<
     "hierarchical" | "force" | "radial"
@@ -308,6 +309,9 @@ const App: React.FC = () => {
       if (message.hideTypeOnly !== undefined) {
         setHideTypeOnly(message.hideTypeOnly);
       }
+      if (message.showIntraProjectCycles !== undefined) {
+        setShowIntraProjectCycles(message.showIntraProjectCycles);
+      }
     },
     [],
   );
@@ -373,6 +377,9 @@ const App: React.FC = () => {
       }
       if (message.hideTypeOnly !== undefined) {
         setHideTypeOnly(message.hideTypeOnly);
+      }
+      if (message.showIntraProjectCycles !== undefined) {
+        setShowIntraProjectCycles(message.showIntraProjectCycles);
       }
       if (message.communityMode !== undefined) {
         setCommunityMode(message.communityMode);
@@ -944,6 +951,7 @@ const App: React.FC = () => {
             filterUnused={filterUnused}
             showCommunities={showCommunities}
             hideTypeOnly={hideTypeOnly}
+            showIntraProjectCycles={showIntraProjectCycles}
             communityMode={communityMode}
             mode={viewMode as "file" | "symbol"}
             symbolData={symbolData}
