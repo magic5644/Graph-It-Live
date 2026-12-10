@@ -9,13 +9,7 @@ paths:
 
 # Development Workflow and Tools
 
-Apply this file by explicit routing for shell-heavy work, repository exploration, refactoring, or codemap maintenance even when no matched file is open.
-
-## RTK
-
-- Prefix shell commands with `rtk`: `rtk git status`, `rtk npm test`, `rtk cargo test`, `rtk docker ps`, `rtk kubectl get pods`.
-- Use `rtk proxy <command>` when no optimized wrapper exists.
-- Use `rtk gain`, `rtk gain --history`, and `rtk discover` to inspect savings and missed opportunities.
+Apply this file by explicit routing for repository exploration, refactoring, or codemap maintenance even when no matched file is open.
 
 ## Graph-It-Live
 

@@ -21,7 +21,7 @@ You find bottlenecks, propose caching strategies and assess the performance impa
 
 ## Rules
 
-- Profile a **warm** run too (`node --cpu-prof`): a cache hit that still redoes AST work is the first suspect (#774).
+- Profile a **warm** run too (`node --cpu-prof`): a cache hit that still redoes AST work is the first suspect.
 - Flag per-call O(file) APIs in loops as quadratic: ts-morph `getStartLineNumber()`, `getStartLinePos()`, `getStartColumn()`. Use `sourceFile.compilerNode.getLineAndCharacterOfPosition(pos)` (cached line map; 9 191 ms → 9 ms on an 85k-line file).
 - Measure on a generated file of ≥ 50 000 lines and on the corpora of `scripts/bench-corpora.json`; report time, RSS and CPU before/after.
 - ReverseIndex cleanup is lazy only; never delete eagerly.

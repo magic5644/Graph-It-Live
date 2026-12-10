@@ -8,8 +8,6 @@ VS Code extension, standalone CLI, and MCP server for dependency and call-graph 
 - Quality: `npm run lint`, `npm run check:types`, `npm run test:coverage`; E2E: `npm run test:vscode`.
 - Package: `npm run package && npm run package:verify`.
 
-Prefix shell commands with `rtk`; use `rtk proxy <command>` when no optimized wrapper exists.
-
 ## Core Principles
 
 - **Simplicity First:** make every change as simple as possible with minimal code impact.
@@ -19,7 +17,7 @@ Prefix shell commands with `rtk`; use `rtk proxy <command>` when no optimized wr
 ## Universal Rules
 - Keep `src/analyzer/**` and `src/mcp/**` Node.js-only: never import `vscode`.
 - Keep imports compliant with `graphit.architecture.json`: run `graph-it check-architecture` after source changes (0 violations, 0 unmatched files). New `src/` folder or layer relationship = update that config in the same change; never weaken a rule to pass.
-- Define extension↔webview messages in `src/shared/types.ts`; update sender and receiver together.
+- Define extension↔webview messages in `src/shared/messages.ts` (re-exported by `src/shared/types.ts`); update sender and receiver together.
 - Build paths with `node:path`; call `normalizePath()` before path keys enter Sets or Maps.
 - Keep TypeScript strict. Avoid `any`; ESLint decides style.
 - User-facing behavior (CLI, MCP, VS Code) follows `.claude/rules/user-contract.md`: no silent fallback, no empty success, and a black-box check as a user before the pull request.
@@ -54,7 +52,7 @@ Before modifying matching paths—or when task topic matches—read correspondin
 | Live call graph or Cytoscape | `.claude/rules/callgraph-wasm.md` |
 | Markdown or Mermaid diagrams | `.claude/rules/documentation-diagrams.md` |
 | AIDD agents, gates, memory, handoffs | `.claude/rules/agent-workflow.md` |
-| Broad-task bootstrap, shell use, exploration, refactoring, codemaps | `.claude/rules/development-workflow.md` |
+| Broad-task bootstrap, exploration, refactoring, codemaps | `.claude/rules/development-workflow.md` |
 | Source changes or SonarQube | `.claude/rules/quality-gates.md` |
 | Release preparation (docs audit, media, site, changelog, tag) | `.claude/rules/release.md` |
 | CLI command or option, MCP tool, VS Code command, setting or view (issue, change or review) | `.claude/rules/user-contract.md` |

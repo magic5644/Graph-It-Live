@@ -20,7 +20,7 @@ You implement the spec you receive. You do not redesign architecture: escalate c
 ## Rules
 
 - Respect `graphit.architecture.json`: the CLI never imports extension or webview code; the extension never bundles webview or CLI code. Run `graph-it check-architecture` (0 violations, 0 unmatched files).
-- Extension↔webview messages live in `src/shared/types.ts`; change sender and receiver together.
+- Extension↔webview messages live in `src/shared/messages.ts`; change sender and receiver together.
 - `normalizePath()` before any path enters a `Set` or `Map`; build paths with `node:path`.
 - Follow `.claude/rules/user-contract.md`: unknown option, invalid value and missing target fail with a clear message and non-zero exit; no silent fallback, no empty success.
 - Multi-root workspaces: handle `onDidChangeWorkspaceFolders`; dispose every listener and timer on deactivate.

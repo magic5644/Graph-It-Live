@@ -15,7 +15,7 @@ You implement the specified component. You do not redesign architecture: escalat
 
 - ReactFlow: `ReactFlowGraph`, `AtomicSymbolGraph` → `dist/webview.js`
 - Cytoscape: `CytoscapeGraph`, `CytoscapeTheme`, `GraphLegend` → `dist/callgraph.js` (separate bundle)
-- Messages typed in `src/shared/types.ts`, postMessage API
+- Messages typed in `src/shared/messages.ts`, postMessage API
 - React 19 hooks
 
 ## Rules
@@ -34,6 +34,6 @@ At task end add 3–6 durable bullets (decision, verified pattern, recurring tra
 ## Output
 
 - React components in `src/webview/**`
-- New types in `src/shared/types.ts` for new messages
+- New types in `src/shared/messages.ts` for new messages
 - Component unit tests (mocked postMessage)
 - Note to hugo-qa-engineer: edge cases for E2E

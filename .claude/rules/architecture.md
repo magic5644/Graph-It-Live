@@ -8,7 +8,7 @@ paths:
 
 - Keep layers distinct: `analyzer` is pure Node analysis; `extension` owns VS Code APIs and orchestration; `mcp` is standalone Node stdio; `webview` is browser React; `shared` contains pure types/utilities.
 - Put extension orchestration in `src/extension/services/`. Keep `GraphProvider` as coordinator, not feature implementation.
-- Define extension↔webview protocol in `src/shared/types.ts`; update message type, sender, router, and receiver together.
+- Define extension↔webview protocol in `src/shared/messages.ts` (re-exported by `src/shared/types.ts`); update message type, sender, router, and receiver together.
 - Prefer `@/` imports for `src/`, named/type-only imports, strict types, and existing naming conventions. Use `SpiderError`/`SpiderErrorCode` when callers branch on failure reason.
 - Preserve separate outputs: extension host, CLI, MCP server, workers, file/symbol webview, and call-graph webview.
 - After modifying first-party source, run targeted tests, `npm run lint`, `npm run check:types`, and configured SonarQube analysis. Fix new findings before completion.
@@ -34,6 +34,6 @@ The layer boundaries above are machine-checked by the repository's own `graphit.
 
 ## Change Recipes
 
-- New webview message: add discriminated type in `src/shared/types.ts`, implement relevant extension service handler, register it in `WebviewMessageRouter`, then send/receive typed payload in React.
+- New webview message: add discriminated type in `src/shared/messages.ts`, implement relevant extension service handler, register it in `WebviewMessageRouter`, then send/receive typed payload in React.
 - New supported language: list its project-root files (manifest, build or solution file) in `PROJECT_MARKERS` (`src/analyzer/utils/workspaceBoundary.ts`) in the same change, plus a `hasProjectMarker` test. Without them, the CLI refuses a project in that language when it runs without `--workspace`, and `findWorkspaceRoot` climbs past it. A new `Language` member fails to compile until it has an entry.
 - New MCP tool: add `McpToolName`, Zod parameter schema and result type, add its WHEN/WHY/WHAT description to `src/mcp/toolDescriptions.ts` (run `npm run sync:tool-descriptions` when an LM tool changes), handle worker dispatch, implement execution, and add tests.
