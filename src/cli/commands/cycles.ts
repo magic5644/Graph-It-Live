@@ -162,6 +162,8 @@ function scopedText(result: ScopedResult): string {
   result.confirmedCycles.forEach((cycle, index) => lines.push(`${cycle.map((file) => sanitizeText(file)).join(' -> ')}  ${scopeTag(result, index)}`));
   if (result.cyclesTruncated) lines.push('Note: bounded cycle listing, more cycles exist than are listed.');
   if (result.cycleScopesTruncated) lines.push(`Note: scope computed for the first ${MAX_SCOPED_CYCLES} cycles.`);
-  if (result.confirmedCycles.length < result.cycleCount) lines.push(`Note: the scope counts cover the first ${result.confirmedCycles.length} listed cycles of ${result.cycleCount}.`);
+  const scored = result.intraProjectCycleCount + result.crossProjectCycleCount;
+  // Cycles with no .cs file have no scope by design; only a bounded listing or scoring leaves scored ones out.
+  if ((result.cyclesTruncated || result.cycleScopesTruncated) && scored < result.cycleCount) lines.push(`Note: the scope counts cover ${scored} of ${result.cycleCount} cycles.`);
   return lines.join('\n');
 }

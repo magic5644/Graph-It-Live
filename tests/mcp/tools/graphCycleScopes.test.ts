@@ -216,6 +216,24 @@ describe("Cycles markdown with scope", () => {
     expect(text).toContain("first 1000 cycles");
   });
 
+  it("says why a cycle is unowned and lists the skipped project files", () => {
+    const text = render({
+      cycleCount: 2,
+      circularDependencies: [["a.cs", "b.cs", "a.cs"], ["c.cs", "c.cs"]],
+      cycleKinds: ["runtime", "runtime"],
+      cycleScopes: ["unowned", "intra-project"],
+      cycleProjects: [[], ["P"]],
+      cycleUnownedFiles: [["a.cs", "b.cs"], null],
+      cycleUnownedReasons: [["unreadable-csproj", "unreadable-csproj"], null],
+      cycleProjectsTruncated: [false, false],
+      cycleScopeWarnings: ["App/App.csproj: malformed .csproj (no XML element, the file is empty or plain text); the project is skipped."],
+    });
+    expect(text).toContain("| unowned \\(no readable .csproj\\) | a.cs, b.cs |");
+    expect(text).toContain("| intra-project | P |");
+    expect(text).toContain("Skipped project files (their files count as unowned):");
+    expect(text).toContain("- App/App.csproj: malformed .csproj \\(no XML element");
+  });
+
   it("shows project folders and file names as typed: no row break, workflow command, link or control character", () => {
     const text = render({
       cycleCount: 1,

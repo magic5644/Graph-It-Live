@@ -196,7 +196,7 @@ describe('cycles command', () => {
       });
       const text = await run(['src/index.ts'], rt(root), 'text');
       expect(text.split('\n')[0]).toBe('src/index.ts: 5 cycles: 1 intra-project (legal in C#), 1 cross-project');
-      expect(text).toContain('Note: the scope counts cover the first 2 listed cycles of 5.');
+      expect(text).toContain('Note: the scope counts cover 2 of 5 cycles.');
     });
 
     it('says 1 cycle, and answers a zero-cycle file of a .NET workspace with the fields present and zero counts', async () => {

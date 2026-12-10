@@ -8,6 +8,7 @@
 
 import { declaredIn } from "../analyzer/utils/unresolvedImports";
 import { UNUSED_REFERENCE_NOTE, type ArchitectureUnit, type BridgingFile, type FilePair, type UnitRuleCheck } from "../shared/architecture-model";
+import { MAX_SCOPED_CYCLES } from "../shared/cycleUtils";
 import { markdownLiteral } from "../shared/markdownText";
 
 type Data = Record<string, unknown>;
@@ -230,6 +231,19 @@ function fence(language: string, body: string): string[] {
 }
 
 const CYCLE_NAMES_SHOWN = 5;
+const UNOWNED_REASON_TEXT: Record<string, string> = {
+  "no-csproj": "no .csproj",
+  "unreadable-csproj": "no readable .csproj",
+  "too-many-owners": "more than 32 owning projects",
+};
+
+/** `unowned (why)` from the reasons of cycle `index`, each said once. */
+function scopeText(d: Data, index: number): string {
+  const scope = text((d.cycleScopes as unknown[])[index]);
+  const reasons = (d.cycleUnownedReasons as unknown[] | undefined)?.[index];
+  if (!Array.isArray(reasons) || reasons.length === 0) return scope;
+  return `${scope} (${[...new Set(reasons.map((reason) => UNOWNED_REASON_TEXT[String(reason)] ?? String(reason)))].join(", ")})`;
+}
 
 /** Scope and projects of cycle `index` (#899); no column at all when the result has no scope field. */
 function scopeColumns(d: Data, index: number): { scope?: string; projects?: string } {
@@ -243,7 +257,7 @@ function scopeColumns(d: Data, index: number): { scope?: string; projects?: stri
   let suffix = "";
   if (more > 0) suffix = ` +${more} more`;
   else if (cut) suffix = " +more";
-  return { scope: text(d.cycleScopes[index]), projects: shown + suffix };
+  return { scope: scopeText(d, index), projects: shown + suffix };
 }
 
 type View = (data: Data) => string[];
@@ -272,7 +286,10 @@ const VIEWS: Record<string, View> = {
       })),
     ),
     ...(d.cyclesTruncated ? [`Only the first cycles are listed: ${text(d.cycleCount)} exist.`, ""] : []),
-    ...(d.cycleScopesTruncated ? ["Scope is computed for the first 1000 cycles only.", ""] : []),
+    ...(d.cycleScopesTruncated ? [`Scope is computed for the first ${MAX_SCOPED_CYCLES} cycles only.`, ""] : []),
+    ...(Array.isArray(d.cycleScopeWarnings) && d.cycleScopeWarnings.length > 0
+      ? ["Skipped project files (their files count as unowned):", ...d.cycleScopeWarnings.map((warning) => `- ${markdownLiteral(text(warning))}`), ""]
+      : []),
   ],
   find_referencing_files: (d) => [
     `# Files importing ${code(d.targetPath)}`,
