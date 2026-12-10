@@ -104,7 +104,8 @@ function summaryLine({ cycleCount, intraProjectCycleCount: intra, crossProjectCy
   // Never "0 cycles" when only intra-project ones exist.
   if (cross === 0) return `0 cross-project cycles, ${intraPart}`;
   const crossPart = `${cross} cross-project`;
-  return `${cycleCount} cycles: ${intra > 0 ? `${intraPart}, ${crossPart}` : crossPart}`;
+  const parts = intra > 0 ? [intraPart, crossPart] : [crossPart];
+  return `${cycleCount} cycles: ${parts.join(', ')}`;
 }
 
 /** First names, then `+N more` (or `+more` when the list was already cut upstream). */
