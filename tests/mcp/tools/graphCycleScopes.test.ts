@@ -48,6 +48,35 @@ describe("crawl_dependency_graph cycle scopes (#899)", () => {
   const csOwners = { [a1]: ["src/A"], [a2]: ["src/A"], [b1]: ["src/A"], [b2]: ["src/B"], [c1]: [], [c2]: ["src/A"] };
   const csEdges = [...pair(a1, a2), ...pair(b1, b2), ...pair(c1, c2)];
 
+  it("counts the cycles through the entry exactly on the raw edges when the listing is bounded: containment never counts", async () => {
+    const hub = f("lib.rs");
+    const spokes = Array.from({ length: 2001 }, (_, i) => f(`s${i}.rs`));
+    const child = f("child.rs");
+    const edges = [
+      ...spokes.flatMap((spoke) => pair(hub, spoke)),
+      { source: hub, target: child, relationType: "containment" },
+      { source: child, target: hub },
+    ];
+    setup([hub, ...spokes, child], edges, undefined);
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    const result = await executeCrawlDependencyGraph({ entryFile: hub });
+
+    expect(result.cyclesTruncated).toBe(true);
+    expect(result.cycleCount).toBe(2001);
+    expect(result.entryCycleCount).toBe(2001);
+  });
+
+  it("has no entryCycleCount when every cycle is listed", async () => {
+    setup(csFiles, csEdges, csOwners);
+    vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);
+
+    const result = await executeCrawlDependencyGraph({ entryFile: a1 });
+
+    expect(result.cyclesTruncated).toBeUndefined();
+    expect(result).not.toHaveProperty("entryCycleCount");
+  });
+
   it("scores intra, cross and unowned cycles, with whole-crawl counts", async () => {
     setup(csFiles, csEdges, csOwners);
     vi.spyOn(await import("../../../src/shared/pathSecurity"), "validateFileExists").mockResolvedValue(undefined);

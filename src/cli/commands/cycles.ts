@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import { normalizePath } from '../../shared/path.js';
 import { sanitizeText } from '../../analyzer/diagram/architectureDiagram';
 import { workerState } from '../../mcp/shared/state';
-import { findCircularDependencies } from '../../mcp/shared/helpers';
 import { executeCrawlDependencyGraph } from '../../mcp/tools';
 import { type UnownedReason, MAX_OWNERS_PER_FILE, MAX_SCOPED_CYCLES, countScopes } from '../../shared/cycleUtils';
 import { CliError, ExitCode } from '../errors';
@@ -41,8 +40,8 @@ export async function run(
 
   const keep = (index: number) => graph.circularDependencies[index].includes(targetFile);
   const indices = graph.circularDependencies.flatMap((_, index) => (keep(index) ? [index] : []));
-  // Exact even when the crawl lists a bounded number of cycles: the listed ones are a prefix of the whole count.
-  const cycleCount = graph.cyclesTruncated ? findCircularDependencies(graph.edges, targetFile).focusCycleCount : indices.length;
+  // Exact even when the crawl lists a bounded number of cycles: the crawl counts them on the raw edges (containment excluded).
+  const cycleCount = graph.cyclesTruncated ? (graph.entryCycleCount ?? indices.length) : indices.length;
   const confirmed = indices.map((index) => ({ cycle: graph.circularDependencies[index], kind: graph.cycleKinds[index] }));
 
   const base = {

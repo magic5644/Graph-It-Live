@@ -191,7 +191,7 @@ describe('cycles command', () => {
       const hub = (i: number) => path.resolve(root, `src/h${i}.ts`);
       const edges = Array.from({ length: 5 }, (_, i) => [{ source: a, target: hub(i) }, { source: hub(i), target: a }]).flat();
       mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({
-        circularDependencies: [[a, hub(0), a], [a, hub(1), a]], cycleKinds: ['runtime', 'runtime'], cyclesTruncated: true, edges,
+        circularDependencies: [[a, hub(0), a], [a, hub(1), a]], cycleKinds: ['runtime', 'runtime'], cyclesTruncated: true, entryCycleCount: 5, edges,
         cycleScopes: ['intra-project', 'cross-project'], cycleProjects: [['P'], ['P', 'Q']], cycleUnownedFiles: [null, null], cycleProjectsTruncated: [false, false],
       });
       const text = await run(['src/index.ts'], rt(root), 'text');
