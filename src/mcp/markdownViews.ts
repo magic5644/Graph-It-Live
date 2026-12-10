@@ -229,6 +229,23 @@ function fence(language: string, body: string): string[] {
   return [`${marks}${language}`, body, marks, ""];
 }
 
+const CYCLE_NAMES_SHOWN = 5;
+
+/** Scope and projects of cycle `index` (#899); no column at all when the result has no scope field. */
+function scopeColumns(d: Data, index: number): { scope?: string; projects?: string } {
+  if (!Array.isArray(d.cycleScopes)) return {};
+  const names = (d.cycleProjects as unknown[] | undefined)?.[index];
+  const unowned = (d.cycleUnownedFiles as unknown[] | undefined)?.[index];
+  const list = [...(Array.isArray(names) ? names : []), ...(Array.isArray(unowned) ? unowned : [])].map((name) => String(name));
+  const cut = (d.cycleProjectsTruncated as unknown[] | undefined)?.[index] === true;
+  const more = list.length - CYCLE_NAMES_SHOWN;
+  const shown = list.slice(0, CYCLE_NAMES_SHOWN).join(", ");
+  let suffix = "";
+  if (more > 0) suffix = ` +${more} more`;
+  else if (cut) suffix = " +more";
+  return { scope: text(d.cycleScopes[index]), projects: shown + suffix };
+}
+
 type View = (data: Data) => string[];
 
 const VIEWS: Record<string, View> = {
@@ -251,8 +268,11 @@ const VIEWS: Record<string, View> = {
       (Array.isArray(d.circularDependencies) ? d.circularDependencies : []).map((cycle, index) => ({
         files: Array.isArray(cycle) ? cycle.join(" → ") : text(cycle),
         kind: Array.isArray(d.cycleKinds) ? d.cycleKinds[index] : undefined,
+        ...scopeColumns(d, index),
       })),
     ),
+    ...(d.cyclesTruncated ? [`Only the first cycles are listed: ${text(d.cycleCount)} exist.`, ""] : []),
+    ...(d.cycleScopesTruncated ? ["Scope is computed for the first 1000 cycles only.", ""] : []),
   ],
   find_referencing_files: (d) => [
     `# Files importing ${code(d.targetPath)}`,

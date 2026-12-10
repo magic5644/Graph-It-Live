@@ -11,7 +11,9 @@ import {
     buildEdgeCounts,
     buildEdgeInfo,
     buildNodeInfo,
-    detectCircularDependencies,
+    buildCycleScopeFields,
+    type CycleScopeFields,
+    findCircularDependencies,
     pageOwners,
     fitToTokenBudget,
     getRelativePath,
@@ -99,8 +101,11 @@ export async function crawlDependencyGraph(
 
     // Build initial counts and detect cycles
     const { dependencyCount, dependentCount } = buildEdgeCounts(graph.edges);
-    const circularDependencies = detectCircularDependencies(graph.edges);
+    const { cycles: circularDependencies, cycleCount, truncated: cyclesTruncated } = findCircularDependencies(graph.edges);
     const cycleKinds = classifyCycles(circularDependencies, graph.edges);
+    const scopeFields = circularDependencies.length > 0
+      ? buildCycleScopeFields(circularDependencies, spider.getFileOwners(graph.nodes.map(normalizePath)), config.rootDir)
+      : undefined;
 
     // Compute hubScore + communityId — same logic as CLI and extension
     const parentCounts: Record<string, number> = {};
@@ -149,9 +154,11 @@ export async function crawlDependencyGraph(
       edgeCount: edges.length,
       nodes: nodes.slice(start, end),
       edges: edges.filter((_, index) => owners[index] >= start && owners[index] < end),
-      cycleCount: circularDependencies.length,
+      cycleCount,
+      ...(cyclesTruncated ? { cyclesTruncated: true as const } : {}),
       circularDependencies: circularDependencies.filter(onPage(end)),
       cycleKinds: cycleKinds.filter(onPage(end)),
+      ...(scopeFields ? pagedScopeFields(scopeFields, onPage(end)) : {}),
       // Partial whenever nodes remain after this page, cut by limit or by tokenBudget.
       truncated: end < nodes.length,
       ...(end < nodes.length ? { nextOffset: end } : {}),
@@ -171,6 +178,18 @@ export async function crawlDependencyGraph(
       },
     };
   }).result;
+}
+
+/** Scope arrays follow the cycles of the page (same filter as cycleKinds); the counts stay whole-crawl. */
+function pagedScopeFields(fields: CycleScopeFields, keep: (_: unknown, index: number) => boolean) {
+  const { cycleScopes, cycleProjects, cycleUnownedFiles, cycleProjectsTruncated, ...rest } = fields;
+  return {
+    cycleScopes: cycleScopes.filter(keep),
+    cycleProjects: cycleProjects.filter(keep),
+    cycleUnownedFiles: cycleUnownedFiles.filter(keep),
+    cycleProjectsTruncated: cycleProjectsTruncated.filter(keep),
+    ...rest,
+  };
 }
 
 function createAbortError(): Error {

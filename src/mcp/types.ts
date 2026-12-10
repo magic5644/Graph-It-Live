@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { z } from "zod/v4";
 import { COMMUNITY_MODES } from "../shared/graph-types";
-import type { CycleKind } from "../shared/cycleUtils";
+import type { CycleKind, CycleScope } from "../shared/cycleUtils";
 import {
   DEFAULT_SEQUENCE_DEPTH, DEFAULT_SEQUENCE_MESSAGES, defaultDiagramFile, DIAGRAM_FORMATS, DIAGRAM_THEMES, DIAGRAM_VIEWS, diagramLevel, MAX_FLOW_STEPS, MAX_SEQUENCE_MESSAGES,
 } from "../analyzer/diagram/diagramStyle";
@@ -1286,6 +1286,22 @@ export interface CrawlDependencyGraphResult {
   circularDependencies: string[][];
   /** Kind of each circular dependency, same order: `type-only` when every import closing it is type-only (#745) */
   cycleKinds: CycleKind[];
+  /** Set when more cycles exist than the bounded listing holds: `cycleCount` stays exact */
+  cyclesTruncated?: true;
+  /** Scope of each circular dependency, same order (#899): `null` = no `.cs` file in it. Only in a workspace with a .NET project and a cycle holding a `.cs` file */
+  cycleScopes?: (CycleScope | null)[];
+  /** Project folders (workspace-relative, at most 50, names cut at 256 characters) of each cycle, same order */
+  cycleProjects?: (string[] | null)[];
+  /** Files no project owns in each `unowned` cycle (workspace-relative, at most 50), else `null`, same order */
+  cycleUnownedFiles?: (string[] | null)[];
+  /** Per cycle, same order: its project or unowned-file list was cut at 50 */
+  cycleProjectsTruncated?: boolean[];
+  /** Scored cycles inside one project (whole crawl) */
+  intraProjectCycleCount?: number;
+  /** Scored cycles across projects or with an unowned file (whole crawl) */
+  crossProjectCycleCount?: number;
+  /** Only the first 1000 cycles (1000 files each) are scored; the others have scope `null` */
+  cycleScopesTruncated?: true;
   /** Offset of the next page when nodes remain; pass it back as offset */
   nextOffset?: number;
   /** Set when a tokenBudget was applied: true if nodes or edges were cut */
