@@ -75,6 +75,27 @@ describe('file graph interactions', () => {
     expect(screen.queryByTestId('cycles-badge')).toBeNull();
   });
 
+  it('shows the intra-project legend row only while the setting is on, never counting those files as defects (#899)', () => {
+    const [p, q, r] = ['p', 'q', 'r'].map(name => `/p/src/${name}.cs`);
+    const csharp: GraphData = {
+      nodes: [p, q, r],
+      edges: [{ source: p, target: q }, { source: q, target: p }, { source: q, target: r }, { source: r, target: q }],
+      nodeMetadata: { [p]: { projectOwners: ['P'] }, [q]: { projectOwners: ['P'] }, [r]: { projectOwners: ['Q'] } },
+    };
+    const intraOnly: GraphData = { ...csharp, nodes: [p, q], edges: csharp.edges.slice(0, 2) };
+    const view = render(<ReactFlowGraph {...props} data={intraOnly} currentFilePath={p} />);
+    expect(screen.queryByTestId('cycles-badge')).toBeNull();
+    expect(screen.queryByTestId('intra-cycles-badge')).toBeNull();
+    view.rerender(<ReactFlowGraph {...props} data={intraOnly} currentFilePath={p} showIntraProjectCycles />);
+    expect(screen.queryByTestId('cycles-badge')).toBeNull();
+    expect(screen.getByTestId('intra-cycles-badge').textContent).toBe('Intra-project cycle, legal in C# (2 files)');
+    expect(edge(p, q).label).toBe('in project');
+    view.rerender(<ReactFlowGraph {...props} data={csharp} currentFilePath={p} showIntraProjectCycles />);
+    expect(screen.getByTestId('cycles-badge').textContent).toContain('3 files in analyzed graph');
+    expect(screen.getByTestId('cycles-badge').title).toContain('shares a strongly connected group with a cross-project or unowned file');
+    expect(screen.queryByTestId('intra-cycles-badge')).toBeNull();
+  });
+
   it('restores dimmed elements on pane click without restoring excluded communities or moving nodes', () => {
     vi.useFakeTimers();
     const build = vi.spyOn(builder, 'buildReactFlowGraph');

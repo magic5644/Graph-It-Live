@@ -107,6 +107,8 @@ interface ReactFlowGraphProps {
   showCommunities?: boolean;
   /** `graph-it-live.ignoreTypeImports`: hide the edges whose every import is type-only (#745). */
   hideTypeOnly?: boolean;
+  /** `graph-it-live.showIntraProjectCycles`: draw C# cycles inside one project dotted grey (#899). */
+  showIntraProjectCycles?: boolean;
   /** How communities were computed; only changes the legend wording */
   communityMode?: CommunityMode;
 }
@@ -375,6 +377,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   filterUnused: backendFilterUnused,
   showCommunities = true,
   hideTypeOnly = false,
+  showIntraProjectCycles = false,
   communityMode = "path",
   mode = "file",
   symbolData,
@@ -534,6 +537,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
       filterUnused,
       showCommunities,
       hideTypeOnly,
+      showIntraProjectCycles,
       mode,
       symbolData,
       layout,
@@ -563,6 +567,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
     filterUnused,
     showCommunities,
     hideTypeOnly,
+    showIntraProjectCycles,
     // DO NOT include callbacks in deps! They don't change graph structure,
     // only node data handlers. Including them causes constant re-renders.
     mode,
@@ -1338,7 +1343,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
         {graph.cycles.size > 0 && (
           <div
             data-testid="cycles-badge"
-            title="Distinct cycle participants in the analyzed graph, including collapsed or hidden nodes. This is not the number of cycles."
+            title={`Distinct cycle participants in the analyzed graph, including collapsed or hidden nodes. This is not the number of cycles.${graph.hasCsDefects ? " A C# cycle edge is red when it shares a strongly connected group with a cross-project or unowned file." : ""}`}
             style={{
               background: "var(--vscode-editor-background)",
               padding: "8px 12px",
@@ -1359,6 +1364,33 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
               }}
             />
             <span>Circular dependency ({graph.cycles.size} {mode === "symbol" ? "symbols" : "files"} in analyzed graph)</span>
+          </div>
+        )}
+        {showIntraProjectCycles && graph.intraCycleFiles.size > 0 && (
+          <div
+            data-testid="intra-cycles-badge"
+            title="Cycles inside one C# project are legal. Set graph-it-live.showIntraProjectCycles to false to draw them as plain edges."
+            style={{
+              background: "var(--vscode-editor-background)",
+              padding: "8px 12px",
+              borderRadius: 4,
+              border: "1px solid var(--vscode-widget-border)",
+              fontSize: 11,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <div
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: "50%",
+                border: "2px dotted var(--vscode-descriptionForeground)",
+                boxSizing: "border-box",
+              }}
+            />
+            <span>Intra-project cycle, legal in C# ({graph.intraCycleFiles.size} files)</span>
           </div>
         )}
         {mode === 'file' && showCommunities && <CommunityLegend
