@@ -187,10 +187,10 @@ export async function crawlDependencyGraph(
 /** Scope arrays follow the cycles of the page (same filter as cycleKinds); the counts stay whole-crawl. */
 function pagedScopeFields(fields: CycleScopeFields, keep: (_: unknown, index: number) => boolean) {
   const { cycleScopes, cycleProjects, cycleUnownedFiles, cycleUnownedReasons, cycleProjectsTruncated, ...rest } = fields;
-  const projects = cycleProjects.filter(keep);
-  const unownedFiles = cycleUnownedFiles.filter(keep);
-  const unownedReasons = cycleUnownedReasons.filter(keep);
-  const truncated = cycleProjectsTruncated.filter(keep);
+  const projects = cycleProjects.filter((item, index) => keep(item, index));
+  const unownedFiles = cycleUnownedFiles.filter((item, index) => keep(item, index));
+  const unownedReasons = cycleUnownedReasons.filter((item, index) => keep(item, index));
+  const truncated = cycleProjectsTruncated.filter((item, index) => keep(item, index));
   // Names of the whole page are bounded (cycles x 50 names x 256 characters is tens of MB): later cycles lose their names first.
   let budget = MAX_SCOPE_NAMES_PER_PAGE;
   projects.forEach((list, index) => {
@@ -205,7 +205,7 @@ function pagedScopeFields(fields: CycleScopeFields, keep: (_: unknown, index: nu
     truncated[index] = true;
   });
   return {
-    cycleScopes: cycleScopes.filter(keep),
+    cycleScopes: cycleScopes.filter((item, index) => keep(item, index)),
     cycleProjects: projects,
     cycleUnownedFiles: unownedFiles,
     cycleUnownedReasons: unownedReasons,

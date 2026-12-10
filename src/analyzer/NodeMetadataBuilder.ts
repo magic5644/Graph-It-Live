@@ -5,6 +5,14 @@ import { normalizePath } from '../shared/path.js';
 import { detectLouvainCommunityAssignments } from './community/LouvainCommunityDetector.js';
 import { detectPathCommunityAssignments } from './community/PathCommunityDetector.js';
 
+/** `projectOwners` of one cycle node (`[]` kept = unowned); over the owner cap: `[]` plus `projectOwnersCapped`. */
+function writeProjectOwners(meta: GraphNodeMetadata, owners: FileOwnerMap, key: string): void {
+  if (!Object.hasOwn(owners, key)) return;
+  const capped = hasTooManyOwners(owners[key]);
+  meta.projectOwners = capped ? [] : [...owners[key]];
+  if (capped) meta.projectOwnersCapped = true;
+}
+
 /**
  * Computes and attaches `nodeMetadata` to a `GraphData` object.
  *
@@ -52,11 +60,7 @@ export function computeNodeMetadata(
 
     const meta: GraphNodeMetadata = { hubScore };
     if (ext) meta.fileExtension = ext;
-    if (owners && cycleNodes?.has(key) && Object.hasOwn(owners, key)) {
-      const capped = hasTooManyOwners(owners[key]);
-      meta.projectOwners = capped ? [] : [...owners[key]];
-      if (capped) meta.projectOwnersCapped = true;
-    }
+    if (owners && cycleNodes?.has(key)) writeProjectOwners(meta, owners, key);
     nodeMetadata[key] = meta;
   }
 

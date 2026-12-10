@@ -295,12 +295,10 @@ const TYPE_ONLY_DASH = "2 3";
 function createVisibleEdges(
   edgesForProcessing: GraphEdge[],
   visibleNodes: Set<string>,
-  cycleEdges: Set<string>,
-  typeOnlyCycles: Set<string>,
+  { cycleEdges, typeOnlyCycles, scopes }: { cycleEdges: Set<string>; typeOnlyCycles: Set<string>; scopes: CycleScopes },
   unusedEdges: string[],
   unusedDependencyMode: "none" | "hide" | "dim",
   filterUnused: boolean,
-  scopes: CycleScopes,
 ): Edge[] {
   const seenEdgeIds = new Set<string>();
   const unusedEdgeSet = new Set(unusedEdges);
@@ -686,12 +684,10 @@ export function buildReactFlowGraph(params: {
   let edges: Edge[] = createVisibleEdges(
     edgesForProcessing,
     visibleNodes,
-    cycleEdges,
-    typeOnlyCycles,
+    { cycleEdges, typeOnlyCycles, scopes },
     unusedEdges,
     unusedDependencyMode,
     filterUnused,
-    scopes,
   );
 
   const renderEdgesTruncated = edges.length > GRAPH_LIMITS.MAX_RENDER_EDGES;

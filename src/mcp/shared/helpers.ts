@@ -208,6 +208,19 @@ interface CycleCollection {
   focusCount: number;
 }
 
+/** A back edge to `neighbor` closes the cycle path[start..]: count it, and list it while the bounds allow. */
+function recordBackEdge(neighbor: string, path: readonly string[], position: ReadonlyMap<string, number>, found: CycleCollection, focus?: string): void {
+  found.count++;
+  const cycleStart = position.get(neighbor) as number;
+  // The cycle is path[cycleStart..]: it holds `focus` exactly when focus sits on the path at or after its start.
+  if (focus !== undefined && (position.get(focus) ?? -1) >= cycleStart) found.focusCount++;
+  const length = path.length - cycleStart + 1;
+  if (found.cycles.length < MAX_REPORTED_CYCLES && found.files + length <= MAX_REPORTED_CYCLE_FILES) {
+    found.cycles.push([...path.slice(cycleStart), neighbor]);
+    found.files += length;
+  }
+}
+
 function collectCyclesFrom(
   startNode: string,
   graph: Map<string, Set<string>>,
@@ -246,15 +259,7 @@ function collectCyclesFrom(
         index: 0,
       });
     } else if (position.has(neighbor)) {
-      found.count++;
-      const cycleStart = position.get(neighbor) as number;
-      // The cycle is path[cycleStart..]: it holds `focus` exactly when focus sits on the path at or after its start.
-      if (focus !== undefined && (position.get(focus) ?? -1) >= cycleStart) found.focusCount++;
-      const length = path.length - cycleStart + 1;
-      if (found.cycles.length < MAX_REPORTED_CYCLES && found.files + length <= MAX_REPORTED_CYCLE_FILES) {
-        found.cycles.push([...path.slice(cycleStart), neighbor]);
-        found.files += length;
-      }
+      recordBackEdge(neighbor, path, position, found, focus);
     }
   }
 }
