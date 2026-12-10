@@ -1417,6 +1417,14 @@ describe('LmToolsService', () => {
       expect(result).toMatchObject({ entryFile: 'src/a.ts', truncated: true, nextOffset: 1 });
     });
 
+    it('passes the cycle scope fields of the MCP crawl through (#899)', async () => {
+      const answer = { entryFile: A, nodes: [], edges: [], cycleCount: 1, cycleScopes: ['intra-project'], cycleProjects: [['src/App']], intraProjectCycleCount: 1 };
+      crawlDependencyGraph.mockResolvedValueOnce(answer);
+      new LmToolsService({ provider: createProvider({ spider: { crawl: vi.fn() } }), logger }).registerAll();
+
+      expect(await invokeTool(TOOL, { entryFile: A })).toMatchObject({ cycleScopes: ['intra-project'], cycleProjects: [['src/App']], intraProjectCycleCount: 1 });
+    });
+
     it('returns the crawl failure as a tool error', async () => {
       crawlDependencyGraph.mockRejectedValueOnce(new Error('File not found: src/a.ts'));
       new LmToolsService({ provider: createProvider({ spider: { crawl: vi.fn() } }), logger }).registerAll();

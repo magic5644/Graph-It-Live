@@ -93,6 +93,7 @@ describe("graph tools", () => {
       const c = normalizePath(path.join(tempDir, "c.ts"));
       setupWorkerState({
         getSkippedFiles: () => [],
+        getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [a, b, c],
           edges: [
@@ -351,6 +352,7 @@ describe("graph tools", () => {
       setupWorkerState({
         // The cycle members are not crawl nodes, so the cycle stays on the first page.
         getSkippedFiles: () => [],
+        getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile],
           edges: cycle.map((file, i) => ({ source: file, target: cycle[(i + 1) % cycle.length] })),
@@ -365,6 +367,7 @@ describe("graph tools", () => {
       const cycle = Array.from({ length: 200 }, (_, i) => path.join(tempDir, `long-cycle-member-${i}.ts`));
       setupWorkerState({
         getSkippedFiles: () => [],
+        getFileOwners: () => undefined,
         crawl: vi.fn(async () => ({
           nodes: [entryFile, ...cycle],
           edges: [
