@@ -148,7 +148,7 @@ export async function runExportHtml(
   const graphData = buildGraphData(rawNodes, rawEdges);
   // Communities are computed on the whole graph, before the scope filter, so groups keep
   // the same memberships as the architecture output.
-  computeNodeMetadata(graphData, runtime.workspaceRoot, communityMode); // populates hubScore + communityId
+  computeNodeMetadata(graphData, runtime.workspaceRoot, communityMode, workerState.spider?.getFileOwners(graphData.nodes.map(normalizePath))); // populates hubScore + communityId
 
   // Scope filter: positional arg or state.lastFile narrows the graph
   filterGraphByScope(graphData, resolvedScope);

@@ -89,7 +89,7 @@ export class GraphViewService {
 
     // Compute per-node metadata (hubScore, fileExtension) from parentCounts.
     // computeNodeMetadata is pure — no FS reads, no vscode imports.
-    computeNodeMetadata(enrichedData, this.spider.workspaceRoot, this.getCommunityMode());
+    computeNodeMetadata(enrichedData, this.spider.workspaceRoot, this.getCommunityMode(), this.spider.getFileOwners(enrichedData.nodes.map(normalizePath)));
     const frameworkSources = collectReactReferencingPaths(enrichedData.nodes, file => this.spider.getIndexedReferencingFiles?.(file) ?? []);
     await enrichReactFramework(enrichedData, this.spider.workspaceRoot, frameworkSources);
 

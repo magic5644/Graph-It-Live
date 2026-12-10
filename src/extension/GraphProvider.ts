@@ -4,6 +4,7 @@ import type { BranchWatchSnapshot } from "../analyzer/BranchWatchAnalyzer";
 import type { BranchWatchRegistration } from "./services/BranchWatchTypes";
 import { LanguageService } from "../analyzer/LanguageService";
 import { relativizeWorkspacePaths } from "../shared/path";
+import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
 import { Spider } from "../analyzer/Spider";
@@ -79,6 +80,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastEmptyState: EmptyStateMessage | undefined;
   /** `source->target` of the type-only edges of the last file graph sent (E2E observability, #745). */
   private _lastFileGraphTypeOnlyEdges: string[] = [];
+  private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
    * Optional callback used by EditorEventsService to notify MCP server.
    * Populated by extension activation if MCP server is registered.
@@ -524,6 +526,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
           filterUnused: filterActive,
           unusedDependencyMode: effectiveMode,
           hideTypeOnly: this._configSnapshot.ignoreTypeImports,
+          showIntraProjectCycles: this._configSnapshot.showIntraProjectCycles,
         });
       }
 
@@ -1439,6 +1442,22 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     return { hide: this._configSnapshot.ignoreTypeImports, edges: this._lastFileGraphTypeOnlyEdges };
   }
 
+  /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */
+  public getFileGraphCycles(): { show: boolean; intraEdges: string[]; defectEdges: string[] } {
+    return { show: this._configSnapshot.showIntraProjectCycles, ...this._lastFileGraphCycles };
+  }
+
+  /** Cycle edges split by scope; empty when no node carries owners (no .NET project). */
+  private scopeCycleEdges(data: GraphData): { intraEdges: string[]; defectEdges: string[] } {
+    const owners: Record<string, readonly string[]> = {};
+    for (const [file, meta] of Object.entries(data.nodeMetadata ?? {})) {
+      if (meta.projectOwners !== undefined) owners[file] = meta.projectOwners;
+    }
+    if (Object.keys(owners).length === 0) return { intraEdges: [], defectEdges: [] };
+    const { intra, defect } = cycleEdgesByScope(data.edges, owners);
+    return { intraEdges: [...intra], defectEdges: [...defect] };
+  }
+
   /**
    * The Architecture mode's commands: the Flow tab's go to the flow service, the breadcrumb to the tab it
    * names, everything else to the architecture service (absent without a folder: only Flow answers).
@@ -1694,6 +1713,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         filterUnused: filterActive,
         showCommunities: this._configSnapshot.showCommunities,
         hideTypeOnly: this._configSnapshot.ignoreTypeImports,
+          showIntraProjectCycles: this._configSnapshot.showIntraProjectCycles,
         communityMode: this._configSnapshot.communityMode,
       };
       this._view.webview.postMessage(initialMessage);
@@ -1701,6 +1721,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this._lastFileGraphRoot = filePath;
     this._lastEmptyState = undefined;
     this._lastFileGraphTypeOnlyEdges = initialGraphData.edges.filter((edge) => edge.typeOnly).map((edge) => `${edge.source}->${edge.target}`);
+    this._lastFileGraphCycles = this.scopeCycleEdges(initialGraphData);
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {
@@ -1733,6 +1754,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
           filterUnused: filterActive,
           showCommunities: this._configSnapshot.showCommunities,
           hideTypeOnly: this._configSnapshot.ignoreTypeImports,
+          showIntraProjectCycles: this._configSnapshot.showIntraProjectCycles,
           communityMode: this._configSnapshot.communityMode,
         };
 

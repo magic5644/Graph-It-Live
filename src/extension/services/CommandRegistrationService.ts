@@ -248,6 +248,7 @@ export class CommandRegistrationService {
       ['graph-it-live.fileGraphRoot', () => this.provider.getFileGraphRoot()],
       ['graph-it-live.emptyState', () => this.provider.getEmptyState()],
       ['graph-it-live.fileGraphTypeOnly', () => this.provider.getFileGraphTypeOnly()],
+      ['graph-it-live.fileGraphCycles', () => this.provider.getFileGraphCycles()],
       ['graph-it-live.architectureRenderCount', () => architecture()?.renderCount ?? 0],
       ['graph-it-live.architectureGroupCount', () => architecture()?.groupCount ?? 0],
       ['graph-it-live.architectureGroupEdgeCount', () => architecture()?.groupEdgeCount ?? 0],

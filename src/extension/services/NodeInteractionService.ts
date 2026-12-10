@@ -166,7 +166,7 @@ export class NodeInteractionService {
       edges: communityMode === 'louvain' ? await this.collectEdgesBetween(nodes) : [],
       parentCounts: Object.keys(parentCounts).length > 0 ? parentCounts : undefined,
     };
-    computeNodeMetadata(tempData, this.spider.workspaceRoot, communityMode);
+    computeNodeMetadata(tempData, this.spider.workspaceRoot, communityMode, undefined);
     const frameworkSources = collectReactReferencingPaths(nodes, file => this.spider.getIndexedReferencingFiles?.(file) ?? []);
     await enrichReactFramework(tempData, this.spider.workspaceRoot, frameworkSources);
     return tempData.nodeMetadata;
