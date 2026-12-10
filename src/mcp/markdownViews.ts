@@ -236,7 +236,7 @@ function scopeColumns(d: Data, index: number): { scope?: string; projects?: stri
   if (!Array.isArray(d.cycleScopes)) return {};
   const names = (d.cycleProjects as unknown[] | undefined)?.[index];
   const unowned = (d.cycleUnownedFiles as unknown[] | undefined)?.[index];
-  const list = [...(Array.isArray(names) ? names : []), ...(Array.isArray(unowned) ? unowned : [])].map((name) => String(name));
+  const list = [...(Array.isArray(names) ? names : []), ...(Array.isArray(unowned) ? unowned : [])].map(String);
   const cut = (d.cycleProjectsTruncated as unknown[] | undefined)?.[index] === true;
   const more = list.length - CYCLE_NAMES_SHOWN;
   const shown = list.slice(0, CYCLE_NAMES_SHOWN).join(", ");
