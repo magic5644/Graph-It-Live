@@ -54,4 +54,4 @@ The main conversation orchestrates and holds the gates. Every agent call follows
 17. **eva-release-manager**: demo script and release notes.
 18. **Ask the human → GATE-6 (demo).** After approval: `gh pr merge --rebase --delete-branch`.
 
-Record gate decisions in marc-orchestrator memory; append the `MEMORY:` blocks returned by read-only agents to their `.claude/agent-memory/<agent>/MEMORY.md`.
+Record gate decisions in marc-orchestrator memory; append each `MEMORY:` block returned by a read-only agent to its `.claude/agent-memory/<agent>/MEMORY.md` as soon as that agent hands back, not at the end of the loop (`.claude/rules/agent-workflow.md` § Agent Memory Scope).

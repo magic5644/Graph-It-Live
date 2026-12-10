@@ -1,6 +1,6 @@
 ---
 name: marco-mcp-developer
-description: MCP server developer. 26 stdio tools, Zod schemas, payload validation, TOON output. Never imports vscode. Use when a spec or bug touches src/mcp/.
+description: MCP server developer. Stdio tools, Zod schemas, payload validation, TOON output. Never imports vscode. Use when a spec or bug touches src/mcp/.
 model: sonnet
 effort: medium
 disallowedTools: [Agent]

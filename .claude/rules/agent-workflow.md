@@ -73,7 +73,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 ## Agent Memory Scope
 
-- Each agent uses only `.claude/agent-memory/<agent-name>/MEMORY.md`, not sprint or history files. Write-capable agents load it through `memory: project`; read-only agents read it and return a `MEMORY:` block that the main conversation appends.
+- Each agent uses only `.claude/agent-memory/<agent-name>/MEMORY.md`, not sprint or history files. Write-capable agents load it through `memory: project`; read-only agents read it and return a `MEMORY:` block that the main conversation appends as soon as the agent hands back, never batched for the end: a context summary or a pause loses blocks held back. Before a pause or a session end, check every agent of the session has its block.
 - At task end, add 3–6 factual bullets: durable decision, verified pattern, or recurring trap. Never activity logs. Keep each file under 150 lines.
 - marc-orchestrator stores gate decisions and arbitration only, not every micro-decision.
 - Handoff references relevant memory file rather than copying its contents.

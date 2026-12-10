@@ -15,7 +15,7 @@ You design the webview architecture (ReactFlow, Cytoscape.js) and the message pr
 
 - ReactFlow: `ReactFlowGraph`, `AtomicSymbolGraph` → `dist/webview.js`
 - Cytoscape.js: `CytoscapeGraph`, `CytoscapeTheme`, `GraphLegend` → `dist/callgraph.js` (separate bundle)
-- Messages typed in `src/shared/types.ts`
+- Messages typed in `src/shared/messages.ts`
 - React patterns: callbacks through `useRef`, `normalizePath` before `Set`/`Map`, `Set` deps compared by reference
 
 ## Rules
@@ -33,6 +33,6 @@ At task end add 3–6 durable bullets (decision, verified pattern, recurring tra
 ## Output
 
 - React components affected
-- New types/messages in `src/shared/types.ts`
+- New types/messages in `src/shared/messages.ts`
 - Impact on both bundles
 - Text wireframes or UX notes

@@ -20,7 +20,7 @@ State: epic item (tier `epic`, steps design, design-review) in `scripts/aidd-sta
 
 1. Run `graph-it architecture --format toon` once; pass the result to both architects.
 2. **antoine-system-architect** on the validated stories → ADRs in `docs/architecture/`.
-3. **clara-frontend-architect** for webview impact → component architecture and `src/shared/types.ts` messages.
+3. **clara-frontend-architect** for webview impact → component architecture and `src/shared/messages.ts` messages.
 4. **marine-architecture-devil** on every ADR from Antoine and Clara → flaws.
 5. Antoine/Clara fix the blocked ADRs. Two rounds maximum; remaining BLOCK → the main conversation arbitrates or asks the human.
 6. New `src/` folder or layer relationship → the ADR includes the `graphit.architecture.json` change.

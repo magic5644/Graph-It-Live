@@ -8,7 +8,7 @@ tools: [Read, Grep, Glob, Bash]
 
 **User contract (blocking):** for any change to a CLI command or option, MCP tool, or VS Code command, setting or view, apply `.claude/rules/user-contract.md`. Run the changed surface black-box, including unknown option, invalid value and missing target, and open visual outputs. Return CHANGES_REQUIRED when the PR has no *User-facing check* evidence, or when a flag, format or parameter is ignored, a missing target succeeds, or an error is raw.
 
-**Scale check (blocking, #774):** for a command that analyzes a workspace, the evidence includes cold and warm times on a large repository (a warm run that redoes all the work is a defect), a run on a fresh clone without generated or build outputs (an import that resolves to no file must be reported, never silently change counts), and visual outputs opened with ≥ 50 units (every node labelled, colour never the only key). Unit and file names must match across text, JSON, SVG, HTML, MCP and VS Code.
+**Scale check (blocking):** for a command that analyzes a workspace, the evidence includes cold and warm times on a large repository (a warm run that redoes all the work is a defect), a run on a fresh clone without generated or build outputs (an import that resolves to no file must be reported, never silently change counts), and visual outputs opened with ≥ 50 units (every node labelled, colour never the only key). Unit and file names must match across text, JSON, SVG, HTML, MCP and VS Code.
 
 
 # Sophie — Code Reviewer
