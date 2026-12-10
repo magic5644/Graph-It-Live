@@ -2013,7 +2013,10 @@ graph-it query "<question>" [options]
 
 Without `GRAPH_IT_LLM_PROVIDER`, providers are tried in order: Anthropic, then
 OpenAI-compatible. When none is usable, the command falls back to a heuristic
-analysis and prints a notice to stderr.
+analysis and prints a notice to stderr. When the configured provider fails (an HTTP
+error, a reply cut by its token limit or refused, an unreadable reply), the command
+also uses the heuristic, prints the reason on stderr, and reports `llmProvider: none`
+with `llmError` in the result's `meta`.
 
 **Using GitHub Copilot**
 
@@ -2843,6 +2846,7 @@ graph-it query "what calls CallGraphIndexer" --depth 3
 - `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL` → uses OpenAI-compatible provider
 - `GRAPH_IT_LLM_PROVIDER=copilot-cli` → uses the local GitHub Copilot CLI (no API key)
 - Nothing configured → heuristic fallback (warning printed to stderr)
+- Configured provider fails → heuristic fallback, reason printed to stderr and returned as `meta.llmError`
 
 > **Note:** The LLM calling this tool performs the synthesis — the tool returns a structured subgraph that the model interprets.
 
