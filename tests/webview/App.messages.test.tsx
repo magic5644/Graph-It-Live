@@ -292,7 +292,7 @@ describe("App symbol views", () => {
     cardCall("onRefresh");
     expect(postMessage).toHaveBeenLastCalledWith({ command: "refreshGraph" });
     cardCall("onSwitchToGraphView");
-    expect(screen.queryByTestId("rf")).toBeNull();
+    expect(screen.getByTestId("rf").textContent).toContain('"mode":"symbol"');
     cardCall("onBack");
     expect(state().mode).toBe("file");
   });

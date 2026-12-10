@@ -910,7 +910,10 @@ const App: React.FC = () => {
             onSymbolClick={(id, line) => handleNodeClick(id, line)}
             onNavigateToFile={(path) => handleDrillDown(path)}
             onBack={() => setViewMode("file")}
-            onSwitchToGraphView={() => setViewMode("symbol")}
+            onSwitchToGraphView={() => {
+              setSymbolViewMode("graph");
+              setViewMode("symbol");
+            }}
             onRefresh={handleRefresh}
             onToggleFilterUnused={() => {
               if (vscode) {
