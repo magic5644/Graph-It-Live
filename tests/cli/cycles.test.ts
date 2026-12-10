@@ -12,6 +12,7 @@ vi.mock('../../src/mcp/tools', () => ({
 }));
 
 import { run } from '../../src/cli/commands/cycles.js';
+import { workerState } from '../../src/mcp/shared/state';
 
 /** A real workspace holding the target files: the command refuses a missing file. */
 function tempWorkspace(): string {
@@ -104,7 +105,7 @@ describe('cycles command', () => {
       expect(text.split('\n')).toEqual([
         'src/index.ts: 2 cycles: 1 intra-project (legal in C#), 1 cross-project',
         'src/index.ts -> src/b.ts -> src/index.ts  [runtime, intra-project: src/P]',
-        'src/index.ts -> src/impl/one.ts -> src/index.ts  [runtime, owner unknown: src/impl/one.ts has no .csproj]',
+        'src/index.ts -> src/impl/one.ts -> src/index.ts  [runtime, owner unknown: src/impl/one.ts (no .csproj)]',
       ]);
     });
 
@@ -132,11 +133,12 @@ describe('cycles command', () => {
       crawl(root, {
         cycleScopes: ['intra-project', 'intra-project', null], cycleProjects: [['P'], ['P'], null], cycleUnownedFiles: [null, null, null], cycleProjectsTruncated: [false, false, false],
         cyclesTruncated: true, cycleScopesTruncated: true,
+        edges: [{ source: path.resolve(root, 'src/index.ts'), target: path.resolve(root, 'src/b.ts') }, { source: path.resolve(root, 'src/b.ts'), target: path.resolve(root, 'src/index.ts') }],
       });
       const text = await run(['src/index.ts'], rt(root), 'text');
       expect(text).toContain('Note: bounded cycle listing, more cycles exist than are listed.');
       expect(text).toContain('Note: scope computed for the first 1000 cycles.');
-      crawl(root, { cyclesTruncated: true });
+      crawl(root, { cyclesTruncated: true, edges: [{ source: path.resolve(root, 'src/index.ts'), target: path.resolve(root, 'src/b.ts') }, { source: path.resolve(root, 'src/b.ts'), target: path.resolve(root, 'src/index.ts') }] });
       const json = JSON.parse(await run(['src/index.ts'], rt(root), 'json'));
       expect(json.cyclesTruncated).toBe(true);
       expect(json.cycleScopes).toBeUndefined();
@@ -152,6 +154,64 @@ describe('cycles command', () => {
       expect(text).toContain('a|b\uFFFD::error::x\uFFFD[31m');
       crawl(root, { cycleScopes: ['intra-project', null, null], cycleProjects: [[hostile], null, null], cycleUnownedFiles: [null, null, null], cycleProjectsTruncated: [false, false, false] });
       expect(JSON.parse(await run(['src/index.ts'], rt(root), 'json')).cycleProjects[0][0]).toBe('a|b\uFFFD::error::x\uFFFD[31m');
+    });
+
+    it('words each unowned reason and exposes cycleUnownedReasons', async () => {
+      const root = tempWorkspace();
+      const extra = { cycleScopes: ['unowned', 'unowned', null], cycleProjects: [[], [], null], cycleUnownedFiles: [['src/b.ts'], ['src/impl/one.ts', 'src/x.cs'], null], cycleUnownedReasons: [['unreadable-csproj'], ['too-many-owners', 'no-csproj'], null], cycleProjectsTruncated: [false, false, false] };
+      crawl(root, extra);
+      const lines = (await run(['src/index.ts'], rt(root), 'text')).split('\n');
+      expect(lines[1]).toContain('src/b.ts (no readable .csproj (one above it was skipped, see warnings))');
+      expect(lines[2]).toContain('src/impl/one.ts (more than 32 owning projects), src/x.cs (no .csproj)');
+      crawl(root, extra);
+      expect(JSON.parse(await run(['src/index.ts'], rt(root), 'json')).cycleUnownedReasons).toEqual([['unreadable-csproj'], ['too-many-owners', 'no-csproj']]);
+    });
+
+    it('prints every unreadable project once on stderr, only when the workspace has scope fields', async () => {
+      const root = tempWorkspace();
+      const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const saved = workerState.spider;
+      workerState.spider = { getUnreadableProjects: () => [{ file: 'a/A.csproj', reason: 'truncated' }, { file: 'b/B.csproj', reason: 'bad\nxml' }] } as never;
+      try {
+        crawl(root, {});
+        await run(['src/index.ts'], rt(root), 'json');
+        expect(write).not.toHaveBeenCalled();
+        crawl(root, { cycleScopes: [null, null, null] });
+        await run(['src/index.ts'], rt(root), 'json');
+        expect(write.mock.calls.map(([line]) => line)).toEqual(['warning: a/A.csproj: truncated\n', 'warning: b/B.csproj: bad\uFFFDxml\n']);
+      } finally {
+        workerState.spider = saved;
+        write.mockRestore();
+      }
+    });
+
+    it('keeps the exact count when the listing is bounded, scope counts over the listed cycles, and says so', async () => {
+      const root = tempWorkspace();
+      const a = path.resolve(root, 'src/index.ts');
+      const hub = (i: number) => path.resolve(root, `src/h${i}.ts`);
+      const edges = Array.from({ length: 5 }, (_, i) => [{ source: a, target: hub(i) }, { source: hub(i), target: a }]).flat();
+      mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({
+        circularDependencies: [[a, hub(0), a], [a, hub(1), a]], cycleKinds: ['runtime', 'runtime'], cyclesTruncated: true, edges,
+        cycleScopes: ['intra-project', 'cross-project'], cycleProjects: [['P'], ['P', 'Q']], cycleUnownedFiles: [null, null], cycleProjectsTruncated: [false, false],
+      });
+      const text = await run(['src/index.ts'], rt(root), 'text');
+      expect(text.split('\n')[0]).toBe('src/index.ts: 5 cycles: 1 intra-project (legal in C#), 1 cross-project');
+      expect(text).toContain('Note: the scope counts cover the first 2 listed cycles of 5.');
+    });
+
+    it('says 1 cycle, and answers a zero-cycle file of a .NET workspace with the fields present and zero counts', async () => {
+      const root = tempWorkspace();
+      crawl(root, { cycleScopes: ['intra-project', null, null], cycleProjects: [['P'], null, null], cycleUnownedFiles: [null, null, null], cycleProjectsTruncated: [false, false, false] });
+      expect(await run(['src/index.ts'], rt(root), 'text')).toContain('src/index.ts: 0 cross-project cycles, 1 intra-project');
+      crawl(root, { cycleScopes: [null, null, null], cycleProjects: [null, null, null] });
+      expect(await run(['src/index.ts'], rt(root), 'text')).toContain('src/index.ts: 2 cycles\n');
+      mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({ circularDependencies: [], cycleKinds: [], cycleScopes: [] });
+      const out = JSON.parse(await run(['src/index.ts'], rt(root), 'json'));
+      expect(out).toMatchObject({ cycleCount: 0, cycleScopes: [], intraProjectCycleCount: 0, crossProjectCycleCount: 0 });
+      mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({ circularDependencies: [], cycleKinds: [], cycleScopes: [] });
+      expect(await run(['src/index.ts'], rt(root), 'text')).toBe('src/index.ts: 0 cycles');
+      mocks.executeCrawlDependencyGraph.mockResolvedValueOnce({ circularDependencies: [[path.resolve(root, 'src/index.ts'), path.resolve(root, 'src/b.ts'), path.resolve(root, 'src/index.ts')]], cycleKinds: ['runtime'], cycleScopes: [null] });
+      expect(await run(['src/index.ts'], rt(root), 'text')).toContain('src/index.ts: 1 cycle\n');
     });
 
     it('keeps the non-.NET result free of every scope key', async () => {

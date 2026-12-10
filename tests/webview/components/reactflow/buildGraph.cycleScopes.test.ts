@@ -69,7 +69,14 @@ describe("buildReactFlowGraph cycle scopes (#899)", () => {
     const unowned = owned([a, b], [edge(a, b), edge(b, a)], { [a]: P, [b]: [] });
     const { result, find } = build(unowned, true);
     expect(result.cycles.size).toBe(2);
-    expect(find(a, b).ariaLabel).toContain(`Owner unknown: ${b} is in no .csproj`);
+    expect(find(a, b).ariaLabel).toContain(`Owner unknown: ${b} (no .csproj)`);
+  });
+
+  it("a file over the owner cap is worded as such, not as no .csproj", () => {
+    const capped: GraphData = { nodes: [a, b], edges: [edge(a, b), edge(b, a)], nodeMetadata: { [a]: { projectOwners: P }, [b]: { projectOwners: [], projectOwnersCapped: true } } };
+    const label = build(capped, true).find(a, b).ariaLabel;
+    expect(label).toContain(`Owner unknown: ${b} (more than 32 owning projects)`);
+    expect(label).not.toContain("no .csproj");
   });
 
   it("a TS cycle in the same graph stays red without a C# reason; an intra cycle beside it is drawn apart", () => {

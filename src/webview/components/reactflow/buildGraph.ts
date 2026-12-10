@@ -1,5 +1,5 @@
 import type { Edge, Node } from "reactflow";
-import { cycleEdgesByKind, cycleEdgesByScope, type FileOwnerMap } from "../../../shared/cycleUtils";
+import { MAX_OWNERS_PER_FILE, cycleEdgesByKind, cycleEdgesByScope, type FileOwnerMap } from "../../../shared/cycleUtils";
 import { getLogger } from "../../../shared/logger";
 import type {
   GraphData,
@@ -248,13 +248,17 @@ interface CycleScopes {
   cs: Set<string>;
   /** Defect edge -> first file of its component no project owns. */
   unowned: Map<string, string>;
+  /** Files with `projectOwnersCapped`: unowned because over the owner cap, not because no `.csproj` takes them. */
+  capped: Set<string>;
   showIntra: boolean;
 }
 
 /** Why a C# cycle edge is red; a file nobody owns is named. */
-function cycleReason(unownedFile: string | undefined): string {
+function cycleReason(unownedFile: string | undefined, capped: ReadonlySet<string>): string {
   const base = "Cycle across projects: shares a strongly connected group with a cross-project or unowned file";
-  return unownedFile ? `${base}. Owner unknown: ${unownedFile} is in no .csproj, so the cycle is treated as cross-project.` : base;
+  if (!unownedFile) return base;
+  const why = capped.has(unownedFile) ? `more than ${MAX_OWNERS_PER_FILE} owning projects` : "no .csproj";
+  return `${base}. Owner unknown: ${unownedFile} (${why}), so the cycle is treated as cross-project.`;
 }
 
 /** `FileOwnerMap` of the nodes that carry owners (`[]` kept = unowned `.cs`); undefined when none does (non-.NET graph). */
@@ -272,7 +276,8 @@ function fileOwnersOf(data: GraphData): FileOwnerMap | undefined {
 /** Splits the runtime cycle edges into intra-project and defect ones; a graph without owners keeps them all as defects. */
 function scopeCycleEdges(runtime: Set<string>, edges: ReadonlyArray<{ source: string; target: string }>, data: GraphData, showIntra: boolean): { defect: Set<string>; scopes: CycleScopes } {
   const owners = fileOwnersOf(data);
-  const scopes: CycleScopes = { intra: new Set(), cs: new Set(), unowned: new Map(), showIntra };
+  const capped = new Set(Object.entries(data.nodeMetadata ?? {}).filter(([, meta]) => meta.projectOwnersCapped).map(([file]) => normalizePath(file)));
+  const scopes: CycleScopes = { intra: new Set(), cs: new Set(), unowned: new Map(), capped, showIntra };
   if (!owners) return { defect: runtime, scopes };
   const { intra, defect, unowned } = cycleEdgesByScope(edges.filter(({ source, target }) => runtime.has(`${source}->${target}`)), owners);
   scopes.intra = intra;
@@ -351,7 +356,7 @@ function createVisibleEdges(
             fill: "var(--vscode-editor-background)",
             fillOpacity: 0.9,
           },
-          ...(scopes.cs.has(id) ? { ariaLabel: cycleReason(unownedFile) } : {}),
+          ...(scopes.cs.has(id) ? { ariaLabel: cycleReason(unownedFile, scopes.capped) } : {}),
         };
       } else if (scopes.showIntra && scopes.intra.has(id)) {
         // A cycle inside one C# project is legal: dotted grey and worded, never the defect colour (#899).

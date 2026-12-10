@@ -9,7 +9,10 @@
 import * as path from 'node:path';
 import { normalizePath } from '../../shared/path.js';
 import { sanitizeText } from '../../analyzer/diagram/architectureDiagram';
+import { workerState } from '../../mcp/shared/state';
+import { findCircularDependencies } from '../../mcp/shared/helpers';
 import { executeCrawlDependencyGraph } from '../../mcp/tools';
+import { type UnownedReason, MAX_OWNERS_PER_FILE, MAX_SCOPED_CYCLES, countScopes } from '../../shared/cycleUtils';
 import { CliError, ExitCode } from '../errors';
 import type { CliOutputFormat } from '../formatter';
 import { formatOutput } from '../formatter';
@@ -38,12 +41,14 @@ export async function run(
 
   const keep = (index: number) => graph.circularDependencies[index].includes(targetFile);
   const indices = graph.circularDependencies.flatMap((_, index) => (keep(index) ? [index] : []));
+  // Exact even when the crawl lists a bounded number of cycles: the listed ones are a prefix of the whole count.
+  const cycleCount = graph.cyclesTruncated ? findCircularDependencies(graph.edges, targetFile).focusCycleCount : indices.length;
   const confirmed = indices.map((index) => ({ cycle: graph.circularDependencies[index], kind: graph.cycleKinds[index] }));
 
   const base = {
     filePath: targetFile,
     relativePath: normalizePath(path.relative(runtime.workspaceRoot, targetFile)),
-    cycleCount: confirmed.length,
+    cycleCount,
     typeOnlyCycleCount: confirmed.filter(({ kind }) => kind === 'type-only').length,
     confirmedCycles: confirmed.map(({ cycle }) =>
       cycle.map((absPath) => normalizePath(path.relative(runtime.workspaceRoot, absPath))),
@@ -53,6 +58,7 @@ export async function run(
   };
   const truncated = graph.cyclesTruncated ? { cyclesTruncated: true as const } : {};
   const scopes = pickScopes(graph, indices);
+  if (scopes) warnUnreadableProjects();
   const result = { ...base, ...truncated, ...scopes };
   if (scopes && format === 'text') return scopedText(result as ScopedResult);
 
@@ -69,6 +75,7 @@ interface ScopedResult {
   cycleScopes: (Scope | null)[];
   cycleProjects: (string[] | null)[];
   cycleUnownedFiles: (string[] | null)[];
+  cycleUnownedReasons: (UnownedReason[] | null)[];
   cycleProjectsTruncated: boolean[];
   intraProjectCycleCount: number;
   crossProjectCycleCount: number;
@@ -84,28 +91,45 @@ function pickScopes(graph: Awaited<ReturnType<typeof executeCrawlDependencyGraph
   if (!cycleScopes) return undefined;
   const at = <T>(list: T[] | undefined, fallback: T) => indices.map((index) => list?.[index] ?? fallback);
   const scopes = at<Scope | null>(cycleScopes, null);
+  const counts = countScopes(scopes);
   return {
     cycleScopes: scopes,
     cycleProjects: clean(at<string[] | null>(graph.cycleProjects, null)),
     cycleUnownedFiles: clean(at<string[] | null>(graph.cycleUnownedFiles, null)),
+    cycleUnownedReasons: at<UnownedReason[] | null>(graph.cycleUnownedReasons, null),
     cycleProjectsTruncated: at(graph.cycleProjectsTruncated, false),
-    // Over the cycles through this file, not the whole crawl.
-    intraProjectCycleCount: scopes.filter((scope) => scope === 'intra-project').length,
-    crossProjectCycleCount: scopes.filter((scope) => scope !== null && scope !== 'intra-project').length,
+    // Over the listed cycles through this file, not the whole crawl.
+    intraProjectCycleCount: counts.intra,
+    crossProjectCycleCount: counts.cross,
     ...(graph.cycleScopesTruncated ? { cycleScopesTruncated: true as const } : {}),
   };
 }
 
 const TEXT_LISTED_NAMES = 5;
 
+const plural = (count: number) => `${count} ${count === 1 ? 'cycle' : 'cycles'}`;
+
+/** One stderr line per .csproj the reader skipped: those files own nothing, so a cycle can read "unowned" because of them. */
+function warnUnreadableProjects(): void {
+  for (const { file, reason } of workerState.spider?.getUnreadableProjects() ?? []) {
+    process.stderr.write(`warning: ${sanitizeText(file)}: ${sanitizeText(reason)}\n`);
+  }
+}
+
+const UNOWNED_WORDING: Record<UnownedReason, string> = {
+  'no-csproj': 'no .csproj',
+  'unreadable-csproj': 'no readable .csproj (one above it was skipped, see warnings)',
+  'too-many-owners': `more than ${MAX_OWNERS_PER_FILE} owning projects`,
+};
+
 function summaryLine({ cycleCount, intraProjectCycleCount: intra, crossProjectCycleCount: cross }: ScopedResult): string {
-  if (intra === 0 && cross === 0) return `${cycleCount} cycles`;
+  if (intra === 0 && cross === 0) return plural(cycleCount);
   const intraPart = `${intra} intra-project (legal in C#)`;
   // Never "0 cycles" when only intra-project ones exist.
   if (cross === 0) return `0 cross-project cycles, ${intraPart}`;
   const crossPart = `${cross} cross-project`;
   const parts = intra > 0 ? [intraPart, crossPart] : [crossPart];
-  return `${cycleCount} cycles: ${parts.join(', ')}`;
+  return `${plural(cycleCount)}: ${parts.join(', ')}`;
 }
 
 /** First names, then `+N more` (or `+more` when the list was already cut upstream). */
@@ -125,8 +149,9 @@ function scopeTag(result: ScopedResult, index: number): string {
     case 'intra-project': return `[${kind}, intra-project: ${list}]`;
     case 'cross-project': return `[${kind}, cross-project: ${list}]`;
     case 'unowned': {
-      const files = result.cycleUnownedFiles[index] ?? [];
-      return `[${kind}, owner unknown: ${namesText(files, false)} has no .csproj]`;
+      const reasons = result.cycleUnownedReasons?.[index] ?? [];
+      const files = (result.cycleUnownedFiles[index] ?? []).map((file, at) => `${file} (${UNOWNED_WORDING[reasons[at] ?? 'no-csproj']})`);
+      return `[${kind}, owner unknown: ${namesText(files, false)}]`;
     }
     default: return `[${kind}]`;
   }
@@ -136,6 +161,7 @@ function scopedText(result: ScopedResult): string {
   const lines = [`${result.relativePath}: ${summaryLine(result)}`];
   result.confirmedCycles.forEach((cycle, index) => lines.push(`${cycle.map((file) => sanitizeText(file)).join(' -> ')}  ${scopeTag(result, index)}`));
   if (result.cyclesTruncated) lines.push('Note: bounded cycle listing, more cycles exist than are listed.');
-  if (result.cycleScopesTruncated) lines.push('Note: scope computed for the first 1000 cycles.');
+  if (result.cycleScopesTruncated) lines.push(`Note: scope computed for the first ${MAX_SCOPED_CYCLES} cycles.`);
+  if (result.confirmedCycles.length < result.cycleCount) lines.push(`Note: the scope counts cover the first ${result.confirmedCycles.length} listed cycles of ${result.cycleCount}.`);
   return lines.join('\n');
 }
