@@ -122,13 +122,18 @@ const UNOWNED_WORDING: Record<UnownedReason, string> = {
   'too-many-owners': `more than ${MAX_OWNERS_PER_FILE} owning projects`,
 };
 
-function summaryLine({ cycleCount, intraProjectCycleCount: intra, crossProjectCycleCount: cross }: ScopedResult): string {
+function summaryLine({ cycleCount, cycleScopes, intraProjectCycleCount: intra, crossProjectCycleCount: cross }: ScopedResult): string {
   if (intra === 0 && cross === 0) return plural(cycleCount);
   const intraPart = `${intra} intra-project (legal in C#)`;
   // Never "0 cycles" when only intra-project ones exist.
   if (cross === 0) return `0 cross-project cycles, ${intraPart}`;
-  const crossPart = `${cross} cross-project`;
-  const parts = intra > 0 ? [intraPart, crossPart] : [crossPart];
+  // json counts unowned cycles as cross-project; the text names them apart so the summary matches the lines.
+  const unowned = cycleScopes.filter((scope) => scope === 'unowned').length;
+  const parts = [
+    intra > 0 ? intraPart : '',
+    cross > unowned ? `${cross - unowned} cross-project` : '',
+    unowned > 0 ? `${unowned} owner unknown` : '',
+  ].filter((part) => part !== '');
   return `${plural(cycleCount)}: ${parts.join(', ')}`;
 }
 
