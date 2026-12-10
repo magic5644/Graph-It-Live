@@ -28,12 +28,11 @@ function show(showIntraProjectCycles: boolean) {
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-async function until(condition: () => boolean, message: string) {
-  const deadline = performance.now() + 10000;
-  while (!condition()) {
-    check(performance.now() < deadline, message);
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
+async function until(condition: () => boolean, message: string, deadline = performance.now() + 10000): Promise<void> {
+  if (condition()) return;
+  check(performance.now() < deadline, message);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  return until(condition, message, deadline);
 }
 const edge = (source: string, target: string) => document.querySelector<SVGGElement>(`[data-testid="rf__edge-${source}->${target}"]`);
 const label = (source: string, target: string) => edge(source, target)?.querySelector('.react-flow__edge-text')?.textContent;
@@ -58,4 +57,5 @@ async function run() {
   await new Promise(resolve => setTimeout(resolve, 300));
   vscode.postMessage({ ok: true, theme: document.body.className });
 }
-run().catch(error => vscode.postMessage({ ok: false, error: String(error) }));
+// The fixture is bundled as an IIFE (_webviewFixture.ts), where top-level await is not available.
+run().catch(error => vscode.postMessage({ ok: false, error: String(error) })); // NOSONAR

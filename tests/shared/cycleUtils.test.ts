@@ -218,7 +218,7 @@ describe('cycleScopes and cycleEdgesByScope (#899)', () => {
       big[`/r/f${i}.cs`] = ['p', `o${i % 2000}`];
       for (const step of [1, 7, 31, 101]) edges.push(e(`/r/f${i}.cs`, `/r/f${(i + step) % n}.cs`));
     }
-    expect(edges.length).toBe(200_000);
+    expect(edges).toHaveLength(200_000);
     const r = cycleEdgesByScope(edges, big);
     expect(r.intra.size).toBe(edges.length);
     const many = Array.from({ length: 5000 }, (_, i) => ring(`/r/f${i}.cs`, `/r/f${i + 1}.cs`));

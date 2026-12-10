@@ -76,7 +76,7 @@ interface ScopedResult {
   cycleScopesTruncated?: true;
 }
 
-const clean = (names: (string[] | null)[]) => names.map((list) => list && list.map(sanitizeText));
+const clean = (names: (string[] | null)[]) => names.map((list) => (list === null ? null : list.map((name) => sanitizeText(name))));
 
 /** Scope fields of the cycles through the target (graph arrays are index-aligned with the cycles); undefined when the workspace has none. */
 function pickScopes(graph: Awaited<ReturnType<typeof executeCrawlDependencyGraph>>, indices: number[]) {
@@ -103,7 +103,8 @@ function summaryLine({ cycleCount, intraProjectCycleCount: intra, crossProjectCy
   const intraPart = `${intra} intra-project (legal in C#)`;
   // Never "0 cycles" when only intra-project ones exist.
   if (cross === 0) return `0 cross-project cycles, ${intraPart}`;
-  return `${cycleCount} cycles: ${[intra > 0 ? intraPart : '', `${cross} cross-project`].filter(Boolean).join(', ')}`;
+  const crossPart = `${cross} cross-project`;
+  return `${cycleCount} cycles: ${intra > 0 ? `${intraPart}, ${crossPart}` : crossPart}`;
 }
 
 /** First names, then `+N more` (or `+more` when the list was already cut upstream). */
@@ -132,7 +133,7 @@ function scopeTag(result: ScopedResult, index: number): string {
 
 function scopedText(result: ScopedResult): string {
   const lines = [`${result.relativePath}: ${summaryLine(result)}`];
-  result.confirmedCycles.forEach((cycle, index) => lines.push(`${cycle.map(sanitizeText).join(' -> ')}  ${scopeTag(result, index)}`));
+  result.confirmedCycles.forEach((cycle, index) => lines.push(`${cycle.map((file) => sanitizeText(file)).join(' -> ')}  ${scopeTag(result, index)}`));
   if (result.cyclesTruncated) lines.push('Note: bounded cycle listing, more cycles exist than are listed.');
   if (result.cycleScopesTruncated) lines.push('Note: scope computed for the first 1000 cycles.');
   return lines.join('\n');
