@@ -87,6 +87,9 @@ interface ItemDecl {
 interface ImportDecl {
   project: string;
   conditional: boolean;
+  /** Properties and items the file declares before this `<Import>`: MSBuild applies them first, the evaluator applies the whole imported tree first. */
+  propsBefore: number;
+  itemsBefore: number;
 }
 
 /** What one project, props or targets file declares. Parsed once per run. */
@@ -96,8 +99,6 @@ export interface BuildFile {
   properties: PropertyDecl[];
   items: ItemDecl[];
   imports: ImportDecl[];
-  /** An `<Import>` follows a property or item: its position is ignored (the parent applies first). */
-  lateImport: boolean;
   /** One-time warnings about the file (caps). */
   warnings: string[];
 }
@@ -148,7 +149,7 @@ function elementText(masked: string, tag: Tag): string {
 }
 
 class Reader {
-  readonly file: BuildFile = { properties: [], items: [], imports: [], lateImport: false, warnings: [] };
+  readonly file: BuildFile = { properties: [], items: [], imports: [], warnings: [] };
   private readonly stack: Frame[] = [];
   private propertiesCut = false;
   private itemsCut = false;
@@ -230,9 +231,8 @@ class Reader {
   private addImport(tag: Tag, frame: Frame): void {
     const project = tag.attributes.get("Project");
     if (project === undefined || tag.attributes.has("Sdk")) return;
-    if (this.file.properties.length + this.file.items.length > 0) this.file.lateImport = true;
     if (this.file.imports.length >= MAX_IMPORTS_PER_FILE) this.importsCut = true;
-    else this.file.imports.push({ project, conditional: frame.conditional });
+    else this.file.imports.push({ project, conditional: frame.conditional, propsBefore: this.file.properties.length, itemsBefore: this.file.items.length });
   }
 }
 
@@ -254,7 +254,7 @@ export function parseBuildFile(masked: string): BuildFile {
 type Loaded = { build: BuildFile } | { missing: true } | { unreadable: true };
 
 interface ResolvedImports {
-  targets: { rel: string; conditional: boolean }[];
+  targets: { rel: string; conditional: boolean; decl: ImportDecl }[];
   /** Imports that could not be followed: every project reading the file is partial. */
   problems: string[];
 }
@@ -373,33 +373,51 @@ function idiomTarget(run: EvalRun, importer: string, name: string): ImportResult
   return found === undefined ? { skip: true } : { rel: found };
 }
 
-function resolveImport(run: EvalRun, importer: string, project: string): ImportResult {
+const PROJECT_DIRECTORY = /^\$\(MSBuildProjectDirectory\)[/\\]?/i;
+const PROJECT_NAME = /\$\(MSBuildProjectName\)/gi;
+const PER_PROJECT = /\$\(MSBuildProject(?:Directory|Name)\)/i;
+
+/** The project an import is read for: its file (workspace-relative) and its name. */
+interface ImportScope {
+  file: string;
+  name: string;
+}
+
+function resolveImport(run: EvalRun, importer: string, project: string, scope: ImportScope): ImportResult {
   const written = project.trim();
   const idiom = IDIOM.exec(written);
   if (idiom !== null) return idiomTarget(run, importer, idiom[2]);
-  const literal = written.replace(THIS_DIRECTORY, "");
+  let literal = written.replace(THIS_DIRECTORY, "");
+  // Workspace-relative folder of the project, never absolute; `.` and `..` are no names (`..csproj`): a traversal through the name.
+  const fromProject = PROJECT_DIRECTORY.test(literal);
+  if (fromProject) literal = literal.replace(PROJECT_DIRECTORY, () => `${dirOf(scope.file) || "."}/`);
+  if (scope.name !== "." && scope.name !== "..") literal = literal.replaceAll(PROJECT_NAME, () => scope.name);
   if (COMPUTED.test(literal)) return { warning: `import ${printable(written)} is computed (a property or function); not followed. Use a literal relative path.` };
   if (/[*?]/.test(literal)) return { warning: `import ${printable(written)} has a wildcard; not followed.` };
   if (/^[A-Za-z]:/.test(literal)) return { warning: leaves(written).replace("project reference", "import") };
-  const resolved = resolveInclude(dirOf(importer), literal);
+  const resolved = resolveInclude(fromProject ? "" : dirOf(importer), literal);
   if ("reason" in resolved) return { warning: resolved.reason.replace("project reference", "import").replace("Move the project", "Move the file") };
   if (!IMPORTABLE.test(resolved.rel)) return { warning: `import ${printable(written)} is not a .props, .targets or .csproj file; not read.` };
   return { rel: resolved.rel };
 }
 
-function importsOf(run: EvalRun, rel: string, build: BuildFile): ResolvedImports {
-  const held = run.imports.get(rel);
+/** The imports of `rel` as seen from one project; shared between projects unless a path names the project. */
+function importsOf(state: ProjectState, rel: string, build: BuildFile): ResolvedImports {
+  const { run } = state;
+  const perProject = build.imports.some((decl) => PER_PROJECT.test(decl.project));
+  const key = perProject ? `${state.file}\0${rel}` : rel;
+  const held = run.imports.get(key);
   if (held !== undefined) return held;
   const resolved: ResolvedImports = { targets: [], problems: [] };
   for (const decl of build.imports) {
-    const result = resolveImport(run, rel, decl.project);
-    if ("rel" in result) resolved.targets.push({ rel: result.rel, conditional: decl.conditional });
+    const result = resolveImport(run, rel, decl.project, state);
+    if ("rel" in result) resolved.targets.push({ rel: result.rel, conditional: decl.conditional, decl });
     else if ("warning" in result) {
       run.warn(rel, result.warning);
       resolved.problems.push(`import not followed in ${printable(rel)}`);
     }
   }
-  run.imports.set(rel, resolved);
+  run.imports.set(key, resolved);
   return resolved;
 }
 
@@ -444,6 +462,7 @@ interface ProjectState {
   bag: Map<string, string>;
   origin: Map<string, string>;
   conditional: Map<string, string[]>;
+  skipped: Set<string>;
   notes: Notes;
   kinds: Map<Kind, { count: number; first: string[] }>;
 }
@@ -460,7 +479,7 @@ function flushKinds(state: ProjectState): void {
   const { run } = state;
   for (const [kind, { count, first }] of state.kinds) {
     const known = KINDS[kind];
-    if ("partial" in known) state.notes.add(known.partial);
+    if ("partial" in known) state.notes.add(kind === "unresolved" ? `${known.partial}: ${first[0]}` : known.partial);
     const projects = (run.kindProjects.get(kind) ?? 0) + 1;
     run.kindProjects.set(kind, projects);
     if (projects <= MAX_KIND_PROJECTS) run.warn(state.file, `${count} ${known.noun}: ${known.reason} (first: ${first.join(", ")}).`);
@@ -494,6 +513,8 @@ interface Expander {
   project: string;
   /** Workspace-relative folder of the file being read, with a trailing `/` (`./` at the root). */
   dir: string;
+  /** Lowercase names assigned only under a Condition so far: expanded as empty (the condition is not evaluated), the note says so. */
+  skipped?: ReadonlySet<string>;
   unresolved: (text: string) => void;
   cut: () => void;
 }
@@ -504,7 +525,7 @@ function lookup(ctx: Expander, name: string): string | undefined {
   const lower = name.toLowerCase();
   if (lower === "msbuildprojectname") return ctx.project;
   if (lower === "msbuildthisfiledirectory") return ctx.dir;
-  return ctx.bag.get(lower);
+  return ctx.bag.get(lower) ?? (ctx.skipped?.has(lower) ? "" : undefined);
 }
 
 /** One `$(` at `open`: the text it stands for (as written when unknown, and reported) and where scanning goes on. */
@@ -560,6 +581,7 @@ function expanderFor(state: ProjectState, rel: string): (value: string) => strin
   const folder = dirOf(rel);
   const ctx: Expander = {
     bag: state.bag,
+    skipped: state.skipped,
     project: state.name,
     dir: folder === "" ? "./" : `${folder}/`,
     unresolved: (text) => addKind(state, "unresolved", text),
@@ -629,18 +651,61 @@ function visit(chain: Chain, edge: Edge, depth: number, role: Role): void {
   chain.visited.add(edge.rel);
   const build = readEdge(chain, edge);
   if (build === undefined) return;
-  if (build.lateImport) notes.add(`import position ignored in ${printable(edge.rel)}`);
   chain.onPath.add(edge.rel);
   followImports(chain, edge.rel, build, depth, role);
   chain.onPath.delete(edge.rel);
   chain.order.push({ rel: edge.rel, build, role });
 }
 
+const itemKey = (item: ItemDecl): string | undefined => {
+  const id = item.include ?? item.update ?? item.remove;
+  return id === undefined ? undefined : `${item.kind}:${id.trim().toLowerCase()}`;
+};
+
+/** Every property name and item key declared by the imported tree of `imports` (each file once, depth-bounded). */
+function treeNames(state: ProjectState, imports: ResolvedImports): { props: Set<string>; items: Set<string> } {
+  const names = { props: new Set<string>(), items: new Set<string>() };
+  const seen = new Set<string>();
+  const walk = (targets: ResolvedImports["targets"], depth: number): void => {
+    for (const target of targets) {
+      if (seen.has(target.rel) || depth > MAX_IMPORT_DEPTH) continue;
+      seen.add(target.rel);
+      const loaded = load(state.run, target.rel);
+      if (loaded === undefined || !("build" in loaded)) continue;
+      for (const prop of loaded.build.properties) names.props.add(prop.name);
+      for (const item of loaded.build.items) {
+        const key = itemKey(item);
+        if (key !== undefined) names.items.add(key);
+      }
+      walk(importsOf(state, target.rel, loaded.build).targets, depth + 1);
+    }
+  };
+  walk(imports.targets, 1);
+  return names;
+}
+
+/**
+ * MSBuild applies a file's declarations before an `<Import>` first, then the import; the evaluator applies the imported tree
+ * first. Only a property or package assigned before the import AND by the imported tree can change a value.
+ */
+function lateConflict(state: ProjectState, build: BuildFile, imports: ResolvedImports): boolean {
+  const late = imports.targets.filter(({ decl }) => decl.propsBefore + decl.itemsBefore > 0);
+  if (late.length === 0) return false;
+  for (const target of late) {
+    const names = treeNames(state, { targets: [target], problems: [] });
+    const { propsBefore, itemsBefore } = target.decl;
+    if (build.properties.slice(0, propsBefore).some((prop) => names.props.has(prop.name))) return true;
+    if (build.items.slice(0, itemsBefore).some((item) => names.items.has(itemKey(item) ?? ""))) return true;
+  }
+  return false;
+}
+
 function followImports(chain: Chain, rel: string, build: BuildFile, depth: number, role: Role): void {
   const { run, notes } = chain.state;
-  const imports = importsOf(run, rel, build);
+  const imports = importsOf(chain.state, rel, build);
   for (const problem of imports.problems) notes.add(problem);
   if (imports.targets.length === 0) return;
+  if (lateConflict(chain.state, build, imports)) notes.add(`import position ignored in ${printable(rel)}`);
   if (depth >= MAX_IMPORT_DEPTH) {
     warnOnce(run, `depth:${rel}`, rel, `import chain deeper than ${MAX_IMPORT_DEPTH} files; the imports of ${printable(rel)} are not followed.`);
     notes.add(`import chain too deep at ${printable(rel)}`);
@@ -677,6 +742,7 @@ const DISPLAY = new Set(["targetframework", "targetframeworks", "outputtype", "r
 
 function applyProperty(state: ProjectState, prop: PropertyDecl, rel: string, expandIn: (value: string) => string): void {
   if (prop.conditional) {
+    state.skipped.add(prop.name);
     if (DISPLAY.has(prop.name)) state.conditional.set(prop.name, [...(state.conditional.get(prop.name) ?? []), expandIn(prop.value)]);
     return;
   }
@@ -955,7 +1021,7 @@ function skippedInfo(file: string): DotnetProjectInfo {
 export function evaluateProject(run: EvalRun, file: string, build: BuildFile): DotnetProjectInfo {
   if (run.tripped) return skippedInfo(file);
   const stem = file.slice(file.lastIndexOf("/") + 1).replace(/\.csproj$/i, "");
-  const state: ProjectState = { run, file, name: stem, bag: new Map(), origin: new Map(), conditional: new Map(), notes: new Notes(), kinds: new Map() };
+  const state: ProjectState = { run, file, name: stem, bag: new Map(), origin: new Map(), conditional: new Map(), skipped: new Set(), notes: new Notes(), kinds: new Map() };
   const order = orderOf(state, build);
   const complete = evaluateProperties(state, order);
   const cpm = centralOf(state);
