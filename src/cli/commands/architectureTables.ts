@@ -80,8 +80,10 @@ const frameworksCell = (project: DotnetProjectInfo): string =>
 const optionalCell = (project: DotnetProjectInfo, property: "outputType" | "rootNamespace" | "assemblyName"): string =>
   project[property] ?? conditionally(project.conditionalValues?.[property]);
 
-const inheritedCell = (project: DotnetProjectInfo): string =>
-  Object.entries(project.inheritedFrom ?? {}).map(([property, file]) => `${property}: ${file}`).join("; ") || "-";
+const inheritedCell = (project: DotnetProjectInfo): string => {
+  const inherited: Record<string, string> = project.inheritedFrom ?? {};
+  return Object.keys(inherited).map((property) => `${property}: ${inherited[property]}`).join("; ") || "-";
+};
 
 function versionCell(version: string | undefined, conditional: boolean | undefined): string {
   if (version === undefined) return "-";
