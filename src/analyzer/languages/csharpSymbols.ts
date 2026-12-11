@@ -205,8 +205,8 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
     const decorated = isFrameworkAttributed(member) || owner.decorated;
     const isMethod = member.type === "method_declaration" || member.type === "constructor_declaration";
     for (const name of memberNames(member)) {
-      const written = specifier ? `${specifier.namedChildren.map(typeFromNodes).join("")}.${name.text}` : name.text;
-      const isMain = member.type === "method_declaration" && !specifier && name.text === "Main" && words.includes("static");
+      const written = writtenName(specifier, name);
+      const isMain = isMainMethod(member, specifier, name, words);
       const symbol = list.add(name, member, kind, isMethod ? "function" : "variable", exported, {
         id: `${owner.id}.${written}`, name: written, parentSymbolId: owner.id,
         ...(decorated ? { isDecorated: true } : {}),
@@ -235,6 +235,16 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
   const nameUses = nameUsesOf(root, declarations, childrenOf, supertypes, globalSupertypes);
   list.assertFits(writtenLength(nameUses));
   return { symbols: list.symbols, nameUses, ...(list.overflow > 0 ? { overflow: list.overflow } : {}) };
+}
+
+/** The name a member is listed under: `IFoo.Bar` for an explicit interface implementation. */
+function writtenName(specifier: Node | undefined, name: Node): string {
+  return specifier ? `${specifier.namedChildren.map(typeFromNodes).join("")}.${name.text}` : name.text;
+}
+
+/** A `static Main` (not an explicit implementation): the runtime launches its type. */
+function isMainMethod(member: Node, specifier: Node | undefined, name: Node, words: readonly string[]): boolean {
+  return member.type === "method_declaration" && !specifier && name.text === "Main" && words.includes("static");
 }
 
 /** Whether a member is an export: of an exported type, public (interface members by default), not a constructor or an explicit implementation. */
