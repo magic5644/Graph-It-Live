@@ -18,7 +18,7 @@ import { CliError, ExitCode } from "../errors";
 import { workerState } from "../../mcp/shared/state";
 import type { CliOutputFormat } from "../formatter";
 import { formatOutput } from "../formatter";
-import { couplingView, evidenceView, folderView, matrixView, renderArchitectureView, unitsView, type ArchitectureView } from "./architectureTables";
+import { couplingView, evidenceView, folderView, matrixView, renderArchitectureView, toonDotnet, unitsView, type ArchitectureView } from "./architectureTables";
 import { readChoiceOption, readCommunityMode, readIntegerOption, readStringOption } from "../options";
 import type { CliRuntime } from "../runtime";
 
@@ -154,7 +154,7 @@ export async function run(
       const evidence = exploreUnitEvidence(graph, units, assignment.unitOf, { from, to, limit: Number.POSITIVE_INFINITY });
       return formatView(() => evidenceView(evidence), { ...files, ...evidence }, format);
     }
-    return formatView(() => unitsView(units), { ...files, ...units }, format);
+    return formatView(() => unitsView(units), { ...files, ...toonDotnet(units, format) }, format);
   }
 
   if (folder !== undefined) {
