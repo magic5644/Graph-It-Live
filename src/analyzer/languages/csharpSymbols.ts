@@ -1,17 +1,13 @@
 import type { Node } from "web-tree-sitter";
 import type { NameUses, SymbolInfo } from "../types";
+import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpDeclarations";
+import {
+  MAX_CSHARP_ID_CHARS, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_OUTPUT_BYTES, MAX_CSHARP_SYMBOLS_PER_FILE, limitError,
+} from "./csharpLimits";
+import { MAX_NESTING, assertNesting, declaringNodes, namespaceName, nameParts } from "./csharpSyntax";
 import { collectNames, isLastNamed, type NameRole, type NameRules } from "./nameUses";
 
-export const TYPE_DECLARATIONS: Readonly<Record<string, [kind: string, category: SymbolInfo["category"]]>> = {
-  class_declaration: ["Class", "class"],
-  struct_declaration: ["Struct", "class"],
-  interface_declaration: ["Interface", "interface"],
-  enum_declaration: ["Enum", "class"],
-  record_declaration: ["Record", "class"],
-  delegate_declaration: ["Delegate", "type"],
-};
-
-export const NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespace_declaration"]);
+export { NAMESPACES, TYPE_DECLARATIONS };
 
 /** Declarations whose `name` field names what they declare: never a use of that name. */
 const DECLARATIONS = new Set([
@@ -70,13 +66,13 @@ const CSHARP_RULES: NameRules = {
   },
 };
 
-function modifierWords(declaration: Node): string[] {
-  return declaration.namedChildren.filter((child) => child.type === "modifier").map((child) => child.text);
+function modifierWords(declaration: Node, children: readonly Node[] = declaration.namedChildren): string[] {
+  return children.filter((child) => child.type === "modifier").map((child) => child.text);
 }
 
 /** Attribute simple names, `Attribute` suffix dropped: `[Fact]`, `[Xunit.FactAttribute]` are both `Fact`. */
-function attributeNames(declaration: Node): string[] {
-  return declaration.namedChildren
+function attributeNames(declaration: Node, children: readonly Node[] = declaration.namedChildren): string[] {
+  return children
     .filter((child) => child.type === "attribute_list")
     .flatMap((list) => list.namedChildren.filter((child) => child.type === "attribute"))
     .map((attribute) => (attribute.childForFieldName("name")?.text.split(".").at(-1) ?? "").replace(/Attribute$/, ""));
@@ -91,13 +87,13 @@ const COMPILER_ATTRIBUTES = new Set([
   "CallerMemberName", "CallerFilePath", "CallerLineNumber", "SkipLocalsInit",
 ]);
 
-function isFrameworkAttributed(declaration: Node): boolean {
-  return attributeNames(declaration).some((name) => !COMPILER_ATTRIBUTES.has(name));
+function isFrameworkAttributed(declaration: Node, children: readonly Node[] = declaration.namedChildren): boolean {
+  return attributeNames(declaration, children).some((name) => !COMPILER_ATTRIBUTES.has(name));
 }
 
 /** The simple names a `base_list` writes: `: Base, IThing<int>, A.B.C`. */
-function supertypeNames(declaration: Node): string[] {
-  const bases = declaration.namedChildren.find((child) => child.type === "base_list");
+function supertypeNames(declaration: Node, children: readonly Node[] = declaration.namedChildren): string[] {
+  const bases = children.find((child) => child.type === "base_list");
   return (bases?.namedChildren ?? []).flatMap((base) => {
     const simple = base.type === "qualified_name" ? base.namedChildren.at(-1) : base;
     const name = simple?.type === "generic_name" ? simple.namedChildren[0] : simple;
@@ -110,91 +106,187 @@ interface Owner {
   /** Interface members are public without the keyword. */
   implicitPublic: boolean;
   decorated: boolean;
+  /** Listed as an export: a member of a non-exported type never is. */
+  exported: boolean;
+  /** The namespace-qualified name the binder shows an edge to this type, when the type has one. */
+  fullName: string | undefined;
+}
+
+const joinName = (scope: string | undefined, name: string): string => (scope ? `${scope}.${name}` : name);
+
+export interface CSharpSymbolResult {
+  symbols: SymbolInfo[];
+  nameUses: NameUses;
+  /** Non-exported symbols over a cap, not listed. */
+  overflow?: number;
+}
+
+export interface CSharpExtractOptions {
+  /** Workspace root: the limit errors name the file relative to it. */
+  rootDir?: string;
+  /** Test parameter: the budget of `MAX_CSHARP_OUTPUT_BYTES`. */
+  outputBudget?: number;
+}
+
+const MEMBER_KINDS: Readonly<Record<string, string>> = {
+  method_declaration: "Method",
+  property_declaration: "Property",
+  event_declaration: "Event",
+  field_declaration: "Field",
+  event_field_declaration: "Event",
+  constructor_declaration: "Constructor",
+};
+
+const typeKindOf = (nodeType: string) => (Object.hasOwn(TYPE_DECLARATIONS, nodeType) ? TYPE_DECLARATIONS[nodeType] : undefined);
+const memberKindOf = (nodeType: string) => (Object.hasOwn(MEMBER_KINDS, nodeType) ? MEMBER_KINDS[nodeType] : undefined);
+
+/** A type written in an explicit interface specifier, rebuilt from its nodes (no source text, no whitespace). */
+function typeFromNodes(node: Node): string {
+  if (node.type === "comment") return "";
+  return node.childCount === 0 ? node.text : node.children.map(typeFromNodes).join("");
 }
 
 /**
- * The exports of a C# file (stories C1, C3–C5) and the names it writes: `public` types (nested ones in an exported type
- * too) and the `public` methods, properties, fields and events of an exported type, interface members public by
- * default. Constructors, operators, indexers and enum members are used through their type; an explicit interface
- * implementation has no access modifier and is no export. `override` marks `overrides`; a non-compiler attribute on the
- * member or its enclosing type marks `isDecorated`; `static Main` and its type, or top-level statements, are runtime
- * entry points.
+ * The exports of a C# file (stories C1, C3–C5), every other declaration, and the names it writes. Exported: `public` types
+ * (nested ones in an exported type too) and the `public` methods, properties, fields and events of an exported type,
+ * interface members public by default. Listed with `isExported: false` (#912): non-public types and members, constructors
+ * and explicit interface implementations (`IFoo.Bar`). Not listed: enum members, indexers, operators, finalizers, local
+ * functions, record primary-constructor parameters. `override` marks `overrides`; a non-compiler attribute on the member
+ * or its enclosing type marks `isDecorated`; `static Main` and its type, or top-level statements, are runtime entry points.
+ *
+ * Bounded: the non-exported listing is capped by count, name and id length and the output size (the omitted ones are
+ * counted in `overflow`); an exported symbol over a length or size cap throws `ANALYSIS_LIMIT_EXCEEDED`.
  */
-export function extractCSharpSymbols(root: Node, filePath: string): { symbols: SymbolInfo[]; nameUses: NameUses } {
+export function extractCSharpSymbols(root: Node, filePath: string, options: CSharpExtractOptions = {}): CSharpSymbolResult {
+  const { rootDir, outputBudget = MAX_CSHARP_OUTPUT_BYTES } = options;
+  const declaring = declaringNodes(root);
+  assertNesting(root, (depth) => limitError("syntax nesting", depth, MAX_NESTING, filePath, rootDir), declaring);
   const symbols: SymbolInfo[] = [];
   const supertypes = new Set<string>();
   const globalSupertypes = new Set<string>();
-  const add = (name: Node, declaration: Node, kind: string, category: SymbolInfo["category"], extra: Partial<SymbolInfo>) => {
-    symbols.push({
-      name: name.text, kind, category, isExported: true, id: extra.id ?? `${filePath}:${name.text}`,
-      line: name.startPosition.row + 1, endLine: declaration.endPosition.row + 1, ...extra,
-    });
+  const mainOwners = new Set<string>();
+  // Each declaration's named children are read once: every read is a call into the grammar.
+  const named = new Map<number, Node[]>();
+  const childrenOf = (node: Node): Node[] => {
+    let children = named.get(node.id);
+    if (!children) {
+      children = node.namedChildren;
+      named.set(node.id, children);
+    }
+    return children;
   };
-  const visitType = (declaration: Node, owner: Owner | undefined) => {
+  let overflow = 0;
+  let listed = 0;
+  let size = 0;
+  const add = (name: Node, declaration: Node, kind: string, category: SymbolInfo["category"], exported: boolean, extra: Partial<SymbolInfo> & { id: string }): SymbolInfo | undefined => {
+    const text = extra.name ?? name.text;
+    const fullName = extra.fullName;
+    const cost = text.length + extra.id.length + (extra.parentSymbolId?.length ?? 0) + (fullName?.length ?? 0) + SYMBOL_OVERHEAD;
+    const tooLong = text.length > MAX_CSHARP_NAME_CHARS ? ["symbol name length", text.length, MAX_CSHARP_NAME_CHARS] as const
+      : extra.id.length > MAX_CSHARP_ID_CHARS ? ["symbol id length", extra.id.length, MAX_CSHARP_ID_CHARS] as const
+        : (fullName?.length ?? 0) > MAX_CSHARP_ID_CHARS ? ["symbol full name length", fullName?.length ?? 0, MAX_CSHARP_ID_CHARS] as const
+          : size + cost > outputBudget ? ["analysis output size", size + cost, outputBudget] as const : undefined;
+    if (tooLong && exported) throw limitError(tooLong[0], tooLong[1], tooLong[2], filePath, rootDir);
+    if (tooLong || (!exported && listed >= MAX_CSHARP_SYMBOLS_PER_FILE)) {
+      overflow++;
+      return undefined;
+    }
+    if (!exported) listed++;
+    size += cost;
+    const symbol: SymbolInfo = {
+      name: text, kind, category, isExported: exported,
+      line: name.startPosition.row + 1, startLine: declaration.startPosition.row + 1, endLine: declaration.endPosition.row + 1, ...extra,
+    };
+    symbols.push(symbol);
+    return symbol;
+  };
+  const visitType = (declaration: Node, owner: Owner | undefined, ns: string) => {
     const name = declaration.childForFieldName("name");
-    const kind = TYPE_DECLARATIONS[declaration.type];
-    const words = modifierWords(declaration);
+    const kind = typeKindOf(declaration.type);
+    if (!name || !kind) return;
+    const children = childrenOf(declaration);
+    const words = modifierWords(declaration, children);
     // A type nested in a non-exported type is reachable only through it: not an export either.
-    if (!name || !kind || !(words.includes("public") || owner?.implicitPublic === true)) return;
+    const exported = (owner?.exported ?? true) && (words.includes("public") || owner?.implicitPublic === true);
     const id = owner ? `${owner.id}.${name.text}` : `${filePath}:${name.text}`;
-    const decorated = isFrameworkAttributed(declaration) || owner?.decorated === true;
-    add(name, declaration, kind[0], kind[1], { id, ...(owner ? { parentSymbolId: owner.id } : {}), ...(decorated ? { isDecorated: true } : {}) });
-    const type = symbols.at(-1);
-    const self: Owner = { id, implicitPublic: declaration.type === "interface_declaration", decorated };
+    const decorated = isFrameworkAttributed(declaration, children) || owner?.decorated === true;
+    // The (scope, key) the declaration index stores the type under: an unnamed or missing part has none.
+    const parts = name.isMissing || declaration.isMissing ? null : nameParts(declaration, { name: name.text, children });
+    const scope = owner ? owner.fullName : ns;
+    const fullName = parts && scope !== undefined ? joinName(scope, parts.display) : undefined;
+    const type = add(name, declaration, kind[0], kind[1], exported, {
+      id, ...(owner ? { parentSymbolId: owner.id } : {}), ...(decorated ? { isDecorated: true } : {}),
+      ...(words.includes("partial") ? { partial: true as const } : {}), ...(fullName ? { fullName } : {}),
+    });
+    const self: Owner = { id, implicitPublic: declaration.type === "interface_declaration", decorated, exported, fullName };
     for (const member of declaration.childForFieldName("body")?.namedChildren ?? []) visitMember(member, self);
-    // The runtime launches the type of a `Main`.
-    if (type && symbols.some((symbol) => symbol.parentSymbolId === id && symbol.entryPoint === "convention:main")) type.entryPoint = "convention:main";
+    // The runtime launches the type of an exported `Main`.
+    if (type && mainOwners.has(id)) type.entryPoint = "convention:main";
   };
   const visitMember = (member: Node, owner: Owner) => {
-    if (TYPE_DECLARATIONS[member.type]) return visitType(member, owner);
-    const names = memberNames(member);
-    if (names.length === 0) return;
+    if (typeKindOf(member.type)) return visitType(member, owner, "");
+    const kind = memberKindOf(member.type);
+    if (!kind) return;
     const words = modifierWords(member);
     const hidden = ["private", "protected", "internal"].some((word) => words.includes(word));
-    if (!(words.includes("public") || (owner.implicitPublic && !hidden))) return;
-    const isMethod = member.type === "method_declaration";
+    const isConstructor = member.type === "constructor_declaration";
+    const specifier = member.namedChildren.find((child) => child.type === "explicit_interface_specifier");
+    const exported = owner.exported && !isConstructor && !specifier && (words.includes("public") || (owner.implicitPublic && !hidden));
     const decorated = isFrameworkAttributed(member) || owner.decorated;
-    for (const name of names) {
-      add(name, member, MEMBER_KINDS[member.type], isMethod ? "function" : "variable", {
-        id: `${owner.id}.${name.text}`,
-        parentSymbolId: owner.id,
+    const isMethod = member.type === "method_declaration" || isConstructor;
+    for (const name of memberNames(member)) {
+      const written = specifier ? `${specifier.namedChildren.map(typeFromNodes).join("")}.${name.text}` : name.text;
+      const isMain = member.type === "method_declaration" && !specifier && name.text === "Main" && words.includes("static");
+      const symbol = add(name, member, kind, isMethod ? "function" : "variable", exported, {
+        id: `${owner.id}.${written}`, name: written, parentSymbolId: owner.id,
         ...(decorated ? { isDecorated: true } : {}),
         ...(words.includes("override") ? { overrides: true } : {}),
-        ...(isMethod && name.text === "Main" && words.includes("static") ? { entryPoint: "convention:main" } : {}),
+        ...(isMain ? { entryPoint: "convention:main" } : {}),
       });
+      if (symbol && exported && isMain) mainOwners.add(owner.id);
     }
   };
-  const visitScope = (scope: Node) => {
+  const visitScope = (scope: Node, ns: string) => {
+    // `namespace A;` holds nothing: it qualifies the types that follow it in the file.
+    let current = ns;
     for (const node of scope.namedChildren) {
-      if (TYPE_DECLARATIONS[node.type]) visitType(node, undefined);
-      else if (NAMESPACES.has(node.type)) visitScope(node.childForFieldName("body") ?? node);
+      if (typeKindOf(node.type)) visitType(node, undefined, current);
+      else if (node.type === "file_scoped_namespace_declaration") current = joinName(ns, namespaceName(node));
+      else if (NAMESPACES.has(node.type)) visitScope(node.childForFieldName("body") ?? node, joinName(current, namespaceName(node)));
       else if (node.type === "using_directive") staticUsing(node, supertypes, globalSupertypes);
     }
   };
-  visitScope(root);
+  visitScope(root, "");
   // Top-level statements are the program's entry: what the file declares runs with it.
   if (root.namedChildren.some((child) => child.type === "global_statement")) {
     for (const symbol of symbols) symbol.entryPoint ??= "convention:main";
   }
-  const declarations = root.descendantsOfType(Object.keys(TYPE_DECLARATIONS));
+  const declarations = declaring.filter((node) => Object.hasOwn(TYPE_DECLARATIONS, node.type));
   // Every type of the file reads its supertypes' members bare; a `partial` type reads its other parts' members bare.
-  for (const supertype of declarations.flatMap(supertypeNames)) supertypes.add(supertype);
-  const partials = declarations.filter((declaration) => modifierWords(declaration).includes("partial"));
-  for (const name of partials.flatMap((declaration) => declaration.childForFieldName("name")?.text ?? [])) supertypes.add(name);
+  const types: string[] = [];
+  for (const declaration of declarations) {
+    const children = childrenOf(declaration);
+    for (const supertype of supertypeNames(declaration, children)) supertypes.add(supertype);
+    const name = declaration.childForFieldName("name")?.text;
+    if (name) types.push(name);
+    if (name && modifierWords(declaration, children).includes("partial")) supertypes.add(name);
+  }
   const { bare, members } = collectNames(root, CSHARP_RULES);
   // `[Foo]` applies `FooAttribute`.
   for (const name of root.descendantsOfType("attribute").map((attribute) => attribute.childForFieldName("name")?.text.split(".").at(-1) ?? "")) {
     if (name && !name.endsWith("Attribute")) bare.add(`${name}Attribute`);
   }
-  const types = declarations.flatMap((declaration) => declaration.childForFieldName("name")?.text ?? []);
-  return {
-    symbols,
-    nameUses: {
-      bare: [...bare], members: [...members], supertypes: [...supertypes], types: [...new Set(types)],
-      ...(globalSupertypes.size > 0 ? { globalSupertypes: [...globalSupertypes] } : {}),
-    },
+  const nameUses: NameUses = {
+    bare: [...bare], members: [...members], supertypes: [...supertypes], types: [...new Set(types)],
+    ...(globalSupertypes.size > 0 ? { globalSupertypes: [...globalSupertypes] } : {}),
   };
+  const written = [nameUses.bare, nameUses.members, nameUses.supertypes, nameUses.types ?? [], nameUses.globalSupertypes ?? []].reduce((sum, names) => sum + names.reduce((n, name) => n + name.length + 1, 0), 0);
+  if (size + written > outputBudget) throw limitError("analysis output size", size + written, outputBudget, filePath, rootDir);
+  return { symbols, nameUses, ...(overflow > 0 ? { overflow } : {}) };
 }
+
+/** Bytes a listed symbol costs besides its strings (kind, category, flags, numbers). */
+const SYMBOL_OVERHEAD = 48;
 
 /** `using static A.U;`: the file reads U's members bare, as a subtype would; `global using static`, every file. */
 function staticUsing(node: Node, supertypes: Set<string>, globalSupertypes: Set<string>): void {
@@ -204,19 +296,8 @@ function staticUsing(node: Node, supertypes: Set<string>, globalSupertypes: Set<
   if (last?.type === "identifier") (node.text.startsWith("global") ? globalSupertypes : supertypes).add(last.text);
 }
 
-const MEMBER_KINDS: Readonly<Record<string, string>> = {
-  method_declaration: "Method",
-  property_declaration: "Property",
-  event_declaration: "Event",
-  field_declaration: "Field",
-  event_field_declaration: "Event",
-};
-
-/** The names a member declares: one for a method, property or event, each declarator of a field. */
+/** The names a member declares: one for a method, property, event or constructor, each declarator of a field. */
 function memberNames(member: Node): Node[] {
-  if (!MEMBER_KINDS[member.type]) return [];
-  // `void IFoo.Bar()`: callable only through the interface.
-  if (member.namedChildren.some((child) => child.type === "explicit_interface_specifier")) return [];
   const name = member.childForFieldName("name");
   if (name) return [name];
   const declaration = member.namedChildren.find((child) => child.type === "variable_declaration");

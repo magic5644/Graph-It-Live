@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { SpiderError, SpiderErrorCode } from "../types";
-import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
+import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpDeclarations";
 import type { DeclarationIndex, WorkspaceFact } from "./declarationIndex";
 
 export interface CSharpGlobalUsing extends WorkspaceFact {
@@ -154,15 +154,15 @@ function isFileLocal(decl: Node): boolean {
   return modifiersOf(decl).includes("file");
 }
 
-function typeParameterNames(decl: Node): string[] {
-  const list = decl.childForFieldName("type_parameters") ?? decl.namedChildren.find((child) => child.type === "type_parameter_list");
+function typeParameterNames(decl: Node, children: readonly Node[] = decl.namedChildren): string[] {
+  const list = decl.childForFieldName("type_parameters") ?? children.find((child) => child.type === "type_parameter_list");
   return (list?.namedChildren ?? []).filter((child) => child.type === "type_parameter").map((child) => child.childForFieldName("name")?.text ?? child.text);
 }
 
-function nameParts(decl: Node): { key: string; display: string } | null {
-  const name = decl.childForFieldName("name")?.text;
+export function nameParts(decl: Node, known?: { name: string; children: readonly Node[] }): { key: string; display: string } | null {
+  const name = known ? known.name : decl.childForFieldName("name")?.text;
   if (!name) return null;
-  const params = typeParameterNames(decl);
+  const params = typeParameterNames(decl, known?.children);
   if (params.length === 0) return { key: name, display: name };
   return { key: `${name}\`${params.length}`, display: `${name}<${params.join(",")}>` };
 }
@@ -255,26 +255,31 @@ function walkEnclosing(root: Node, visit: (node: Node, outer: Enclosing, keys: r
 /** Binding costs grow with the nesting of types, namespaces and local functions (real code stays under 20 levels): past this a file is skipped, not analysed. */
 export const MAX_NESTING = 128;
 
-/** Throws a parse error when types, namespaces (one level per dotted segment) and local functions nest deeper than `MAX_NESTING`. Iterative, and blind to expression depth. */
-export function assertNesting(root: Node): void {
-  const opened: number[] = [];
+/** Every type, namespace and local function of a tree, in document order: what counts as a nesting level. */
+export function declaringNodes(root: Node): Node[] {
+  return root.descendantsOfType([...TYPE_NODE_TYPES, ...NAMESPACES, "local_function_statement"]);
+}
+
+/**
+ * Throws a parse error (or the error `tooDeep` builds, the symbol paths' limit error) when types, namespaces (one level per
+ * dotted segment) and local functions nest deeper than `MAX_NESTING`. Blind to expression depth. One native pass picks the
+ * declarations, then their byte ranges give the depth: no walk of every node of a large file.
+ */
+export function assertNesting(root: Node, tooDeep?: (depth: number) => Error, declaring: Node[] = declaringNodes(root)): void {
+  if (declaring.length <= MAX_NESTING && !declaring.some((node) => NAMESPACES.has(node.type))) return;
+  // Document order: a node nests in the entries whose range still holds it.
+  const open: Array<{ end: number; levels: number }> = [];
   let depth = 0;
-  traverse(
-    root,
-    (node) => {
-      let levels = 0;
-      if (NAMESPACES.has(node.type)) levels = namespaceName(node).split(".").length;
-      else if (TYPE_DECLARATIONS[node.type] || node.type === "local_function_statement") levels = 1;
-      opened.push(levels);
-      depth += levels;
-      if (depth > MAX_NESTING) {
-        throw new SpiderError(`C# source nested too deep (more than ${MAX_NESTING} levels of types, namespaces and local functions)`, SpiderErrorCode.PARSE_ERROR);
-      }
-    },
-    () => {
-      depth -= opened.pop() ?? 0;
-    },
-  );
+  for (const node of declaring) {
+    while (open.length > 0 && (open.at(-1) as { end: number }).end <= node.startIndex) depth -= (open.pop() as { levels: number }).levels;
+    const levels = NAMESPACES.has(node.type) ? namespaceName(node).split(".").length : 1;
+    open.push({ end: node.endIndex, levels });
+    depth += levels;
+    if (depth > MAX_NESTING) {
+      if (tooDeep) throw tooDeep(depth);
+      throw new SpiderError(`C# source nested too deep (more than ${MAX_NESTING} levels of types, namespaces and local functions)`, SpiderErrorCode.PARSE_ERROR);
+    }
+  }
 }
 
 /** Every type declared in `root` (outside inactive regions), with the scope and key the index stores it under. */

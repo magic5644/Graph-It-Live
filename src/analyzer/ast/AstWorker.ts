@@ -46,6 +46,7 @@ import { SymbolAnalyzer } from '../SymbolAnalyzer';
 import { NameUseSymbolAnalyzer, type NameUseLanguage } from '../languages/NameUseSymbolAnalyzer';
 import { PythonSymbolAnalyzer } from '../languages/PythonSymbolAnalyzer';
 import { RustSymbolAnalyzer } from '../languages/RustSymbolAnalyzer';
+import { SpiderError } from '../types';
 import type { WorkerRequest, WorkerResponse } from './AstWorkerProtocol';
 
 // Worker data
@@ -86,7 +87,7 @@ const nameUseAnalyzers = new Map<NameUseLanguage, NameUseSymbolAnalyzer>();
 function nameUseAnalyzer(language: NameUseLanguage): NameUseSymbolAnalyzer {
   let analyzer = nameUseAnalyzers.get(language);
   if (!analyzer) {
-    analyzer = new NameUseSymbolAnalyzer(language, extensionPath);
+    analyzer = new NameUseSymbolAnalyzer(language, extensionPath, data.rootDir);
     nameUseAnalyzers.set(language, analyzer);
   }
   return analyzer;
@@ -244,6 +245,7 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
       id: message.id,
       error: errorMessage,
       stack,
+      ...(error instanceof SpiderError ? { code: error.code } : {}),
     };
     parentPort?.postMessage(response);
   }

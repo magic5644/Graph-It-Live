@@ -27,6 +27,8 @@ export enum SpiderErrorCode {
   INDEX_NOT_READY = "INDEX_NOT_READY",
   /** One name, several declaring modules: the caller must pick one (exit 2 on the CLI). */
   AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE",
+  /** A bounded analysis (C# symbol graph) went past one of its caps: the answer would be partial, so it is an error. */
+  ANALYSIS_LIMIT_EXCEEDED = "ANALYSIS_LIMIT_EXCEEDED",
 }
 
 /**
@@ -123,6 +125,8 @@ export class SpiderError extends Error {
         return `Could not resolve module in: ${this.filePath || "unknown"}`;
       case SpiderErrorCode.TIMEOUT:
         return `Operation timed out`;
+      case SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED:
+        return this.message;
       case SpiderErrorCode.CIRCULAR_DEPENDENCY:
         return `Circular dependency detected`;
       default:
@@ -278,6 +282,21 @@ export interface SymbolInfo {
   overrides?: boolean;
   /** Go, Java, C#: called by the runtime or a test runner, never by the workspace (`convention:main`, `convention:test-function`) */
   entryPoint?: string;
+  /** C#: first line of the declaration, attributes and modifiers included (1-based); `line` stays the name line. */
+  startLine?: number;
+  /** C#: this declaration is one part of a `partial` type; every part is listed in its own file. */
+  partial?: true;
+  /** C# types: namespace-qualified name as the binder shows an edge (`MyApp.Outer<T>.Inner`), the join key to a use. */
+  fullName?: string;
+}
+
+/** One written use of a type in a C# file, as the binder sees it; `member` is the segment written right after the bound type. */
+export interface SymbolUse {
+  /** Binder full name, or `A.U | B.U` when ambiguous */
+  module: string;
+  line: number;
+  column: number;
+  member?: string;
 }
 
 /**
@@ -327,6 +346,9 @@ export interface ILanguageAnalyzer {
    * @returns Array of dependencies found in the file
    */
   parseImports(filePath: string): Promise<Dependency[]>;
+
+  /** Every use of a workspace type in a file, not deduplicated, sorted by (line, column). C# only. */
+  symbolUses?(filePath: string): Promise<SymbolUse[]>;
 
   /**
    * Resolve a module specifier to an absolute file path.

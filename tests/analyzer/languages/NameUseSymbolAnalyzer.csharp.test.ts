@@ -6,7 +6,7 @@ describe("NameUseSymbolAnalyzer - C#", { timeout: 30_000 }, () => {
   const analyzer = new NameUseSymbolAnalyzer("csharp", process.cwd());
   beforeAll(() => analyzer.ensureInitialized());
   const analyze = (source: string) => analyzer.analyzeFileContent("/ws/src/A.cs", source);
-  const exports = (source: string) => analyze(source).symbols.map((s) => [s.id.replace("/ws/src/A.cs:", ""), s.kind]);
+  const exports = (source: string) => analyze(source).symbols.filter((s) => s.isExported).map((s) => [s.id.replace("/ws/src/A.cs:", ""), s.kind]);
 
   it("lists public types, nested ones, and the public members of an exported type", () => {
     const source = `namespace Acme.Core;

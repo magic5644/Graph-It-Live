@@ -6,6 +6,7 @@
  */
 
 import type { SignatureInfo } from '../SignatureAnalyzer';
+import type { SpiderErrorCode } from '../types';
 
 export type WorkerRequest =
   | { type: 'analyzeFile'; id: number; filePath: string; content: string }
@@ -20,4 +21,4 @@ export type WorkerRequest =
 
 export type WorkerResponse =
   | { type: 'success'; id: number; result: unknown }
-  | { type: 'error'; id: number; error: string; stack?: string };
+  | { type: 'error'; id: number; error: string; stack?: string; code?: SpiderErrorCode };
