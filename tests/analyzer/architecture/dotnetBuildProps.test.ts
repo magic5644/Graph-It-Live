@@ -340,6 +340,56 @@ describe("props chains", () => {
     expect(info().partial).toEqual(["import position ignored in A/A.csproj"]);
   });
 
+  it("does not mark a project partial for an unknown property that feeds no output (WarningsNotAsErrors = itself + a code)", () => {
+    write("Directory.Build.props", props(pg("<WarningsNotAsErrors>$(WarningsNotAsErrors);NU1605</WarningsNotAsErrors><NoWarn>$(NoWarn);CS1591</NoWarn>")));
+    write("A/A.csproj", proj(pg("<TargetFramework>net8.0</TargetFramework>")));
+    expect(info().partial).toBeUndefined();
+  });
+
+  it("marks a project partial when an unknown property reaches an output: a Version, or a display property through another property", () => {
+    write("A/A.csproj", proj(ig('<PackageReference Include="P" Version="$(Unknown)" />')));
+    expect(info().partial).toEqual(["unresolved MSBuild property: $(Unknown)"]);
+    write("B/B.csproj", proj(pg("<TF>$(Missing)</TF><TargetFramework>$(TF)</TargetFramework>")));
+    expect(info("B/B.csproj").partial?.[0]).toContain("unresolved MSBuild property");
+  });
+
+  it("keeps a late-Import walk inside the budget and the 50-file cap: 20x20x20 tree, 100 projects (conflict = the note)", () => {
+    const imports = (names: string[]) => names.map((name) => `<Import Project="${name}" />`).join("");
+    const names = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index}.props`);
+    const l1 = names("a", 20);
+    const l2 = names("b", 400);
+    const l3 = names("c", 8000);
+    write("Directory.Build.props", props(`${pg("<Own>1</Own>")}${imports(l1)}`));
+    for (const [index, name] of l1.entries()) write(name, props(imports(l2.slice(index * 20, index * 20 + 20))));
+    for (const [index, name] of l2.entries()) write(name, props(imports(l3.slice(index * 20, index * 20 + 20))));
+    for (const name of l3) write(name, props(pg("<Own>2</Own>")));
+    const projects = Array.from({ length: 100 }, (_, index) => `P${index}/P${index}.csproj`);
+    for (const file of projects) write(file, proj());
+    const started = Date.now();
+    const { run, facts } = counterRun(projects, ["Directory.Build.props", ...l1, ...l2, ...l3]);
+    expect(run.used).toBeLessThanOrEqual(EVAL_BUDGET);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(facts[0].partial).toContain("import position ignored in Directory.Build.props");
+  }, 60_000);
+
+  it("a tripped budget inside the late-Import walk answers conflict, not 'no conflict'", () => {
+    write("deep.props", props(pg("<Never>1</Never>")));
+    write("Directory.Build.props", props(`${pg("<Own>1</Own>")}<Import Project="deep.props" />`));
+    write("A/A.csproj", proj());
+    // the first file takes the only unit, its property trips the budget
+    const { facts } = counterRun(["A/A.csproj"], ["Directory.Build.props", "deep.props"], 1);
+    expect(facts[0].partial?.some((note) => note.includes("import position ignored"))).toBe(true);
+  });
+
+  it("normalizes the props file names of a run (backslashes from a Windows walk)", () => {
+    write("Directory.Build.props", props(pg("<OutputType>Exe</OutputType>")));
+    write("src/A/A.csproj", proj());
+    const { facts } = counterRun(["src/A/A.csproj"], ["Directory.Build.props".replace("/", "\\")]);
+    expect(facts[0].outputType).toBe("Exe");
+    const { run } = counterRun(["src/A/A.csproj"], ["sub\\Directory.Build.props"]);
+    expect(run.names.get("sub/directory.build.props")).toBe("sub/Directory.Build.props");
+  });
+
   it("resolves $(MSBuildProjectDirectory) and $(MSBuildProjectName) per project; a missing Exists() import is a silent skip", () => {
     const cond = (path: string) => `<Import Project="${path}" Condition="Exists('${path}')" />`;
     write("Directory.Build.props", props(`${cond("$(MSBuildProjectDirectory)/Version.props")}${cond("$(MSBuildThisFileDirectory)artifacts/versions/$(MSBuildProjectName).props")}`));

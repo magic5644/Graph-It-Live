@@ -7,6 +7,7 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import { normalizePath } from "../../shared/path";
 import type { DotnetPackage, DotnetProjectInfo, DotnetProjectProperty, DotnetVersionSource } from "../../shared/architecture-model";
 import {
   ancestorsOf,
@@ -294,7 +295,7 @@ export function createEvalRun(input: EvalInput): EvalRun {
     root: input.root,
     budget: input.budget,
     warn: input.warn,
-    names: new Map(input.propsFiles.map((file) => [file.toLowerCase(), file])),
+    names: new Map(input.propsFiles.map((file) => [normalizePath(file).toLowerCase(), normalizePath(file)])),
     truncated: input.truncated,
     files: new Map(),
     imports: new Map(),
@@ -548,7 +549,12 @@ const nextOpen = (value: string, at: number, dollars: number) => (dollars >= MAX
  * `$(Name)` for a property of the chain or one of the two reserved names; anything else stays as written and is reported
  * (environment, `$([...])`, `@(`, `%(`). The result never passes 1024 characters, whatever the input: appending stops there.
  */
-export function expand(value: string, ctx: Expander): string {
+export function expand(value: string, caller: Expander): string {
+  let reported = false;
+  const ctx: Expander = { ...caller, unresolved: (text) => {
+    reported = true;
+    caller.unresolved(text);
+  } };
   let out = "";
   let at = 0;
   let dollars = 0;
@@ -572,19 +578,21 @@ export function expand(value: string, ctx: Expander): string {
     if (piece.text.length > fits) ctx.cut();
     at = piece.next;
   }
-  const call = /[@%]\(/.exec(out);
-  if (call !== null) ctx.unresolved(out.slice(call.index, call.index + 40));
+  // A bag value kept as written (`$(X)` assigned while quiet) is not substituted again: it still counts when it reaches here.
+  const left = (reported ? /[@%]\(/ : /\$\(|[@%]\(/).exec(out);
+  if (left !== null) ctx.unresolved(out.slice(left.index, left.index + 40));
   return out.slice(0, MAX_VALUE);
 }
 
-function expanderFor(state: ProjectState, rel: string): (value: string) => string {
+/** `quiet`: a property no output reads is never reported; the bag keeps `$(X)` as written and the output that reads it reports. */
+function expanderFor(state: ProjectState, rel: string, quiet = false): (value: string) => string {
   const folder = dirOf(rel);
   const ctx: Expander = {
     bag: state.bag,
     skipped: state.skipped,
     project: state.name,
     dir: folder === "" ? "./" : `${folder}/`,
-    unresolved: (text) => addKind(state, "unresolved", text),
+    unresolved: quiet ? () => undefined : (text) => addKind(state, "unresolved", text),
     cut: () => addKind(state, "cap", rel),
   };
   return (value) => expand(value, ctx);
@@ -662,26 +670,29 @@ const itemKey = (item: ItemDecl): string | undefined => {
   return id === undefined ? undefined : `${item.kind}:${id.trim().toLowerCase()}`;
 };
 
-/** Every property name and item key declared by the imported tree of `imports` (each file once, depth-bounded). */
-function treeNames(state: ProjectState, imports: ResolvedImports): { props: Set<string>; items: Set<string> } {
+/**
+ * Every property name and item key declared by the imported tree of `imports` (each file once, depth-bounded). Each file and
+ * each name costs budget; past MAX_PROPS_PER_PROJECT files or a tripped budget it returns undefined (treated as a conflict: the safe side).
+ */
+function treeNames(state: ProjectState, imports: ResolvedImports): { props: Set<string>; items: Set<string> } | undefined {
   const names = { props: new Set<string>(), items: new Set<string>() };
   const seen = new Set<string>();
-  const walk = (targets: ResolvedImports["targets"], depth: number): void => {
+  const add = (set: Set<string>, name: string): boolean => spend(state) && (set.add(name), true);
+  const walk = (targets: ResolvedImports["targets"], depth: number): boolean => {
     for (const target of targets) {
       if (seen.has(target.rel) || depth > MAX_IMPORT_DEPTH) continue;
+      if (seen.size >= MAX_PROPS_PER_PROJECT || !spend(state)) return false;
       seen.add(target.rel);
       const loaded = load(state.run, target.rel);
       if (loaded === undefined || !("build" in loaded)) continue;
-      for (const prop of loaded.build.properties) names.props.add(prop.name);
-      for (const item of loaded.build.items) {
-        const key = itemKey(item);
-        if (key !== undefined) names.items.add(key);
-      }
-      walk(importsOf(state, target.rel, loaded.build).targets, depth + 1);
+      if (!loaded.build.properties.every((prop) => add(names.props, prop.name))) return false;
+      const keys = loaded.build.items.map(itemKey).filter((key) => key !== undefined);
+      if (!keys.every((key) => add(names.items, key))) return false;
+      if (!walk(importsOf(state, target.rel, loaded.build).targets, depth + 1)) return false;
     }
+    return true;
   };
-  walk(imports.targets, 1);
-  return names;
+  return walk(imports.targets, 1) ? names : undefined;
 }
 
 /**
@@ -693,6 +704,7 @@ function lateConflict(state: ProjectState, build: BuildFile, imports: ResolvedIm
   if (late.length === 0) return false;
   for (const target of late) {
     const names = treeNames(state, { targets: [target], problems: [] });
+    if (names === undefined) return true;
     const { propsBefore, itemsBefore } = target.decl;
     if (build.properties.slice(0, propsBefore).some((prop) => names.props.has(prop.name))) return true;
     if (build.items.slice(0, itemsBefore).some((item) => names.items.has(itemKey(item) ?? ""))) return true;
@@ -740,7 +752,8 @@ function orderOf(state: ProjectState, build: BuildFile): Ordered[] {
 
 const DISPLAY = new Set(["targetframework", "targetframeworks", "outputtype", "rootnamespace", "assemblyname", CPM]);
 
-function applyProperty(state: ProjectState, prop: PropertyDecl, rel: string, expandIn: (value: string) => string): void {
+function applyProperty(state: ProjectState, prop: PropertyDecl, rel: string, loud: (value: string) => string, quiet: (value: string) => string): void {
+  const expandIn = DISPLAY.has(prop.name) ? loud : quiet;
   if (prop.conditional) {
     state.skipped.add(prop.name);
     if (DISPLAY.has(prop.name)) state.conditional.set(prop.name, [...(state.conditional.get(prop.name) ?? []), expandIn(prop.value)]);
@@ -754,10 +767,11 @@ function applyProperty(state: ProjectState, prop: PropertyDecl, rel: string, exp
 /** Every unconditional assignment of the chain in order, against the bag so far. False when the budget ran out. */
 function evaluateProperties(state: ProjectState, order: readonly Ordered[]): boolean {
   for (const file of order) {
-    const expandIn = expanderFor(state, file.rel);
+    const loud = expanderFor(state, file.rel);
+    const quiet = expanderFor(state, file.rel, true);
     for (const prop of file.build.properties) {
       if (!spend(state)) return false;
-      applyProperty(state, prop, file.rel, expandIn);
+      applyProperty(state, prop, file.rel, loud, quiet);
     }
   }
   return true;
