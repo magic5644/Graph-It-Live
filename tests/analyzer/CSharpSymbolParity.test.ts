@@ -15,7 +15,7 @@ describe("C# unused-export parity (#912)", { timeout: 300_000 }, () => {
     expect(Object.keys(now)).toEqual(Object.keys(golden));
     expect(now).toEqual(golden);
     // The output is printed as is: the key order must not move either.
-    expect(JSON.stringify(now) === JSON.stringify(golden)).toBe(true);
+    expect(JSON.stringify(now)).toBe(JSON.stringify(golden));
     expect(Object.keys(golden)).toEqual(expect.arrayContaining(["generated/Big.cs", "generated/Long.cs"]));
   });
 });

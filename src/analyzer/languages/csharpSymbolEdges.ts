@@ -41,7 +41,7 @@ export function attributeUses(symbols: readonly SymbolInfo[], uses: readonly Sym
   for (const use of uses.toSorted((a, b) => a.line - b.line || a.column - b.column)) {
     if (use.module.includes(" | ")) continue;
     while (next < ordered.length && rangeOf(ordered[next])[0] <= use.line) stack.push(ordered[next++]);
-    while (stack.length > 0 && rangeOf(stack[stack.length - 1])[1] < use.line) stack.pop();
+    while (stack.length > 0 && rangeOf(stack.at(-1) as SymbolInfo)[1] < use.line) stack.pop();
     const source = innermost(stack, byId)?.id ?? `${filePath}:(file)`;
     const targetSymbolId = `${use.module}:${use.member ?? ""}`;
     const key = `${source}\0${targetSymbolId}`;

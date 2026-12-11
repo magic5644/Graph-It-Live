@@ -54,7 +54,7 @@ async function ofFixtures(): Promise<Record<string, unknown>> {
           result[`${name}/${file}`] = JSON.parse(JSON.stringify({ exported, unused }).replaceAll(root.replaceAll("\\", "/"), "<root>"));
         }
       } finally {
-        await spider.dispose();
+        await spider.dispose(); // NOSONAR: one workspace at a time
       }
     }
   } finally {

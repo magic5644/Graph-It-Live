@@ -161,7 +161,7 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
   const { rootDir, outputBudget = MAX_CSHARP_OUTPUT_BYTES } = options;
   const declaring = declaringNodes(root);
   assertNesting(root, (depth) => limitError("syntax nesting", depth, MAX_NESTING, filePath, rootDir), declaring);
-  const symbols: SymbolInfo[] = [];
+  const list = new SymbolList(filePath, rootDir, outputBudget);
   const supertypes = new Set<string>();
   const globalSupertypes = new Set<string>();
   const mainOwners = new Set<string>();
@@ -175,32 +175,6 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
     }
     return children;
   };
-  let overflow = 0;
-  let listed = 0;
-  let size = 0;
-  const add = (name: Node, declaration: Node, kind: string, category: SymbolInfo["category"], exported: boolean, extra: Partial<SymbolInfo> & { id: string }): SymbolInfo | undefined => {
-    const text = extra.name ?? name.text;
-    const fullName = extra.fullName;
-    const cost = text.length + extra.id.length + (extra.parentSymbolId?.length ?? 0) + (fullName?.length ?? 0) + SYMBOL_OVERHEAD;
-    const tooLong = text.length > MAX_CSHARP_NAME_CHARS ? ["symbol name length", text.length, MAX_CSHARP_NAME_CHARS] as const
-      : extra.id.length > MAX_CSHARP_ID_CHARS ? ["symbol id length", extra.id.length, MAX_CSHARP_ID_CHARS] as const
-        : (fullName?.length ?? 0) > MAX_CSHARP_ID_CHARS ? ["symbol full name length", fullName?.length ?? 0, MAX_CSHARP_ID_CHARS] as const
-          : size + cost > outputBudget ? ["analysis output size", size + cost, outputBudget] as const : undefined;
-    if (tooLong && exported) throw limitError(tooLong[0], tooLong[1], tooLong[2], filePath, rootDir);
-    if (tooLong || (!exported && listed >= MAX_CSHARP_SYMBOLS_PER_FILE)) {
-      overflow++;
-      return undefined;
-    }
-    if (!exported) listed++;
-    size += cost;
-    const symbol: SymbolInfo = {
-      // The key order of the exports is the one the unused-export output has always had (it is printed as is).
-      name: text, kind, category, isExported: exported, id: extra.id,
-      line: name.startPosition.row + 1, startLine: declaration.startPosition.row + 1, endLine: declaration.endPosition.row + 1, ...extra,
-    };
-    symbols.push(symbol);
-    return symbol;
-  };
   const visitType = (declaration: Node, owner: Owner | undefined, ns: string) => {
     const name = declaration.childForFieldName("name");
     const kind = typeKindOf(declaration.type);
@@ -211,11 +185,8 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
     const exported = (owner?.exported ?? true) && (words.includes("public") || owner?.implicitPublic === true);
     const id = owner ? `${owner.id}.${name.text}` : `${filePath}:${name.text}`;
     const decorated = isFrameworkAttributed(declaration, children) || owner?.decorated === true;
-    // The (scope, key) the declaration index stores the type under: an unnamed or missing part has none.
-    const parts = name.isMissing || declaration.isMissing ? null : nameParts(declaration, { name: name.text, children });
-    const scope = owner ? owner.fullName : ns;
-    const fullName = parts && scope !== undefined ? joinName(scope, parts.display) : undefined;
-    const type = add(name, declaration, kind[0], kind[1], exported, {
+    const fullName = typeFullName(declaration, name, children, owner ? owner.fullName : ns);
+    const type = list.add(name, declaration, kind[0], kind[1], exported, {
       id, ...(owner ? { parentSymbolId: owner.id } : {}), ...(decorated ? { isDecorated: true } : {}),
       ...(words.includes("partial") ? { partial: true as const } : {}), ...(fullName ? { fullName } : {}),
     });
@@ -229,16 +200,14 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
     const kind = memberKindOf(member.type);
     if (!kind) return;
     const words = modifierWords(member);
-    const hidden = ["private", "protected", "internal"].some((word) => words.includes(word));
-    const isConstructor = member.type === "constructor_declaration";
     const specifier = member.namedChildren.find((child) => child.type === "explicit_interface_specifier");
-    const exported = owner.exported && !isConstructor && !specifier && (words.includes("public") || (owner.implicitPublic && !hidden));
+    const exported = isExportedMember(member, owner, words, specifier !== undefined);
     const decorated = isFrameworkAttributed(member) || owner.decorated;
-    const isMethod = member.type === "method_declaration" || isConstructor;
+    const isMethod = member.type === "method_declaration" || member.type === "constructor_declaration";
     for (const name of memberNames(member)) {
       const written = specifier ? `${specifier.namedChildren.map(typeFromNodes).join("")}.${name.text}` : name.text;
       const isMain = member.type === "method_declaration" && !specifier && name.text === "Main" && words.includes("static");
-      const symbol = add(name, member, kind, isMethod ? "function" : "variable", exported, {
+      const symbol = list.add(name, member, kind, isMethod ? "function" : "variable", exported, {
         id: `${owner.id}.${written}`, name: written, parentSymbolId: owner.id,
         ...(decorated ? { isDecorated: true } : {}),
         ...(words.includes("override") ? { overrides: true } : {}),
@@ -260,9 +229,29 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
   visitScope(root, "");
   // Top-level statements are the program's entry: what the file declares runs with it.
   if (root.namedChildren.some((child) => child.type === "global_statement")) {
-    for (const symbol of symbols) symbol.entryPoint ??= "convention:main";
+    for (const symbol of list.symbols) symbol.entryPoint ??= "convention:main";
   }
   const declarations = declaring.filter((node) => Object.hasOwn(TYPE_DECLARATIONS, node.type));
+  const nameUses = nameUsesOf(root, declarations, childrenOf, supertypes, globalSupertypes);
+  list.assertFits(writtenLength(nameUses));
+  return { symbols: list.symbols, nameUses, ...(list.overflow > 0 ? { overflow: list.overflow } : {}) };
+}
+
+/** Whether a member is an export: of an exported type, public (interface members by default), not a constructor or an explicit implementation. */
+function isExportedMember(member: Node, owner: Owner, words: readonly string[], explicit: boolean): boolean {
+  if (!owner.exported || explicit || member.type === "constructor_declaration") return false;
+  const hidden = ["private", "protected", "internal"].some((word) => words.includes(word));
+  return words.includes("public") || (owner.implicitPublic && !hidden);
+}
+
+/** The namespace-qualified name the declaration index stores a type under; none for an unnamed or missing one. */
+function typeFullName(declaration: Node, name: Node, children: readonly Node[], scope: string | undefined): string | undefined {
+  const parts = name.isMissing || declaration.isMissing ? null : nameParts(declaration, { name: name.text, children });
+  return parts && scope !== undefined ? joinName(scope, parts.display) : undefined;
+}
+
+/** The names a file writes (ADR-699): bare and member uses, the supertypes its types read bare, the types it declares. */
+function nameUsesOf(root: Node, declarations: readonly Node[], childrenOf: (node: Node) => Node[], supertypes: Set<string>, globalSupertypes: Set<string>): NameUses {
   // Every type of the file reads its supertypes' members bare; a `partial` type reads its other parts' members bare.
   const types: string[] = [];
   for (const declaration of declarations) {
@@ -277,17 +266,68 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
   for (const name of root.descendantsOfType("attribute").map((attribute) => attribute.childForFieldName("name")?.text.split(".").at(-1) ?? "")) {
     if (name && !name.endsWith("Attribute")) bare.add(`${name}Attribute`);
   }
-  const nameUses: NameUses = {
+  return {
     bare: [...bare], members: [...members], supertypes: [...supertypes], types: [...new Set(types)],
     ...(globalSupertypes.size > 0 ? { globalSupertypes: [...globalSupertypes] } : {}),
   };
-  const written = [nameUses.bare, nameUses.members, nameUses.supertypes, nameUses.types ?? [], nameUses.globalSupertypes ?? []].reduce((sum, names) => sum + names.reduce((n, name) => n + name.length + 1, 0), 0);
-  if (size + written > outputBudget) throw limitError("analysis output size", size + written, outputBudget, filePath, rootDir);
-  return { symbols, nameUses, ...(overflow > 0 ? { overflow } : {}) };
+}
+
+/** Code units the name lists add to the output. */
+function writtenLength(uses: NameUses): number {
+  const lists = [uses.bare, uses.members, uses.supertypes, uses.types ?? [], uses.globalSupertypes ?? []];
+  return lists.reduce((sum, names) => sum + names.reduce((n, name) => n + name.length + 1, 0), 0);
 }
 
 /** Bytes a listed symbol costs besides its strings (kind, category, flags, numbers). */
 const SYMBOL_OVERHEAD = 48;
+
+/**
+ * The symbols of one file, bounded. A non-exported symbol over a cap is not listed and counted in `overflow`; an exported
+ * symbol over a length or size cap is an error (the exports are never dropped, so the unused-export check cannot move).
+ */
+class SymbolList {
+  readonly symbols: SymbolInfo[] = [];
+  overflow = 0;
+  private listed = 0;
+  private size = 0;
+
+  constructor(private readonly filePath: string, private readonly rootDir: string | undefined, private readonly budget: number) {}
+
+  add(name: Node, declaration: Node, kind: string, category: SymbolInfo["category"], exported: boolean, extra: Partial<SymbolInfo> & { id: string }): SymbolInfo | undefined {
+    const text = extra.name ?? name.text;
+    const cost = text.length + extra.id.length + (extra.parentSymbolId?.length ?? 0) + (extra.fullName?.length ?? 0) + SYMBOL_OVERHEAD;
+    const exceeded = this.exceeded(text, extra, cost);
+    if (exceeded && exported) throw limitError(exceeded[0], exceeded[1], exceeded[2], this.filePath, this.rootDir);
+    if (exceeded || (!exported && this.listed >= MAX_CSHARP_SYMBOLS_PER_FILE)) {
+      this.overflow++;
+      return undefined;
+    }
+    if (!exported) this.listed++;
+    this.size += cost;
+    const { id, ...rest } = extra;
+    const symbol: SymbolInfo = {
+      // The key order of the exports is the one the unused-export output has always had (it is printed as is).
+      name: text, kind, category, isExported: exported, id,
+      line: name.startPosition.row + 1, startLine: declaration.startPosition.row + 1, endLine: declaration.endPosition.row + 1, ...rest,
+    };
+    this.symbols.push(symbol);
+    return symbol;
+  }
+
+  /** The cap a symbol is over, as `[what, value, cap]`. */
+  private exceeded(text: string, extra: Partial<SymbolInfo> & { id: string }, cost: number): readonly [string, number, number] | undefined {
+    const fullName = extra.fullName?.length ?? 0;
+    if (text.length > MAX_CSHARP_NAME_CHARS) return ["symbol name length", text.length, MAX_CSHARP_NAME_CHARS];
+    if (extra.id.length > MAX_CSHARP_ID_CHARS) return ["symbol id length", extra.id.length, MAX_CSHARP_ID_CHARS];
+    if (fullName > MAX_CSHARP_ID_CHARS) return ["symbol full name length", fullName, MAX_CSHARP_ID_CHARS];
+    return this.size + cost > this.budget ? ["analysis output size", this.size + cost, this.budget] : undefined;
+  }
+
+  /** The rest of the output (the name lists) has no listing to drop: over the budget it is an error. */
+  assertFits(rest: number): void {
+    if (this.size + rest > this.budget) throw limitError("analysis output size", this.size + rest, this.budget, this.filePath, this.rootDir);
+  }
+}
 
 /** `using static A.U;`: the file reads U's members bare, as a subtype would; `global using static`, every file. */
 function staticUsing(node: Node, supertypes: Set<string>, globalSupertypes: Set<string>): void {

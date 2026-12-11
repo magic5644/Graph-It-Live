@@ -4,7 +4,7 @@ import { attributeUses } from "../languages/csharpSymbolEdges";
 import {
   MAX_CSHARP_EDGES_PER_FILE, MAX_PARTS_PER_TYPE, MAX_TARGET_FILES_PER_REQUEST, limitError,
 } from "../languages/csharpLimits";
-import { parseFullName } from "../languages/csharpTypeIndex";
+import { parseFullName, type FullName } from "../languages/csharpTypeIndex";
 import type { LanguageService } from "../LanguageService";
 import type { SymbolGraph } from "../cache/SymbolAnalysisCache";
 import { SpiderError, SpiderErrorCode, normalizePath, type SymbolDependency, type SymbolInfo } from "../types";
@@ -41,6 +41,13 @@ export interface CSharpSymbolDeps {
 
 const typeKey = (scope: string, key: string): string => `${scope}\0${key}`;
 
+/** The id of what a use names in one target file: the member the type declares, else the type; undefined when the file declares no such type. */
+function symbolNamed(declared: TargetTypes | undefined, name: FullName, member: string): string | undefined {
+  const type = declared?.types.get(typeKey(name.scope, name.key));
+  if (!declared || !type) return undefined;
+  return member && declared.members.has(`${type.id}\0${member}`) ? `${type.id}.${member}` : type.id;
+}
+
 /** The symbol graph of a `.cs` file: its symbols, and one edge per (symbol, type or member it uses) to the files declaring them. */
 export class CSharpSymbolGraph {
   constructor(private readonly deps: CSharpSymbolDeps) {}
@@ -76,10 +83,8 @@ export class CSharpSymbolGraph {
       if (!name) continue;
       const member = placeholder.targetSymbolId.slice(module.length + 1);
       for (const file of filesOf.get(module) ?? []) {
-        const types = declared.get(file);
-        const type = types?.types.get(typeKey(name.scope, name.key));
-        if (!types || !type) continue;
-        const targetSymbolId = member && types.members.has(`${type.id}\0${member}`) ? `${type.id}.${member}` : type.id;
+        const targetSymbolId = symbolNamed(declared.get(file), name, member);
+        if (targetSymbolId === undefined) continue;
         const id = `${placeholder.sourceSymbolId}\0${targetSymbolId}\0${file}`;
         if (edges.has(id)) continue;
         // Counted while expanding: the walk stops at the cap, it never builds the whole list first.
@@ -98,12 +103,12 @@ export class CSharpSymbolGraph {
   }
 
   private targetOf(file: string, source: string, request: SymbolRequest): Promise<TargetTypes> {
-    let target = request.targets.get(file);
-    if (target) return target;
+    const known = request.targets.get(file);
+    if (known !== undefined) return known;
     if (request.targets.size >= MAX_TARGET_FILES_PER_REQUEST) {
       throw limitError("target files read", request.targets.size + 1, MAX_TARGET_FILES_PER_REQUEST, source, this.deps.rootDir());
     }
-    target = this.readTarget(file);
+    const target = this.readTarget(file);
     request.targets.set(file, target);
     return target;
   }
