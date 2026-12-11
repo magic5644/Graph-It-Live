@@ -56,7 +56,7 @@ export function formatToolResponse<T>(
     } else if (toolName === 'graphitlive_query_natural_language' && isQueryToonResult(publicResponse.data)) {
       formatted = { content: formatQueryAsToon(publicResponse.data) };
     } else {
-      formatted = formatDataAsToon(publicResponse.data, inferObjectNameFromResponse(publicResponse), toolName);
+      formatted = formatDataAsToon(flattenDotnetPackages(publicResponse.data), inferObjectNameFromResponse(publicResponse), toolName);
     }
     // graph_context already reports its own errors and freshness.
     text = toolName === 'graphitlive_graph_context'
@@ -75,6 +75,21 @@ export function formatToolResponse<T>(
     // MCP clients read isError, not structuredContent.success, to detect failures.
     ...(publicResponse.success ? {} : { isError: true as const }),
   };
+}
+
+/**
+ * A nested object array would land in one TOON cell as an unreadable JSON blob: the NuGet packages of the .NET
+ * projects (explore_architecture `dotnetProjects`, generate_codemap `projects`) become their own flat `dotnetPackages`
+ * section, one row per package with its project (#896). Any other data passes through unchanged.
+ */
+function flattenDotnetPackages(data: unknown): unknown {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return data;
+  const record = data as Record<string, unknown>;
+  const key = ['dotnetProjects', 'projects'].find((name) => Array.isArray(record[name]) && (record[name] as { packages?: unknown }[]).some((project) => Array.isArray(project?.packages)));
+  if (key === undefined) return data;
+  const projects = record[key] as { file: string; packages: object[] }[];
+  const packages = projects.flatMap(({ file, packages: rows }) => (Array.isArray(rows) ? rows : []).map((row) => ({ project: file, ...row })));
+  return { ...record, [key]: projects.map(({ packages: _rows, ...project }) => project), dotnetPackages: packages };
 }
 
 /**
