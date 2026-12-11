@@ -9,12 +9,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { cli, main } from '../../scripts/aidd-hook.mjs';
-import { run } from '../../scripts/aidd-state.mjs';
+import { PREPUSH_CHECKS, run } from '../../scripts/aidd-state.mjs';
 
 let dir: string;
 let agentsDir: string;
 const HEAD = 'a'.repeat(40);
-const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: {} });
+const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: Object.fromEntries(PREPUSH_CHECKS.map((name) => [name, { ok: true }])) });
 const state = (...args: string[]) => run(args, (file) => (file === 'green.json' ? GREEN : ''), { head: () => HEAD, commitsSince: () => 0 });
 const agentCall = (subagent_type: string) => JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type, prompt: 'x' } });
 const bash = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
@@ -59,6 +59,15 @@ describe('agent hook', () => {
     expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).code).toBe(0);
     expect(main('agent', agentCall('Explore'), { agentsDir }).code).toBe(0);
     expect(main('agent', JSON.stringify({ tool_input: {} }), { agentsDir }).code).toBe(0);
+  });
+
+  it('allows two agents started on the same step in parallel', () => {
+    writeFileSync(path.join(agentsDir, 'nathan-security-analyst.md'), '---\nname: nathan-security-analyst\n---\n');
+    state('start', '42', 'bugfix');
+    state('begin', '42', 'diagnose', 'lucas-analyzer-developer');
+    state('begin', '42', 'diagnose', 'nathan-security-analyst');
+    expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).code).toBe(0);
+    expect(main('agent', agentCall('nathan-security-analyst'), { agentsDir }).code).toBe(0);
   });
 
   it('ignores corrupt state files when checking', () => {

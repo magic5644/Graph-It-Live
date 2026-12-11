@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { listOpen, load } from './aidd-state.mjs';
+import { listOpen, load, runningAgents } from './aidd-state.mjs';
 
 const STATE = 'node scripts/aidd-state.mjs';
 
@@ -20,7 +20,7 @@ function openStates() {
 export function checkAgent(input, agentsDir) {
   const agent = input.tool_input?.subagent_type;
   if (!agent || !existsSync(path.join(agentsDir, `${agent}.md`))) return null; // not an AIDD agent
-  if (openStates().some((state) => state.running?.agent === agent)) return null;
+  if (openStates().some((state) => runningAgents(state).some((entry) => entry.agent === agent))) return null;
   const open = listOpen().filter((item) => !item.corrupt).map((item) => `${item.id} (next: ${item.next})`).join(', ') || 'none';
   return `AIDD agent ${agent} has no started step. Run "${STATE} begin <id> <step> ${agent}" first. Open items: ${open}.`;
 }

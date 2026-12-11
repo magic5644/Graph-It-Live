@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, coverageFailures, gateThreshold, needsE2e, newCodeIssues, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, coverageFailures, gateThreshold, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('gateThreshold', () => {
   it('reads fail-on-risk from the workflow, quoted or not', () => {
@@ -62,7 +62,7 @@ describe('windowsIllegalLines', () => {
   });
 });
 
-describe('addedLines and newCodeIssues', () => {
+describe('addedLines and newIssues', () => {
   const diff = ['+++ b/src/a.ts', '@@ -3,2 +3,0 @@', '-old', '-old', '@@ -9 +7,2 @@', '+one', '+two', '+++ b/src/b.ts', '@@ -0,0 +1 @@', '+first'].join('\n');
 
   it('numbers added lines in the new file across hunks and files', () => {
@@ -73,10 +73,22 @@ describe('addedLines and newCodeIssues', () => {
     ]);
   });
 
-  it('keeps only issues on added lines, whatever field carries the line', () => {
-    const issues = [{ textRange: { startLine: 7 } }, { startLine: 8 }, { textRange: { startLine: 3 } }, {}];
-    expect(newCodeIssues(issues, new Set([7, 8]))).toEqual(issues.slice(0, 2));
-    expect(newCodeIssues(issues, new Set())).toEqual([]);
+  it('keeps issues the base version did not have, matched by rule and line text', () => {
+    const base = 'function f() {\n  var a = 1;\n  return a;\n}';
+    const head = '// moved down\nfunction f() {\n  var a = 1;\n  if (a) { a++; }\n  return a;\n}';
+    const baseIssues = [{ ruleKey: 'S3504', textRange: { startLine: 2 } }];
+    const moved = { ruleKey: 'S3504', textRange: { startLine: 3 } };
+    const complexity = { ruleKey: 'S3776', textRange: { startLine: 2 } };
+    expect(newIssues([moved, complexity], head, baseIssues, base)).toEqual([complexity]);
+  });
+
+  it('counts repeated issues and reads the line from either field', () => {
+    const base = 'var a;\nvar b;';
+    const head = 'var a;\nvar a;\nvar b;';
+    const issues = [{ rule: 'S3504', startLine: 1 }, { rule: 'S3504', startLine: 2 }, { rule: 'S3504', startLine: 3 }];
+    expect(newIssues(issues, head, [{ rule: 'S3504', startLine: 1 }, { rule: 'S3504', startLine: 2 }], base)).toEqual([issues[1]]);
+    expect(newIssues(issues, head, [], '')).toEqual(issues);
+    expect(newIssues([{ ruleKey: 'S1' }], 'x', [{ ruleKey: 'S1' }], '')).toEqual([]);
   });
 });
 
@@ -99,5 +111,18 @@ describe('needsE2e', () => {
       'tests/vscode-e2e/suite/x.test.ts',
       'src/analyzer/SpiderBuilder.ts',
     ]);
+  });
+});
+
+describe('parseOptions', () => {
+  it('reads base, report, only and skips', () => {
+    expect(parseOptions(['--only', 'sonar,review', '--skip', 'e2e=later'])).toEqual({ base: 'origin/main', report: undefined, only: ['sonar', 'review'], skips: { e2e: 'later' } });
+    expect(parseOptions(['--base', 'main', '--report', 'r.json'])).toMatchObject({ base: 'main', report: 'r.json', only: undefined, skips: {} });
+  });
+
+  it('refuses an unknown check, a partial report and a skip without reason', () => {
+    expect(() => parseOptions(['--only', 'sonr'])).toThrow('unknown check sonr');
+    expect(() => parseOptions(['--only', 'sonar', '--report', 'r.json'])).toThrow('drop --report');
+    expect(() => parseOptions(['--skip', 'e2e'])).toThrow('--skip e2e needs a reason');
   });
 });

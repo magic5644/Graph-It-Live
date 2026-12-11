@@ -77,14 +77,27 @@ function expectNext(state, step) {
   if (next !== step) throw new AiddError(`Out of order: next step of ${state.id} is "${next}", not "${step}".`);
 }
 
+// Agents running now. Several agents may run one step in parallel (reviews); a state written before
+// that stored a single object.
+export function runningAgents(state) {
+  if (!state.running) return [];
+  return Array.isArray(state.running) ? state.running : [state.running];
+}
+
 export function begin(state, step, agent) {
   expectNext(state, step);
-  state.running = { step, agent, at: now() };
+  state.running = [...runningAgents(state).filter((entry) => entry.agent !== agent), { step, agent, at: now() }];
   log(state, 'begin', `${step} ${agent}`);
 }
 
+const stopRunning = (state, step) => {
+  state.running = runningAgents(state).filter((entry) => entry.step !== step);
+};
+
 // checks (after implementation) and pr (the commit pushed) pass only on a green scripts/aidd-prepush.mjs report for HEAD.
 export const PREPUSH_STEPS = new Set(['checks', 'pr']);
+// Every check of scripts/aidd-prepush.mjs: a report missing one (a --only run) cannot complete a step.
+export const PREPUSH_CHECKS = ['review', 'coverage', 'sonar', 'windows', 'e2e'];
 
 export function verifyPrepush(state, step, artifacts, readText, head) {
   const file = artifacts.prepush;
@@ -96,6 +109,8 @@ export function verifyPrepush(state, step, artifacts, readText, head) {
     throw new AiddError(`Pre-push report ${file} unreadable (${error.message}).`);
   }
   const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
+  const missing = PREPUSH_CHECKS.filter((name) => !report.checks?.[name]);
+  if (missing.length > 0) throw new AiddError(`Pre-push report ${file} misses checks: ${missing.join(', ')}. Run every check (no --only).`);
   if (!report.ok || failed.length > 0) throw new AiddError(`Pre-push report ${file} has failed checks: ${failed.join(', ') || 'ok is false'}.`);
   if (report.head !== head) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
 }
@@ -109,7 +124,7 @@ export function complete(state, step, artifacts = {}, repo = null) {
   if (repo && step === 'ci' && state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
   state.done.push(step);
   Object.assign(state.artifacts, artifacts);
-  state.running = null;
+  stopRunning(state, step);
   log(state, 'done', step);
   closeWhenFinished(state);
 }
@@ -119,6 +134,7 @@ export function skip(state, step, reason) {
   if (!OPTIONAL_STEPS.has(step)) throw new AiddError(`"${step}" is mandatory and cannot be skipped.`);
   if (!reason) throw new AiddError('A skip needs --reason.');
   state.done.push(step);
+  stopRunning(state, step);
   state.skipped[step] = reason;
   log(state, 'skip', `${step}: ${reason}`);
   closeWhenFinished(state);
@@ -161,7 +177,7 @@ export function round(state, step, reason = '') {
   if (step === 'ci') state.ciFixes += 1;
   else state.totalRounds += 1;
   rewind(state, target);
-  state.running = null;
+  state.running = [];
   log(state, 'round', reason ? `${step} → ${target}: ${reason}` : `${step} → ${target}`);
   return target;
 }
@@ -174,7 +190,22 @@ export function retier(state, tier) {
   }
   const kept = state.done.filter((step) => WORKFLOWS[tier].includes(step) && ['branch', 'diagnose', 'classify'].includes(step));
   log(state, 'retier', `${state.tier} → ${tier}`);
-  Object.assign(state, { tier, done: kept, tierChanges: state.tierChanges + 1, running: null });
+  Object.assign(state, { tier, done: kept, tierChanges: state.tierChanges + 1, running: [] });
+}
+
+// A step recorded done by mistake: reopen it and every later step. Not a correction round, so no bound.
+export function undo(state, step) {
+  if (state.closed) throw new AiddError(`${state.id} is closed.`);
+  if (!state.done.includes(step)) throw new AiddError(`"${step}" is not done on ${state.id}.`);
+  if (isGate(step)) throw new AiddError(`${step} is a human decision: reject it with "gate ${state.id} ${step} reject".`);
+  const reopened = state.done.slice(state.done.indexOf(step));
+  rewind(state, step);
+  // A reopened gate needs a new human decision: the merge hook reads state.gates.
+  for (const name of reopened) {
+    delete state.skipped[name];
+    delete state.gates[name];
+  }
+  log(state, 'undo', reopened.join(', '));
 }
 
 export function override(state) {
@@ -183,10 +214,11 @@ export function override(state) {
 }
 
 export function recordHandoff(state, agent, text) {
-  const missing = HANDOFF_FIELDS.filter((field) => !new RegExp(`^${field}:`, 'm').test(text));
+  // A field may name its target before the colon: "ACTION (lucas): ...".
+  const missing = HANDOFF_FIELDS.filter((field) => !new RegExp(String.raw`^${field}(?: \([^)\n]*\))?:`, 'm').test(text));
   const format = HANDOFF_FIELDS.map((field) => field + ': ...').join(' / ');
   if (missing.length > 0) throw new AiddError(`Handoff misses: ${missing.join(', ')}. Format: ${format}.`);
-  const priorLines = (/^PRIOR OUTPUTS:([\s\S]*?)^ACTION:/m.exec(text)?.[1] ?? '').split('\n').filter((line) => line.trim()).length;
+  const priorLines = (/^PRIOR OUTPUTS(?: \([^)\n]*\))?:([\s\S]*?)^ACTION(?: \([^)\n]*\))?:/m.exec(text)?.[1] ?? '').split('\n').filter((line) => line.trim()).length;
   if (priorLines > 2) throw new AiddError('PRIOR OUTPUTS holds at most two lines: point to artifacts instead of pasting output.');
   state.handoffs[agent] = { at: now(), text: text.trim() };
   log(state, 'handoff', agent);
@@ -197,12 +229,21 @@ function closeWhenFinished(state) {
   if (!nextStep(state)) close(state);
 }
 
-export function close(state) {
+// A reason closes an item with steps left (abandoned, superseded or split into other items).
+export function close(state, reason) {
   if (state.closed) return;
   const next = nextStep(state);
-  if (next) throw new AiddError(`${state.id} still has step "${next}" to do.`);
+  if (next && !reason) throw new AiddError(`${state.id} still has step "${next}" to do: finish it, or abandon it with "close ${state.id} --reason <text>".`);
   state.closed = true;
-  log(state, 'close');
+  state.running = [];
+  log(state, next ? 'abandon' : 'close', reason ?? '');
+}
+
+function interruptedText(state) {
+  const running = runningAgents(state);
+  if (running.length === 0) return null;
+  const list = running.map((entry) => `${entry.step} (${entry.agent}) since ${entry.at}`).join(', ');
+  return `${list}: if no agent is working on it now, check the branch with git status, then rerun it with a fresh agent`;
 }
 
 export function summary(state) {
@@ -214,7 +255,7 @@ export function summary(state) {
     closed: state.closed,
     next,
     nextIsHumanGate: next ? isGate(next) : false,
-    interrupted: state.running ? `${state.running.step} (${state.running.agent}) was running at ${state.running.at}: check the branch with git status, then rerun it with a fresh agent` : null,
+    interrupted: interruptedText(state),
     done: state.done,
     skipped: state.skipped,
     rounds: state.rounds,
@@ -263,7 +304,7 @@ export function listOpen() {
     .flatMap((name) => {
       try {
         const state = load(name.slice(0, -5));
-        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), interrupted: Boolean(state.running), updatedAt: state.updatedAt }];
+        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), interrupted: runningAgents(state).length > 0, updatedAt: state.updatedAt }];
       } catch (error) {
         return [{ id: name.slice(0, -5), corrupt: error.message }];
       }
@@ -279,14 +320,18 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   start <id> <tier> [--parent <id>]     tiers: ${Object.keys(WORKFLOWS).join(', ')}
   status [<id>]                         no id: list open items (resume after a stop or crash)
   begin <id> <step> <agent>             mark a step running before invoking its agent
+                                        (again for each agent running the same step in parallel)
   done <id> <step> [--artifact k=path]  complete the next step ("checks" and "pr" need --artifact prepush=<aidd-prepush report>)
+  undo <id> <step>                      reopen a step recorded done by mistake, and every later step (no round counted)
   skip <id> <step> --reason <text>      skip an optional step
   gate <id> <GATE-n> approve|reject     record the human decision
-  round <id> <step> [--reason <text>]   a check, review or devil blocked: rewind (bounded)
+  round <id> <step> [--reason <text>]   <step> = the step whose check, review or devil blocked (not the step to
+                                        redo): rewinds to the step to redo, printed as "redo", and counts a round
   retier <id> <tier>                    change tier once
   override <id>                         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
-  close <id>                            all steps done (the last done, skip or gate approve closes it already)`;
+  close <id> [--reason <text>]          all steps done (the last done, skip or gate approve closes it already);
+                                        with a reason, abandon an item that still has steps (superseded, split)`;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim(); // NOSONAR: S4036, git from the developer's PATH by design
 const gitRepo = {
@@ -313,9 +358,10 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
     gate: () => gate(state, rest[0], rest[1]),
     round: () => round(state, rest[0], option(rest, '--reason')),
     retier: () => retier(state, rest[0]),
+    undo: () => undo(state, rest[0]),
     override: () => override(state),
     handoff: () => recordHandoff(state, rest[0], readText(rest[1])),
-    close: () => close(state),
+    close: () => close(state, option(rest, '--reason')),
   };
   if (!actions[command]) throw new AiddError(USAGE);
   try {
@@ -326,9 +372,19 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
   return summary(state);
 }
 
+export function briefLine(command, s) {
+  let next = 'closed';
+  if (!s.closed) next = s.nextIsHumanGate ? `${s.next} (human gate)` : s.next;
+  const redo = command === 'round' ? `; redo from ${s.next}` : '';
+  return `${s.id} [${s.tier}] ${command} ok${redo}; next: ${next}; rounds ${s.totalRounds}, CI fixes ${s.ciFixes}`;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   try {
-    console.log(JSON.stringify(run(process.argv.slice(2)), null, 2));
+    const argv = process.argv.slice(2);
+    const result = run(argv);
+    // status prints the whole state; a change prints one line, so a handoff never echoes back into the chat.
+    console.log(argv[0] === 'status' ? JSON.stringify(result, null, 2) : briefLine(argv[0], result));
   } catch (error) {
     console.error(error.message);
     process.exit(error instanceof AiddError ? error.code : 1);
