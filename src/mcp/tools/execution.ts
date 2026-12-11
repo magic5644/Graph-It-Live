@@ -1,3 +1,4 @@
+import { unsupportedSymbolSurface } from "../../analyzer/Spider";
 import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
@@ -18,6 +19,8 @@ export async function executeTraceFunctionExecution(
   const spider = workerState.getSpider();
   const config = workerState.getConfig();
   await validateFileExists(filePath);
+  const unsupported = unsupportedSymbolSurface(filePath, "trace");
+  if (unsupported) throw new Error(unsupported);
 
   // An unknown symbol traces to an empty chain: tell it apart from a function that calls nothing.
   const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);

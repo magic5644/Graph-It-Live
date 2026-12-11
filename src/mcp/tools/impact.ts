@@ -4,7 +4,7 @@ import { readReviewTrees, reviewArchitecture, type ReviewTrees } from "../../ana
 import { addedFileCycles, BranchWatchAnalyzer } from "../../analyzer/BranchWatchAnalyzer";
 import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { ReviewGateAnalyzer, type SymbolDependentsProvider } from "../../analyzer/ReviewGateAnalyzer";
-import type { Spider } from "../../analyzer/Spider";
+import { unsupportedSymbolSurface, type Spider } from "../../analyzer/Spider";
 import type { SymbolDependency } from "../../analyzer/types";
 import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
@@ -370,6 +370,8 @@ export async function executeGetImpactAnalysis(
   const spider = workerState.getSpider();
   const config = workerState.getConfig();
   await validateFileExists(filePath);
+  const unsupported = unsupportedSymbolSurface(filePath, "impact");
+  if (unsupported) throw new Error(unsupported);
 
   // An unknown symbol has no dependents too: tell it apart from a safe change.
   const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);

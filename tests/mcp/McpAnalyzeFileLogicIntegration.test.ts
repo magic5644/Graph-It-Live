@@ -268,6 +268,8 @@ struct Point {
 
     it("should accept .ts, .tsx, .js, .jsx, .py, .rs extensions", async () => {
       for (const ext of SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS) {
+        // .cs is accepted by the validation but refused by the logic guard (#912, #913): see the next test.
+        if (ext === ".cs") continue;
         const file = path.join(tempDir, `test${ext}`);
 
         // Create minimal valid content for each extension
@@ -292,6 +294,13 @@ struct Point {
         expect(result.graph).toBeDefined();
       }
     });
+  });
+
+  it("refuses a .cs file with the #913 error, not an unsupported-language one (#912)", async () => {
+    const csFile = path.join(tempDir, "Logger.cs");
+    await fs.writeFile(csFile, "class Logger {}");
+
+    await expect(executeAnalyzeFileLogic({ filePath: csFile })).rejects.toThrow(/analyze_file_logic does not support C# files yet \(#913\)/);
   });
 
   describe("T074: JSON format output", () => {

@@ -188,6 +188,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
         mcp: "RETURNS: exported symbols (name, kind, line, category) and symbol-to-symbol edges tagged runtime or type-only.",
         lm: "RETURNS: every symbol of the file (name, kind, line, category, internal ones included) and symbol-to-symbol edges tagged runtime or type-only.",
       },
+      "C# (.cs): lists every type and member (private ones too, partial types merged, overloads share one id); edges cross files at type level, or Type.Member when the member is named through its type; no receiver typing and no edges inside the file. trace_function_execution, get_impact_analysis, analyze_file_logic and verify_dependency_usage refuse .cs for now (#913): use query_call_graph.",
       "NOT THIS TOOL: for calls between symbols defined in the same file, use graphitlive_generate_codemap (its call flow section). This tool crosses the file boundary outward; that one stays inside it.",
       OPEN_ENDED_HINT,
     ],
@@ -296,7 +297,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
       "WHEN: getting oriented in an unfamiliar file, or gathering the full context of a file before refactoring it.",
       "WHY: one call in place of analyze_dependencies, get_symbol_graph and find_referencing_files together, plus the calls between the file's own symbols.",
       "RETURNS: path, language, line count, exported and internal symbols, dependencies and dependents (typeOnly: true for a type-only import), intra-file call flow, cycle detection; for a .cs file in a .NET workspace also projects (the owning .csproj files, at most 5, then projectsTotal: file, targetFrameworks, outputType, rootNamespace, assemblyName, centralVersions, partial and the first 20 NuGet packages with version and source, then packagesTotal), or projects [] with a note when no .csproj owns the file.",
-      "SUPPORTS: TypeScript, JavaScript, Python, Rust, Vue 3, Svelte.",
+      "SUPPORTS: TypeScript, JavaScript, Python, Rust, Vue 3, Svelte, C# (public symbols are exports; edges are type level or Type.Member, overloads share one id, no edges inside the file).",
     ],
   },
   query_call_graph: {
