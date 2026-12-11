@@ -95,7 +95,8 @@ function cycleUnits({ units, unitEdges }: ArchitectureUnits): string[][] {
  */
 export function viewUnitLevel({ graph, units, assignment }: UnitSource, maxGroups: number, folder?: string) {
   const { graph: grouped, groupUnits, nestedGroups } = groupByUnit(graph, units, assignment, folder);
-  const { context: _context, ...unitLevel } = units;
+  // dotnetProjects (#896) is for CLI, MCP and the E2E key: the webview shows none of it, so it never rides the post.
+  const { context: _context, dotnetProjects: _dotnetProjects, ...unitLevel } = units;
   const overview = overviewArchitecture(grouped, Number.POSITIVE_INFINITY);
   const names = new Map(units.units.map((unit) => [unit.key, unit.name]));
   const labelled = overview.groups.map((group) => {

@@ -319,6 +319,12 @@ function withDotnetFindings(units: ArchitectureUnits, graph: ArchitectureGraph, 
   };
 }
 
+/** Packages and properties per project (#896), sorted by file; omitted without a readable project. Not part of the revision: no surface caches on it. */
+function withDotnetProjects(units: ArchitectureUnits, dotnet: DotnetGraph): ArchitectureUnits {
+  if (dotnet.facts.size === 0) return units;
+  return { ...units, dotnetProjects: [...dotnet.facts.values()].toSorted((left, right) => byCodeUnit(left.file, right.file)) };
+}
+
 /**
  * The units and their file assignment, with no rule check: what workspaceUnits draws, and the part
  * the review's structure diff needs (checkArchitecture is not run again there). `findings: false`
@@ -329,8 +335,10 @@ export function declaredStructure(graph: ArchitectureGraph, workspaceRoot: strin
   const project = getDotnetGraph(workspaceRoot);
   const dotnet = project.found ? project : undefined;
   if (dotnet !== undefined) assertDrawable(dotnet, paths.length);
-  const withFindings = (units: ArchitectureUnits, unitOf: ReadonlyMap<string, string>) =>
-    dotnet === undefined || options.findings === false ? units : withDotnetFindings(units, graph, dotnet, unitOf);
+  const withFindings = (built: ArchitectureUnits, unitOf: ReadonlyMap<string, string>) => {
+    const units = dotnet === undefined ? built : withDotnetProjects(built, dotnet);
+    return dotnet === undefined || options.findings === false ? units : withDotnetFindings(units, graph, dotnet, unitOf);
+  };
   const detected = assignUnits(workspaceRoot, paths, config === undefined ? [] : declaredUnitPatterns(config), dotnet);
   const detectedUnits = buildArchitectureUnits(graph, workspaceRoot, detected, config?.roles);
   if (config === undefined) return { units: withFindings(detectedUnits, detected.unitOf), assignment: detected, detected };

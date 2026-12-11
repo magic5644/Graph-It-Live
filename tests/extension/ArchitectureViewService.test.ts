@@ -330,6 +330,16 @@ describe("ArchitectureViewService", () => {
       expect(notices).toEqual([]);
     });
 
+    it("never posts dotnetProjects: packages and props stay on the extension side (#896)", async () => {
+      await write("Directory.Packages.props", "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include=\"Posted.Pkg\" Version=\"1.2.3\" /></ItemGroup></Project>");
+      await write("A/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Posted.Pkg" /></ItemGroup></Project>');
+      await createService().build();
+      const posted = JSON.stringify(summaries());
+      expect(posted).toContain('"units"');
+      expect(posted).not.toContain("dotnetProjects");
+      expect(posted).not.toContain("Posted.Pkg");
+    });
+
     it("marks the view stale on a .csproj edit and the next build draws the new reference", async () => {
       const service = createService();
       await service.build();
