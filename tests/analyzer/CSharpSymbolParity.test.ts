@@ -14,6 +14,8 @@ describe("C# unused-export parity (#912)", { timeout: 300_000 }, () => {
     const now = await parityOfFixtures();
     expect(Object.keys(now)).toEqual(Object.keys(golden));
     expect(now).toEqual(golden);
+    // The output is printed as is: the key order must not move either.
+    expect(JSON.stringify(now) === JSON.stringify(golden)).toBe(true);
     expect(Object.keys(golden)).toEqual(expect.arrayContaining(["generated/Big.cs", "generated/Long.cs"]));
   });
 });

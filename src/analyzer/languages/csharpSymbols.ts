@@ -194,7 +194,8 @@ export function extractCSharpSymbols(root: Node, filePath: string, options: CSha
     if (!exported) listed++;
     size += cost;
     const symbol: SymbolInfo = {
-      name: text, kind, category, isExported: exported,
+      // The key order of the exports is the one the unused-export output has always had (it is printed as is).
+      name: text, kind, category, isExported: exported, id: extra.id,
       line: name.startPosition.row + 1, startLine: declaration.startPosition.row + 1, endLine: declaration.endPosition.row + 1, ...extra,
     };
     symbols.push(symbol);
