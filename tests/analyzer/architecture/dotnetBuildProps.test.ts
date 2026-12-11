@@ -311,11 +311,70 @@ describe("props chains", () => {
     expect(warnings()).toEqual([]);
   });
 
-  it("flags an Import that follows a property: its position is ignored (partial note)", () => {
-    write("common.props", props(pg("<OutputType>Exe</OutputType>")));
+  it("flags an Import that follows a property the imported tree also assigns: its position is ignored (partial note)", () => {
+    write("common.props", props(pg("<RootNamespace>C</RootNamespace>")));
     write("Directory.Build.props", props(`${pg("<RootNamespace>R</RootNamespace>")}<Import Project="common.props" />`));
     write("A/A.csproj", proj());
-    expect(info()).toMatchObject({ outputType: "Exe", partial: ["import position ignored in Directory.Build.props"] });
+    expect(info()).toMatchObject({ partial: ["import position ignored in Directory.Build.props"] });
+  });
+
+  it("flags a package id assigned before the Import and by the imported tree (nested), not an Import that only follows other names", () => {
+    write("deep.props", props(ig(central("Pkg", "2"))));
+    write("mid.props", props('<Import Project="deep.props" />'));
+    write("Directory.Packages.props", props(`${CPM_ON}${ig(central("PKG", "1"))}<Import Project="mid.props" />`));
+    write("A/A.csproj", proj());
+    expect(info().partial).toEqual(["import position ignored in Directory.Packages.props"]);
+  });
+
+  it("does not flag the CleanArchitecture layout: properties, then an Import of package versions only", () => {
+    write("Directory.Packages.net10.0.props", props(ig(central("Pkg", "1"))));
+    write("Directory.Packages.props", props(`${CPM_ON}<Import Project="$(MSBuildThisFileDirectory)Directory.Packages.net10.0.props" />${ig(central("Other", "2"))}`));
+    write("A/A.csproj", proj(ig(ref("Pkg"))));
+    expect(info().partial).toBeUndefined();
+    expect(packages()).toEqual(["Pkg@1:central"]);
+  });
+
+  it("flags a project-file Import after a property the imported file assigns", () => {
+    write("shared.props", props(pg("<RootNamespace>S</RootNamespace>")));
+    write("A/A.csproj", proj(`${pg("<RootNamespace>P</RootNamespace>")}<Import Project="../shared.props" />`));
+    expect(info().partial).toEqual(["import position ignored in A/A.csproj"]);
+  });
+
+  it("resolves $(MSBuildProjectDirectory) and $(MSBuildProjectName) per project; a missing Exists() import is a silent skip", () => {
+    const cond = (path: string) => `<Import Project="${path}" Condition="Exists('${path}')" />`;
+    write("Directory.Build.props", props(`${cond("$(MSBuildProjectDirectory)/Version.props")}${cond("$(MSBuildThisFileDirectory)artifacts/versions/$(MSBuildProjectName).props")}`));
+    write("A/Version.props", props(pg("<RootNamespace>VA</RootNamespace>")));
+    write("A/A.csproj", proj());
+    write("artifacts/versions/B.props", props(pg("<AssemblyName>VB</AssemblyName>")));
+    write("B/B.csproj", proj());
+    write("C/C.csproj", proj());
+    expect(info("A/A.csproj")).toMatchObject({ rootNamespace: "VA", props: ["A/Version.props", "Directory.Build.props"] });
+    expect(info("A/A.csproj")).not.toHaveProperty("assemblyName");
+    expect(info("B/B.csproj")).toMatchObject({ assemblyName: "VB" });
+    expect(info("B/B.csproj")).not.toHaveProperty("rootNamespace");
+    for (const file of ["A/A.csproj", "B/B.csproj", "C/C.csproj"]) expect(info(file).partial).toBeUndefined();
+    expect(warnings()).toEqual([]);
+  });
+
+  it("refuses a traversal through $(MSBuildProjectDirectory) and a project named '..'", () => {
+    write("Directory.Build.props", props('<Import Project="$(MSBuildProjectDirectory)/../../../evil.props" />'));
+    write("A/A.csproj", proj());
+    expect(info().partial).toEqual(["import not followed in Directory.Build.props"]);
+    expect(warnings().join("\n")).toMatch(/leaves|outside|workspace/i);
+    expect(warnings().join("\n")).not.toContain(root);
+  });
+
+  it("does not substitute a project name of '..' (a file named '..csproj')", () => {
+    write("Directory.Build.props", props('<Import Project="x/$(MSBuildProjectName)/y.props" />'));
+    write("sub/..csproj", proj());
+    expect(info("sub/..csproj").partial).toEqual(["import not followed in Directory.Build.props"]);
+  });
+
+  it("expands a property assigned only under a Condition as empty and says so once, not as unresolved", () => {
+    write("A/A.csproj", proj(pg('<TargetFrameworks Condition=" \'$(OS)\' == \'Windows_NT\'">net48</TargetFrameworks><TargetFrameworks>$(TargetFrameworks);net8.0</TargetFrameworks>')));
+    const result = info();
+    expect(result.targetFrameworks).toEqual(["net8.0"]);
+    expect(result.partial?.join("|")).not.toMatch(/unresolved/);
   });
 
   it("follows an explicit relative import and strips ONE separator after $(MSBuildThisFileDirectory)", () => {
@@ -428,7 +487,7 @@ describe("substitution", () => {
     const result = info();
     expect(result.rootNamespace).toBe("$(HOME)");
     expect(result.assemblyName).toContain("$([System.IO.File]::ReadAllText('x'))$(MSBuildProjectFullPath)");
-    expect(result.partial).toEqual(["unresolved MSBuild property"]);
+    expect(result.partial).toEqual(["unresolved MSBuild property: $(HOME)"]);
     expect(warnings().filter((entry) => entry.includes("unresolved MSBuild property"))).toHaveLength(1);
   });
 
@@ -443,7 +502,7 @@ describe("substitution", () => {
   it("keeps an unresolved Version as written", () => {
     write("A/A.csproj", proj(ig(ref("X", "$(V)"))));
     expect(packages()).toEqual(["X@$(V):inline"]);
-    expect(info().partial).toEqual(["unresolved MSBuild property"]);
+    expect(info().partial).toEqual(["unresolved MSBuild property: $(V)"]);
   });
 
   it("expands a property into a Version", () => {
