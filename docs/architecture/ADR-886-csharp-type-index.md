@@ -422,3 +422,17 @@ Questions for GATE-5:
 - Re-resolve cost after a `.csproj` edit: every file whose scope changed plus the writers of moved names (5); a root `.csproj` edit can re-bind most of the workspace.
 - `DisableTransitiveProjectReferences`, `PrivateAssets` and `ReferenceOutputAssembly="false"` stay unread (3).
 - Bench: the 10-project and 10 000-file legacy variants (6) are added to `scripts/bench-e2e.mjs` in this PR.
+
+## Addendum #896: NuGet packages, central package management and build props (2026-12-11, part 3 of #887)
+
+Context: #896 lists the NuGet packages of each project, resolves central package management (CPM) and reads the properties inherited from `Directory.Build.props` and `Directory.Packages.props`. Decisions the implementation depends on:
+
+1. **MSBuild is never run and `project.assets.json` is never read.** Facts come from text at build time (`dotnetBuildProps.ts`, over the `dotnetXml.ts` scanner and the one bounded reader `readProjectText`) and are never cached: no `INDEX_VERSION` bump, warm equals cold by construction.
+2. **Condition policy.** Conditions are never evaluated. Conditional items are listed with `conditional: true` (union, flagged; an unconditional entry of the same id wins the flag). A conditional property assignment is not applied: the candidates are printed (`conditionalValues`) with a `partial` note. A CPM switch set only under a condition resolves as ON, every package flagged `conditional`.
+3. **Import position is ignored** (the parent applies first; a `partial` guard names a file with an import after a property). `Directory.Build.targets`, `Directory.Solution.props`, `.rsp` and `DirectoryBuildPropsPath` are not read; props above the workspace root are never read or `stat`ed (fixed note).
+4. **No namespace-to-package mapping** (#903): `csharpBinder` is unchanged.
+5. **Substitution bag** = properties assigned in the chain plus two reserved names (`MSBuildProjectName`, `MSBuildThisFileDirectory`, workspace-relative). Environment variables, property functions and absolute directories are never expanded; no property reaches a filesystem path except the literal import idiom.
+6. **Model.** Additive optional `ArchitectureUnits.dotnetProjects?: DotnetProjectInfo[]` in `shared/architecture-model.ts`, stripped from the webview post in `viewUnitLevel`. Additive MCP, CLI and codemap fields are not a contract break.
+7. **Props watcher.** Own watcher, events not enqueued in `FileChangeScheduler`, `obj`/`bin`/`node_modules`/`.git` ignored on the workspace-relative path, filtered by the read set of `DotnetGraph`.
+
+Work bounds (CWE-400, counters, never timers): import depth 10, 20 imports per file, one visited set per project traversal keyed on the normalized relative path, 50 distinct props files per project, 2000 distinct props paths per run, 5000 produced items and 2000 property assignments per file, values 1024 characters cut during expansion, ids and versions 100, 500 packages per project and 10 000 rows per run, and one run-wide evaluation budget of 5 000 000 units (human decision, 2026-12-11). Every file goes through `readProjectText` (CWE-22, symlinks refused); an absent file is reported as the structured code `missing`, never matched on message text.

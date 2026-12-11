@@ -154,6 +154,55 @@ export interface ProjectFileWarning {
   reason: string;
 }
 
+/** Where the effective version of a NuGet package comes from (#896). */
+export type DotnetVersionSource = "inline" | "central" | "override" | "global" | "none";
+
+/** One NuGet package reference of a .NET project (#896); every text is bounded and neutralized by the one analyzer mapper. */
+export interface DotnetPackage {
+  /** First-seen casing; identity is case-insensitive. */
+  id: string;
+  /** Effective version as written ("[1.0,2.0)", "1.*" kept); omitted when none. */
+  version?: string;
+  source: DotnetVersionSource;
+  /** Workspace-relative file holding the reference. */
+  declaredIn: string;
+  /** File holding the effective version when it is not `declaredIn`. */
+  versionIn?: string;
+  /** Under a Condition (never evaluated); omitted = unconditional. */
+  conditional?: true;
+}
+
+export type DotnetProjectProperty = "targetFrameworks" | "outputType" | "rootNamespace" | "assemblyName";
+
+/** What the reader knows of one `.csproj`: packages, central package management and inherited properties (#896). */
+export interface DotnetProjectInfo {
+  /** Workspace-relative `.csproj`. */
+  file: string;
+  /** `TargetFrameworks` wins over `TargetFramework`; [] when neither is set (the SDK default applies). */
+  targetFrameworks: string[];
+  /** Omitted = not set in the project or its props (never inferred). */
+  outputType?: string;
+  rootNamespace?: string;
+  assemblyName?: string;
+  /** `ManagePackageVersionsCentrally` effectively true. */
+  centralVersions: boolean;
+  /** Sorted by lowercase id, then id; capped per project and per run. */
+  packages: DotnetPackage[];
+  /** Set whenever `packages` was cut by a cap: the count past the cut. */
+  packagesTotal?: number;
+  /** Props files read for this project, in application order. */
+  props: string[];
+  /** Winning file of a property, only when it is not the project itself. */
+  inheritedFrom?: Partial<Record<DotnetProjectProperty, string>>;
+  /** Candidates from conditional-only assignments (<= 8 values of <= 100 chars). */
+  conditionalValues?: Partial<Record<DotnetProjectProperty, string[]>>;
+  /** Why the list may be incomplete; deduped, <= 8 entries. */
+  partial?: string[];
+}
+
+/** NuGet packages per project in MCP and CLI text and markdown; json and toon in the CLI stay complete. */
+export const DOTNET_PACKAGES_CAP = 50;
+
 export type DotnetFindingConfidence = "high" | "medium" | "low";
 
 /** A C# project uses a file of a project it neither references nor reaches through its references (#898). Projects are workspace-relative folders ("." = workspace root). */
@@ -249,6 +298,8 @@ export interface ArchitectureUnits {
   projectWarnings?: ProjectFileWarning[];
   /** C# undeclared and unused project references (#898); omitted when both are empty. */
   dotnetReferences?: DotnetReferenceFindings;
+  /** Packages, central versions and inherited properties per .NET project (#896), sorted by file; never posted to the webview. */
+  dotnetProjects?: DotnetProjectInfo[];
 }
 
 // ---------------------------------------------------------------------------
