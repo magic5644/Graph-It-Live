@@ -8,12 +8,15 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ProjectFileWarning } from "../../shared/architecture-model";
+import type { DotnetProjectInfo, ProjectFileWarning } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
+import { createEvalRun, evaluateProject, finishEvalRun, parseBuildFile, readPropsOf, type BuildFile } from "./dotnetBuildProps";
 import {
   ABSOLUTE,
+  ancestorsOf,
   byCodeUnit,
+  dirOf,
   leaves,
   MAX_FILE_BYTES,
   MAX_SHOWN,
@@ -75,8 +78,12 @@ export interface DotnetGraph {
   warnings: ProjectFileWarning[];
   /** Any `.sln`, `.slnx` or `.csproj` was seen: the workspace is a .NET one. */
   found: boolean;
-  /** A `Directory.Build.props` or `.targets` sits in the folder or one of its ancestors (#896 will read them). */
+  /** A `Directory.Build.props` or `.targets` sits in the folder or one of its ancestors. */
   hasBuildProps: (folder: string) => boolean;
+  /** Packages, central versions and inherited properties per readable `.csproj` (#896), keyed by workspace-relative file. */
+  facts: ReadonlyMap<string, DotnetProjectInfo>;
+  /** Props files read or named by a valid import (workspace-relative): what an edit of a props file can change. */
+  readProps: ReadonlySet<string>;
 }
 
 /** Raised when project files exist and not one unit can be drawn from them. */
@@ -129,15 +136,17 @@ const FOLDER_TYPE_GUID = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 interface Walk {
   solutions: string[];
   projects: string[];
-  /** Workspace-relative `Directory.Build.props` and `.targets` files. */
+  /** Workspace-relative `Directory.Build.props|targets` and `Directory.Packages.props` files. */
   buildProps: string[];
   warnings: ProjectFileWarning[];
   found: boolean;
+  /** The walk stopped early (directories, project files or props files): a props file may have been missed (#896). */
+  truncated: boolean;
 }
 
 const isSolution = (name: string) => /\.slnx?$/i.test(name);
 const isCsproj = (name: string) => /\.csproj$/i.test(name);
-const isBuildProps = (name: string) => /^Directory\.Build\.(?:props|targets)$/i.test(name);
+const isBuildProps = (name: string) => /^Directory\.(?:Build\.(?:props|targets)|Packages\.props)$/i.test(name);
 
 /** The entries of a folder, last first (the walk's stack pops them in order); a folder that cannot be read gives a warning. */
 function listFolder(root: string, folder: string, warnings: ProjectFileWarning[]): fs.Dirent[] {
@@ -172,15 +181,16 @@ function collectFile(rel: string, name: string, out: Walk): { projects: number; 
   } else if (isCsproj(name)) {
     if (out.projects.length < MAX_PROJECT_FILES) out.projects.push(rel);
     else return { projects: 1, solutions: 0 };
-  } else if (isBuildProps(name) && out.buildProps.length < MAX_PROJECT_FILES) {
-    out.buildProps.push(rel);
+  } else if (isBuildProps(name)) {
+    if (out.buildProps.length < MAX_PROJECT_FILES) out.buildProps.push(rel);
+    else out.truncated = true;
   }
   return { projects: 0, solutions: 0 };
 }
 
 /** Bounded iterative walk: no symbolic link followed, node_modules/bin/obj/.git skipped, caps reported. */
 function walk(root: string): Walk {
-  const out: Walk = { solutions: [], projects: [], buildProps: [], warnings: [], found: false };
+  const out: Walk = { solutions: [], projects: [], buildProps: [], warnings: [], found: false, truncated: false };
   const pending = [""];
   let directories = 0;
   let unreadProjects = 0;
@@ -194,10 +204,12 @@ function walk(root: string): Walk {
       unreadSolutions += past.solutions;
     }
   }
+  if (pending.length > 0) out.truncated = true;
   if (pending.length > 0) out.warnings.push({ file: ".", reason: `${pending.length} directories not read (limit ${MAX_DIRECTORIES}); projects below them are missing.` });
   // Entries are visited in reverse so the stack pops them in order (caps cut the same files on every machine); order by path, the order every later step (and the unit order) relies on.
   out.solutions.sort(byCodeUnit);
   out.projects.sort(byCodeUnit);
+  if (unreadProjects > 0) out.truncated = true;
   if (unreadProjects > 0) out.warnings.push({ file: ".", reason: `${unreadProjects} project files not read (limit ${MAX_PROJECT_FILES}).` });
   if (unreadSolutions > 0) out.warnings.push({ file: ".", reason: `${unreadSolutions} solution files not read (limit ${MAX_SOLUTION_FILES}).` });
   return out;
@@ -286,6 +298,8 @@ interface ProjectScan {
   /** `EnableDefaultCompileItems` or `EnableDefaultItems` is literally false. */
   defaultsOff: boolean;
   failure?: string;
+  /** Properties, items and imports of the file (#896). */
+  build?: BuildFile;
 }
 
 const DEFAULT_SWITCHES = new Set(["EnableDefaultCompileItems", "EnableDefaultItems"]);
@@ -339,6 +353,7 @@ function scanProject(text: string): ProjectScan {
       noteTag(scan, tag, () => masked.slice(tag.end, masked.indexOf("<", tag.end)).trim());
     },
   });
+  if (scan.failure === undefined) scan.build = parseBuildFile(masked);
   // An empty, plain-text or foreign-root file is balanced XML but no project: skip it with a warning, never read it as "no project".
   if (scan.failure === undefined && root !== "Project") scan.failure = root === undefined ? "no XML element, the file is empty or plain text" : `root element <${printable(root)}> instead of <Project>`;
   return scan;
@@ -364,7 +379,7 @@ function readModel(workspaceRoot: string): Model {
   } catch {
     // The message of an unexpected error can hold an absolute path: a fixed text instead.
     const warnings = [{ file: ".", reason: "project files not read (unexpected error); the project graph is unavailable." }];
-    return { graph: { projects: [], refs: [], warnings, found: true, hasBuildProps: noBuildProps }, files: [] };
+    return { graph: { projects: [], refs: [], warnings, found: true, hasBuildProps: noBuildProps, facts: new Map(), readProps: new Set() }, files: [] };
   }
 }
 
@@ -471,7 +486,7 @@ function build(root: string): Model {
   const warn = (file: string, reason: string) => warnings.push({ file, reason });
   const propsFolders = new Set(found.buildProps.map((file) => dirOf(file)));
   const hasBuildProps = (folder: string) => ancestorsOf(folder).some((ancestor) => propsFolders.has(ancestor));
-  if (!found.found) return { graph: { projects: [], refs: [], warnings: cleaned(warnings), found: false, hasBuildProps }, files: [] };
+  if (!found.found) return { graph: { projects: [], refs: [], warnings: cleaned(warnings), found: false, hasBuildProps, facts: new Map(), readProps: new Set() }, files: [] };
 
   const budget: Budget = { remaining: MAX_TOTAL_BYTES };
   const { texts, failed } = readProjects(root, found.projects, budget, warn);
@@ -505,19 +520,14 @@ function build(root: string): Model {
   });
   warnSharedFolders(readable, warn);
   const refs = projectEdges(root, projects, texts, lookup, failed, warn);
+  const run = createEvalRun({ root, budget, warn, propsFiles: found.buildProps, truncated: found.truncated });
+  const facts = new Map<string, DotnetProjectInfo>();
+  for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
+  finishEvalRun(run);
   const read = [...found.projects, ...found.solutions, ...found.buildProps];
   // Their folders too: a project or solution created beside them changes a folder's mtime (no walk needed to notice).
   const files = [...read, ...new Set(["", ...read.map(dirOf)])];
-  return { graph: { projects, refs, warnings: cleaned(warnings), found: true, hasBuildProps }, files };
-}
-
-/** Workspace-relative folder of a workspace-relative file ("" at the root). */
-const dirOf = (file: string) => (path.posix.dirname(file) === "." ? "" : path.posix.dirname(file));
-
-/** The folder and its ancestors up to the root (""). */
-function ancestorsOf(folder: string): string[] {
-  const parts = folder === "" ? [] : folder.split("/");
-  return [...parts.map((_, index) => parts.slice(0, parts.length - index).join("/")), ""];
+  return { graph: { projects, refs, warnings: cleaned(warnings), found: true, hasBuildProps, facts, readProps: readPropsOf(run) }, files };
 }
 
 const MAX_PATTERN = 1024;

@@ -131,7 +131,8 @@ export const byCodeUnit = (left: string, right: string) => (left < right ? -1 : 
 
 export const printable = (value: string) => shown(value, 100);
 
-export type ReadResult = { text: string } | { reason: string };
+/** `code: "missing"` = the file does not exist (ENOENT), so callers never match on the message. */
+export type ReadResult = { text: string } | { reason: string; code?: "missing" };
 
 /** Bytes still readable in one run. */
 export interface Budget {
@@ -157,6 +158,7 @@ export function readProjectText(root: string, rel: string, skipped: string, budg
     return text.includes("\0") ? { reason: `binary file (NUL byte); ${skipped}.` } : { text };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { reason: `file not found; ${skipped}.`, code: "missing" };
     const named = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : "";
     return { reason: `cannot read file${named}; ${skipped}. Check the file exists and is readable.` };
   }
@@ -174,4 +176,13 @@ export function resolveInclude(folder: string, include: string): Resolved {
   if (include.includes("\0") || ABSOLUTE.test(include)) return { reason: leaves(include) };
   const rel = normalizePath(path.posix.normalize(path.posix.join(folder, include.replaceAll("\\", "/"))));
   return rel === ".." || rel.startsWith("../") ? { reason: leaves(include) } : { rel };
+}
+
+/** Workspace-relative folder of a workspace-relative file ("" at the root). */
+export const dirOf = (file: string) => (path.posix.dirname(file) === "." ? "" : path.posix.dirname(file));
+
+/** The folder and its ancestors up to the root (""). */
+export function ancestorsOf(folder: string): string[] {
+  const parts = folder === "" ? [] : folder.split("/");
+  return [...parts.map((_, index) => parts.slice(0, parts.length - index).join("/")), ""];
 }
