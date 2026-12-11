@@ -88,11 +88,18 @@ function versionCell(version: string | undefined, conditional: boolean | undefin
   return conditional ? `${version} (conditional)` : version;
 }
 
+/** One row per distinct reason (a shared props gives the same one to every project): how many projects, the first three; json lists them all. */
+function incompleteRows(projects: readonly DotnetProjectInfo[]): Cell[][] {
+  const byReason = new Map<string, string[]>();
+  for (const project of projects) for (const reason of project.partial ?? []) byReason.set(reason, [...(byReason.get(reason) ?? []), project.file]);
+  return [...byReason].map(([reason, files]): Cell[] => [reason, files.length, files.slice(0, 3).join(", ")]);
+}
+
 /** .NET projects, their NuGet packages and the projects whose facts may be incomplete; nothing without a project (#896). */
 function dotnetProjectTables(projects: readonly DotnetProjectInfo[] | undefined): ViewTable[] {
   if (projects === undefined || projects.length === 0) return [];
   const packages = projects.flatMap((project) => project.packages.map((pkg): Cell[] => [project.file, pkg.id, versionCell(pkg.version, pkg.conditional), pkg.source, pkg.declaredIn]));
-  const partial = projects.flatMap((project) => (project.partial ?? []).map((reason): Cell[] => [project.file, reason]));
+  const partial = incompleteRows(projects);
   return [
     {
       title: ".NET projects",
@@ -103,7 +110,7 @@ function dotnetProjectTables(projects: readonly DotnetProjectInfo[] | undefined)
       ]),
     },
     { title: "NuGet packages", headers: ["Project", "Package", "Version", "Source", "Declared in"], rows: cappedRows(packages, 5, DOTNET_PACKAGE_ROWS) },
-    ...(partial.length === 0 ? [] : [{ title: "Incomplete project facts", headers: ["Project", "Why"], rows: partial }]),
+    ...(partial.length === 0 ? [] : [{ title: "Incomplete project facts", headers: ["Why", "Projects", "First"], rows: partial }]),
   ];
 }
 

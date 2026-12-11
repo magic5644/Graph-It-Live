@@ -245,8 +245,16 @@ describe("architecture units NuGet packages (#896)", () => {
     expect(out).toMatch(/P1\s+1\.0\.0 \(conditional\)\s+inline/);
     expect(out).toMatch(/P2\s+-\s+none/);
     expect(out).toContain("Incomplete project facts:");
+    expect(out).toMatch(/TargetFramework conditionally: net8\.0, net48\s+1\s+a\/a\.csproj/);
     expect(out).toContain("Conditions are never evaluated");
     expect(out).toContain("Build props above the workspace root are not read.");
+  });
+
+  it("groups the incomplete projects by reason: a count and the first three", () => {
+    const shared = Array.from({ length: 5 }, (_, i) => info(`p${i}/p${i}.csproj`, { partial: ["import not followed in Directory.Build.props"] }));
+    const out = render(shared);
+    expect(out.match(/import not followed in Directory\.Build\.props/g)).toHaveLength(1);
+    expect(out).toMatch(/import not followed in Directory\.Build\.props\s+5\s+p0\/p0\.csproj, p1\/p1\.csproj, p2\/p2\.csproj\n/);
   });
 
   it("uses packagesTotal in the Packages column and caps the package table at 200 rows with the json hint", () => {
