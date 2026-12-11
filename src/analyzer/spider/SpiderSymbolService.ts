@@ -304,7 +304,7 @@ export class SpiderSymbolService {
     const { symbols } = NAME_USE_FILE.test(key)
       ? await this.analyzeContent(key, await this.fileReader.readFile(key))
       : await this.getSymbolGraph(filePath);
-    return symbols.filter((symbol) => symbol.isExported).map(withoutGraphFields);
+    return symbols.filter((symbol) => symbol.isExported).map((symbol) => withoutGraphFields(symbol));
   }
 
   useAnalysisCache(cache: SymbolAnalysisCache | null): void {
