@@ -14,7 +14,7 @@ import { architectureCoupling } from "../../analyzer/architecture/architectureCo
 import { groupLevel, unitLevel, type ArchitectureLevel } from "../../analyzer/architecture/architectureMatrix";
 import { checkWorkspaceArchitecture } from "../../analyzer/architecture/architectureRules";
 import { folderLevel } from "../../analyzer/architecture/architectureUnits";
-import { DOTNET_REFERENCES_CAP, type ArchitectureUnits } from "../../shared/architecture-model";
+import { DOTNET_PACKAGES_CAP, DOTNET_PROJECTS_CAP, DOTNET_PROPS_ROOT_NOTE, DOTNET_REFERENCES_CAP, type ArchitectureUnits } from "../../shared/architecture-model";
 import { loadWorkspaceUnits } from "../../analyzer/architecture/workspaceUnits";
 import { defaultDiagramFile, diagramLevel } from "../../analyzer/diagram/diagramStyle";
 import { readDiagramSpec, specFlowRequest, specLevel, specSequenceRequest, type LoadedSpec } from "../../analyzer/diagram/diagramSpecImport";
@@ -53,7 +53,7 @@ export async function executeExploreArchitecture(
     }
     // Where the units come from and the config's verdicts, as graph-it architecture --level units --format json reports them.
     const { unitsFrom, configFile, baselineFile, configWarnings, rules } = units;
-    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules, ...cappedProjectWarnings(units.projectWarnings), ...cappedDotnetReferences(units.dotnetReferences) };
+    return { ...exploreUnits(units, params), unitsFrom, configFile, baselineFile, configWarnings, rules, ...cappedProjectWarnings(units.projectWarnings), ...cappedDotnetReferences(units.dotnetReferences), ...cappedDotnetProjects(units.dotnetProjects) };
   }
   if (params.folder !== undefined) {
     const { graph: level, nestedGroups } = folderLevel(await loadWorkspaceUnits(graph, rootDir), params.folder);
@@ -79,6 +79,24 @@ function cappedProjectWarnings(warnings: ArchitectureUnits["projectWarnings"]) {
   };
 }
 
+/** The .NET projects with their packages (#896; none: no key), projects and packages per project capped, with how to read the rest. */
+function cappedDotnetProjects(projects: ArchitectureUnits["dotnetProjects"]) {
+  if (projects === undefined || projects.length === 0) return {};
+  const shownProjects = projects.slice(0, DOTNET_PROJECTS_CAP).map((project) => {
+    if (project.packages.length <= DOTNET_PACKAGES_CAP) return project;
+    return { ...project, packages: project.packages.slice(0, DOTNET_PACKAGES_CAP), packagesTotal: project.packagesTotal ?? project.packages.length, packagesTruncated: true };
+  });
+  const cut = projects.length > DOTNET_PROJECTS_CAP;
+  return {
+    dotnetProjects: shownProjects,
+    ...(cut ? {
+      dotnetProjectsTotal: projects.length,
+      dotnetProjectsTruncated: true,
+      dotnetProjectsNext: `Showing ${DOTNET_PROJECTS_CAP} of ${projects.length} .NET projects: run graph-it architecture --level units --format json for every project.`,
+    } : {}),
+    dotnetNote: DOTNET_PROPS_ROOT_NOTE,
+  };
+}
 
 /** The C# reference findings (none: no key), each list capped, with how to read the rest (#898). */
 function cappedDotnetReferences(findings: ArchitectureUnits["dotnetReferences"]) {

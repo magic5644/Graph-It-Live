@@ -1,5 +1,9 @@
 import * as nodePath from "node:path";
 import { LspCallHierarchyAnalyzer } from "../../analyzer/LspCallHierarchyAnalyzer";
+import { createFileOwners } from "../../analyzer/architecture/dotnetFileOwners";
+import { getDotnetGraph } from "../../analyzer/architecture/dotnetProjects";
+import type { DotnetPackage, DotnetProjectInfo } from "../../shared/architecture-model";
+import { normalizePath } from "../../shared/path";
 import { detectLanguageFromExtension } from "../../shared/utils/languageDetection";
 import { convertSpiderToLspFormat, getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
@@ -35,6 +39,29 @@ export interface GenerateCodemapResult {
   cycleSymbols: string[];
 
   analysisTimeMs: number;
+
+  /** `.cs` file in a .NET workspace: the projects owning it (#896); `[]` plus `note` when none does. Absent otherwise. */
+  projects?: CodemapProject[];
+  /** Owning projects past the cap of {@link CODEMAP_PROJECTS_CAP}. */
+  projectsTotal?: number;
+  note?: string;
+}
+
+/** Owning projects listed per `.cs` file, and packages per project; the rest is behind explore_architecture level units. */
+export const CODEMAP_PROJECTS_CAP = 5;
+export const CODEMAP_PACKAGES_CAP = 20;
+
+export interface CodemapProject {
+  file: string;
+  targetFrameworks: string[];
+  outputType?: string;
+  rootNamespace?: string;
+  assemblyName?: string;
+  centralVersions: boolean;
+  packages: DotnetPackage[];
+  /** Set when `packages` was cut: the count past the cut. */
+  packagesTotal?: number;
+  partial?: string[];
 }
 
 interface CodemapSymbol {
@@ -168,6 +195,7 @@ export async function executeGenerateCodemap(
     hasCycle,
     cycleSymbols,
     analysisTimeMs,
+    ...(ext === ".cs" ? owningProjects(config.rootDir, relativePath) : {}),
   };
 }
 
@@ -182,6 +210,26 @@ function toCodemapSymbol(s: {
   category: string;
 }): CodemapSymbol {
   return { name: s.name, kind: s.kind, line: s.line, category: s.category };
+}
+
+const toCodemapProject = ({ file, targetFrameworks, outputType, rootNamespace, assemblyName, centralVersions, packages, packagesTotal, partial }: DotnetProjectInfo): CodemapProject => ({
+  file, targetFrameworks, outputType, rootNamespace, assemblyName, centralVersions,
+  packages: packages.slice(0, CODEMAP_PACKAGES_CAP),
+  ...(packages.length > CODEMAP_PACKAGES_CAP || packagesTotal !== undefined ? { packagesTotal: packagesTotal ?? packages.length } : {}),
+  ...(partial === undefined ? {} : { partial }),
+});
+
+/** The projects owning a `.cs` file, from the shared project model (no new walk); nothing outside a .NET workspace. */
+function owningProjects(rootDir: string, relativePath: string): Pick<GenerateCodemapResult, "projects" | "projectsTotal" | "note"> {
+  const dotnet = getDotnetGraph(rootDir);
+  if (dotnet.facts.size === 0) return {};
+  const folders = new Set(createFileOwners(dotnet, [relativePath]).ownersOf(normalizePath(relativePath)));
+  const owning = dotnet.projects.filter((project) => folders.has(project.folder)).flatMap((project) => dotnet.facts.get(project.file) ?? []);
+  if (owning.length === 0) return { projects: [], note: folders.size === 0 ? "no .csproj owns this file" : "the .csproj owning this file could not be read: run explore_architecture level units for its project warnings" };
+  return {
+    projects: owning.slice(0, CODEMAP_PROJECTS_CAP).map(toCodemapProject),
+    ...(owning.length > CODEMAP_PROJECTS_CAP ? { projectsTotal: owning.length } : {}),
+  };
 }
 
 /** Strip the "filePath:" prefix from symbol IDs like "/a/b.ts:myFunc" → "myFunc" */

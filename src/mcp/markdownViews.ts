@@ -7,7 +7,7 @@
  */
 
 import { declaredIn } from "../analyzer/utils/unresolvedImports";
-import { UNUSED_REFERENCE_NOTE, type ArchitectureUnit, type BridgingFile, type FilePair, type UnitRuleCheck } from "../shared/architecture-model";
+import { UNUSED_REFERENCE_NOTE, type ArchitectureUnit, type DotnetPackage, type DotnetProjectInfo, type BridgingFile, type FilePair, type UnitRuleCheck } from "../shared/architecture-model";
 import { MAX_SCOPED_CYCLES } from "../shared/cycleUtils";
 import { markdownLiteral } from "../shared/markdownText";
 
@@ -97,6 +97,74 @@ function dotnetReferenceLines(d: Data): string[] {
     ...table("Unused project references", refs.unused, ["sourceProject", "targetProject", "declaredIn", "confidence"]),
     ...unused,
     ...(refs.truncated === true ? [markdownText(text(refs.next)), ""] : []),
+  ];
+}
+
+/** Package rows in the Markdown table; json and toon carry every row the tool returns. */
+const DOTNET_PACKAGE_ROWS = 100;
+
+/** `1.2.3 (central)`, `-` without a version, `1.2.3 (conditional)`: the version in a code span so `[1.0,2.0)` stays readable. */
+function versionCell(pkg: DotnetPackage): string {
+  const tags = [...pkg.source === "inline" || pkg.source === "none" ? [] : [pkg.source], ...pkg.conditional === true ? ["conditional"] : []];
+  if (pkg.version === undefined) return "-";
+  return tags.length === 0 ? code(pkg.version) : `${code(pkg.version)} (${tags.join(", ")})`;
+}
+
+const tableRow = (cells: string[]) => `| ${cells.join(" | ")} |`;
+
+/** One project's frameworks: the effective ones, then the candidates of conditional assignments. */
+function frameworksCell(project: DotnetProjectInfo): string {
+  const conditional = project.conditionalValues?.targetFrameworks ?? [];
+  const effective = project.targetFrameworks.map((value) => markdownCell(value)).join("; ");
+  return [effective, ...conditional.length > 0 ? [`conditionally: ${conditional.map((value) => markdownCell(value)).join(", ")}`] : []].filter((part) => part !== "").join("; ");
+}
+
+/** .NET projects and their NuGet packages (#896); nothing when the key is absent (no .NET project). */
+function dotnetProjectLines(d: Data): string[] {
+  const projects = (Array.isArray(d.dotnetProjects) ? d.dotnetProjects : []) as DotnetProjectInfo[];
+  if (projects.length === 0) return [];
+  const heading = (label: string, count: number) => [`## ${label} (${count})`, ""];
+  const inherited = (project: DotnetProjectInfo) => Object.entries(project.inheritedFrom ?? {}).map(([name, file]) => `${name}: ${markdownCell(file)}`).join("; ");
+  const projectRows = projects.map((project) => tableRow([
+    markdownCell(project.file), frameworksCell(project), markdownCell(project.outputType ?? ""), markdownCell(project.rootNamespace ?? ""),
+    markdownCell(project.assemblyName ?? ""), String(project.packagesTotal ?? project.packages.length), inherited(project),
+  ]));
+  const packageRows = projects.flatMap((project) => project.packages.map((pkg) => ({ project, pkg })));
+  const shownRows = packageRows.slice(0, DOTNET_PACKAGE_ROWS).map(({ project, pkg }) => tableRow([
+    markdownCell(project.file), markdownCell(pkg.id), versionCell(pkg), markdownCell(pkg.source), markdownCell(pkg.declaredIn),
+  ]));
+  const total = projects.reduce((sum, project) => sum + (project.packagesTotal ?? project.packages.length), 0);
+  const partial = projects.flatMap((project) => (project.partial ?? []).map((reason) => `- ${markdownCell(project.file)}: ${markdownCell(reason)}`));
+  return [
+    ...heading("Projects", d.dotnetProjectsTotal === undefined ? projects.length : Number(d.dotnetProjectsTotal)),
+    tableRow(["Project", "Frameworks", "Output type", "Root namespace", "Assembly", "Packages", "Inherited from"]),
+    tableRow(Array.from({ length: 7 }, () => "---")),
+    ...projectRows,
+    "",
+    ...d.dotnetProjectsTruncated === true ? [markdownText(text(d.dotnetProjectsNext)), ""] : [],
+    ...partial.length > 0 ? ["Partial:", ...partial, ""] : [],
+    ...shownRows.length === 0 ? [] : [
+      ...heading("Packages", total),
+      tableRow(["Project", "Package", "Version", "Source", "Declared in"]),
+      tableRow(Array.from({ length: 5 }, () => "---")),
+      ...shownRows,
+      "",
+    ],
+    ...total > shownRows.length ? [`Showing ${shownRows.length} of ${total} packages: run graph-it architecture --level units --format json for every package.`, ""] : [],
+    ...d.dotnetNote === undefined ? [] : [`_${markdownText(text(d.dotnetNote))}_`, ""],
+  ];
+}
+
+/** The projects owning a `.cs` file with their packages (#896); the note when none does; nothing outside a .NET workspace. */
+function codemapProjectLines(d: Data): string[] {
+  if (!Array.isArray(d.projects)) return [];
+  const projects = d.projects as Array<DotnetProjectInfo>;
+  const packageRows = projects.flatMap((project) => project.packages.map((pkg) => tableRow([markdownCell(project.file), markdownCell(pkg.id), versionCell(pkg), markdownCell(pkg.source), markdownCell(pkg.declaredIn)])));
+  return [
+    ...table("Owning projects", projects.map((project) => ({ file: project.file, frameworks: project.targetFrameworks.join("; "), outputType: project.outputType, rootNamespace: project.rootNamespace, assemblyName: project.assemblyName, centralVersions: project.centralVersions, packages: project.packagesTotal ?? project.packages.length })), ["file", "frameworks", "outputType", "rootNamespace", "assemblyName", "centralVersions", "packages"]),
+    ...packageRows.length === 0 ? [] : ["## Packages", "", tableRow(["Project", "Package", "Version", "Source", "Declared in"]), tableRow(Array.from({ length: 5 }, () => "---")), ...packageRows, ""],
+    ...d.projectsTotal === undefined ? [] : [`Showing ${projects.length} of ${text(d.projectsTotal)} owning projects: run explore_architecture level units for every project.`, ""],
+    ...d.note === undefined ? [] : [`_${markdownText(text(d.note))}_`, ""],
   ];
 }
 
@@ -405,6 +473,7 @@ const VIEWS: Record<string, View> = {
     ...table("Importers", d.dependents, ["path", "type", "line"]),
     ...table("Call flow", d.callFlow),
     ...list("Symbols in a cycle", d.cycleSymbols),
+    ...codemapProjectLines(d),
   ],
   query_call_graph: (d) => {
     const symbol = d.symbol as Data | null | undefined;
@@ -469,6 +538,7 @@ const VIEWS: Record<string, View> = {
     ...table("Declared only (no observed use)", declaredOnlyRows(d.unitEdges), ["from", "to", "declaredIn", "kind"]),
     ...projectWarningLines(d),
     ...dotnetReferenceLines(d),
+    ...dotnetProjectLines(d),
     ...table("Rules", d.rules, ["name", "kind", "severity", "violations", "newViolations"]),
     ...table("Groups", d.groups, ["id", "key", "label", "fileCount", "internalEdgeCount"]),
     ...table("Group edges", d.groupEdges, ["fromLabel", "toLabel", "fileEdgeCount"]),

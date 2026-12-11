@@ -203,6 +203,12 @@ export interface DotnetProjectInfo {
 /** NuGet packages per project in MCP and CLI text and markdown; json and toon in the CLI stay complete. */
 export const DOTNET_PACKAGES_CAP = 50;
 
+/** .NET projects listed in MCP responses (the rest behind `graph-it architecture --level units --format json`). */
+export const DOTNET_PROJECTS_CAP = 50;
+
+/** Said by every surface whenever a .NET project exists: the props above the workspace root are never read. */
+export const DOTNET_PROPS_ROOT_NOTE = "Build props above the workspace root are not read.";
+
 export type DotnetFindingConfidence = "high" | "medium" | "low";
 
 /** A C# project uses a file of a project it neither references nor reaches through its references (#898). Projects are workspace-relative folders ("." = workspace root). */
