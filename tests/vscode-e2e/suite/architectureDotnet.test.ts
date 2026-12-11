@@ -218,4 +218,63 @@ suite('Architecture view: .NET project graph (#894)', () => {
       await cleanUp('zz-net3', 'zz-net');
     }
   });
+
+  // #896: NuGet packages through central package management and build props, read from the extension side.
+  const central = (...pairs: [string, string][]) =>
+    `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>${pairs.map(([id, version]) => `<PackageVersion Include="${id}" Version="${version}" />`).join('')}</ItemGroup></Project>\n`;
+  const withPackages = (...ids: string[]) => `<Project Sdk="${SDK}"><ItemGroup>${ids.map(id => `<PackageReference Include="${id}" />`).join('')}</ItemGroup></Project>\n`;
+  const packagesOf = async () => (await getContextKey<Record<string, string[]>>('graph-it-live.architectureDotnetPackages')) ?? {};
+  const APP = 'zz-pkg/App/App.csproj';
+
+  async function waitStale(what: string): Promise<void> {
+    await waitUntil(async () => Boolean(await getContextKey<boolean>('graph-it-live.architectureStale')), what);
+  }
+
+  test('lists packages with their central versions, follows props edits and creations, ignores obj/*.nuget.g.props, and shows a malformed props as a banner with a partial view', async function () {
+    this.timeout(300000);
+    const files: Record<string, string> = {
+      'zz-pkg/Directory.Packages.props': central(['Alpha.Pkg', '1.0.0'], ['Beta.Pkg', '2.0.0']),
+      [APP]: withPackages('Alpha.Pkg'),
+      'zz-pkg/App/App.cs': 'namespace App { public class C {} }\n',
+    };
+    try {
+      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      await openFresh('the packages', () => true);
+      await waitUntil(async () => (await packagesOf())[APP] !== undefined, 'the packages of the project');
+      assert.deepStrictEqual((await packagesOf())[APP], ['Alpha.Pkg@1.0.0'], 'the central version, never inferred');
+
+      // Edit Directory.Packages.props: the watcher marks the view stale, Refresh shows the new version.
+      const packages = uri('zz-pkg/Directory.Packages.props');
+      await settleFileEvents([packages], () => vscode.workspace.fs.writeFile(packages, Buffer.from(central(['Alpha.Pkg', '1.1.0'], ['Beta.Pkg', '2.0.0']))));
+      await waitStale('a Directory.Packages.props edit marking the view stale');
+      await refresh('the new version', () => true);
+      assert.deepStrictEqual((await packagesOf())[APP], ['Alpha.Pkg@1.1.0']);
+
+      // Create a Directory.Build.props above the project: its package shows up.
+      const build = uri('zz-pkg/Directory.Build.props');
+      await settleFileEvents([build], () => vscode.workspace.fs.writeFile(build, Buffer.from(`<Project><ItemGroup><PackageReference Include="Beta.Pkg" /></ItemGroup></Project>\n`)));
+      await waitStale('a new Directory.Build.props marking the view stale');
+      await refresh('the inherited package', () => true);
+      assert.deepStrictEqual((await packagesOf())[APP], ['Alpha.Pkg@1.1.0', 'Beta.Pkg@2.0.0']);
+
+      // A `dotnet restore`-style write below obj/ never marks the view stale.
+      const generated = uri('zz-pkg/App/obj/App.csproj.nuget.g.props');
+      await settleFileEvents([generated], () => vscode.workspace.fs.writeFile(generated, Buffer.from('<Project />\n')));
+      await sleep(1500);
+      assert.strictEqual(await getContextKey<boolean>('graph-it-live.architectureStale'), false, 'obj/*.nuget.g.props is ignored');
+
+      // Failure case: a malformed Directory.Packages.props shows the banner, the view stays partial, not blank.
+      await settleFileEvents([packages], () => vscode.workspace.fs.writeFile(packages, Buffer.from('<Project><ItemGroup>')));
+      await waitStale('a malformed props marking the view stale');
+      const report = await refresh('the banner', current => /Directory\.Packages\.props/.test(current.projectWarningBanner ?? ''));
+      assert.match(report.projectWarningBanner ?? '', /zz-pkg\/Directory\.Packages\.props/, 'the malformed props is named, never silent');
+      assert.ok((report.unitLevel?.units ?? 0) > 0, 'the view is drawn');
+      const partial = (await packagesOf())[APP] ?? [];
+      assert.ok(partial.length > 0 && partial.every(entry => entry.endsWith('@')), `references stay listed without a version: ${JSON.stringify(partial)}`);
+      const warnings = (await getContextKey<{ file: string; reason: string }[]>('graph-it-live.architectureProjectWarnings')) ?? [];
+      assert.ok(warnings.some(warning => warning.file === 'zz-pkg/Directory.Packages.props' && /malformed props file/.test(warning.reason)), JSON.stringify(warnings));
+    } finally {
+      await cleanUp('zz-pkg');
+    }
+  });
 });

@@ -274,6 +274,8 @@ export class CommandRegistrationService {
       ['graph-it-live.architectureDetail', () => architecture()?.detail],
       ['graph-it-live.architectureMatrixCount', () => architecture()?.matrixCount ?? 0],
       ['graph-it-live.architectureMatrix', () => architecture()?.matrix],
+      ['graph-it-live.architectureDotnetPackages', () => architecture()?.dotnetPackages ?? {}],
+      ['graph-it-live.architectureProjectWarnings', () => architecture()?.projectWarnings ?? []],
       ['graph-it-live.architectureRendered', () => architecture()?.rendered],
       ['graph-it-live.architectureDependentsGroupCount', () => architecture()?.dependents?.highlightedGroups ?? 0],
       ['graph-it-live.architectureDependents', () => architecture()?.dependents],

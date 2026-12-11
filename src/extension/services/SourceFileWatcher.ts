@@ -1,5 +1,6 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { PROJECT_MARKER_GLOB } from '../../analyzer/utils/workspaceBoundary';
+import { DOTNET_BUILD_FILE_GLOB, DOTNET_SKIPPED_DIRECTORIES, PROJECT_MARKER_GLOB } from '../../analyzer/utils/workspaceBoundary';
 import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB } from '../../shared/constants';
 import type { FileChangeScheduler } from './FileChangeScheduler';
 
@@ -12,6 +13,8 @@ interface SourceFileWatcherOptions {
   context: vscode.ExtensionContext;
   logger: Logger;
   fileChangeScheduler: FileChangeScheduler;
+  /** A props or targets file changed: never enqueued (no `.cs` binding changes), only the Architecture view hears it. */
+  onBuildFileEvent?: (filePath: string, eventType: 'create' | 'change' | 'delete') => void;
 }
 
 
@@ -52,6 +55,27 @@ export class SourceFileWatcher {
 
       options.context.subscriptions.push(watcher);
     }
+    this.watchBuildFiles(options);
+  }
+
+  /** Own watcher for MSBuild props and targets, ignoring dependency and build-output folders by their workspace-relative path (#896). */
+  private watchBuildFiles(options: SourceFileWatcherOptions): void {
+    const onBuildFileEvent = options.onBuildFileEvent;
+    if (onBuildFileEvent === undefined) return;
+    const watcher = vscode.workspace.createFileSystemWatcher(DOTNET_BUILD_FILE_GLOB);
+    // Relative to the folder: a workspace opened under .../bin/proj must stay watched.
+    const isIgnored = (uri: vscode.Uri): boolean => {
+      const folder = vscode.workspace.getWorkspaceFolder(uri);
+      if (folder === undefined) return true;
+      return path.relative(folder.uri.fsPath, uri.fsPath).split(/[\\/]/).some((segment) => DOTNET_SKIPPED_DIRECTORIES.has(segment));
+    };
+    for (const [subscribe, type] of [[watcher.onDidCreate, 'create'], [watcher.onDidChange, 'change'], [watcher.onDidDelete, 'delete']] as const) {
+      subscribe.call(watcher, (uri: vscode.Uri) => {
+        if (!isIgnored(uri)) onBuildFileEvent(uri.fsPath, type);
+      });
+    }
+    this.watchers.push(watcher);
+    options.context.subscriptions.push(watcher);
   }
 
   dispose(): void {

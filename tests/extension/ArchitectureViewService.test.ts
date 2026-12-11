@@ -287,6 +287,76 @@ describe("ArchitectureViewService", () => {
     expect(summaries().map(summary => summary.stale)).toEqual([false, true]);
   });
 
+  // #896: props change the facts of a .NET project, never a `.cs` binding: the view goes stale, nothing re-indexes.
+  describe("props and targets events (#896)", () => {
+    const stale = () => summaries().map(summary => summary.stale);
+
+    it("marks stale once for Directory.Packages.props and Directory.Build.props, edit, create and delete", async () => {
+      const service = createService();
+      await service.build();
+      service.markBuildFileStale(path.join(root, "Directory.Packages.props"), "change");
+      expect(stale()).toEqual([false, true]);
+      for (const eventType of ["create", "delete", "change"] as const) service.markBuildFileStale(path.join(root, "src", "Directory.Build.props"), eventType);
+      expect(summaries()).toHaveLength(2);
+      await service.build();
+      service.markBuildFileStale(path.join(root, "src", "Directory.Build.props"), "delete");
+      expect(summaries().at(-1)?.stale).toBe(true);
+    });
+
+    it("marks stale for a props file the model read (build/ included), and ignores the others", async () => {
+      const readBuildFiles = vi.fn(() => new Set(["build/Common.props"]));
+      const service = createService({ readBuildFiles });
+      await service.build();
+      for (const file of ["foo.props", "src/App/obj/App.csproj.nuget.g.props", "bin/y.g.targets", "notes.txt"]) {
+        service.markBuildFileStale(path.join(root, file), "create");
+      }
+      expect(summaries()).toHaveLength(1);
+      service.markBuildFileStale(path.join(root, "build", "Common.props"), "change");
+      expect(stale()).toEqual([false, true]);
+    });
+
+    it("ignores a props event outside the workspace root and with no read set", async () => {
+      const service = createService();
+      await service.build();
+      service.markBuildFileStale(path.join(root, "..", "elsewhere", "Directory.Packages.props"), "change");
+      service.markBuildFileStale(path.join(root, "common.props"), "change");
+      expect(summaries()).toHaveLength(1);
+    });
+
+    it("reads the read set again after an accepted event or a build, not after an ignored one", async () => {
+      let readSet = new Set(["a.props"]);
+      const readBuildFiles = vi.fn(() => readSet);
+      const service = createService({ readBuildFiles });
+      await service.build();
+      service.markBuildFileStale(path.join(root, "x.props"), "change");
+      service.markBuildFileStale(path.join(root, "y.props"), "change");
+      expect(readBuildFiles).toHaveBeenCalledTimes(1);
+      service.markBuildFileStale(path.join(root, "Directory.Packages.props"), "change");
+      readSet = new Set(["b.props"]);
+      await service.build();
+      service.markBuildFileStale(path.join(root, "b.props"), "change");
+      expect(readBuildFiles).toHaveBeenCalledTimes(2);
+      expect(summaries().at(-1)?.stale).toBe(true);
+    });
+
+    it("1000 events in a row post one stale summary and read the model at most once", async () => {
+      const readBuildFiles = vi.fn(() => new Set(["a.props"]));
+      const service = createService({ readBuildFiles });
+      await service.build();
+      for (let index = 0; index < 1000; index++) service.markBuildFileStale(path.join(root, "a.props"), "change");
+      expect(summaries()).toHaveLength(2);
+      expect(readBuildFiles.mock.calls.length).toBeLessThanOrEqual(1);
+    });
+
+    it("flags a change that arrives during a build, so the next view is not left fresh", async () => {
+      const service = createService();
+      const building = service.build();
+      service.markBuildFileStale(path.join(root, "Directory.Packages.props"), "change");
+      await building;
+      expect(summaries().at(-1)?.stale).toBe(true);
+    });
+  });
+
   // #758: a project marker the graph never reads adds or removes a unit.
   it("marks stale for a project marker leaving or arriving, and not for another file outside the graph", async () => {
     const service = createService();
@@ -338,6 +408,19 @@ describe("ArchitectureViewService", () => {
       expect(posted).toContain('"units"');
       expect(posted).not.toContain("dotnetProjects");
       expect(posted).not.toContain("Posted.Pkg");
+    });
+
+    it("reports id@version per project and the project warnings through the E2E state, bounded, while nothing is built: empty (#896)", async () => {
+      const empty = createService().getE2EState();
+      expect([empty.dotnetPackages, empty.projectWarnings]).toEqual([{}, []]);
+      await write("Directory.Packages.props", "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include=\"Posted.Pkg\" Version=\"1.2.3\" /></ItemGroup></Project>");
+      await write("A/A.csproj", '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Posted.Pkg" /><PackageReference Include="NoVersion.Pkg" Version="2.0" /></ItemGroup></Project>');
+      await write("C/C.csproj", "<Project><ItemGroup>");
+      const service = createService();
+      await service.build();
+      const state = service.getE2EState();
+      expect(state.dotnetPackages["A/A.csproj"]).toEqual(["NoVersion.Pkg@2.0", "Posted.Pkg@1.2.3"]);
+      expect(state.projectWarnings.map((warning) => warning.file)).toContain("C/C.csproj");
     });
 
     it("marks the view stale on a .csproj edit and the next build draws the new reference", async () => {
@@ -1109,7 +1192,7 @@ describe("ArchitectureViewService", () => {
     };
     await service.handleWebviewMessage(rendered);
     expect(service.getE2EState()).toEqual({
-      buildCount: 0, renderCount: 1, groupCount: 3, groupEdgeCount: 2, revision: "abc", communityMode: "path", stale: true,
+      dotnetPackages: {}, projectWarnings: [], buildCount: 0, renderCount: 1, groupCount: 3, groupEdgeCount: 2, revision: "abc", communityMode: "path", stale: true,
       overlappingGroups: 1, overflowingLabels: 2, positions: "path:ui@0,0", unit: undefined, folder: undefined, unitLevel: undefined,
       violationEdges: 0, rules: [], roles: [], resizeCount: 0, viewSize: { width: 0, height: 0 },
       interactionCount: 0, interaction: null, detailCount: 0, detail: null, matrixCount: 0, matrix: null, dependents: null,

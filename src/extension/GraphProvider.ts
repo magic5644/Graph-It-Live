@@ -461,6 +461,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       updateGraph: this.updateGraph.bind(this),
       handleDrillDown: this.handleDrillDown.bind(this),
       handleFileChange: this.handleFileChange.bind(this),
+      handleBuildFileEvent: (filePath, eventType) => this.handleBuildFileEvent(filePath, eventType),
       onResolverConfigChanged: async () => { await this._callGraphViewService?.invalidateIndex(); },
     });
 
@@ -573,6 +574,12 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this.architectureViewService?.markStale(filePath, eventType);
     this._callGraphViewService?.markFileChanged(filePath, eventType);
     await this.eventHub?.handleFileChange(filePath, eventType);
+  }
+
+  /** A props or targets file changed: only the Architecture view hears it (no re-index, no call-graph hook). */
+  public handleBuildFileEvent(filePath: string, eventType: EventType): void {
+    if (this._isDisposing) return;
+    this.architectureViewService?.markBuildFileStale(filePath, eventType);
   }
 
   /**

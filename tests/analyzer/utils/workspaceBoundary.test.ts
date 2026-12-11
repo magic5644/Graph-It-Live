@@ -10,6 +10,9 @@ import {
   findWorkspaceRoot,
   hasProjectMarker,
   isProjectMarker,
+  isDotnetBuildFile,
+  DOTNET_SKIPPED_DIRECTORIES,
+  DOTNET_BUILD_FILE_GLOB,
   PROJECT_MARKER_GLOB,
   PROJECT_MARKERS,
   toDisplayPath,
@@ -255,5 +258,22 @@ describe("workspaceBoundary", () => {
       expect(report).not.toHaveProperty("monorepoRoot");
       expect(report.warning).not.toContain("Monorepo root detected");
     });
+  });
+});
+
+describe("MSBuild props and targets (#896)", () => {
+  it("names props and targets files, in any case, and nothing else", () => {
+    for (const name of ["Directory.Packages.props", "common.PROPS", "x.targets", "App.csproj.nuget.g.props"]) expect(isDotnetBuildFile(name)).toBe(true);
+    for (const name of ["Directory.Build.propsx", "props", "a.props.bak", "App.csproj"]) expect(isDotnetBuildFile(name)).toBe(false);
+  });
+
+  it("is not a project marker (it would turn every folder with a props into a unit), apart from Directory.Build.props", () => {
+    expect(isProjectMarker("Directory.Packages.props")).toBe(false);
+    expect(isProjectMarker("common.props")).toBe(false);
+    expect(DOTNET_BUILD_FILE_GLOB).toBe("**/*.{props,targets}");
+  });
+
+  it("skips the same four folders in the walk and the watcher", () => {
+    expect([...DOTNET_SKIPPED_DIRECTORIES].sort()).toEqual([".git", "bin", "node_modules", "obj"]);
   });
 });

@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { DotnetProjectInfo, ProjectFileWarning } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
+import { DOTNET_SKIPPED_DIRECTORIES } from "../utils/workspaceBoundary";
 import { createEvalRun, evaluateProject, finishEvalRun, parseBuildFile, readPropsOf, type BuildFile } from "./dotnetBuildProps";
 import {
   ABSOLUTE,
@@ -94,7 +95,6 @@ export class DotnetSolutionError extends Error {
 }
 
 // `build`, `out` and `dist` are legit project folders: only these four never hold projects.
-const SKIPPED_DIRECTORIES = new Set(["node_modules", "bin", "obj", ".git"]);
 const MAX_PROJECT_FILES = 2000;
 const MAX_SOLUTION_FILES = 500;
 const MAX_DIRECTORIES = 20_000;
@@ -165,7 +165,7 @@ function visitEntry(root: string, rel: string, entry: fs.Dirent, out: Walk, pend
     const link = linkWarning(root, rel, entry.name);
     if (link !== undefined) out.warnings.push(link);
   } else if (entry.isDirectory()) {
-    if (!SKIPPED_DIRECTORIES.has(entry.name)) pending.push(rel);
+    if (!DOTNET_SKIPPED_DIRECTORIES.has(entry.name)) pending.push(rel);
   } else {
     return collectFile(rel, entry.name, out);
   }
