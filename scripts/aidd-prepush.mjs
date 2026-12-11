@@ -3,6 +3,9 @@
 // (Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
+// --only <checks> runs a subset on a dirty tree, without a report. Coverage, Sonar and Windows read the
+// working tree, untracked files included; review (graph-it review-pr) sees uncommitted changes to tracked
+// files only: "git add -N" a new file for it to count.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
