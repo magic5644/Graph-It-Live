@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AiddError,
   LIMITS,
+  briefLine,
   createState,
   nextStep,
   rewindTarget,
@@ -28,7 +29,8 @@ const HANDOFF = [
 
 let dir: string;
 const HEAD = 'a'.repeat(40);
-const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: { review: { ok: true }, sonar: { ok: true } } });
+const ALL_GREEN = { review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, e2e: { ok: true, skipped: 'before push' } };
+const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
 const repo = { head: () => HEAD, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1) };
 const reports: Record<string, string> = { 'green.json': GREEN };
 const readText = (file: string) => reports[file] ?? HANDOFF;
@@ -219,6 +221,81 @@ describe('handoffs', () => {
     const pasted = HANDOFF.replace('PRIOR OUTPUTS: spec docs/specs/42.md', 'PRIOR OUTPUTS: a\nb\nc');
     expect(errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => pasted)).message).toContain('at most two lines');
   });
+
+  it('accepts a field that names its target before the colon', () => {
+    cli('start', 'f', 'feature');
+    const named = HANDOFF.replace('ACTION:', 'ACTION (fresh agent):').replace('PRIOR OUTPUTS:', 'PRIOR OUTPUTS (r1):');
+    expect(run(['handoff', 'f', 'emma', 'x'], () => named).handoffs.emma).toContain('ACTION (fresh agent):');
+    const pasted = named.replace('PRIOR OUTPUTS (r1): spec docs/specs/42.md', 'PRIOR OUTPUTS (r1): a\nb\nc');
+    expect(errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => pasted)).message).toContain('at most two lines');
+    expect(errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => HANDOFF.replace('ACTION:', 'ACTION (x:'))).message).toContain('misses: ACTION');
+  });
+});
+
+describe('parallel agents, undo and abandon', () => {
+  it('keeps every agent started on the same step until the step is done', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    cli('begin', 'f', 'review', 'sophie-code-reviewer');
+    cli('begin', 'f', 'review', 'nathan-security-analyst');
+    cli('begin', 'f', 'review', 'sophie-code-reviewer');
+    const status = cli('status', 'f');
+    expect(status.interrupted).toContain('sophie-code-reviewer');
+    expect(status.interrupted).toContain('nathan-security-analyst');
+    expect(status.interrupted.match(/sophie/g)).toHaveLength(1);
+    expect(cli('done', 'f', 'review').interrupted).toBeNull();
+  });
+
+  it('clears running agents on a round', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    cli('begin', 'f', 'review', 'sophie-code-reviewer');
+    expect(cli('round', 'f', 'review', '--reason', 'BLOCK').interrupted).toBeNull();
+  });
+
+  it('reads a state written with a single running object', () => {
+    cli('start', 'old', 'bugfix');
+    const state = { ...createState('old', 'bugfix'), running: { step: 'diagnose', agent: 'diego', at: 't' } };
+    writeFileSync(path.join(dir, 'old.json'), JSON.stringify(state));
+    expect(cli('status', 'old').interrupted).toContain('diagnose (diego) since t');
+    expect(cli('done', 'old', 'diagnose').interrupted).toBeNull();
+  });
+
+  it('reopens a step done by mistake and every later step, without a round', () => {
+    cli('start', 'f', 'feature');
+    cli('skip', 'f', 'classify', '--reason', 'small');
+    advanceTo('f', 'branch');
+    const undone = cli('undo', 'f', 'classify');
+    expect(undone).toMatchObject({ next: 'classify', done: [], skipped: {}, totalRounds: `0/${LIMITS.total}` });
+    expect(undone.gates).toEqual({});
+  });
+
+  it('refuses to undo a step not done, a human gate or a closed item', () => {
+    cli('start', 'f', 'feature');
+    expect(errorOf(() => cli('undo', 'f', 'spec')).message).toContain('not done');
+    advanceTo('f', 'branch');
+    expect(errorOf(() => cli('undo', 'f', 'GATE-5')).message).toContain('gate f GATE-5 reject');
+    cli('close', 'f', '--reason', 'split into 898 and 899');
+    expect(errorOf(() => cli('undo', 'f', 'spec')).message).toContain('closed');
+  });
+
+  it('abandons an item with steps left only with a reason', () => {
+    cli('start', 'f', 'feature');
+    expect(errorOf(() => cli('close', 'f')).message).toContain('close f --reason');
+    expect(cli('close', 'f', '--reason', 'superseded by 894').closed).toBe(true);
+    expect(cli('status')).toEqual([]);
+  });
+});
+
+describe('one-line output of a change', () => {
+  it('prints the next step, the gate and the step to redo', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'GATE-5');
+    expect(briefLine('done', cli('status', 'f'))).toBe(`f [feature] done ok; next: GATE-5 (human gate); rounds 0/${LIMITS.total}, CI fixes 0/2`);
+    advanceTo('f', 'review');
+    expect(briefLine('round', cli('round', 'f', 'review'))).toContain('round ok; redo from implement; next: implement');
+    expect(briefLine('close', cli('close', 'f', '--reason', 'x'))).toContain('next: closed');
+  });
 });
 
 describe('resume after a stop or crash', () => {
@@ -284,9 +361,10 @@ describe('pre-push report and CI commits', () => {
   });
 
   it.each([
-    ['a failed check', JSON.stringify({ head: HEAD, ok: false, checks: { sonar: { ok: false }, review: { ok: true } } }), 'failed checks: sonar'],
-    ['ok true but a failed check', JSON.stringify({ head: HEAD, ok: true, checks: { e2e: { ok: false } } }), 'failed checks: e2e'],
-    ['another commit', JSON.stringify({ head: 'b'.repeat(40), ok: true, checks: {} }), 'rerun it'],
+    ['a failed check', JSON.stringify({ head: HEAD, ok: false, checks: { ...ALL_GREEN, sonar: { ok: false } } }), 'failed checks: sonar'],
+    ['ok true but a failed check', JSON.stringify({ head: HEAD, ok: true, checks: { ...ALL_GREEN, e2e: { ok: false } } }), 'failed checks: e2e'],
+    ['another commit', JSON.stringify({ head: 'b'.repeat(40), ok: true, checks: ALL_GREEN }), 'rerun it'],
+    ['a check missing (--only run)', JSON.stringify({ head: HEAD, ok: true, checks: { sonar: { ok: true } } }), 'misses checks: review, coverage, windows, e2e'],
     ['unreadable JSON', '{', 'unreadable'],
   ])('refuses a report with %s', (_name, text, message) => {
     reports['bad.json'] = text;

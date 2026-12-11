@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PREPUSH_CHECKS } from './aidd-state.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -34,9 +35,11 @@ const SONAR_CONTROL_CODE = "export function zzControl(c: string): number {\n  va
 const tool = (command, args, options = {}) => execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...options }); // NOSONAR: S4036, local developer tool
 const git = (...args) => tool('git', args).trim();
 
-/** Files changed between the merge base and HEAD, still present. */
+/** Files changed since the merge base and still present, uncommitted and untracked ones included (--only runs on a dirty tree). */
 export function changedFiles(base) {
-  return git('diff', '--name-only', '--diff-filter=ACMR', `${base}...HEAD`).split('\n').filter(Boolean);
+  const changed = git('diff', '--name-only', '--diff-filter=ACMR', git('merge-base', base, 'HEAD'));
+  const untracked = git('ls-files', '--others', '--exclude-standard');
+  return [...new Set(`${changed}\n${untracked}`.split('\n').filter(Boolean))];
 }
 
 /** Review Gate threshold of this repository's workflow (`fail-on-risk`). */
@@ -65,9 +68,28 @@ export function windowsIllegalLines(diffText) {
   return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && (PATH_JOIN.test(text) || FS_WRITE.test(text))).map(({ file, line }) => `${file}:${line}`);
 }
 
-/** Sonar issues on added lines only: the new code SonarCloud judges a pull request on. */
-export function newCodeIssues(issues, added) {
-  return issues.filter((issue) => added.has(issue.textRange?.startLine ?? issue.startLine));
+const issueLine = (issue) => issue.textRange?.startLine ?? issue.startLine;
+const issueKey = (issue, lines) => `${issue.ruleKey ?? issue.rule}\u0000${(lines[issueLine(issue) - 1] ?? '').trim()}`;
+
+/**
+ * Issues of the changed file that its base version did not have, matched by rule and line text, as
+ * SonarCloud tracks them. Unlike an added-lines filter, this keeps an issue raised on an unchanged line
+ * by added code, such as S3776 on the name of a function whose body grew.
+ */
+export function newIssues(headIssues, headText, baseIssues, baseText) {
+  const baseLines = baseText.split('\n');
+  const left = new Map();
+  for (const issue of baseIssues) {
+    const key = issueKey(issue, baseLines);
+    left.set(key, (left.get(key) ?? 0) + 1);
+  }
+  const headLines = headText.split('\n');
+  return headIssues.filter((issue) => {
+    const key = issueKey(issue, headLines);
+    const count = left.get(key) ?? 0;
+    if (count > 0) left.set(key, count - 1);
+    return count === 0;
+  });
 }
 
 /** Touched source files below the coverage floor, from a vitest json-summary. */
@@ -159,9 +181,8 @@ function openSonarSession() {
   return { ready, issuesOf, close: () => child.kill() };
 }
 
-/** Issues of one file, from the per-blob cache or the session (then cached). */
-async function cachedIssues(file, issuesOf) {
-  const blob = git('rev-parse', 'HEAD:' + file);
+/** Issues of one file content, from the per-blob cache or the session (then cached). */
+async function cachedIssues(file, blob, issuesOf) {
   const cached = path.join(SONAR_CACHE, `${blob}-${TEST_FILE.test(file) ? 'test' : 'main'}.json`);
   if (existsSync(cached)) return JSON.parse(readFileSync(cached, 'utf8'));
   const issues = await issuesOf(file);
@@ -174,7 +195,32 @@ async function cachedIssues(file, issuesOf) {
 
 const describeIssue = (file, issue) => `${file}:${issue.textRange?.startLine ?? issue.startLine ?? '?'} ${issue.ruleKey ?? issue.rule} ${issue.primaryMessage ?? issue.message}`;
 
-/** Local Sonar, control file first, every changed code file (tests included), issues on added lines only. */
+/** Issues of the base version of a file, analysed from a sibling copy (same folder, language and scope). */
+async function baseIssues(file, mergeBase, issuesOf) {
+  const blob = git('rev-parse', `${mergeBase}:${file}`);
+  const copy = path.join(path.dirname(file), `zzAiddSonarBase-${path.basename(file)}`);
+  const cached = await cachedIssues(copy, blob, async () => {
+    writeFileSync(path.join(ROOT, copy), tool('git', ['cat-file', 'blob', blob]));
+    try {
+      return await issuesOf(copy);
+    } finally {
+      rmSync(path.join(ROOT, copy), { force: true });
+    }
+  });
+  return cached === null ? null : { issues: cached, text: tool('git', ['cat-file', 'blob', blob]) };
+}
+
+/** New issues of one changed file, as described findings. */
+async function fileFindings(file, { mergeBase, inBase, added }, issuesOf) {
+  const issues = await cachedIssues(file, git('hash-object', file), issuesOf);
+  // Analysing the base version costs 20-35 s a file: only when an issue sits outside the added lines.
+  const needsBase = inBase && issues?.some((issue) => !added.has(issueLine(issue)));
+  const before = needsBase ? await baseIssues(file, mergeBase, issuesOf) : { issues: [], text: '' };
+  if (issues === null || before === null) return [`${file}: no analysis result`];
+  return newIssues(issues, readFileSync(path.join(ROOT, file), 'utf8'), before.issues, before.text).map((issue) => describeIssue(file, issue));
+}
+
+/** Local Sonar, control file first, every changed code file (tests included) as on disk, issues its base version did not have. */
 async function checkSonar(files, base) {
   const targets = files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts'));
   if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
@@ -183,8 +229,10 @@ async function checkSonar(files, base) {
   } catch {
     return { ok: false, detail: 'sonar CLI not found: install sonarqube-cli, or pass --skip sonar=<reason>' };
   }
+  const mergeBase = git('merge-base', base, 'HEAD');
+  const inBase = new Set(git('ls-tree', '-r', '--name-only', mergeBase, '--', ...targets).split('\n').filter(Boolean));
   const addedByFile = new Map();
-  for (const { file, line } of addedLines(git('diff', '-U0', `${base}...HEAD`, '--', ...targets))) {
+  for (const { file, line } of addedLines(git('diff', '-U0', mergeBase, '--', ...targets))) {
     if (!addedByFile.has(file)) addedByFile.set(file, new Set());
     addedByFile.get(file).add(line);
   }
@@ -201,11 +249,9 @@ async function checkSonar(files, base) {
     if ((control?.length ?? 0) === 0) return { ok: false, detail: 'Sonar control file reported no issue: analysis not trusted' };
     const findings = [];
     for (const file of targets) {
-      const issues = await cachedIssues(file, session.issuesOf); // NOSONAR: one MCP session answers one call at a time
-      if (issues === null) findings.push(`${file}: no analysis result`);
-      else findings.push(...newCodeIssues(issues, addedByFile.get(file) ?? new Set()).map((issue) => describeIssue(file, issue)));
+      findings.push(...(await fileFindings(file, { mergeBase, inBase: inBase.has(file), added: addedByFile.get(file) ?? new Set() }, session.issuesOf))); // NOSONAR: one MCP session answers one call at a time
     }
-    return { ok: findings.length === 0, detail: findings.length ? findings.join('; ') : `${targets.length} file(s), 0 issues on added lines (control: ${control.length} issues)` };
+    return { ok: findings.length === 0, detail: findings.length ? findings.join('; ') : `${targets.length} file(s), 0 new issues against ${mergeBase.slice(0, 8)} (control: ${control.length} issues)` };
   } finally {
     session.close();
     rmSync(path.join(ROOT, SONAR_CONTROL), { force: true });
@@ -238,12 +284,21 @@ function option(args, name) {
   return index === -1 ? undefined : args[index + 1];
 }
 
-export async function main(argv) {
-  const base = option(argv, '--base') ?? 'origin/main';
+/** Command-line options, validated: --base, --report, --only a,b and --skip name=reason. */
+export function parseOptions(argv) {
   const report = option(argv, '--report');
+  const only = option(argv, '--only')?.split(',');
+  const unknown = only?.filter((name) => !PREPUSH_CHECKS.includes(name)) ?? [];
+  if (unknown.length > 0) throw new Error(`--only: unknown check ${unknown.join(', ')}. Checks: ${PREPUSH_CHECKS.join(', ')}.`);
+  if (only && report) throw new Error('--only runs part of the checks: its report cannot complete a step, drop --report.');
   const skips = Object.fromEntries(argv.flatMap((arg, i) => (argv[i - 1] === '--skip' ? [arg.split('=')] : [])));
   for (const [name, reason] of Object.entries(skips)) if (!reason) throw new Error(`--skip ${name} needs a reason: --skip ${name}=<reason>`);
-  if (git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD.');
+  return { base: option(argv, '--base') ?? 'origin/main', report, only, skips };
+}
+
+export async function main(argv) {
+  const { base, report, only, skips } = parseOptions(argv);
+  if (!only && git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD.');
   if (!existsSync(path.join(ROOT, 'dist/graph-it.js'))) throw new Error('dist/graph-it.js missing: run npm run build first.');
   const head = git('rev-parse', 'HEAD');
   const files = changedFiles(base);
@@ -256,12 +311,15 @@ export async function main(argv) {
   };
   const results = {};
   for (const [name, run] of Object.entries(checks)) {
+    if (only && !only.includes(name)) continue;
+    const started = Date.now();
     results[name] = skips[name] ? { ok: true, skipped: skips[name] } : await run(); // NOSONAR: checks run one after another on purpose (CPU-heavy)
     const r = results[name];
     const detail = r.skipped ? 'skipped (' + r.skipped + ')' : r.detail;
-    console.log(`${r.ok ? 'PASS' : 'FAIL'} ${name}: ${detail}`);
+    console.log(`${r.ok ? 'PASS' : 'FAIL'} ${name} (${Math.round((Date.now() - started) / 1000)} s): ${detail}`);
   }
   const ok = Object.values(results).every((r) => r.ok);
+  console.log(ok ? 'All checks passed (exit 0).' : 'A check FAILED (exit 1): fix it before the push.');
   const out = { head, base, at: new Date().toISOString(), ok, checks: results };
   if (report) writeFileSync(report, `${JSON.stringify(out, null, 2)}\n`);
   return out;
