@@ -58,6 +58,11 @@ export function classifyError(error: unknown): { message: string; exitCode: Exit
     return { message, exitCode: ExitCode.AMBIGUOUS_SYMBOL };
   }
 
+  // A limit error names a workspace file: "outside workspace" in that name must not read as a security violation.
+  if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) {
+    return { message, exitCode: ExitCode.GENERAL_ERROR };
+  }
+
   if (message.includes("Path traversal") || message.includes("outside workspace") || message.includes("escapes workspace")) {
     return { message, exitCode: ExitCode.SECURITY_VIOLATION };
   }

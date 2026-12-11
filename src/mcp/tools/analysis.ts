@@ -1,3 +1,4 @@
+import { unsupportedSymbolSurface } from "../../analyzer/Spider";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { workerState } from "../shared/state";
 import type {
@@ -44,6 +45,8 @@ export async function executeVerifyDependencyUsage(
   // Validate file exists
   await validateFileExists(sourceFile);
   await validateFileExists(targetFile);
+  const unsupported = unsupportedSymbolSurface(sourceFile, "verify");
+  if (unsupported) throw new Error(unsupported);
 
   const isUsed = await spider.verifyDependencyUsage(sourceFile, targetFile);
 

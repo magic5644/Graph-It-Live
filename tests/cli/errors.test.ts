@@ -59,4 +59,11 @@ describe("classifyError", () => {
     expect(classifyError(error)).toEqual({ message: error.message, exitCode: ExitCode.AMBIGUOUS_SYMBOL });
     expect(classifyError(new SpiderError("x", SpiderErrorCode.TIMEOUT)).exitCode).toBe(ExitCode.GENERAL_ERROR);
   });
+  it("maps a C# limit error to exit 1 whatever its path says (#912)", () => {
+    for (const shown of ["outside workspace/A.cs", String.raw`a\u{A}b/Path traversal.cs`, "not initialized/B.cs"]) {
+      const error = new SpiderError(`C# analysis limit exceeded: symbols (10001 > 10000) in ${shown}`, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+      expect(classifyError(error)).toEqual({ message: error.message, exitCode: ExitCode.GENERAL_ERROR });
+    }
+    expect(classifyError(new Error("C# analysis limit exceeded: x in outside workspace/A.cs")).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
+  });
 });

@@ -1,4 +1,5 @@
 import { LspCallHierarchyAnalyzer } from "../../analyzer/LspCallHierarchyAnalyzer";
+import { unsupportedSymbolSurface } from "../../analyzer/Spider";
 import { getLogger } from "../../shared/logger";
 import type { IntraFileGraph } from "../../shared/types";
 import { convertSpiderToLspFormat, validateAnalysisInput } from "../shared/helpers";
@@ -23,6 +24,10 @@ export async function executeAnalyzeFileLogic(
   const { filePath } = params;
   const spider = workerState.getSpider();
   // Note: includeExternal will be used in T066 when integrating LSP call hierarchy
+
+  // Before validateAnalysisInput, which now accepts .cs: the graph would have nodes and no edges.
+  const unsupported = unsupportedSymbolSurface(filePath, "logic");
+  if (unsupported) throw new Error(unsupported);
 
   // Validate input parameters
   const { language } = await validateAnalysisInput(filePath);
