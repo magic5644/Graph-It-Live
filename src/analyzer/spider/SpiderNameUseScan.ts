@@ -13,6 +13,15 @@ import { buildNameUseIndex, goNameUsers, namedInOwnFile, topLevelName, typeMembe
 const log = getLogger('SpiderNameUseScan');
 
 /** Files whose unused exports the scan reads by name (ADR-699). */
+/**
+ * The symbol as the unused-export check always reported it: the fields the C# symbol graph added (`startLine`, `partial`,
+ * `fullName`, #912) are for the graph, so the check's output does not move.
+ */
+export function withoutGraphFields(symbol: SymbolInfo): SymbolInfo {
+  const { startLine: _startLine, partial: _partial, fullName: _fullName, ...legacy } = symbol;
+  return legacy;
+}
+
 export const NAME_USE_FILE = /\.(?:go|java|cs)$/i;
 const GO_FILE = /\.go$/i;
 /**
@@ -78,7 +87,7 @@ export class SpiderNameUseScan {
     return unused
       .filter(({ symbol }) => !symbol.parentSymbolId || !unusedIds.has(symbol.parentSymbolId))
       .map(({ symbol, users }) => ({
-        ...symbol,
+        ...withoutGraphFields(symbol),
         ...classifyUnused({
           importers: scope.importersOf(symbol).map((file) => this.relative(file)).sort((a, b) => a.localeCompare(b)),
           testOnlyUse: users.test,

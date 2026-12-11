@@ -26,13 +26,17 @@ import { getRelativePath } from '../../shared/path';
 import { classifyUnused, codeForNames, EVIDENCE_PATHS, inDeepImportedPackage, isGeneratedFile, isMigrationFile, isTestFile, runsAsProgram, loadsReaching, namedAgain, rustQualifiedUse, type DeadCodeConfidence, type ExcludedExport, type ExcludedFile, type UnreferencedFile, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
 import { declaredReason, isDeployCommandReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
 import { DeadCodeTextIndex, type WorkspaceTextFacts } from '../deadcode/DeadCodeTextIndex';
-import { NAME_USE_FILE, SpiderNameUseScan, type NameUseContext } from './SpiderNameUseScan';
+import { NAME_USE_FILE, SpiderNameUseScan, withoutGraphFields, type NameUseContext } from './SpiderNameUseScan';
+import { CSharpSymbolGraph, newSymbolRequest, type SymbolRequest } from './SpiderCSharpSymbols';
+import { MAX_DEPENDENT_FILES, limitError } from '../languages/csharpLimits';
 import { cascadeConfidence, deadByCascade } from '../deadcode/deadCodeCascade';
 import { FRAMEWORK_ROUTE, isFrameworkRoute } from '../deadcode/frameworkRoutes';
 
 const log = getLogger('SpiderSymbolService');
 
 type SymbolGraph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[] };
+export type { SymbolRequest };
+export { newSymbolRequest };
 
 /** Symbol id of the code at file scope (module-level statements), as the language analyzers write it. */
 const fileScopeId = (filePath: string) => `${filePath}:(file)`;
@@ -116,6 +120,26 @@ const MIGRATION = 'convention:migration';
 const TYPE_DECLARATION = /\.d\.[cm]?ts$/i;
 const PYTHON_FILE = /\.pyi?$/i;
 const RUST_FILE = /\.rs$/i;
+const CSHARP_FILE = /\.cs$/i;
+
+/** The tool entry points whose answer for a `.cs` file would be wrong until #913 (trace, impact and parity of the symbol tools). */
+export type SymbolSurface = 'trace' | 'impact' | 'logic' | 'verify' | 'dependents' | 'callers';
+
+const UNSUPPORTED_SURFACES: Readonly<Record<SymbolSurface, [tool: string, wrongly: string]>> = {
+  trace: ['trace_function_execution', 'it would report the symbol as not found'],
+  impact: ['get_impact_analysis', 'it would list type-level users only and miss the users of members'],
+  logic: ['analyze_file_logic', 'it would draw nodes without edges'],
+  verify: ['verify_dependency_usage', 'it would always answer that the dependency is used'],
+  dependents: ['get_symbol_dependents', 'it would list type-level users only and miss the users of members'],
+  callers: ['get_symbol_callers', 'it would list the users of a type as its callers'],
+};
+
+/** The message a tool entry point answers for a `.cs` file (one source for every surface), null for any other file. */
+export function unsupportedSymbolSurface(filePath: string, surface: SymbolSurface): string | null {
+  if (!CSHARP_FILE.test(filePath)) return null;
+  const [tool, wrongly] = UNSUPPORTED_SURFACES[surface];
+  return `${tool} does not support C# files yet (#913): ${wrongly}. Use query_call_graph.`;
+}
 
 const SYMBOL_ANALYSIS_EXTENSIONS: ReadonlySet<string> = new Set(SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS);
 
@@ -123,6 +147,9 @@ export type ReferencingFilesProvider = (targetPath: string) => Promise<Dependenc
 
 /** Files whose unused exports `scanDeadCode` computes at once. */
 const DEAD_CODE_SCAN_CONCURRENCY = 8;
+
+/** Referencing files of a C# `getSymbolDependents` analysed at once. */
+const DEPENDENTS_CONCURRENCY = 8;
 
 /** Per-file re-exports read once; shared by every target of a scan. */
 type ReExportMemo = Map<string, Promise<ModuleReExports>>;
@@ -143,6 +170,13 @@ export class SpiderSymbolService {
     private readonly languageService: LanguageService
   ) {
     this.textIndex = new DeadCodeTextIndex(fileReader);
+    this.csharp = new CSharpSymbolGraph({
+      readFile: (file) => fileReader.readFile(file),
+      analyze: (key, content) => this.analyzeContent(key, content),
+      resolve: (from, specifier) => this.resolveDependencyTarget(from, specifier),
+      languageService,
+      rootDir: () => getConfig().rootDir,
+    });
     this.nameUseScan = new SpiderNameUseScan({
       analyze: (file, content) => this.analyzeContent(normalizePath(file), content),
       fileReader,
@@ -152,6 +186,8 @@ export class SpiderSymbolService {
   }
 
   private readonly textIndex: DeadCodeTextIndex;
+  /** `.cs` symbol graphs: bound on demand, never kept in the LRU cache (their edges depend on other files). */
+  private readonly csharp: CSharpSymbolGraph;
   /** Go: unused exports read by name (ADR-699) */
   private readonly nameUseScan: SpiderNameUseScan;
   /** AST analyses persisted across runs, keyed by content hash; null analyzes every file. */
@@ -161,7 +197,8 @@ export class SpiderSymbolService {
   /** Dependency targets resolved during the running dead-code scan (resolveDependencyTarget). */
   private scanDependencyResolutions: Map<string, Promise<string[]>> | undefined;
 
-  async getSymbolGraph(filePath: string): Promise<SymbolGraph> {
+  /** @param request what one scan shares across its calls (C# target files read once, capped); omitted: this call alone. */
+  async getSymbolGraph(filePath: string, request?: SymbolRequest): Promise<SymbolGraph> {
     if (!path.isAbsolute(filePath)) {
       try {
         const maybeResolved = await this.resolveModuleSpecifier(this.getConfig().rootDir, filePath);
@@ -179,6 +216,7 @@ export class SpiderSymbolService {
     if (this.isAstUnsupportedFile(key)) {
       return { symbols: [], dependencies: [] };
     }
+    if (CSHARP_FILE.test(key)) return this.csharpGraph(filePath, key, request ?? newSymbolRequest());
     const cached = this.symbolCache.get(key);
     if (cached) {
       return cached;
@@ -241,13 +279,32 @@ export class SpiderSymbolService {
     }
   }
 
+  private async csharpGraph(filePath: string, key: string, request: SymbolRequest): Promise<SymbolGraph> {
+    try {
+      return await this.csharp.build(filePath, key, request);
+    } catch (error) {
+      const spiderError = SpiderError.fromError(error, filePath);
+      log.error('Symbol analysis failed:', spiderError.toUserMessage());
+      // Only a file that is gone or closed has no symbols; a limit or a parse failure is an error, never an empty graph.
+      if (spiderError.code === SpiderErrorCode.FILE_NOT_FOUND || spiderError.code === SpiderErrorCode.PERMISSION_DENIED) {
+        return { symbols: [], dependencies: [] };
+      }
+      throw spiderError;
+    }
+  }
+
+  /** A request to share across the `getSymbolGraph` calls of one scan: target files read once, at most `MAX_TARGET_FILES_PER_REQUEST`. */
+  newSymbolRequest(): SymbolRequest {
+    return newSymbolRequest();
+  }
+
   /** The exported symbols of a file, as the unused-export check counts them (Go read by its own analyzer, ADR-699). */
   async getExportedSymbols(filePath: string): Promise<SymbolInfo[]> {
     const key = normalizePath(filePath);
     const { symbols } = NAME_USE_FILE.test(key)
       ? await this.analyzeContent(key, await this.fileReader.readFile(key))
       : await this.getSymbolGraph(filePath);
-    return symbols.filter((symbol) => symbol.isExported);
+    return symbols.filter((symbol) => symbol.isExported).map(withoutGraphFields);
   }
 
   useAnalysisCache(cache: SymbolAnalysisCache | null): void {
@@ -616,6 +673,7 @@ export class SpiderSymbolService {
   }
 
   async getSymbolDependents(filePath: string, symbolName: string): Promise<SymbolDependency[]> {
+    if (CSHARP_FILE.test(filePath)) return this.csharpDependents(normalizePath(filePath), symbolName);
     // A consumer behind a barrel targets the barrel's id, so each re-export alias is searched too;
     // a default export is also imported as `default`.
     const names = await this.exportNamesOf(filePath, symbolName);
@@ -632,6 +690,20 @@ export class SpiderSymbolService {
       dependents.set(normalizePath(dep.sourceSymbolId), dep);
     }
     return [...dependents.values()];
+  }
+
+  /**
+   * C#: the files that use the type, read at type level (members are matched by `Type.Member` only). More than
+   * `MAX_DEPENDENT_FILES` referencing files is an error before any of them is analysed: an answer is never partial.
+   */
+  private async csharpDependents(target: string, symbolName: string): Promise<SymbolDependency[]> {
+    const referencing = await this.findReferencingFiles(target);
+    if (referencing.length > MAX_DEPENDENT_FILES) {
+      const rootDir = this.getConfig().rootDir;
+      const { message } = limitError('referencing files', referencing.length, MAX_DEPENDENT_FILES, target, rootDir);
+      throw new SpiderError(`${message}. Use get_dependency_graph / find_referencing_files for file-level dependents.`, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, { filePath: target });
+    }
+    return this.collectSymbolDependents([target, ...referencing.map((ref) => ref.path)], target, symbolName, newSymbolRequest());
   }
 
   /** Names importers reach `symbolName` by: itself, plus `default` when it is the module's default export. */
@@ -1019,9 +1091,10 @@ export class SpiderSymbolService {
   private async edgesToFile(
     sourcePath: string,
     targetFilePath: string,
-    keep: (dep: SymbolDependency) => boolean = () => true
+    keep: (dep: SymbolDependency) => boolean = () => true,
+    request?: SymbolRequest
   ): Promise<SymbolDependency[]> {
-    const { dependencies } = await this.getSymbolGraph(sourcePath);
+    const { dependencies } = await this.getSymbolGraph(sourcePath, request);
     const candidates = dependencies.filter(keep);
     const target = normalizePath(targetFilePath);
     // getSymbolGraph resolved every target it could: a specifier left is resolved again (memoized in a scan).
@@ -1039,7 +1112,8 @@ export class SpiderSymbolService {
   private async collectSymbolDependents(
     sourcePaths: string[],
     targetFilePath: string,
-    symbolName: string
+    symbolName: string,
+    request?: SymbolRequest
   ): Promise<SymbolDependency[]> {
     const normalizedTarget = normalizePath(targetFilePath);
     const targetSymbolId = this.symbolDependencyHelper.buildUsedSymbolId(normalizedTarget, symbolName);
@@ -1047,7 +1121,9 @@ export class SpiderSymbolService {
     const keep = (dep: SymbolDependency): boolean =>
       normalizePath(dep.sourceSymbolId) !== targetSymbolId &&
       this.symbolDependencyHelper.extractSymbolName(dep.targetSymbolId) === symbolName;
-    const perSource = await Promise.all(sourcePaths.map((sourcePath) => this.edgesToFile(sourcePath, normalizedTarget, keep)));
+    const edgesOf = (sourcePath: string) => this.edgesToFile(sourcePath, normalizedTarget, keep, request);
+    // A scan with a request (C#) reads a bounded number of files at a time; the others read every source at once.
+    const perSource = request ? await mapWithConcurrency(sourcePaths, DEPENDENTS_CONCURRENCY, edgesOf) : await Promise.all(sourcePaths.map(edgesOf));
     // Keyed by source symbol so each dependent is listed once (first edge in source order), whatever the edge source.
     const dependents = new Map<string, SymbolDependency>();
     for (const dep of perSource.flat()) {
@@ -1242,7 +1318,8 @@ export class SpiderSymbolService {
    * unused: Svelte files stay conservative.
    */
   private isUsageUnverifiable(filePath: string): boolean {
-    return this.isAstUnsupportedFile(filePath) || SVELTE_FILE.test(filePath);
+    // A `.cs` file has a symbol graph now, but no symbol usage proof: its answer stays "unverifiable" (#912).
+    return this.isAstUnsupportedFile(filePath) || SVELTE_FILE.test(filePath) || CSHARP_FILE.test(filePath);
   }
 
   // ──────────────────────────────────────────────────────────────────────────

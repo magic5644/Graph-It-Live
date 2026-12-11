@@ -18,7 +18,10 @@ import { fileEdge, SpiderGraphCrawler } from './spider/SpiderGraphCrawler';
 import { SpiderIndexingCancellation } from './spider/SpiderIndexingCancellation';
 import { SpiderIndexingService } from './spider/SpiderIndexingService';
 import { SpiderReferenceLookup } from './spider/SpiderReferenceLookup';
-import { SpiderSymbolService } from './spider/SpiderSymbolService';
+import { SpiderSymbolService, unsupportedSymbolSurface, type SymbolRequest, type SymbolSurface } from './spider/SpiderSymbolService';
+
+export { unsupportedSymbolSurface };
+export type { SymbolRequest, SymbolSurface };
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
 import type { Dependency, ILanguageAnalyzer, IndexingProgressCallback, SpiderConfig } from './types';
@@ -1078,11 +1081,17 @@ export class Spider {
     return new Set(files);
   }
 
-  async getSymbolGraph(filePath: string): Promise<{
+  /** @param request one scan's shared state (`newSymbolRequest()`): C# target files are read once and capped across its calls. */
+  async getSymbolGraph(filePath: string, request?: SymbolRequest): Promise<{
     symbols: import('./types').SymbolInfo[];
     dependencies: import('./types').SymbolDependency[];
   }> {
-    return this.symbolService.getSymbolGraph(filePath);
+    return this.symbolService.getSymbolGraph(filePath, request);
+  }
+
+  /** State to share across the `getSymbolGraph` calls of one scan (a Symbol View incoming-links scan). */
+  newSymbolRequest(): SymbolRequest {
+    return this.symbolService.newSymbolRequest();
   }
 
   /** Reuse the AST analyses of unchanged files across runs, kept in `cacheDir`; null analyzes every file again. */

@@ -1,0 +1,7200 @@
+{
+ "alias-generic/Scoped.cs": {
+  "exported": [
+   {
+    "name": "Scoped",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Scoped.cs:Scoped",
+    "line": 6,
+    "endLine": 6
+   }
+  ],
+  "unused": [
+   {
+    "name": "Scoped",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Scoped.cs:Scoped",
+    "line": 6,
+    "endLine": 6,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "alias-generic/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "alias-generic/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "alias-namespace/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "alias-namespace/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "alias-type/LaterUse.cs": {
+  "exported": [
+   {
+    "name": "LaterUse",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/LaterUse.cs:LaterUse",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "LaterUse",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/LaterUse.cs:LaterUse",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "alias-type/NoUse.cs": {
+  "exported": [
+   {
+    "name": "NoUse",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NoUse.cs:NoUse",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "NoUse",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NoUse.cs:NoUse",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "alias-type/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous/A/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/A/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous/B/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/B/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous/D1.cs": {
+  "exported": [
+   {
+    "name": "Dup",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/D1.cs:Dup",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous/D2.cs": {
+  "exported": [
+   {
+    "name": "Dup",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/D2.cs:Dup",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous/Fixed.cs": {
+  "exported": [
+   {
+    "name": "Fixed",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Fixed.cs:Fixed",
+    "line": 5,
+    "endLine": 5
+   }
+  ],
+  "unused": [
+   {
+    "name": "Fixed",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Fixed.cs:Fixed",
+    "line": 5,
+    "endLine": 5,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "ambiguous/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "ambiguous/UseD.cs": {
+  "exported": [
+   {
+    "name": "UseD",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseD.cs:UseD",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseD",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseD.cs:UseD",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "ambiguous-static-nested/Holder.cs": {
+  "exported": [
+   {
+    "name": "Holder",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Holder.cs:Holder",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "U",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Holder.cs:Holder.U",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Holder.cs:Holder"
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous-static-nested/N.cs": {
+  "exported": [
+   {
+    "name": "U",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/N.cs:U",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "ambiguous-static-nested/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "attribute/Bar.cs": {
+  "exported": [
+   {
+    "name": "Bar",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Bar.cs:Bar",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute/BarAttribute.cs": {
+  "exported": [
+   {
+    "name": "BarAttribute",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/BarAttribute.cs:BarAttribute",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute/BazAttribute1.cs": {
+  "exported": [
+   {
+    "name": "BazAttribute",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/BazAttribute1.cs:BazAttribute",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute/BazAttribute2.cs": {
+  "exported": [
+   {
+    "name": "BazAttribute",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/BazAttribute2.cs:BazAttribute",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute/FooAttribute.cs": {
+  "exported": [
+   {
+    "name": "FooAttribute",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FooAttribute.cs:FooAttribute",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute/Use.cs": {
+  "exported": [
+   {
+    "name": "A",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:A",
+    "line": 3,
+    "endLine": 3,
+    "isDecorated": true
+   },
+   {
+    "name": "B",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:B",
+    "line": 4,
+    "endLine": 4,
+    "isDecorated": true
+   },
+   {
+    "name": "C",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:C",
+    "line": 5,
+    "endLine": 5,
+    "isDecorated": true
+   }
+  ],
+  "unused": [
+   {
+    "name": "A",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:A",
+    "line": 3,
+    "endLine": 3,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "B",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:B",
+    "line": 4,
+    "endLine": 4,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "C",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:C",
+    "line": 5,
+    "endLine": 5,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "attribute/UseBaz.cs": {
+  "exported": [
+   {
+    "name": "UseBaz",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseBaz.cs:UseBaz",
+    "line": 4,
+    "endLine": 4,
+    "isDecorated": true
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseBaz",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseBaz.cs:UseBaz",
+    "line": 4,
+    "endLine": 4,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "attribute/UseFoo.cs": {
+  "exported": [
+   {
+    "name": "OnlyFoo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseFoo.cs:OnlyFoo",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true
+   }
+  ],
+  "unused": [
+   {
+    "name": "OnlyFoo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseFoo.cs:OnlyFoo",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "attribute/UseFooLong.cs": {
+  "exported": [
+   {
+    "name": "OnlyFooLong",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseFooLong.cs:OnlyFooLong",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true
+   }
+  ],
+  "unused": [
+   {
+    "name": "OnlyFooLong",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseFooLong.cs:OnlyFooLong",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "attribute-levels/Qux.cs": {
+  "exported": [
+   {
+    "name": "Qux",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Qux.cs:Qux",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute-levels/QuxAttribute.cs": {
+  "exported": [
+   {
+    "name": "QuxAttribute",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/QuxAttribute.cs:QuxAttribute",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "attribute-levels/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 1,
+    "endLine": 1,
+    "isDecorated": true,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "convention:decorated"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "base-types/Base.cs": {
+  "exported": [
+   {
+    "name": "Base",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Base.cs:Base",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "base-types/Derived.cs": {
+  "exported": [
+   {
+    "name": "Derived",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Derived.cs:Derived",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Derived",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Derived.cs:Derived",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "base-types/IFoo.cs": {
+  "exported": [
+   {
+    "name": "IFoo",
+    "kind": "Interface",
+    "category": "interface",
+    "isExported": true,
+    "id": "<root>/IFoo.cs:IFoo",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "broken/A.cs": {
+  "exported": [
+   {
+    "name": "A",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/A.cs:A",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": [
+   {
+    "name": "A",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/A.cs:A",
+    "line": 2,
+    "endLine": 2,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "broken/B.cs": {
+  "exported": [
+   {
+    "name": "B1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/B.cs:B1",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "broken/C.cs": {
+  "exported": [
+   {
+    "name": "C1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/C.cs:C1",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "broken/Syn.cs": {
+  "exported": [
+   {
+    "name": "Syn",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Syn.cs:Syn",
+    "line": 2,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Syn",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Syn.cs:Syn",
+    "line": 2,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "comments-strings/Hole.cs": {
+  "exported": [
+   {
+    "name": "Hole",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Hole.cs:Hole",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "comments-strings/Interp.cs": {
+  "exported": [
+   {
+    "name": "Interp",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Interp.cs:Interp",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Interp",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Interp.cs:Interp",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "comments-strings/Plain.cs": {
+  "exported": [
+   {
+    "name": "Plain",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Plain.cs:Plain",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "comments-strings/Quiet.cs": {
+  "exported": [
+   {
+    "name": "Quiet",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Quiet.cs:Quiet",
+    "line": 6,
+    "endLine": 20
+   }
+  ],
+  "unused": [
+   {
+    "name": "Quiet",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Quiet.cs:Quiet",
+    "line": 6,
+    "endLine": 20,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "comments-strings/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "cycle/A.cs": {
+  "exported": [
+   {
+    "name": "A",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/A.cs:A",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "cycle/B.cs": {
+  "exported": [
+   {
+    "name": "B",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/B.cs:B",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Cls.cs": {
+  "exported": [
+   {
+    "name": "Cls",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Cls.cs:Cls",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Consumer.cs": {
+  "exported": [
+   {
+    "name": "Consumer",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer.cs:Consumer",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Consumer",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer.cs:Consumer",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "decl-kinds/Del.cs": {
+  "exported": [
+   {
+    "name": "Del",
+    "kind": "Delegate",
+    "category": "type",
+    "isExported": true,
+    "id": "<root>/Del.cs:Del",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Empty.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "decl-kinds/Enm.cs": {
+  "exported": [
+   {
+    "name": "Enm",
+    "kind": "Enum",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Enm.cs:Enm",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/F1.cs": {
+  "exported": [
+   {
+    "name": "UsesLocal",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/F1.cs:UsesLocal",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "UsesLocal",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/F1.cs:UsesLocal",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "decl-kinds/F2.cs": {
+  "exported": [
+   {
+    "name": "Other",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/F2.cs:Other",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Other",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/F2.cs:Other",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "decl-kinds/Ifc.cs": {
+  "exported": [
+   {
+    "name": "Ifc",
+    "kind": "Interface",
+    "category": "interface",
+    "isExported": true,
+    "id": "<root>/Ifc.cs:Ifc",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Outer.cs": {
+  "exported": [
+   {
+    "name": "Outer",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Outer.cs:Outer",
+    "line": 3,
+    "endLine": 6
+   },
+   {
+    "name": "Inner",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Outer.cs:Outer.Inner",
+    "line": 5,
+    "endLine": 5,
+    "parentSymbolId": "<root>/Outer.cs:Outer"
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Rec.cs": {
+  "exported": [
+   {
+    "name": "Rec",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Rec.cs:Rec",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/RecStruct.cs": {
+  "exported": [
+   {
+    "name": "RecStruct",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecStruct.cs:RecStruct",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Str.cs": {
+  "exported": [
+   {
+    "name": "Str",
+    "kind": "Struct",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Str.cs:Str",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "decl-kinds/Top.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "declared-target/Controllers/UserController.cs": {
+  "exported": [
+   {
+    "name": "UserController",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController",
+    "line": 5,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "UserController",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController",
+    "line": 5,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "declared-target/Models/Product.cs": {
+  "exported": [
+   {
+    "name": "Product",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Product",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "declared-target/Models/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User",
+    "line": 3,
+    "endLine": 6
+   },
+   {
+    "name": "Self",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Self",
+    "line": 5,
+    "endLine": 5,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Self",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Self",
+    "line": 5,
+    "endLine": 5,
+    "parentSymbolId": "<root>/Models/User.cs:User",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Controllers/UserController.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "directive-context/Use.cs": {
+  "exported": [
+   {
+    "name": "W",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:W",
+    "line": 6,
+    "endLine": 6
+   }
+  ],
+  "unused": [
+   {
+    "name": "W",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:W",
+    "line": 6,
+    "endLine": 6,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "directive-context/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "directive-levels/Dotted.cs": {
+  "exported": [
+   {
+    "name": "InDotted",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:InDotted",
+    "line": 4,
+    "endLine": 4
+   },
+   {
+    "name": "InDottedParent",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:InDottedParent",
+    "line": 8,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "InDotted",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:InDotted",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "InDottedParent",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:InDottedParent",
+    "line": 8,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "directive-levels/FsAfter.cs": {
+  "exported": [
+   {
+    "name": "FsAfter",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsAfter.cs:FsAfter",
+    "line": 5,
+    "endLine": 5
+   }
+  ],
+  "unused": [
+   {
+    "name": "FsAfter",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsAfter.cs:FsAfter",
+    "line": 5,
+    "endLine": 5,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "directive-levels/FsBefore.cs": {
+  "exported": [
+   {
+    "name": "FsBefore",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsBefore.cs:FsBefore",
+    "line": 5,
+    "endLine": 5
+   }
+  ],
+  "unused": [
+   {
+    "name": "FsBefore",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsBefore.cs:FsBefore",
+    "line": 5,
+    "endLine": 5,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "directive-levels/FsNoUsing.cs": {
+  "exported": [
+   {
+    "name": "FsNoUsing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsNoUsing.cs:FsNoUsing",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "FsNoUsing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FsNoUsing.cs:FsNoUsing",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "directive-levels/Lib.cs": {
+  "exported": [
+   {
+    "name": "Xl",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Lib.cs:Xl",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "directive-levels/Lib2.cs": {
+  "exported": [
+   {
+    "name": "Yl",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Lib2.cs:Yl",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "directive-levels/Nested.cs": {
+  "exported": [
+   {
+    "name": "InNested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:InNested",
+    "line": 4,
+    "endLine": 4
+   },
+   {
+    "name": "InParent",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:InParent",
+    "line": 5,
+    "endLine": 5
+   }
+  ],
+  "unused": [
+   {
+    "name": "InNested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:InNested",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "InParent",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:InParent",
+    "line": 5,
+    "endLine": 5,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "edge-label/Two.cs": {
+  "exported": [
+   {
+    "name": "T1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Two.cs:T1",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "T2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Two.cs:T2",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "edge-label/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "expressions/ArrayType.cs": {
+  "exported": [
+   {
+    "name": "ArrayType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ArrayType.cs:ArrayType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/ArrayType.cs:ArrayType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ArrayType.cs:ArrayType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ArrayType.cs:ArrayType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ArrayType.cs:ArrayType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ArrayType.cs:ArrayType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ArrayType.cs:ArrayType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/AsType.cs": {
+  "exported": [
+   {
+    "name": "AsType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/AsType.cs:AsType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/AsType.cs:AsType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/AsType.cs:AsType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/AsType.cs:AsType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/AsType.cs:AsType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/AsType.cs:AsType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/AsType.cs:AsType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/CaseDecl.cs": {
+  "exported": [
+   {
+    "name": "CaseDecl",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/CaseDecl.cs:CaseDecl",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/CaseDecl.cs:CaseDecl.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CaseDecl.cs:CaseDecl"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CaseDecl.cs:CaseDecl.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CaseDecl.cs:CaseDecl"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CaseDecl.cs:CaseDecl.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CaseDecl.cs:CaseDecl",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/CastType.cs": {
+  "exported": [
+   {
+    "name": "CastType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/CastType.cs:CastType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/CastType.cs:CastType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CastType.cs:CastType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CastType.cs:CastType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CastType.cs:CastType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CastType.cs:CastType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CastType.cs:CastType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/CatchType.cs": {
+  "exported": [
+   {
+    "name": "CatchType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/CatchType.cs:CatchType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/CatchType.cs:CatchType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CatchType.cs:CatchType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CatchType.cs:CatchType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CatchType.cs:CatchType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/CatchType.cs:CatchType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/CatchType.cs:CatchType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/DefaultType.cs": {
+  "exported": [
+   {
+    "name": "DefaultType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/DefaultType.cs:DefaultType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/DefaultType.cs:DefaultType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DefaultType.cs:DefaultType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DefaultType.cs:DefaultType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DefaultType.cs:DefaultType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DefaultType.cs:DefaultType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DefaultType.cs:DefaultType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/DelegateParam.cs": {
+  "exported": [
+   {
+    "name": "DelegateParam",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/DelegateParam.cs:DelegateParam",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/DelegateParam.cs:DelegateParam.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateParam.cs:DelegateParam"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DelegateParam.cs:DelegateParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateParam.cs:DelegateParam"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DelegateParam.cs:DelegateParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateParam.cs:DelegateParam",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/DelegateRet.cs": {
+  "exported": [
+   {
+    "name": "DelegateRet",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/DelegateRet.cs:DelegateRet",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/DelegateRet.cs:DelegateRet.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateRet.cs:DelegateRet"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DelegateRet.cs:DelegateRet.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateRet.cs:DelegateRet"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/DelegateRet.cs:DelegateRet.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/DelegateRet.cs:DelegateRet",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/EventType.cs": {
+  "exported": [
+   {
+    "name": "EventType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/EventType.cs:EventType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/EventType.cs:EventType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/EventType.cs:EventType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/EventType.cs:EventType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/EventType.cs:EventType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/EventType.cs:EventType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/EventType.cs:EventType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/Expr.cs": {
+  "exported": [
+   {
+    "name": "Expr",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Expr.cs:Expr",
+    "line": 3,
+    "endLine": 35
+   },
+   {
+    "name": "Raised",
+    "kind": "Event",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Expr.cs:Expr.Raised",
+    "line": 31,
+    "endLine": 31,
+    "parentSymbolId": "<root>/Expr.cs:Expr"
+   },
+   {
+    "name": "Ext",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Expr.cs:Expr.Ext",
+    "line": 32,
+    "endLine": 32,
+    "parentSymbolId": "<root>/Expr.cs:Expr"
+   },
+   {
+    "name": "Callback",
+    "kind": "Delegate",
+    "category": "type",
+    "isExported": true,
+    "id": "<root>/Expr.cs:Expr.Callback",
+    "line": 34,
+    "endLine": 34,
+    "parentSymbolId": "<root>/Expr.cs:Expr"
+   },
+   {
+    "name": "RecordHolder",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Expr.cs:RecordHolder",
+    "line": 36,
+    "endLine": 36
+   }
+  ],
+  "unused": [
+   {
+    "name": "Expr",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Expr.cs:Expr",
+    "line": 3,
+    "endLine": 35,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "RecordHolder",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Expr.cs:RecordHolder",
+    "line": 36,
+    "endLine": 36,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "expressions/FieldType.cs": {
+  "exported": [
+   {
+    "name": "FieldType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FieldType.cs:FieldType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/FieldType.cs:FieldType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/FieldType.cs:FieldType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/FieldType.cs:FieldType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/FieldType.cs:FieldType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/FieldType.cs:FieldType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/FieldType.cs:FieldType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/ForeachType.cs": {
+  "exported": [
+   {
+    "name": "ForeachType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ForeachType.cs:ForeachType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/ForeachType.cs:ForeachType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ForeachType.cs:ForeachType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ForeachType.cs:ForeachType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ForeachType.cs:ForeachType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ForeachType.cs:ForeachType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ForeachType.cs:ForeachType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/IsDecl.cs": {
+  "exported": [
+   {
+    "name": "IsDecl",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/IsDecl.cs:IsDecl",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/IsDecl.cs:IsDecl.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsDecl.cs:IsDecl"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsDecl.cs:IsDecl.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsDecl.cs:IsDecl"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsDecl.cs:IsDecl.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsDecl.cs:IsDecl",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/IsNot.cs": {
+  "exported": [
+   {
+    "name": "IsNot",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/IsNot.cs:IsNot",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/IsNot.cs:IsNot.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsNot.cs:IsNot"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsNot.cs:IsNot.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsNot.cs:IsNot"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsNot.cs:IsNot.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsNot.cs:IsNot",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/IsType.cs": {
+  "exported": [
+   {
+    "name": "IsType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/IsType.cs:IsType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/IsType.cs:IsType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsType.cs:IsType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsType.cs:IsType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsType.cs:IsType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/IsType.cs:IsType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/IsType.cs:IsType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/LambdaParam.cs": {
+  "exported": [
+   {
+    "name": "LambdaParam",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/LambdaParam.cs:LambdaParam",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/LambdaParam.cs:LambdaParam.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/LambdaParam.cs:LambdaParam"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/LambdaParam.cs:LambdaParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/LambdaParam.cs:LambdaParam"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/LambdaParam.cs:LambdaParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/LambdaParam.cs:LambdaParam",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/Nameof.cs": {
+  "exported": [
+   {
+    "name": "Nameof",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nameof.cs:Nameof",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Nameof.cs:Nameof.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Nameof.cs:Nameof"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Nameof.cs:Nameof.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Nameof.cs:Nameof"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Nameof.cs:Nameof.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Nameof.cs:Nameof",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/NewArray.cs": {
+  "exported": [
+   {
+    "name": "NewArray",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NewArray.cs:NewArray",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/NewArray.cs:NewArray.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewArray.cs:NewArray"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NewArray.cs:NewArray.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewArray.cs:NewArray"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NewArray.cs:NewArray.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewArray.cs:NewArray",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/NewObj.cs": {
+  "exported": [
+   {
+    "name": "NewObj",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NewObj.cs:NewObj",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/NewObj.cs:NewObj.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewObj.cs:NewObj"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NewObj.cs:NewObj.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewObj.cs:NewObj"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NewObj.cs:NewObj.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NewObj.cs:NewObj",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/NullableType.cs": {
+  "exported": [
+   {
+    "name": "NullableType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NullableType.cs:NullableType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/NullableType.cs:NullableType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NullableType.cs:NullableType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NullableType.cs:NullableType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NullableType.cs:NullableType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/NullableType.cs:NullableType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/NullableType.cs:NullableType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/OperatorType.cs": {
+  "exported": [
+   {
+    "name": "OperatorType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OperatorType.cs:OperatorType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/OperatorType.cs:OperatorType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OperatorType.cs:OperatorType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/OperatorType.cs:OperatorType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OperatorType.cs:OperatorType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/OperatorType.cs:OperatorType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OperatorType.cs:OperatorType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/OutType.cs": {
+  "exported": [
+   {
+    "name": "OutType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OutType.cs:OutType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/OutType.cs:OutType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OutType.cs:OutType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/OutType.cs:OutType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OutType.cs:OutType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/OutType.cs:OutType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OutType.cs:OutType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/PropType.cs": {
+  "exported": [
+   {
+    "name": "PropType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/PropType.cs:PropType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/PropType.cs:PropType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/PropType.cs:PropType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/PropType.cs:PropType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/PropType.cs:PropType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/PropType.cs:PropType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/PropType.cs:PropType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/RecordParam.cs": {
+  "exported": [
+   {
+    "name": "RecordParam",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecordParam.cs:RecordParam",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/RecordParam.cs:RecordParam.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/RecordParam.cs:RecordParam"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/RecordParam.cs:RecordParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/RecordParam.cs:RecordParam"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/RecordParam.cs:RecordParam.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/RecordParam.cs:RecordParam",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/StaticAccess.cs": {
+  "exported": [
+   {
+    "name": "StaticAccess",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/StaticAccess.cs:StaticAccess",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/StaticAccess.cs:StaticAccess.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/StaticAccess.cs:StaticAccess"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/StaticAccess.cs:StaticAccess.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/StaticAccess.cs:StaticAccess"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/StaticAccess.cs:StaticAccess.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/StaticAccess.cs:StaticAccess",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/TargetNew.cs": {
+  "exported": [
+   {
+    "name": "TargetNew",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TargetNew.cs:TargetNew",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/TargetNew.cs:TargetNew.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TargetNew.cs:TargetNew"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/TargetNew.cs:TargetNew.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TargetNew.cs:TargetNew"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/TargetNew.cs:TargetNew.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TargetNew.cs:TargetNew",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/ThisReceiver.cs": {
+  "exported": [
+   {
+    "name": "ThisReceiver",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ThisReceiver.cs:ThisReceiver",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/ThisReceiver.cs:ThisReceiver.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ThisReceiver.cs:ThisReceiver"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ThisReceiver.cs:ThisReceiver.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ThisReceiver.cs:ThisReceiver"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/ThisReceiver.cs:ThisReceiver.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/ThisReceiver.cs:ThisReceiver",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/TupleType.cs": {
+  "exported": [
+   {
+    "name": "TupleType",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TupleType.cs:TupleType",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/TupleType.cs:TupleType.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TupleType.cs:TupleType"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/TupleType.cs:TupleType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TupleType.cs:TupleType"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/TupleType.cs:TupleType.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/TupleType.cs:TupleType",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "expressions/Typeof.cs": {
+  "exported": [
+   {
+    "name": "Typeof",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Typeof.cs:Typeof",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Typeof.cs:Typeof.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Typeof.cs:Typeof"
+   },
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Typeof.cs:Typeof.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Typeof.cs:Typeof"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Value",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Typeof.cs:Typeof.Value",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Typeof.cs:Typeof",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Expr.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "ext-methods/Direct.cs": {
+  "exported": [
+   {
+    "name": "Direct",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Direct.cs:Direct",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Direct",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Direct.cs:Direct",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "ext-methods/Ext.cs": {
+  "exported": [
+   {
+    "name": "Ext",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Ext.cs:Ext",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Foo",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Ext.cs:Ext.Foo",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/Ext.cs:Ext"
+   }
+  ],
+  "unused": []
+ },
+ "ext-methods/Only.cs": {
+  "exported": [
+   {
+    "name": "Only",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Only.cs:Only",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Only",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Only.cs:Only",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "ext-methods/Static.cs": {
+  "exported": [
+   {
+    "name": "Static",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Static.cs:Static",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Static",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Static.cs:Static",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "external/Ext.cs": {
+  "exported": [
+   {
+    "name": "Ext",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Ext.cs:Ext",
+    "line": 5,
+    "endLine": 11
+   }
+  ],
+  "unused": [
+   {
+    "name": "Ext",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Ext.cs:Ext",
+    "line": 5,
+    "endLine": 11,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "folder-agnostic/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 5,
+    "endLine": 10
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 5,
+    "endLine": 10,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "folder-agnostic/x/Alpha.cs": {
+  "exported": [
+   {
+    "name": "Alpha",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/x/Alpha.cs:Alpha",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "folder-agnostic/y/Beta.cs": {
+  "exported": [
+   {
+    "name": "Beta",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/y/Beta.cs:Beta",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "folder-agnostic/z/Gamma.cs": {
+  "exported": [
+   {
+    "name": "Gamma",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/z/Gamma.cs:Gamma",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/AutoMapper.cs": {
+  "exported": [
+   {
+    "name": "Mapper",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/AutoMapper.cs:Mapper",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/FluentValidation.cs": {
+  "exported": [
+   {
+    "name": "Rule",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FluentValidation.cs:Rule",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/MediatR.cs": {
+  "exported": [
+   {
+    "name": "Mediator",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/MediatR.cs:Mediator",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/Microsoft_Extensions.cs": {
+  "exported": [
+   {
+    "name": "Host",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Microsoft_Extensions.cs:Host",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/MSTest.cs": {
+  "exported": [
+   {
+    "name": "Runner",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/MSTest.cs:Runner",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/Newtonsoft_Json.cs": {
+  "exported": [
+   {
+    "name": "Json",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Newtonsoft_Json.cs:Json",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/NUnit_Framework.cs": {
+  "exported": [
+   {
+    "name": "Assert",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/NUnit_Framework.cs:Assert",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/Serilog.cs": {
+  "exported": [
+   {
+    "name": "Log",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Serilog.cs:Log",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/System_Widgets.cs": {
+  "exported": [
+   {
+    "name": "Widget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/System_Widgets.cs:Widget",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "framework-prefix/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 13,
+    "endLine": 16
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 13,
+    "endLine": 16,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "framework-prefix/Xunit.cs": {
+  "exported": [
+   {
+    "name": "Fact",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Xunit.cs:Fact",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/GRepo.cs": {
+  "exported": [
+   {
+    "name": "Repo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/GRepo.cs:Repo",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/OnlyG.cs": {
+  "exported": [
+   {
+    "name": "OnlyG",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OnlyG.cs:OnlyG",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/Pair.cs": {
+  "exported": [
+   {
+    "name": "Pair",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Pair.cs:Pair",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/PRepo.cs": {
+  "exported": [
+   {
+    "name": "Repo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/PRepo.cs:Repo",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/T.cs": {
+  "exported": [
+   {
+    "name": "T",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/T.cs:T",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "generics/TypeParams.cs": {
+  "exported": [
+   {
+    "name": "Holder",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TypeParams.cs:Holder",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Holder",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TypeParams.cs:Holder",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "generics/UseGeneric.cs": {
+  "exported": [
+   {
+    "name": "UseGeneric",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseGeneric.cs:UseGeneric",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseGeneric",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseGeneric.cs:UseGeneric",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "generics/UseOnlyG.cs": {
+  "exported": [
+   {
+    "name": "UseOnlyG",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseOnlyG.cs:UseOnlyG",
+    "line": 3,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseOnlyG",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseOnlyG.cs:UseOnlyG",
+    "line": 3,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "generics/UsePlain.cs": {
+  "exported": [
+   {
+    "name": "UsePlain",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UsePlain.cs:UsePlain",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UsePlain",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UsePlain.cs:UsePlain",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "generics/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-namespace/Consumer1.cs": {
+  "exported": [
+   {
+    "name": "C1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer1.cs:C1",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "C1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer1.cs:C1",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-namespace/Consumer2.cs": {
+  "exported": [
+   {
+    "name": "C2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer2.cs:C2",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "C2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Consumer2.cs:C2",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-namespace/Global.cs": {
+  "exported": [
+   {
+    "name": "Dup",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Global.cs:Dup",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-namespace/GlobalOnly.cs": {
+  "exported": [
+   {
+    "name": "GlobalOnly",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/GlobalOnly.cs:GlobalOnly",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-namespace/Lib/NsDup.cs": {
+  "exported": [
+   {
+    "name": "Dup",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Lib/NsDup.cs:Dup",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-namespace/Visible.cs": {
+  "exported": [
+   {
+    "name": "Visible",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Visible.cs:Visible",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Visible",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Visible.cs:Visible",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-using/Globals.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "global-using/Models.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-using/T.cs": {
+  "exported": [
+   {
+    "name": "T",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/T.cs:T",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "global-using/U.cs": {
+  "exported": [
+   {
+    "name": "U",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/U.cs:U",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Nested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/U.cs:U.Nested",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/U.cs:U"
+   }
+  ],
+  "unused": []
+ },
+ "global-using/UseAlias.cs": {
+  "exported": [
+   {
+    "name": "UseAlias",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseAlias.cs:UseAlias",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseAlias",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseAlias.cs:UseAlias",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-using/UseNested.cs": {
+  "exported": [
+   {
+    "name": "UseNested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNested.cs:UseNested",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseNested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNested.cs:UseNested",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-using/UseNothing.cs": {
+  "exported": [
+   {
+    "name": "UseNothing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNothing.cs:UseNothing",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseNothing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNothing.cs:UseNothing",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "global-using/UseNs.cs": {
+  "exported": [
+   {
+    "name": "UseNs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNs.cs:UseNs",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseNs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseNs.cs:UseNs",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/Base.cs": {
+  "exported": [
+   {
+    "name": "Base",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Base.cs:Base",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/Cfg.cs": {
+  "exported": [
+   {
+    "name": "Cfg",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Cfg.cs:Cfg",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/ClassCtor.cs": {
+  "exported": [
+   {
+    "name": "Repo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ClassCtor.cs:Repo",
+    "line": 6,
+    "endLine": 9
+   }
+  ],
+  "unused": [
+   {
+    "name": "Repo",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ClassCtor.cs:Repo",
+    "line": 6,
+    "endLine": 9,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/Collection.cs": {
+  "exported": [
+   {
+    "name": "Tags",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Collection.cs:Tags",
+    "line": 5,
+    "endLine": 8
+   },
+   {
+    "name": "All",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Collection.cs:Tags.All",
+    "line": 7,
+    "endLine": 7,
+    "parentSymbolId": "<root>/Collection.cs:Tags"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Tags",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Collection.cs:Tags",
+    "line": 5,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/Db.cs": {
+  "exported": [
+   {
+    "name": "Db",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Db.cs:Db",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/FileLocalA.cs": {
+  "exported": [
+   {
+    "name": "UsesHidden",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FileLocalA.cs:UsesHidden",
+    "line": 5,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "UsesHidden",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/FileLocalA.cs:UsesHidden",
+    "line": 5,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/FileLocalB.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "grammar-12/Item.cs": {
+  "exported": [
+   {
+    "name": "Item",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Item.cs:Item",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/ListOnly.cs": {
+  "exported": [
+   {
+    "name": "Logs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ListOnly.cs:Logs",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Logs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ListOnly.cs:Logs",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "named-in-own-file"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/Opts.cs": {
+  "exported": [
+   {
+    "name": "Opts",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Opts.cs:Opts",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/Pt.cs": {
+  "exported": [
+   {
+    "name": "Pt",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Pt.cs:Pt",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/RecordCtor.cs": {
+  "exported": [
+   {
+    "name": "Point",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecordCtor.cs:Point",
+    "line": 5,
+    "endLine": 5
+   },
+   {
+    "name": "Span",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecordCtor.cs:Span",
+    "line": 7,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Point",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecordCtor.cs:Point",
+    "line": 5,
+    "endLine": 5,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "Span",
+    "kind": "Record",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/RecordCtor.cs:Span",
+    "line": 7,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/StructCtor.cs": {
+  "exported": [
+   {
+    "name": "Holder",
+    "kind": "Struct",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/StructCtor.cs:Holder",
+    "line": 5,
+    "endLine": 8
+   },
+   {
+    "name": "Item",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/StructCtor.cs:Holder.Item",
+    "line": 7,
+    "endLine": 7,
+    "parentSymbolId": "<root>/StructCtor.cs:Holder"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Holder",
+    "kind": "Struct",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/StructCtor.cs:Holder",
+    "line": 5,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "grammar-12/Sub.cs": {
+  "exported": [
+   {
+    "name": "Sub",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Sub.cs:Sub",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/Tag.cs": {
+  "exported": [
+   {
+    "name": "Tag",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Tag.cs:Tag",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "grammar-12/TupleAlias.cs": {
+  "exported": [
+   {
+    "name": "Pairs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TupleAlias.cs:Pairs",
+    "line": 6,
+    "endLine": 9
+   }
+  ],
+  "unused": [
+   {
+    "name": "Pairs",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/TupleAlias.cs:Pairs",
+    "line": 6,
+    "endLine": 9,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "if-else-duplicate/Dup.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "if-else-duplicate/Hidden.cs": {
+  "exported": [
+   {
+    "name": "Hidden",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Hidden.cs:Hidden",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "if-else-duplicate/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 10
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 10,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "incremental/Models/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "incremental/Other/Other.cs": {
+  "exported": [
+   {
+    "name": "Other",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Other/Other.cs:Other",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": [
+   {
+    "name": "Other",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Other/Other.cs:Other",
+    "line": 2,
+    "endLine": 2,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "incremental/Services/Order.Part1.cs": {
+  "exported": [
+   {
+    "name": "Order",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/Order.Part1.cs:Order",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "incremental/Services/OrderUser.cs": {
+  "exported": [
+   {
+    "name": "OrderUser",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/OrderUser.cs:OrderUser",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": [
+   {
+    "name": "OrderUser",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/OrderUser.cs:OrderUser",
+    "line": 2,
+    "endLine": 2,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "incremental/Services/Svc.cs": {
+  "exported": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "incremental/Views/View.cs": {
+  "exported": [
+   {
+    "name": "View",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Views/View.cs:View",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": [
+   {
+    "name": "View",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Views/View.cs:View",
+    "line": 2,
+    "endLine": 2,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/ColorColor.cs": {
+  "exported": [
+   {
+    "name": "Palette",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ColorColor.cs:Palette",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Palette",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/ColorColor.cs:Palette",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/Field.cs": {
+  "exported": [
+   {
+    "name": "Field",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Field.cs:Field",
+    "line": 3,
+    "endLine": 7
+   }
+  ],
+  "unused": [
+   {
+    "name": "Field",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Field.cs:Field",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/Local.cs": {
+  "exported": [
+   {
+    "name": "Local",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Local.cs:Local",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Local",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Local.cs:Local",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/Part1.cs": {
+  "exported": [
+   {
+    "name": "Widget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Part1.cs:Widget",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Widget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Part1.cs:Widget",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/Part2.cs": {
+  "exported": [
+   {
+    "name": "Widget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Part2.cs:Widget",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Widget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Part2.cs:Widget",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/Property.cs": {
+  "exported": [
+   {
+    "name": "Prop",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Property.cs:Prop",
+    "line": 3,
+    "endLine": 7
+   },
+   {
+    "name": "User",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Property.cs:Prop.User",
+    "line": 5,
+    "endLine": 5,
+    "parentSymbolId": "<root>/Property.cs:Prop"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Prop",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Property.cs:Prop",
+    "line": 3,
+    "endLine": 7,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "name-collision/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:User",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Name",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/User.cs:User.Name",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/User.cs:User"
+   },
+   {
+    "name": "Color",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:Color",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Red",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/User.cs:Color.Red",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/User.cs:Color"
+   },
+   {
+    "name": "Gadget",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/User.cs:Gadget",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Run",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/User.cs:Gadget.Run",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/User.cs:Gadget"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Name",
+    "kind": "Field",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/User.cs:User.Name",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/User.cs:User",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 2,
+     "firstImporters": [
+      "Field.cs",
+      "Property.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "namesake-order/M2.cs": {
+  "exported": [
+   {
+    "name": "U2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/M2.cs:U2",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/N1.cs": {
+  "exported": [
+   {
+    "name": "U1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/N1.cs:U1",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/N1b.cs": {
+  "exported": [
+   {
+    "name": "U1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/N1b.cs:U1",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/Other4.cs": {
+  "exported": [
+   {
+    "name": "U4",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Other4.cs:U4",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/P2.cs": {
+  "exported": [
+   {
+    "name": "U2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/P2.cs:U2",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/Par4.cs": {
+  "exported": [
+   {
+    "name": "U4",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Par4.cs:U4",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/Q1.cs": {
+  "exported": [
+   {
+    "name": "U5",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Q1.cs:U5",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/Q2.cs": {
+  "exported": [
+   {
+    "name": "U5",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Q2.cs:U5",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/S3.cs": {
+  "exported": [
+   {
+    "name": "U3",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/S3.cs:U3",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/T3.cs": {
+  "exported": [
+   {
+    "name": "Holder",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/T3.cs:Holder",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "U3",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/T3.cs:Holder.U3",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/T3.cs:Holder"
+   }
+  ],
+  "unused": []
+ },
+ "namesake-order/Use81.cs": {
+  "exported": [
+   {
+    "name": "Use81",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use81.cs:Use81",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use81",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use81.cs:Use81",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namesake-order/Use82.cs": {
+  "exported": [
+   {
+    "name": "Use82",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use82.cs:Use82",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use82",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use82.cs:Use82",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namesake-order/Use83.cs": {
+  "exported": [
+   {
+    "name": "Use83",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use83.cs:Use83",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use83",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use83.cs:Use83",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namesake-order/Use84.cs": {
+  "exported": [
+   {
+    "name": "Use84",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use84.cs:Use84",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use84",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use84.cs:Use84",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namesake-order/Use85.cs": {
+  "exported": [
+   {
+    "name": "Use85",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use85.cs:Use85",
+    "line": 3,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use85",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use85.cs:Use85",
+    "line": 3,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namespace-forms/Block.cs": {
+  "exported": [
+   {
+    "name": "B1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Block.cs:B1",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "namespace-forms/Scoped.cs": {
+  "exported": [
+   {
+    "name": "B2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Scoped.cs:B2",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "namespace-forms/Two.cs": {
+  "exported": [
+   {
+    "name": "T1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Two.cs:T1",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "T2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Two.cs:T2",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "namespace-forms/UseA.cs": {
+  "exported": [
+   {
+    "name": "UseA",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseA.cs:UseA",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseA",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseA.cs:UseA",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namespace-forms/UseCD.cs": {
+  "exported": [
+   {
+    "name": "UseCD",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseCD.cs:UseCD",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseCD",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseCD.cs:UseCD",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "namespace-forms/Wrong.cs": {
+  "exported": [
+   {
+    "name": "Wrong",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Wrong.cs:Wrong",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Wrong",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Wrong.cs:Wrong",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "nested/OuterA.cs": {
+  "exported": [
+   {
+    "name": "Outer",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OuterA.cs:Outer",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Inner1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OuterA.cs:Outer.Inner1",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OuterA.cs:Outer"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Inner1",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OuterA.cs:Outer.Inner1",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OuterA.cs:Outer",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Use.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "nested/OuterB.cs": {
+  "exported": [
+   {
+    "name": "Outer",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OuterB.cs:Outer",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Inner2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/OuterB.cs:Outer.Inner2",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/OuterB.cs:Outer"
+   }
+  ],
+  "unused": []
+ },
+ "nested/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "no-declarations/Program.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "no-declarations/Second.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "parent-namespace/Deep.cs": {
+  "exported": [
+   {
+    "name": "Deep",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Deep.cs:Deep",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Deep",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Deep.cs:Deep",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "parent-namespace/Sibling.cs": {
+  "exported": [
+   {
+    "name": "Sibling",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Sibling.cs:Sibling",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "Sibling",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Sibling.cs:Sibling",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "parent-namespace/W.cs": {
+  "exported": [
+   {
+    "name": "W",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/W.cs:W",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "parent-namespace/Z.cs": {
+  "exported": [
+   {
+    "name": "Z",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Z.cs:Z",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "partial/Order.Part1.cs": {
+  "exported": [
+   {
+    "name": "Order",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Order.Part1.cs:Order",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "partial/Order.Part2.cs": {
+  "exported": [
+   {
+    "name": "Order",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Order.Part2.cs:Order",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": []
+ },
+ "partial/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "rename/Models/Account.cs": {
+  "exported": [
+   {
+    "name": "Account",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/Account.cs:Account",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "rename/Services/Billing.cs": {
+  "exported": [
+   {
+    "name": "Billing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/Billing.cs:Billing",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Billing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/Billing.cs:Billing",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/base/Models/Gone.cs": {
+  "exported": [
+   {
+    "name": "Gone",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Models/Gone.cs:Gone",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "review-pr-move/base/Models/Stable.cs": {
+  "exported": [
+   {
+    "name": "Stable",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Models/Stable.cs:Stable",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "review-pr-move/base/Models/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Models/User.cs:User",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "review-pr-move/base/Services/Lines.cs": {
+  "exported": [
+   {
+    "name": "Lines",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/Lines.cs:Lines",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Lines",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/Lines.cs:Lines",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/base/Services/Svc.cs": {
+  "exported": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/base/Services/UsesGone.cs": {
+  "exported": [
+   {
+    "name": "UsesGone",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/UsesGone.cs:UsesGone",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "UsesGone",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/base/Services/UsesGone.cs:UsesGone",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/head/Models/Stable.cs": {
+  "exported": [
+   {
+    "name": "Stable",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Models/Stable.cs:Stable",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "review-pr-move/head/People/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/People/User.cs:User",
+    "line": 2,
+    "endLine": 2
+   }
+  ],
+  "unused": []
+ },
+ "review-pr-move/head/Services/Lines.cs": {
+  "exported": [
+   {
+    "name": "Lines",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/Lines.cs:Lines",
+    "line": 6,
+    "endLine": 6
+   }
+  ],
+  "unused": [
+   {
+    "name": "Lines",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/Lines.cs:Lines",
+    "line": 6,
+    "endLine": 6,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/head/Services/Svc.cs": {
+  "exported": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Svc",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/Svc.cs:Svc",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "review-pr-move/head/Services/UsesGone.cs": {
+  "exported": [
+   {
+    "name": "UsesGone",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/UsesGone.cs:UsesGone",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "UsesGone",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/head/Services/UsesGone.cs:UsesGone",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "same-namespace/X.cs": {
+  "exported": [
+   {
+    "name": "X",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/X.cs:X",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": [
+   {
+    "name": "X",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/X.cs:X",
+    "line": 1,
+    "endLine": 1,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "same-namespace/Y.cs": {
+  "exported": [
+   {
+    "name": "Y",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Y.cs:Y",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "using/Missing.cs": {
+  "exported": [
+   {
+    "name": "Missing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Missing.cs:Missing",
+    "line": 4,
+    "endLine": 4
+   }
+  ],
+  "unused": [
+   {
+    "name": "Missing",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Missing.cs:Missing",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "named-in-own-file"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "using/Models.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models.cs:User",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "using/Unused.cs": {
+  "exported": [
+   {
+    "name": "Unused",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Unused.cs:Unused",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Unused",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Unused.cs:Unused",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "using/UseOk.cs": {
+  "exported": [
+   {
+    "name": "UseOk",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseOk.cs:UseOk",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "UseOk",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/UseOk.cs:UseOk",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "using-in-namespace/Dotted.cs": {
+  "exported": [
+   {
+    "name": "C",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:C",
+    "line": 4,
+    "endLine": 4
+   },
+   {
+    "name": "D",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:D",
+    "line": 8,
+    "endLine": 8
+   }
+  ],
+  "unused": [
+   {
+    "name": "C",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:C",
+    "line": 4,
+    "endLine": 4,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "D",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Dotted.cs:D",
+    "line": 8,
+    "endLine": 8,
+    "confidence": "low",
+    "reasons": [
+     "no-importer",
+     "named-in-own-file"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "using-in-namespace/Nested.cs": {
+  "exported": [
+   {
+    "name": "C2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:C2",
+    "line": 6,
+    "endLine": 6
+   }
+  ],
+  "unused": [
+   {
+    "name": "C2",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Nested.cs:C2",
+    "line": 6,
+    "endLine": 6,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "using-in-namespace/Par.cs": {
+  "exported": [
+   {
+    "name": "Par",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Par.cs:Par",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "using-in-namespace/Q.cs": {
+  "exported": [
+   {
+    "name": "Q",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Q.cs:Q",
+    "line": 1,
+    "endLine": 1
+   }
+  ],
+  "unused": []
+ },
+ "using-static/U.cs": {
+  "exported": [
+   {
+    "name": "U",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/U.cs:U",
+    "line": 1,
+    "endLine": 1
+   },
+   {
+    "name": "Nested",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/U.cs:U.Nested",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/U.cs:U"
+   },
+   {
+    "name": "Do",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/U.cs:U.Do",
+    "line": 1,
+    "endLine": 1,
+    "parentSymbolId": "<root>/U.cs:U"
+   }
+  ],
+  "unused": []
+ },
+ "using-static/Use.cs": {
+  "exported": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 3
+   }
+  ],
+  "unused": [
+   {
+    "name": "Use",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Use.cs:Use",
+    "line": 3,
+    "endLine": 3,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "csharp-project/Controllers/UserController.cs": {
+  "exported": [
+   {
+    "name": "UserController",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController",
+    "line": 8,
+    "endLine": 39
+   },
+   {
+    "name": "Index",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController.Index",
+    "line": 17,
+    "endLine": 20,
+    "parentSymbolId": "<root>/Controllers/UserController.cs:UserController"
+   },
+   {
+    "name": "Show",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController.Show",
+    "line": 22,
+    "endLine": 25,
+    "parentSymbolId": "<root>/Controllers/UserController.cs:UserController"
+   },
+   {
+    "name": "Create",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController.Create",
+    "line": 27,
+    "endLine": 32,
+    "parentSymbolId": "<root>/Controllers/UserController.cs:UserController"
+   },
+   {
+    "name": "Delete",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController.Delete",
+    "line": 34,
+    "endLine": 38,
+    "parentSymbolId": "<root>/Controllers/UserController.cs:UserController"
+   }
+  ],
+  "unused": [
+   {
+    "name": "UserController",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Controllers/UserController.cs:UserController",
+    "line": 8,
+    "endLine": 39,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "csharp-project/Infrastructure/Database.cs": {
+  "exported": [
+   {
+    "name": "Database",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Infrastructure/Database.cs:Database",
+    "line": 8,
+    "endLine": 27
+   },
+   {
+    "name": "Query",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Infrastructure/Database.cs:Database.Query",
+    "line": 17,
+    "endLine": 21,
+    "parentSymbolId": "<root>/Infrastructure/Database.cs:Database"
+   },
+   {
+    "name": "Execute",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Infrastructure/Database.cs:Database.Execute",
+    "line": 23,
+    "endLine": 26,
+    "parentSymbolId": "<root>/Infrastructure/Database.cs:Database"
+   }
+  ],
+  "unused": []
+ },
+ "csharp-project/Models/Product.cs": {
+  "exported": [
+   {
+    "name": "Product",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product",
+    "line": 6,
+    "endLine": 12
+   },
+   {
+    "name": "Id",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Id",
+    "line": 8,
+    "endLine": 8,
+    "parentSymbolId": "<root>/Models/Product.cs:Product"
+   },
+   {
+    "name": "Name",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Name",
+    "line": 9,
+    "endLine": 9,
+    "parentSymbolId": "<root>/Models/Product.cs:Product"
+   },
+   {
+    "name": "Price",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Price",
+    "line": 10,
+    "endLine": 10,
+    "parentSymbolId": "<root>/Models/Product.cs:Product"
+   },
+   {
+    "name": "Stock",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Stock",
+    "line": 11,
+    "endLine": 11,
+    "parentSymbolId": "<root>/Models/Product.cs:Product"
+   },
+   {
+    "name": "Order",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order",
+    "line": 14,
+    "endLine": 20
+   },
+   {
+    "name": "Id",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order.Id",
+    "line": 16,
+    "endLine": 16,
+    "parentSymbolId": "<root>/Models/Product.cs:Order"
+   },
+   {
+    "name": "Customer",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order.Customer",
+    "line": 17,
+    "endLine": 17,
+    "parentSymbolId": "<root>/Models/Product.cs:Order"
+   },
+   {
+    "name": "Items",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order.Items",
+    "line": 18,
+    "endLine": 18,
+    "parentSymbolId": "<root>/Models/Product.cs:Order"
+   },
+   {
+    "name": "Total",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order.Total",
+    "line": 19,
+    "endLine": 19,
+    "parentSymbolId": "<root>/Models/Product.cs:Order"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Price",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Price",
+    "line": 10,
+    "endLine": 10,
+    "parentSymbolId": "<root>/Models/Product.cs:Product",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Services/ProductService.cs"
+     ]
+    }
+   },
+   {
+    "name": "Stock",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Product.Stock",
+    "line": 11,
+    "endLine": 11,
+    "parentSymbolId": "<root>/Models/Product.cs:Product",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 1,
+     "firstImporters": [
+      "Services/ProductService.cs"
+     ]
+    }
+   },
+   {
+    "name": "Total",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/Product.cs:Order.Total",
+    "line": 19,
+    "endLine": 19,
+    "parentSymbolId": "<root>/Models/Product.cs:Order",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 2,
+     "firstImporters": [
+      "Models/User.cs",
+      "Services/ProductService.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "csharp-project/Models/User.cs": {
+  "exported": [
+   {
+    "name": "User",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User",
+    "line": 6,
+    "endLine": 13
+   },
+   {
+    "name": "Id",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Id",
+    "line": 8,
+    "endLine": 8,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   },
+   {
+    "name": "Name",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Name",
+    "line": 9,
+    "endLine": 9,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   },
+   {
+    "name": "Email",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Email",
+    "line": 10,
+    "endLine": 10,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   },
+   {
+    "name": "CreatedAt",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.CreatedAt",
+    "line": 11,
+    "endLine": 11,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   },
+   {
+    "name": "Orders",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Orders",
+    "line": 12,
+    "endLine": 12,
+    "parentSymbolId": "<root>/Models/User.cs:User"
+   }
+  ],
+  "unused": [
+   {
+    "name": "CreatedAt",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.CreatedAt",
+    "line": 11,
+    "endLine": 11,
+    "parentSymbolId": "<root>/Models/User.cs:User",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 5,
+     "firstImporters": [
+      "Controllers/UserController.cs",
+      "Models/Product.cs",
+      "Services/IUserService.cs"
+     ]
+    }
+   },
+   {
+    "name": "Orders",
+    "kind": "Property",
+    "category": "variable",
+    "isExported": true,
+    "id": "<root>/Models/User.cs:User.Orders",
+    "line": 12,
+    "endLine": 12,
+    "parentSymbolId": "<root>/Models/User.cs:User",
+    "confidence": "high",
+    "reasons": [
+     "importers-use-other-exports"
+    ],
+    "evidence": {
+     "importers": 5,
+     "firstImporters": [
+      "Controllers/UserController.cs",
+      "Models/Product.cs",
+      "Services/IUserService.cs"
+     ]
+    }
+   }
+  ]
+ },
+ "csharp-project/Program.cs": {
+  "exported": [],
+  "unused": []
+ },
+ "csharp-project/Services/IUserService.cs": {
+  "exported": [
+   {
+    "name": "IUserService",
+    "kind": "Interface",
+    "category": "interface",
+    "isExported": true,
+    "id": "<root>/Services/IUserService.cs:IUserService",
+    "line": 6,
+    "endLine": 12
+   },
+   {
+    "name": "GetUsers",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/IUserService.cs:IUserService.GetUsers",
+    "line": 8,
+    "endLine": 8,
+    "parentSymbolId": "<root>/Services/IUserService.cs:IUserService"
+   },
+   {
+    "name": "GetById",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/IUserService.cs:IUserService.GetById",
+    "line": 9,
+    "endLine": 9,
+    "parentSymbolId": "<root>/Services/IUserService.cs:IUserService"
+   },
+   {
+    "name": "AddUser",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/IUserService.cs:IUserService.AddUser",
+    "line": 10,
+    "endLine": 10,
+    "parentSymbolId": "<root>/Services/IUserService.cs:IUserService"
+   },
+   {
+    "name": "DeleteUser",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/IUserService.cs:IUserService.DeleteUser",
+    "line": 11,
+    "endLine": 11,
+    "parentSymbolId": "<root>/Services/IUserService.cs:IUserService"
+   }
+  ],
+  "unused": []
+ },
+ "csharp-project/Services/ProductService.cs": {
+  "exported": [
+   {
+    "name": "ProductService",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/ProductService.cs:ProductService",
+    "line": 7,
+    "endLine": 36
+   },
+   {
+    "name": "GetProducts",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/ProductService.cs:ProductService.GetProducts",
+    "line": 16,
+    "endLine": 19,
+    "parentSymbolId": "<root>/Services/ProductService.cs:ProductService"
+   },
+   {
+    "name": "GetInStock",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/ProductService.cs:ProductService.GetInStock",
+    "line": 21,
+    "endLine": 24,
+    "parentSymbolId": "<root>/Services/ProductService.cs:ProductService"
+   },
+   {
+    "name": "PlaceOrder",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/ProductService.cs:ProductService.PlaceOrder",
+    "line": 26,
+    "endLine": 35,
+    "parentSymbolId": "<root>/Services/ProductService.cs:ProductService"
+   }
+  ],
+  "unused": [
+   {
+    "name": "ProductService",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/ProductService.cs:ProductService",
+    "line": 7,
+    "endLine": 36,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "csharp-project/Services/UserService.cs": {
+  "exported": [
+   {
+    "name": "UserService",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Services/UserService.cs:UserService",
+    "line": 8,
+    "endLine": 36
+   },
+   {
+    "name": "GetUsers",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/UserService.cs:UserService.GetUsers",
+    "line": 17,
+    "endLine": 20,
+    "parentSymbolId": "<root>/Services/UserService.cs:UserService"
+   },
+   {
+    "name": "GetById",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/UserService.cs:UserService.GetById",
+    "line": 22,
+    "endLine": 25,
+    "parentSymbolId": "<root>/Services/UserService.cs:UserService"
+   },
+   {
+    "name": "AddUser",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/UserService.cs:UserService.AddUser",
+    "line": 27,
+    "endLine": 30,
+    "parentSymbolId": "<root>/Services/UserService.cs:UserService"
+   },
+   {
+    "name": "DeleteUser",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Services/UserService.cs:UserService.DeleteUser",
+    "line": 32,
+    "endLine": 35,
+    "parentSymbolId": "<root>/Services/UserService.cs:UserService"
+   }
+  ],
+  "unused": []
+ },
+ "generated/Big.cs": {
+  "exported": [
+   {
+    "name": "Big",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Big.cs:Big",
+    "line": 2,
+    "endLine": 10006
+   },
+   {
+    "name": "Used",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Big.cs:Big.Used",
+    "line": 4,
+    "endLine": 4,
+    "parentSymbolId": "<root>/Big.cs:Big"
+   },
+   {
+    "name": "Unused",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Big.cs:Unused",
+    "line": 10007,
+    "endLine": 10007
+   },
+   {
+    "name": "Never",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Big.cs:Unused.Never",
+    "line": 10007,
+    "endLine": 10007,
+    "parentSymbolId": "<root>/Big.cs:Unused"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Big",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Big.cs:Big",
+    "line": 2,
+    "endLine": 10006,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   },
+   {
+    "name": "Unused",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Big.cs:Unused",
+    "line": 10007,
+    "endLine": 10007,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ },
+ "generated/Long.cs": {
+  "exported": [
+   {
+    "name": "Long",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Long.cs:Long",
+    "line": 2,
+    "endLine": 6
+   },
+   {
+    "name": "Used",
+    "kind": "Method",
+    "category": "function",
+    "isExported": true,
+    "id": "<root>/Long.cs:Long.Used",
+    "line": 4,
+    "endLine": 4,
+    "parentSymbolId": "<root>/Long.cs:Long"
+   }
+  ],
+  "unused": [
+   {
+    "name": "Long",
+    "kind": "Class",
+    "category": "class",
+    "isExported": true,
+    "id": "<root>/Long.cs:Long",
+    "line": 2,
+    "endLine": 6,
+    "confidence": "low",
+    "reasons": [
+     "no-importer"
+    ],
+    "evidence": {
+     "importers": 0,
+     "firstImporters": []
+    }
+   }
+  ]
+ }
+}

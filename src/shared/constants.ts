@@ -36,6 +36,8 @@ export const SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS = [
     ...SVELTE_EXTENSIONS,
     ...PYTHON_EXTENSIONS,
     ...RUST_EXTENSIONS,
+    // The literal, never `...CSHARP_EXTENSIONS`: a `.csproj` has no symbols.
+    '.cs',
 ];
 
 // Extensions whose unused exports the dead-code scan reports: symbol analysis, plus the languages read by name (ADR-699)
@@ -43,7 +45,6 @@ export const DEAD_CODE_EXTENSIONS = [
     ...SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS,
     ...GO_EXTENSIONS,
     ...JAVA_EXTENSIONS,
-    '.cs',
 ];
 
 // Unified regex for source files we analyze across extension/webview/mcp

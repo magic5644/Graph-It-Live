@@ -11,6 +11,8 @@ import * as path from "node:path";
 import type { NameUses, SymbolDependency, SymbolInfo } from "../types";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
+import { MAX_CSHARP_ID_CHARS, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_OUTPUT_BYTES, MAX_CSHARP_SYMBOLS_PER_FILE } from "../languages/csharpLimits";
+import { parseFullName } from "../languages/csharpTypeIndex";
 import { MAX_SYMBOLS_BYTES, readCacheFile, refusalMessage, refusalOf } from "./cacheRead";
 
 const log = getLogger("SymbolAnalysisCache");
@@ -32,8 +34,8 @@ export function ensureGitignore(cacheDir: string): void {
   }
 }
 
-/** `nameUses`: Go, Java and C# only (ADR-699). */
-export type SymbolGraph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses };
+/** `nameUses`: Go, Java and C# only (ADR-699). `overflow`: C# non-exported symbols over a cap, not listed (#912). */
+export type SymbolGraph = { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses; overflow?: number };
 
 /**
  * One file's AST analyses, valid while its content hashes to `hash`: JSON text with the file's own path
@@ -71,6 +73,41 @@ const isStringArray = (value: unknown): value is string[] => Array.isArray(value
 const isGraph = (value: unknown): value is SymbolGraph =>
   typeof value === "object" && value !== null &&
   Array.isArray((value as SymbolGraph).symbols) && Array.isArray((value as SymbolGraph).dependencies);
+const CSHARP_FILE = /\.cs$/i;
+const isCount = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isOptional = (value: unknown, test: (v: unknown) => boolean): boolean => value === undefined || test(value);
+const isLongest = (max: number) => (value: unknown): boolean => typeof value === "string" && value.length <= max;
+
+function isCSharpSymbol(value: unknown, key: string): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const s = value as Record<string, unknown>;
+  const owned = (id: unknown) => typeof id === "string" && id.startsWith(key) && id.length <= MAX_CSHARP_ID_CHARS;
+  return isLongest(MAX_CSHARP_NAME_CHARS)(s.name) && owned(s.id) && isLongest(64)(s.kind) && isLongest(64)(s.category)
+    && typeof s.isExported === "boolean" && isCount(s.line) && isOptional(s.endLine, isCount) && isOptional(s.startLine, isCount)
+    && isOptional(s.parentSymbolId, owned) && isOptional(s.partial, (v) => v === true)
+    && isOptional(s.fullName, (v) => isLongest(MAX_CSHARP_ID_CHARS)(v) && parseFullName(v as string) !== null)
+    && isOptional(s.entryPoint, isLongest(64)) && isOptional(s.isDecorated, (v) => typeof v === "boolean") && isOptional(s.overrides, (v) => typeof v === "boolean");
+}
+
+function isCSharpNameUses(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const uses = value as Record<string, unknown>;
+  return ["bare", "members", "supertypes"].every((field) => isStringArray(uses[field]))
+    && ["types", "globalSupertypes"].every((field) => isOptional(uses[field], isStringArray));
+}
+
+/**
+ * A `.cs` entry is read back only when it is what the extractor writes (a repository can ship a forged cache file):
+ * every field of the type it must be, every id under the entry's own file, no edges (they depend on other files), and
+ * no more non-exported symbols than the extractor lists. Anything else is a miss.
+ */
+function isCSharpGraph(value: unknown, key: string): value is SymbolGraph {
+  if (!isGraph(value)) return false;
+  const graph = value as SymbolGraph & Record<string, unknown>;
+  return graph.dependencies.length === 0 && isOptional(graph.overflow, isCount) && isCSharpNameUses(graph.nameUses)
+    && graph.symbols.filter((symbol) => symbol?.isExported === false).length <= MAX_CSHARP_SYMBOLS_PER_FILE
+    && graph.symbols.every((symbol) => isCSharpSymbol(symbol, key));
+}
 const isInternal = (value: unknown): value is [string, string[]][] =>
   Array.isArray(value) && value.every((pair) => Array.isArray(pair) && typeof pair[0] === "string" && isStringArray(pair[1]));
 
@@ -88,8 +125,12 @@ export class SymbolAnalysisCache {
   constructor(private readonly dir: string, private readonly build: string) {}
 
   getGraph(filePath: string, content: string): SymbolGraph | undefined {
-    const graph = this.read(filePath, content, "graph");
-    return isGraph(graph) ? graph : this.drop(filePath, "graph", graph);
+    const key = normalizePath(filePath);
+    const csharp = CSHARP_FILE.test(key);
+    // An oversized `.cs` entry is refused before it is parsed.
+    const graph = this.read(filePath, content, "graph", csharp ? MAX_CSHARP_OUTPUT_BYTES : undefined);
+    const valid = csharp ? isCSharpGraph(graph, key) : isGraph(graph);
+    return valid ? (graph as SymbolGraph) : this.drop(filePath, "graph", graph);
   }
 
   setGraph(filePath: string, content: string, graph: SymbolGraph): void {
@@ -146,11 +187,12 @@ export class SymbolAnalysisCache {
   }
 
   /** The parsed field of an entry for this content; undefined on a miss, null when the field cannot be parsed. */
-  private read(filePath: string, content: string, field: "graph" | "internal"): unknown {
+  private read(filePath: string, content: string, field: "graph" | "internal", maxChars?: number): unknown {
     const key = normalizePath(filePath);
     const entry = this.load().get(key);
     const text = entry?.hash === hashOf(content) ? entry[field] : undefined;
     if (text === undefined) return undefined;
+    if (maxChars !== undefined && text.length > maxChars) return null;
     try {
       return unpack(key, text);
     } catch {

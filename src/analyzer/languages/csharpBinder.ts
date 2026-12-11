@@ -1,6 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
-import type { Dependency } from "../types";
+import type { Dependency, SymbolUse } from "../types";
 import type { SiteFilter } from "./csharpProjectScope";
 import type { DeclarationSite } from "./declarationIndex";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
@@ -69,6 +69,15 @@ interface Use {
   module: string;
   line: number;
   column: number;
+  /** The segment written right after the bound type (`Type.Member`), when the chain goes on past it. */
+  member?: string;
+}
+
+/** What a bound chain gives: the types it names, where the walk ended, and the segment right after the last bound type. */
+interface Bound {
+  uses: string[];
+  last: Entity | null;
+  member?: string;
 }
 
 interface ParentEntry {
@@ -238,9 +247,14 @@ class Binder {
     this.locals.push(new Set(root.namedChildren.filter((child) => child.type === "global_statement").flatMap((statement) => [...declaredNames(statement)])));
   }
 
-  run(filePath: string): Dependency[] {
+  /** Every use, not deduplicated, sorted by (line, column). */
+  collect(): Use[] {
     this.walk();
-    const ordered = this.uses.toSorted((a, b) => a.line - b.line || a.column - b.column);
+    return this.uses.toSorted((a, b) => a.line - b.line || a.column - b.column);
+  }
+
+  run(filePath: string): Dependency[] {
+    const ordered = this.collect();
     const seen = new Set<string>();
     const found: Dependency[] = [];
     for (const use of ordered) {
@@ -390,9 +404,12 @@ class Binder {
     if (named && !typePosition && this.isShadowed(head.name)) return;
     const ctx: Ctx = { top: this.frames.length - 1, skipOwn: this.directiveDepth > 0, enclosing: this.typeFulls.toReversed() };
     const attribute = parent?.type === "attribute" && field === "name";
-    const { uses } = this.bindTwice(ctx, chain, attribute, parent?.type === "using_directive");
+    const { uses, member: chainMember } = this.bindTwice(ctx, chain, attribute, parent?.type === "using_directive");
     const at = node.startPosition;
-    for (const module of uses) this.uses.push({ module: this.index.intern(module), line: at.row + 1, column: at.column });
+    for (const [i, module] of uses.entries()) {
+      const member = i === uses.length - 1 ? chainMember : undefined;
+      this.uses.push({ module: this.index.intern(module), line: at.row + 1, column: at.column, ...(member ? { member } : {}) });
+    }
   }
 
   private declares(node: Node, field: string | null, parent: ParentEntry | undefined): boolean {
@@ -425,7 +442,7 @@ class Binder {
    * with every project: the edge is real, and the project pair it crosses is an undeclared reference (#898). An
    * ambiguous pass 1 stays ambiguous.
    */
-  private bindTwice(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): { uses: string[]; last: Entity | null } {
+  private bindTwice(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): Bound {
     const first = this.bind(ctx, chain, attribute, lastMayBeNs);
     if (this.narrow === null || first.uses.length > 0 || !this.unbound(first.last, chain, attribute)) return first;
     this.narrow = null;
@@ -450,7 +467,7 @@ class Binder {
   }
 
   /** Binds a written chain: the types it names, in order, and where it ends. */
-  private bind(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): { uses: string[]; last: Entity | null } {
+  private bind(ctx: Ctx, chain: Chain, attribute: boolean, lastMayBeNs: boolean): Bound {
     const uses: string[] = [];
     const lastIndex = chain.segs.length - 1;
     let entity: Entity | null;
@@ -462,12 +479,22 @@ class Binder {
     } else {
       [entity, next] = [this.lookupHead(ctx, chain.segs[0], lastIndex > 0 || lastMayBeNs, attribute && lastIndex === 0, uses), 1];
     }
+    let from: Entity | null = null;
     for (;;) {
-      if (!entity || !this.note(entity, uses)) return { uses, last: entity };
-      if (next > lastIndex) return { uses, last: entity };
+      if (!entity) return { uses, last: null, ...this.memberAfter(from, chain, next) };
+      if (!this.note(entity, uses) || next > lastIndex) return { uses, last: entity };
+      from = entity;
       entity = this.descend(entity, chain.segs[next], attribute && next === lastIndex);
       next++;
     }
+  }
+
+  /**
+   * The walk stopped on segment `next - 1`, which nothing bound: when a workspace type was bound right before it, that
+   * segment is read as the member written on the type (`Type.Member`). Never typed further: `x.Foo()` has none.
+   */
+  private memberAfter(from: Entity | null, chain: Chain, next: number): { member?: string } {
+    return from?.kind === "type" ? { member: chain.segs[next - 1].name } : {};
   }
 
   /** Records the type an entity is; false when the walk cannot go on from it. */
@@ -611,4 +638,13 @@ class Binder {
 export function bindUses(root: Node, filePath: string, index: CSharpIndex, visible: SiteFilter | null = null): Dependency[] {
   assertNesting(root);
   return new Binder(root, index, visible).run(filePath);
+}
+
+/**
+ * Every use of a workspace type in one tree, not deduplicated, in (line, column) order: the walk `bindUses` deduplicates.
+ * `member` is the segment written right after the bound type. Past `MAX_NESTING` the error is `tooDeep`'s.
+ */
+export function bindSymbolUses(root: Node, index: CSharpIndex, tooDeep: (depth: number) => Error, visible: SiteFilter | null = null): SymbolUse[] {
+  assertNesting(root, tooDeep);
+  return new Binder(root, index, visible).collect();
 }

@@ -7,7 +7,7 @@ import {
   DeclarationIndex, type DeclarationExtractor, type DeclarationIndexDeps, type DeclarationSite, type FileDeclarations,
 } from "./declarationIndex";
 
-export { bindUses } from "./csharpBinder";
+export { bindSymbolUses, bindUses } from "./csharpBinder";
 export type { CSharpGlobalUsing, CSharpIndex };
 
 type Facts = Omit<FileDeclarations<CSharpGlobalUsing>, "hash">;

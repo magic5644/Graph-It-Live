@@ -297,7 +297,7 @@ describe("Spider - unused-export check on a folder it cannot read (#699 F3)", { 
     try {
       const result = await scanDeadCode(scan.spider, scan.root, {});
       expect(result).toMatchObject({ scannedFiles: 0, totalUnusedSymbols: 0 });
-      expect(result.hint).toMatch(/^No source file the unused-export check reads in \.: it reads \.ts, .*\.go, \.java, \.cs files\.$/);
+      expect(result.hint).toMatch(/^No source file the unused-export check reads in \.: it reads \.ts, .*\.cs, \.go, \.java files\.$/);
     } finally {
       await fs.rm(scan.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }

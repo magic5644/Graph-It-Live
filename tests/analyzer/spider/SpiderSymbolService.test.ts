@@ -41,12 +41,10 @@ describe('SpiderSymbolService unsupported languages', () => {
 
   it.each([
     '/ws/main.go',
-    '/ws/Foo.cs',
     '/ws/Foo.java',
     '/ws/app.csproj',
     '/ws/schema.graphql',
     '/ws/MAIN.GO',
-    '/ws/Foo.CS',
     String.raw`C:\ws\main.go`,
     String.raw`C:\WS\Foo.Java`,
   ])('returns an empty graph without parsing %s', async (filePath) => {
