@@ -33,6 +33,14 @@ async function edgesOf(spider: Spider, root: string, file: string): Promise<stri
 const USER = "namespace Lib { public class User { public static User Create() => new User(); public void Save() {} } }\n";
 
 describe("getSymbolGraph on .cs", { timeout: 120_000 }, () => {
+  it("scans unreferenced files without resolving the edges of every file", async () => {
+    const { spider, root } = await open({ "User.cs": USER, "Svc.cs": "using Lib;\npublic class Svc { private User _u; }\n" });
+    const graph = vi.spyOn(spider, "getSymbolGraph");
+    const result = await spider.scanUnreferencedFiles(root);
+    expect(result.files.length).toBeGreaterThan(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+
   it("lists every symbol and one edge per use of a type of another file, none for same-file types", async () => {
     const { spider, root } = await open({
       "User.cs": USER,

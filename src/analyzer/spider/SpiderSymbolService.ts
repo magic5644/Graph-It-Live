@@ -301,10 +301,14 @@ export class SpiderSymbolService {
   /** The exported symbols of a file, as the unused-export check counts them (Go read by its own analyzer, ADR-699). */
   async getExportedSymbols(filePath: string): Promise<SymbolInfo[]> {
     const key = normalizePath(filePath);
-    const { symbols } = NAME_USE_FILE.test(key)
-      ? await this.analyzeContent(key, await this.fileReader.readFile(key))
-      : await this.getSymbolGraph(filePath);
-    return symbols.filter((symbol) => symbol.isExported).map((symbol) => withoutGraphFields(symbol));
+    return (await this.listedSymbols(key)).filter((symbol) => symbol.isExported).map((symbol) => withoutGraphFields(symbol));
+  }
+
+  /** The symbols of a file without its cross-file edges: a `.go`, `.java` or `.cs` file is not resolved against the others (that is `getSymbolGraph`). */
+  private async listedSymbols(filePath: string): Promise<SymbolInfo[]> {
+    const key = normalizePath(filePath);
+    const { symbols } = NAME_USE_FILE.test(key) ? await this.analyzeContent(key, await this.fileReader.readFile(key)) : await this.getSymbolGraph(filePath);
+    return symbols;
   }
 
   useAnalysisCache(cache: SymbolAnalysisCache | null): void {
@@ -709,7 +713,7 @@ export class SpiderSymbolService {
   /** Names importers reach `symbolName` by: itself, plus `default` when it is the module's default export. */
   private async exportNamesOf(filePath: string, symbolName: string): Promise<string[]> {
     if (symbolName === 'default') return [symbolName];
-    const { symbols } = await this.getSymbolGraph(filePath);
+    const symbols = await this.listedSymbols(filePath);
     return symbols.some((s) => s.name === symbolName && s.isDefaultExport) ? [symbolName, 'default'] : [symbolName];
   }
 
@@ -732,7 +736,7 @@ export class SpiderSymbolService {
     const resolved = await Promise.all(specifiers.map(({ from, specifier }) => this.resolveModuleSpecifier(from, specifier)));
     if (!resolved.some((from) => !!from && normalizePath(from) === target)) return referencing;
 
-    const { symbols } = await this.getSymbolGraph(target);
+    const symbols = await this.listedSymbols(target);
     const chains = await Promise.all(
       symbols.filter((s) => s.isExported).map((s) => this.collectReexportAliases(target, s.name, reExportMemo, true))
     );
@@ -1559,7 +1563,7 @@ export class SpiderSymbolService {
     if (path.posix.basename(target) === '__init__.py' && (await hasOtherPythonModule(path.posix.dirname(target)))) {
       return { filePath: target, reason: 'convention:package-init' };
     }
-    const exportsOf = async () => (await this.getSymbolGraph(target)).symbols.filter((symbol) => symbol.isExported);
+    const exportsOf = async () => (await this.listedSymbols(target)).filter((symbol) => symbol.isExported);
     const declaredNames = [...(entryPoints.get(target) ?? [])];
     // Any declared name makes the file an entry point: a script `pkg.cli:main`, `#[no_mangle]`, `__all__`; a deployment
     // command's handler only when the file exports it (`index.handler` names no `types/index.ts` without one, #757).
