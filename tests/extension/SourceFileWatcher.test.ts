@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SourceFileWatcher } from "../../src/extension/services/SourceFileWatcher";
 import type { FileChangeScheduler } from "../../src/extension/services/FileChangeScheduler";
-import { PROJECT_MARKER_GLOB } from "../../src/analyzer/utils/workspaceBoundary";
+import { DOTNET_BUILD_FILE_GLOB, PROJECT_MARKER_GLOB } from "../../src/analyzer/utils/workspaceBoundary";
 import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB } from "../../src/shared/constants";
 
 type Listener = (uri: { fsPath: string }) => void;
@@ -12,8 +12,11 @@ const watchers = vi.hoisted(() => [] as Array<{
   dispose: ReturnType<typeof vi.fn>;
 }>);
 
+const folder = vi.hoisted(() => ({ root: "/workspace" as string | undefined }));
+
 vi.mock("vscode", () => ({
   workspace: {
+    getWorkspaceFolder: () => (folder.root === undefined ? undefined : { uri: { fsPath: folder.root } }),
     createFileSystemWatcher: vi.fn((glob: string) => {
       const watcher = { glob, listeners: {} as Record<"create" | "change" | "delete", Listener>, dispose: vi.fn() };
       watchers.push(watcher);
@@ -73,5 +76,60 @@ describe("SourceFileWatcher", () => {
   it("disposes every watcher", () => {
     sourceWatcher.dispose();
     expect(watchers.every(watcher => watcher.dispose.mock.calls.length === 1)).toBe(true);
+  });
+
+  describe("props and targets watcher (#896)", () => {
+    const onBuildFileEvent = vi.fn();
+    const props = () => watchers.find(watcher => watcher.glob === DOTNET_BUILD_FILE_GLOB)!;
+
+    beforeEach(() => {
+      watchers.length = 0;
+      subscriptions.length = 0;
+      onBuildFileEvent.mockClear();
+      folder.root = "/workspace";
+      sourceWatcher = new SourceFileWatcher({
+        context: { subscriptions } as never,
+        logger: { debug: vi.fn(), error: vi.fn() },
+        fileChangeScheduler: { enqueue } as unknown as FileChangeScheduler,
+        onBuildFileEvent,
+      });
+      enqueue.mockClear();
+    });
+
+    it("has its own watcher, disposed and subscribed like the others", () => {
+      expect(watchers).toHaveLength(5);
+      expect(subscriptions).toHaveLength(5);
+      sourceWatcher.dispose();
+      expect(props().dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports create, change and delete to the callback and never enqueues them", () => {
+      props().listeners.create({ fsPath: "/workspace/Directory.Packages.props" });
+      props().listeners.change({ fsPath: "/workspace/build/Common.props" });
+      props().listeners.delete({ fsPath: "/workspace/src/x.targets" });
+      expect(onBuildFileEvent.mock.calls).toEqual([
+        ["/workspace/Directory.Packages.props", "create"],
+        ["/workspace/build/Common.props", "change"],
+        ["/workspace/src/x.targets", "delete"],
+      ]);
+      expect(enqueue).not.toHaveBeenCalled();
+    });
+
+    it("ignores obj, bin, node_modules and .git below the workspace, on both separators", () => {
+      props().listeners.create({ fsPath: "/workspace/src/App/obj/App.csproj.nuget.g.props" });
+      props().listeners.change({ fsPath: String.raw`/workspace/bin/y.g.targets` });
+      props().listeners.delete({ fsPath: "/workspace/node_modules/p/a.props" });
+      props().listeners.change({ fsPath: "/workspace/.git/x.props" });
+      expect(onBuildFileEvent).not.toHaveBeenCalled();
+    });
+
+    it("keeps watching a workspace that itself sits under bin/, and ignores a file outside any folder", () => {
+      folder.root = "/home/me/bin/proj";
+      props().listeners.change({ fsPath: "/home/me/bin/proj/Directory.Packages.props" });
+      expect(onBuildFileEvent).toHaveBeenCalledTimes(1);
+      folder.root = undefined;
+      props().listeners.change({ fsPath: "/elsewhere/x.props" });
+      expect(onBuildFileEvent).toHaveBeenCalledTimes(1);
+    });
   });
 });

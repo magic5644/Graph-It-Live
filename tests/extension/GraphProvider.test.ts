@@ -239,8 +239,9 @@ describe("GraphProvider", () => {
     const spider = getService(graphProviderServiceTokens.spider);
     expect(spider).toBeDefined();
     expect(Spider).toHaveBeenCalled();
-    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758).
-    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(4);
+    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758), MSBuild props and targets (#896).
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(5);
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*.{props,targets}");
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/graphit.architecture{,.baseline}.json");
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*.json");
   });
@@ -1152,6 +1153,31 @@ describe("GraphProvider external Vue templates (#646)", () => {
     await run("/w/index.html", "create");
     expect(self.handleFileChange).not.toHaveBeenCalled();
     expect(self.architectureViewService.markStale).not.toHaveBeenCalled();
+  });
+});
+
+describe("GraphProvider props events (#896)", () => {
+  const standIn = (disposing = false) => ({
+    _isDisposing: disposing,
+    architectureViewService: { markStale: vi.fn(), markBuildFileStale: vi.fn() },
+    _callGraphViewService: { markFileChanged: vi.fn() },
+    eventHub: { handleFileChange: vi.fn() },
+    spider: { getExternalTemplateOwners: vi.fn() },
+  });
+
+  it("only marks the architecture view stale: no event hub, no call-graph hook, not handleFileChange", () => {
+    const self = standIn();
+    GraphProvider.prototype.handleBuildFileEvent.call(self as never, "/w/Directory.Packages.props", "change");
+    expect(self.architectureViewService.markBuildFileStale).toHaveBeenCalledWith("/w/Directory.Packages.props", "change");
+    expect(self.architectureViewService.markStale).not.toHaveBeenCalled();
+    expect(self.eventHub.handleFileChange).not.toHaveBeenCalled();
+    expect(self._callGraphViewService.markFileChanged).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once disposing", () => {
+    const self = standIn(true);
+    GraphProvider.prototype.handleBuildFileEvent.call(self as never, "/w/x.props", "create");
+    expect(self.architectureViewService.markBuildFileStale).not.toHaveBeenCalled();
   });
 });
 

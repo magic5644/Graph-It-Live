@@ -36,6 +36,20 @@ export const PROJECT_MARKERS: Readonly<Record<Exclude<`${Language}`, "unknown">,
   java: ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"],
 };
 
+/**
+ * MSBuild props and targets (`Directory.Packages.props`, imported `*.props`): they change the facts of a .NET project
+ * but never mark a unit, so they are not a PROJECT_MARKER. A file watcher feeds the Architecture view's stale state (#896).
+ */
+export const DOTNET_BUILD_FILE_GLOB = "**/*.{props,targets}";
+
+/** Whether a file name (no folder) is an MSBuild props or targets file. */
+export function isDotnetBuildFile(fileName: string): boolean {
+  return /\.(props|targets)$/i.test(fileName);
+}
+
+/** Folders neither the .NET project walk nor the props watcher enter: dependencies, git data, build output. */
+export const DOTNET_SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "bin", "obj", ".git"]);
+
 const MARKER_FILES = new Set(Object.values(PROJECT_MARKERS).flat().filter((marker) => !marker.startsWith("*")));
 const MARKER_EXTENSIONS = Object.values(PROJECT_MARKERS)
   .flat()

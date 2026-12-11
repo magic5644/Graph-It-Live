@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { getDotnetGraph } from "../../analyzer/architecture/dotnetProjects";
 import { Spider } from "../../analyzer/Spider";
 import { SpiderBuilder } from "../../analyzer/SpiderBuilder";
 import type { ArchitectureWebviewCommand } from "../../shared/architecture-types";
@@ -98,6 +99,8 @@ export interface GraphProviderServiceContainerOptions {
     targetMode?: "list" | "symbol",
   ) => Promise<void>;
   handleFileChange: (filePath: string, eventType: EventType) => Promise<void>;
+  /** A props or targets file changed (#896): marks the Architecture view stale, nothing else. */
+  handleBuildFileEvent?: (filePath: string, eventType: EventType) => void;
   onResolverConfigChanged?: () => Promise<void>;
 }
 
@@ -217,6 +220,7 @@ export function createGraphProviderServiceContainer(
           context: options.context,
           logger: options.logger,
           fileChangeScheduler: container.get(graphProviderServiceTokens.fileChangeScheduler),
+          onBuildFileEvent: options.handleBuildFileEvent,
         }),
     );
 
@@ -227,7 +231,8 @@ export function createGraphProviderServiceContainer(
         // Once indexed, the workspace is not parsed a second time (#383).
         analyzeFile: (filePath) => spider.analyzeFromIndex(filePath),
         isResolverConfig: (filePath) => spider.isResolverConfig(filePath),
-      unresolvedImportersOf: (filePath) => spider.getUnresolvedImportersOf(filePath),
+        unresolvedImportersOf: (filePath) => spider.getUnresolvedImportersOf(filePath),
+        readBuildFiles: () => getDotnetGraph(workspaceRoot).readProps,
         readCommunityMode,
         subscribeToIndexStatus: (callback) => spider.subscribeToIndexStatus(callback),
         whenStartupIndexSettled: () => container.get(graphProviderServiceTokens.indexingManager).whenStartupIndexSettled(),

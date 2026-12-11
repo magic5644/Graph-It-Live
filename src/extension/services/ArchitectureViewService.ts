@@ -21,7 +21,7 @@ import { architectureDiagramInput, capNodes, MAX_DIAGRAM_NODES } from "@/analyze
 import { diagramLevel, type DiagramTheme } from "@/analyzer/diagram/diagramStyle";
 import { renderSourceDiagram } from "@/analyzer/diagram/workspaceDiagram";
 import type { IndexerStatusSnapshot } from "@/analyzer/IndexerStatus";
-import { isProjectMarker } from "@/analyzer/utils/workspaceBoundary";
+import { isDotnetBuildFile, isProjectMarker } from "@/analyzer/utils/workspaceBoundary";
 import {
   DEFAULT_RENDERED_GROUPS,
   MAX_RENDERED_GROUPS,
@@ -90,6 +90,8 @@ export interface ArchitectureViewServiceOptions {
   writeClipboard: (text: string) => Promise<void>;
   /** Indexed files whose unresolved imports may resolve to `filePath` once it exists. */
   unresolvedImportersOf: (filePath: string) => string[];
+  /** Workspace-relative props and targets files the .NET project model reads (imports, even a missing one): the props events that matter. */
+  readBuildFiles?: () => ReadonlySet<string>;
   /** Asks for one unit of the units level (Show Folder Diagram without a folder); undefined on Escape. */
   pickUnit?: (units: { key: string; role: string }[]) => Promise<string | undefined>;
 }
@@ -752,9 +754,35 @@ export class ArchitectureViewService {
    * ponytail: any created file counts, ignored ones included; check the collector's ignore rules if that shows the banner for nothing.
    */
   markStale(filePath?: string, eventType?: "create" | "change" | "delete"): void {
-    if (this.disposed) return;
     const relative = filePath === undefined ? undefined : normalizePath(path.relative(this.options.workspaceRoot, filePath));
-    const configFile = this.isConfigFile(filePath, relative);
+    this.markChanged(filePath, relative, eventType, this.isConfigFile(filePath, relative));
+  }
+
+  /** Read set of the .NET project model, held until a build or an accepted props event changes it. */
+  private buildFiles: ReadonlySet<string> | undefined;
+
+  /**
+   * A props or targets file changed: stale when it is `Directory.Build.props` / `Directory.Packages.props` or a file the
+   * .NET model reads; any other one (an unrelated `.props`, `*.targets`, `obj/*.nuget.g.props`) leaves the view as it is.
+   * Never re-indexes: props change no `.cs` binding (#896).
+   */
+  markBuildFileStale(filePath: string, eventType: "create" | "change" | "delete"): void {
+    if (this.disposed) return;
+    const relative = normalizePath(path.relative(this.options.workspaceRoot, filePath));
+    if (relative.startsWith("../") || relative === "..") return;
+    const name = path.basename(filePath);
+    const named = name === "Directory.Build.props" || name === "Directory.Packages.props";
+    if (!named) {
+      if (!isDotnetBuildFile(name) || (!this.running && this.summary?.stale)) return;
+      this.buildFiles ??= this.options.readBuildFiles?.() ?? new Set();
+      if (!this.buildFiles.has(relative)) return;
+    }
+    this.buildFiles = undefined;
+    this.markChanged(filePath, relative, eventType, true);
+  }
+
+  private markChanged(filePath: string | undefined, relative: string | undefined, eventType: "create" | "change" | "delete" | undefined, configFile: boolean): void {
+    if (this.disposed) return;
     // The resolver config glob reports every JSON file; only the configs above can alter the graph.
     if (!configFile && filePath?.endsWith(".json")) return;
     if (this.running) {
@@ -789,6 +817,7 @@ export class ArchitectureViewService {
   async build(): Promise<void> {
     if (this.disposed) return;
     this.running?.controller.abort();
+    this.buildFiles = undefined;
     const controller = new AbortController();
     const communityMode = this.options.readCommunityMode();
     const startedAt = Date.now();
@@ -863,9 +892,17 @@ export class ArchitectureViewService {
     }
   }
 
+  /** E2E observability: `id@version` of every package per .NET project (row bounds of the result) and the first project file warnings; read from the extension-side units, the post carries neither. */
+  private dotnetE2EState(): { dotnetPackages: Record<string, string[]>; projectWarnings: { file: string; reason: string }[] } {
+    const units = this.graph?.source?.units;
+    const packages = new Map((units?.dotnetProjects ?? []).map((project) => [project.file, project.packages.map((pkg) => `${pkg.id}@${pkg.version ?? ""}`)]));
+    return { dotnetPackages: Object.fromEntries(packages), projectWarnings: (units?.projectWarnings ?? []).slice(0, 50) };
+  }
+
   /** E2E observability: what was built and what the webview last rendered. */
   getE2EState() {
     return {
+      ...this.dotnetE2EState(),
       buildCount: this.buildCount,
       renderCount: this.renderCount,
       groupCount: this.lastRender?.renderedGroups ?? 0,
