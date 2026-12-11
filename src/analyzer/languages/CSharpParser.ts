@@ -1,12 +1,14 @@
 import path from "node:path";
-import { Parser, type Tree } from "web-tree-sitter";
+import { Parser, type Node, type Tree } from "web-tree-sitter";
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
-import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode } from "../types";
+import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode, type SymbolUse } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
+import { MAX_NESTING } from "./csharpSyntax";
+import { limitError } from "./csharpLimits";
 import { CSharpProjects } from "./csharpProjectScope";
-import { bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
+import { bindSymbolUses, bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
 
 /** The sites `visible` keeps, or all of them when it keeps none (#898). */
@@ -150,10 +152,30 @@ export class CSharpParser implements ILanguageAnalyzer {
    * ` | ` when the name is ambiguous. External names give none.
    */
   async parseImports(filePath: string): Promise<Dependency[]> {
+    return (await this.withBoundTree(filePath, (root, actualPath, index) => bindUses(root, actualPath, index, this.projects.filterFor(normalizePath(actualPath))))) ?? [];
+  }
+
+  /**
+   * Every use of a workspace type in the file, not deduplicated, in (line, column) order (#912): the walk `parseImports`
+   * deduplicates. A file outside the root has none. A nesting past the limit is `ANALYSIS_LIMIT_EXCEEDED`, never an empty list.
+   */
+  async symbolUses(filePath: string): Promise<SymbolUse[]> {
+    const tooDeep = (depth: number) => limitError("syntax nesting", depth, MAX_NESTING, extractFilePath(filePath), this.rootDir);
+    try {
+      return (await this.withBoundTree(filePath, (root, actualPath, index) => bindSymbolUses(root, index, tooDeep, this.projects.filterFor(normalizePath(actualPath))))) ?? [];
+    } catch (error) {
+      // The declaration scan of the index reads the file first and refuses it as `parseImports` does: here it is a limit.
+      if (error instanceof SpiderError && error.code === SpiderErrorCode.PARSE_ERROR && error.message.includes("nested too deep")) throw tooDeep(MAX_NESTING + 1);
+      throw error;
+    }
+  }
+
+  /** The guards both bindings share: a `.cs` file inside the root, the index ready, a tree freed after `bind`; null when there is nothing to bind. */
+  private async withBoundTree<T>(filePath: string, bind: (root: Node, actualPath: string, index: CSharpIndex) => T): Promise<T | null> {
     const actualPath = extractFilePath(filePath);
-    if (!CSharpParser.isCSharpSource(actualPath)) return [];
+    if (!CSharpParser.isCSharpSource(actualPath)) return null;
     // A file of no indexed project (an editor tab outside the workspace) resolves against nothing: no edge, never a workspace file (#886 AC20.2).
-    if (!isPathWithinRootCanonical(actualPath, this.rootDir)) return [];
+    if (!isPathWithinRootCanonical(actualPath, this.rootDir)) return null;
 
     let content: string;
     try {
@@ -166,13 +188,13 @@ export class CSharpParser implements ILanguageAnalyzer {
     await index.ready();
     // A restored index scans without the grammar (#886 A1).
     await this.ensureInitialized();
-    if (!this.parser) return [];
+    if (!this.parser) return null;
     index.factsFor(actualPath, content);
 
     const tree = this.takeTree(content);
-    if (!tree) return [];
+    if (!tree) return null;
     try {
-      return bindUses(tree.rootNode, actualPath, index, this.projects.filterFor(normalizePath(actualPath)));
+      return bind(tree.rootNode, actualPath, index);
     } finally {
       tree.delete();
     }

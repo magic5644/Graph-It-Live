@@ -1,0 +1,134 @@
+import { mapWithConcurrency } from "../../shared/concurrency";
+import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
+import { attributeUses } from "../languages/csharpSymbolEdges";
+import {
+  MAX_CSHARP_EDGES_PER_FILE, MAX_PARTS_PER_TYPE, MAX_TARGET_FILES_PER_REQUEST, limitError,
+} from "../languages/csharpLimits";
+import { parseFullName } from "../languages/csharpTypeIndex";
+import type { LanguageService } from "../LanguageService";
+import type { SymbolGraph } from "../cache/SymbolAnalysisCache";
+import { SpiderError, SpiderErrorCode, normalizePath, type SymbolDependency, type SymbolInfo } from "../types";
+
+const CONCURRENCY = 8;
+
+/** What one target file declares, as the edges of a source file read it. */
+interface TargetTypes {
+  /** `scope\0key` of the type's full name -> the type's symbol (the first of a file). */
+  types: Map<string, SymbolInfo>;
+  /** `type id\0member name` of every listed member. */
+  members: Set<string>;
+}
+
+/**
+ * What one request (a Symbol View incoming scan, one `getSymbolDependents`) shares across its `getSymbolGraph` calls: the
+ * declarations of each target file are read once, and at most `MAX_TARGET_FILES_PER_REQUEST` distinct files.
+ */
+export interface SymbolRequest {
+  readonly targets: Map<string, Promise<TargetTypes>>;
+}
+
+export const newSymbolRequest = (): SymbolRequest => ({ targets: new Map() });
+
+export interface CSharpSymbolDeps {
+  readFile: (file: string) => Promise<string>;
+  /** One worker parse (hash-cached): symbols and name uses of a file, no binding. */
+  analyze: (key: string, content: string) => Promise<SymbolGraph>;
+  /** The files a full name resolves to, as the source file sees it (every part of a `partial` type). */
+  resolve: (fromFile: string, specifier: string) => Promise<string[]>;
+  languageService: LanguageService;
+  rootDir: () => string;
+}
+
+const typeKey = (scope: string, key: string): string => `${scope}\0${key}`;
+
+/** The symbol graph of a `.cs` file: its symbols, and one edge per (symbol, type or member it uses) to the files declaring them. */
+export class CSharpSymbolGraph {
+  constructor(private readonly deps: CSharpSymbolDeps) {}
+
+  async build(filePath: string, key: string, request: SymbolRequest): Promise<{ symbols: SymbolInfo[]; dependencies: SymbolDependency[] }> {
+    const analyzed = await this.deps.analyze(key, await this.deps.readFile(filePath));
+    this.assertListed(analyzed, key);
+    const uses = (await this.deps.languageService.getAnalyzer(key).symbolUses?.(key)) ?? [];
+    const placeholders = attributeUses(analyzed.symbols, uses, key);
+    const modules = [...new Set(placeholders.map((placeholder) => placeholder.targetFilePath))];
+    const filesOf = new Map<string, string[]>();
+    const resolved = await mapWithConcurrency(modules, CONCURRENCY, (module) => this.deps.resolve(key, module));
+    for (const [i, module] of modules.entries()) filesOf.set(module, this.partsOf(key, resolved[i]));
+    const files = [...new Set([...filesOf.values()].flat())];
+    const declared = new Map<string, TargetTypes>();
+    const read = await mapWithConcurrency(files, CONCURRENCY, (file) => this.targetOf(file, key, request));
+    for (const [i, file] of files.entries()) declared.set(file, read[i]);
+    return { symbols: analyzed.symbols, dependencies: this.edges(key, placeholders, filesOf, declared) };
+  }
+
+  /** The files of a type's parts a source may point to: inside the root, not itself; over the parts cap is an error, never a partial edge set. */
+  private partsOf(key: string, found: readonly string[]): string[] {
+    if (found.length > MAX_PARTS_PER_TYPE) throw limitError("parts of one type", found.length, MAX_PARTS_PER_TYPE, key, this.deps.rootDir());
+    const root = this.deps.rootDir();
+    return found.map((file) => normalizePath(file)).filter((file) => file !== key && isPathWithinRootCanonical(file, root));
+  }
+
+  private edges(key: string, placeholders: readonly SymbolDependency[], filesOf: ReadonlyMap<string, string[]>, declared: ReadonlyMap<string, TargetTypes>): SymbolDependency[] {
+    const edges = new Map<string, SymbolDependency>();
+    for (const placeholder of placeholders) {
+      const module = placeholder.targetFilePath;
+      const name = parseFullName(module);
+      if (!name) continue;
+      const member = placeholder.targetSymbolId.slice(module.length + 1);
+      for (const file of filesOf.get(module) ?? []) {
+        const types = declared.get(file);
+        const type = types?.types.get(typeKey(name.scope, name.key));
+        if (!types || !type) continue;
+        const targetSymbolId = member && types.members.has(`${type.id}\0${member}`) ? `${type.id}.${member}` : type.id;
+        const id = `${placeholder.sourceSymbolId}\0${targetSymbolId}\0${file}`;
+        if (edges.has(id)) continue;
+        // Counted while expanding: the walk stops at the cap, it never builds the whole list first.
+        if (edges.size >= MAX_CSHARP_EDGES_PER_FILE) throw limitError("edges", edges.size + 1, MAX_CSHARP_EDGES_PER_FILE, key, this.deps.rootDir());
+        edges.set(id, { ...placeholder, targetFilePath: file, targetSymbolId });
+      }
+    }
+    return [...edges.values()];
+  }
+
+  /** Non-exported symbols the extractor could not list: the graph would be partial, so it is an error. */
+  private assertListed(analyzed: SymbolGraph, file: string): void {
+    if (!analyzed.overflow) return;
+    const listed = analyzed.symbols.length;
+    throw limitError("symbols listed", listed + analyzed.overflow, listed, file, this.deps.rootDir());
+  }
+
+  private targetOf(file: string, source: string, request: SymbolRequest): Promise<TargetTypes> {
+    let target = request.targets.get(file);
+    if (target) return target;
+    if (request.targets.size >= MAX_TARGET_FILES_PER_REQUEST) {
+      throw limitError("target files read", request.targets.size + 1, MAX_TARGET_FILES_PER_REQUEST, source, this.deps.rootDir());
+    }
+    target = this.readTarget(file);
+    request.targets.set(file, target);
+    return target;
+  }
+
+  private async readTarget(file: string): Promise<TargetTypes> {
+    const declared: TargetTypes = { types: new Map(), members: new Set() };
+    let content: string;
+    try {
+      content = await this.deps.readFile(file);
+    } catch (error) {
+      // A file deleted since the index was built declares nothing; any other failure is the caller's.
+      if (SpiderError.fromError(error, file).code === SpiderErrorCode.FILE_NOT_FOUND) return declared;
+      throw error;
+    }
+    const analyzed = await this.deps.analyze(file, content);
+    this.assertListed(analyzed, file);
+    for (const symbol of analyzed.symbols) {
+      const name = symbol.fullName ? parseFullName(symbol.fullName) : null;
+      if (name) {
+        const id = typeKey(name.scope, name.key);
+        if (!declared.types.has(id)) declared.types.set(id, symbol);
+      } else if (symbol.parentSymbolId) {
+        declared.members.add(`${symbol.parentSymbolId}\0${symbol.name}`);
+      }
+    }
+    return declared;
+  }
+}

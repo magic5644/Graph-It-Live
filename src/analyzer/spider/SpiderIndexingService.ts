@@ -58,7 +58,8 @@ export class SpiderIndexingService {
       return false;
     });
     const getSymbolGraph = this.getSymbolGraph;
-    if (!analyzed || !getSymbolGraph || fileIndex >= (this.getConfig().maxSymbolAnalyzerFiles ?? 100)) {
+    // A `.cs` symbol graph binds names and reads target declarations: asked on demand, never at index time (#912).
+    if (!analyzed || !getSymbolGraph || fileIndex >= (this.getConfig().maxSymbolAnalyzerFiles ?? 100) || /\.cs$/i.test(filePath)) {
       return analyzed;
     }
     return this.addSymbolDependencies(filePath, getSymbolGraph);
