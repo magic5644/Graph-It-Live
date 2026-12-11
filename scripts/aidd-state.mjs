@@ -52,10 +52,20 @@ export function rewindTarget(tier, step) {
   throw new AiddError(`Step "${step}" cannot raise a correction round in tier ${tier}.`);
 }
 
+// Reopens target and every later step. What those steps recorded goes with them: a reopened gate needs a
+// new human decision (the merge hook reads state.gates), a reopened pr or ci a new head and commit count.
 function rewind(state, target) {
   const list = steps(state);
   const from = list.indexOf(target);
+  const reopened = state.done.filter((step) => list.indexOf(step) >= from);
   state.done = state.done.filter((step) => list.indexOf(step) < from);
+  for (const step of reopened) {
+    delete state.skipped[step];
+    delete state.gates[step];
+  }
+  if (reopened.includes('pr')) delete state.artifacts.prHead;
+  if (reopened.includes('ci')) delete state.ciCommits;
+  return reopened;
 }
 
 function log(state, event, detail = '') {
@@ -190,7 +200,7 @@ export function retier(state, tier) {
   }
   const kept = state.done.filter((step) => WORKFLOWS[tier].includes(step) && ['branch', 'diagnose', 'classify'].includes(step));
   log(state, 'retier', `${state.tier} → ${tier}`);
-  Object.assign(state, { tier, done: kept, tierChanges: state.tierChanges + 1, running: [] });
+  Object.assign(state, { tier, done: kept, gates: {}, tierChanges: state.tierChanges + 1, running: [] });
 }
 
 // A step recorded done by mistake: reopen it and every later step. Not a correction round, so no bound.
@@ -198,13 +208,8 @@ export function undo(state, step) {
   if (state.closed) throw new AiddError(`${state.id} is closed.`);
   if (!state.done.includes(step)) throw new AiddError(`"${step}" is not done on ${state.id}.`);
   if (isGate(step)) throw new AiddError(`${step} is a human decision: reject it with "gate ${state.id} ${step} reject".`);
-  const reopened = state.done.slice(state.done.indexOf(step));
-  rewind(state, step);
-  // A reopened gate needs a new human decision: the merge hook reads state.gates.
-  for (const name of reopened) {
-    delete state.skipped[name];
-    delete state.gates[name];
-  }
+  const reopened = rewind(state, step);
+  state.running = []; // a running step is always the next one, so it lies after the step undone
   log(state, 'undo', reopened.join(', '));
 }
 

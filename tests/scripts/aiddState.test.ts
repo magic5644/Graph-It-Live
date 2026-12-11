@@ -270,6 +270,32 @@ describe('parallel agents, undo and abandon', () => {
     expect(undone.gates).toEqual({});
   });
 
+  it('needs a new GATE-6 approval after a round rewinds past it', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'merge');
+    expect(cli('status', 'f').gates['GATE-6'].decision).toBe('approve');
+    const rewound = cli('round', 'f', 'ci', '--reason', 'red after approval');
+    expect(rewound.next).toBe('ci');
+    expect(rewound.gates['GATE-6']).toBeUndefined();
+    expect(rewound.gates['GATE-5'].decision).toBe('approve');
+  });
+
+  it('forgets the PR head and CI commits of reopened steps, and their running agents', () => {
+    cli('start', 'q', 'quick-win');
+    advanceTo('q', 'GATE-6');
+    expect(cli('status', 'q')).toMatchObject({ ciCommits: 4, artifacts: { prHead: HEAD } });
+    cli('begin', 'q', 'GATE-6', 'main');
+    const undone = cli('undo', 'q', 'pr');
+    expect(undone).toMatchObject({ next: 'pr', ciCommits: null, interrupted: null });
+    expect(undone.artifacts.prHead).toBeUndefined();
+  });
+
+  it('drops gate decisions on a tier change', () => {
+    cli('start', 'w', 'quick-win');
+    cli('done', 'w', 'branch');
+    expect(cli('retier', 'w', 'feature').gates).toEqual({});
+  });
+
   it('refuses to undo a step not done, a human gate or a closed item', () => {
     cli('start', 'f', 'feature');
     expect(errorOf(() => cli('undo', 'f', 'spec')).message).toContain('not done');

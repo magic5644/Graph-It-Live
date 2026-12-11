@@ -25,6 +25,7 @@ const PATH_JOIN = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(/;
 const FS_WRITE = /\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
+const SONAR_SCRATCH = /(?:^|\/)zzAiddSonar[^/]*$/;
 // Sonar issues per file content (git blob id): a new round re-analyses only the files it changed.
 // shortcut: the key ignores the Sonar rule set version, clear the folder after a sonar CLI update.
 const SONAR_CACHE = path.join(os.tmpdir(), 'aidd-prepush-sonar');
@@ -39,7 +40,8 @@ const git = (...args) => tool('git', args).trim();
 export function changedFiles(base) {
   const changed = git('diff', '--name-only', '--diff-filter=ACMR', git('merge-base', base, 'HEAD'));
   const untracked = git('ls-files', '--others', '--exclude-standard');
-  return [...new Set(`${changed}\n${untracked}`.split('\n').filter(Boolean))];
+  // Never this script's own Sonar scratch files, should a killed run leave one behind.
+  return [...new Set(`${changed}\n${untracked}`.split('\n').filter((file) => file && !SONAR_SCRATCH.test(file)))];
 }
 
 /** Review Gate threshold of this repository's workflow (`fail-on-risk`). */
@@ -259,7 +261,8 @@ async function checkSonar(files, base) {
 }
 
 function checkWindows(base) {
-  const lines = windowsIllegalLines(git('diff', '-U0', `${base}...HEAD`, '--', 'tests'));
+  // Against the working tree, so an --only run on a dirty tree sees uncommitted lines too.
+  const lines = windowsIllegalLines(git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', 'tests'));
   return { ok: lines.length === 0, detail: lines.length ? `control character in a test file name (Windows refuses it; use U+202E or [x]): ${lines.join(', ')}` : 'no Windows-illegal test file name' };
 }
 
@@ -287,6 +290,7 @@ function option(args, name) {
 /** Command-line options, validated: --base, --report, --only a,b and --skip name=reason. */
 export function parseOptions(argv) {
   const report = option(argv, '--report');
+  if (argv.includes('--only') && !option(argv, '--only')) throw new Error('--only needs a check list, for example --only sonar.');
   const only = option(argv, '--only')?.split(',');
   const unknown = only?.filter((name) => !PREPUSH_CHECKS.includes(name)) ?? [];
   if (unknown.length > 0) throw new Error(`--only: unknown check ${unknown.join(', ')}. Checks: ${PREPUSH_CHECKS.join(', ')}.`);
@@ -296,8 +300,14 @@ export function parseOptions(argv) {
   return { base: option(argv, '--base') ?? 'origin/main', report, only, skips };
 }
 
+/** A run killed mid-analysis leaves its Sonar scratch files: remove them before they block the clean-tree guard. */
+function removeSonarScratch() {
+  for (const file of git('ls-files', '--others', '--exclude-standard').split('\n').filter((name) => SONAR_SCRATCH.test(name))) rmSync(path.join(ROOT, file), { force: true });
+}
+
 export async function main(argv) {
   const { base, report, only, skips } = parseOptions(argv);
+  removeSonarScratch();
   if (!only && git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD.');
   if (!existsSync(path.join(ROOT, 'dist/graph-it.js'))) throw new Error('dist/graph-it.js missing: run npm run build first.');
   const head = git('rev-parse', 'HEAD');

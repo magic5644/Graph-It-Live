@@ -124,5 +124,7 @@ describe('parseOptions', () => {
     expect(() => parseOptions(['--only', 'sonr'])).toThrow('unknown check sonr');
     expect(() => parseOptions(['--only', 'sonar', '--report', 'r.json'])).toThrow('drop --report');
     expect(() => parseOptions(['--skip', 'e2e'])).toThrow('--skip e2e needs a reason');
+    expect(() => parseOptions(['--only'])).toThrow('--only needs a check list');
+    expect(() => parseOptions(['--only', ''])).toThrow('--only needs a check list');
   });
 });
