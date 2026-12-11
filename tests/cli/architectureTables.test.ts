@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { evidenceView, folderView, matrixView, renderArchitectureView, unitsView } from "@/cli/commands/architectureTables";
+import { evidenceView, folderView, matrixView, renderArchitectureView, toonDotnet, unitsView } from "@/cli/commands/architectureTables";
 import { EVIDENCE_CELLS, evidenceCell } from "@/mcp/markdownViews";
-import type { ArchitectureUnit, UnitRuleCheck } from "@/shared/architecture-model";
+import type { ArchitectureUnit, DotnetPackage, DotnetProjectInfo, UnitRuleCheck } from "@/shared/architecture-model";
 import { buildMatrix } from "@/analyzer/architecture/architectureMatrix";
 
 const unit = (key: string, layer: number, role: ArchitectureUnit["role"], fileCount: number, detail: string): ArchitectureUnit => ({
@@ -225,3 +225,62 @@ describe("architecture units .NET findings (#898)", () => {
   });
 });
 
+
+describe("architecture units NuGet packages (#896)", () => {
+  const base = { units: [], unitEdges: [], layerCount: 0, cycles: 0, upwardEdges: 0 } as unknown as Parameters<typeof unitsView>[0];
+  const info = (file: string, extra: Partial<DotnetProjectInfo> = {}): DotnetProjectInfo => ({ file, targetFrameworks: ["net8.0"], centralVersions: false, packages: [], props: [], ...extra });
+  const pkg = (id: string, extra: Partial<DotnetPackage> = {}): DotnetPackage => ({ id, version: "1.0.0", source: "inline", declaredIn: "a/a.csproj", ...extra });
+  const render = (dotnetProjects: DotnetProjectInfo[] | undefined, format: "text" | "markdown" = "text") => renderArchitectureView(unitsView({ ...base, dotnetProjects }), format);
+
+  it("prints nothing for a workspace with no .NET project, and no root note", () => {
+    expect(render(undefined)).not.toMatch(/NuGet|\.NET projects|props above/);
+    expect(render([])).not.toMatch(/NuGet|\.NET projects|props above/);
+  });
+
+  it("shows conditional versions, conditional frameworks, unresolved versions and the partial reasons", () => {
+    const out = render([
+      info("a/a.csproj", { targetFrameworks: [], conditionalValues: { targetFrameworks: ["net8.0", "net48"], outputType: ["Exe"] }, packages: [pkg("P1", { conditional: true }), pkg("P2", { version: undefined, source: "none" })], partial: ["TargetFramework conditionally: net8.0, net48"], inheritedFrom: { rootNamespace: "Directory.Build.props" } }),
+    ]);
+    expect(out).toMatch(/a\/a\.csproj\s+conditionally: net8\.0, net48\s+conditionally: Exe\s+-\s+-\s+2\s+rootNamespace: Directory\.Build\.props/);
+    expect(out).toMatch(/P1\s+1\.0\.0 \(conditional\)\s+inline/);
+    expect(out).toMatch(/P2\s+-\s+none/);
+    expect(out).toContain("Incomplete project facts:");
+    expect(out).toContain("Conditions are never evaluated");
+    expect(out).toContain("Build props above the workspace root are not read.");
+  });
+
+  it("uses packagesTotal in the Packages column and caps the package table at 200 rows with the json hint", () => {
+    const packages = Array.from({ length: 201 }, (_, i) => pkg(`P${String(i).padStart(3, "0")}`));
+    const out = render([info("a/a.csproj", { packages, packagesTotal: 700 })], "markdown");
+    expect(out).toContain("| a/a.csproj | net8.0 | - | - | - | 700 | - |");
+    expect(out).toContain("… 1 more");
+    expect(out).not.toContain("P200");
+    expect(out).toContain("--format json lists every package.");
+  });
+
+  it("neutralizes hostile ids in text and escapes them in markdown", () => {
+    const evil = pkg("A\n::error::x|[l](http://e)");
+    expect(render([info("a/a.csproj", { packages: [evil] })])).not.toMatch(/\n::error::/);
+    const md = render([info("a/a.csproj", { packages: [evil] })], "markdown");
+    expect(md).not.toContain("](http://e)");
+    expect(md).not.toMatch(/\n::error::/);
+  });
+});
+
+describe("toonDotnet (#896)", () => {
+  const project = { file: "a/a.csproj", targetFrameworks: ["net8.0"], centralVersions: false, props: [], packages: [{ id: "P", version: "1", source: "inline" as const, declaredIn: "a/a.csproj" }], packagesTotal: 9 };
+
+  it("splits the packages into a flat section for toon only, keeping packagesTotal on the project", () => {
+    const out = toonDotnet({ dotnetProjects: [project] }, "toon") as unknown as { dotnetProjects: object[]; dotnetPackages: object[] };
+    expect(out.dotnetPackages).toEqual([{ project: "a/a.csproj", id: "P", version: "1", source: "inline", declaredIn: "a/a.csproj" }]);
+    expect(out.dotnetProjects[0]).not.toHaveProperty("packages");
+    expect(out.dotnetProjects[0]).toHaveProperty("packagesTotal", 9);
+  });
+
+  it("leaves json and a workspace with no .NET project untouched", () => {
+    const withProjects = { dotnetProjects: [project] };
+    expect(toonDotnet(withProjects, "json")).toBe(withProjects);
+    const none = { units: [] };
+    expect(toonDotnet(none, "toon")).toBe(none);
+  });
+});

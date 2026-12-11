@@ -5,11 +5,12 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import type { CliOutputFormat } from "../formatter";
 import { unitMatrix } from "../../analyzer/architecture/architectureMatrix.js";
 import { visibleText } from "../../analyzer/utils/skippedFiles.js";
 import { evidenceCell, linksCell, markdownCell, pairsCell, rulesCell } from "../../mcp/markdownViews.js";
 import { defuseCommand } from "../../shared/markdownText.js";
-import { DOTNET_REFERENCES_CAP, type ArchitectureCoupling, type ArchitectureMatrix, type ArchitectureUnit, type ArchitectureUnits, type CommunityGroupAggregation, type ProjectFileWarning } from "../../shared/architecture-model.js";
+import { DOTNET_REFERENCES_CAP, type ArchitectureCoupling, type DotnetProjectInfo, type ArchitectureMatrix, type ArchitectureUnit, type ArchitectureUnits, type CommunityGroupAggregation, type ProjectFileWarning } from "../../shared/architecture-model.js";
 
 type Cell = string | number | null;
 
@@ -61,10 +62,60 @@ function exampleOf({ source, target, line }: { source: string; target: string; l
   return line === undefined ? `${source} -> ${target}` : `${source} -> ${target}:${line}`;
 }
 
-/** At most DOTNET_REFERENCES_CAP rows, then one "… N more" row; json and toon stay complete. */
-function cappedRows(rows: Cell[][], width: number): Cell[][] {
-  if (rows.length <= DOTNET_REFERENCES_CAP) return rows;
-  return [...rows.slice(0, DOTNET_REFERENCES_CAP), [`… ${rows.length - DOTNET_REFERENCES_CAP} more`, ...Array.from({ length: width - 1 }, () => "")]];
+/** At most `cap` rows, then one "… N more" row; json and toon stay complete. */
+function cappedRows(rows: Cell[][], width: number, cap = DOTNET_REFERENCES_CAP): Cell[][] {
+  if (rows.length <= cap) return rows;
+  return [...rows.slice(0, cap), [`… ${rows.length - cap} more`, ...Array.from({ length: width - 1 }, () => "")]];
+}
+
+/** Package rows of the CLI text and markdown tables; `--format json` lists every one (#896). */
+export const DOTNET_PACKAGE_ROWS = 200;
+const BUILD_PROPS_NOTE = "Build props above the workspace root are not read.";
+
+const conditionally = (candidates: readonly string[] | undefined): string => (candidates === undefined ? "-" : `conditionally: ${candidates.join(", ")}`);
+
+const frameworksCell = (project: DotnetProjectInfo): string =>
+  project.targetFrameworks.length > 0 ? project.targetFrameworks.join(";") : conditionally(project.conditionalValues?.targetFrameworks);
+
+const optionalCell = (project: DotnetProjectInfo, property: "outputType" | "rootNamespace" | "assemblyName"): string =>
+  project[property] ?? conditionally(project.conditionalValues?.[property]);
+
+const inheritedCell = (project: DotnetProjectInfo): string =>
+  Object.entries(project.inheritedFrom ?? {}).map(([property, file]) => `${property}: ${file}`).join("; ") || "-";
+
+function versionCell(version: string | undefined, conditional: boolean | undefined): string {
+  if (version === undefined) return "-";
+  return conditional ? `${version} (conditional)` : version;
+}
+
+/** .NET projects, their NuGet packages and the projects whose facts may be incomplete; nothing without a project (#896). */
+function dotnetProjectTables(projects: readonly DotnetProjectInfo[] | undefined): ViewTable[] {
+  if (projects === undefined || projects.length === 0) return [];
+  const packages = projects.flatMap((project) => project.packages.map((pkg): Cell[] => [project.file, pkg.id, versionCell(pkg.version, pkg.conditional), pkg.source, pkg.declaredIn]));
+  const partial = projects.flatMap((project) => (project.partial ?? []).map((reason): Cell[] => [project.file, reason]));
+  return [
+    {
+      title: ".NET projects",
+      headers: ["Project", "Frameworks", "Output type", "Root namespace", "Assembly", "Packages", "Inherited from"],
+      rows: projects.map((project) => [
+        project.file, frameworksCell(project), optionalCell(project, "outputType"), optionalCell(project, "rootNamespace"), optionalCell(project, "assemblyName"),
+        project.packagesTotal ?? project.packages.length, inheritedCell(project),
+      ]),
+    },
+    { title: "NuGet packages", headers: ["Project", "Package", "Version", "Source", "Declared in"], rows: cappedRows(packages, 5, DOTNET_PACKAGE_ROWS) },
+    ...(partial.length === 0 ? [] : [{ title: "Incomplete project facts", headers: ["Project", "Why"], rows: partial }]),
+  ];
+}
+
+function dotnetProjectNotes(projects: readonly DotnetProjectInfo[] | undefined): string[] {
+  if (projects === undefined || projects.length === 0) return [];
+  const conditional = projects.some((project) => project.conditionalValues !== undefined || project.packages.some((pkg) => pkg.conditional));
+  const packageRows = projects.reduce((sum, project) => sum + project.packages.length, 0);
+  return [
+    BUILD_PROPS_NOTE,
+    ...(conditional ? ["Conditions are never evaluated: conditional packages show (conditional), conditional property values show conditionally: <candidates>."] : []),
+    ...(packageRows > DOTNET_PACKAGE_ROWS || projects.some((project) => project.packagesTotal !== undefined) ? ["--format json lists every package."] : []),
+  ];
 }
 
 function dotnetReferenceTables(findings: ArchitectureUnits["dotnetReferences"]): ViewTable[] {
@@ -83,7 +134,17 @@ function dotnetReferenceTables(findings: ArchitectureUnits["dotnetReferences"]):
   return tables;
 }
 
-type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules" | "projectWarnings" | "dotnetReferences">;
+/**
+ * toon writes a nested object array as one JSON blob per cell: lists the packages as their own flat
+ * section, one row per (project, package), beside the projects without them. json keeps the nesting.
+ */
+export function toonDotnet<T extends { dotnetProjects?: DotnetProjectInfo[] }>(units: T, format: CliOutputFormat): T | (Omit<T, "dotnetProjects"> & { dotnetProjects: object[]; dotnetPackages: object[] }) {
+  if (format !== "toon" || units.dotnetProjects === undefined) return units;
+  const dotnetPackages = units.dotnetProjects.flatMap(({ file, packages }) => packages.map((pkg) => ({ project: file, ...pkg })));
+  return { ...units, dotnetProjects: units.dotnetProjects.map(({ packages: _packages, ...project }) => project), dotnetPackages };
+}
+
+type UnitsLike = Pick<ArchitectureUnits, "units" | "unitEdges" | "layerCount" | "cycles" | "upwardEdges" | "unitsFrom" | "configFile" | "configWarnings" | "rules" | "projectWarnings" | "dotnetReferences" | "dotnetProjects">;
 
 export function unitsView(units: UnitsLike): ArchitectureView {
   // The key is what --from/--to/--focus take; the Name column (package, artifact or module name) shows only when one differs (#774).
@@ -106,6 +167,7 @@ export function unitsView(units: UnitsLike): ArchitectureView {
       `${units.units.length} unit(s) in ${units.layerCount} layer(s), 0 = depends on no other unit; ${units.cycles} cycle(s), ${units.upwardEdges} upward edge(s).`,
       "Evidence: declared (roles in the config), else the first evidence of the inferred role (--format json lists every one).",
       "Next: graph-it architecture --level units --from <unit> --to <unit> lists the file pairs of an edge; add --matrix for the matrix.",
+      ...dotnetProjectNotes(units.dotnetProjects),
     ],
     tables: [
       ...(units.configWarnings === undefined ? [] : [{ title: "Config warnings", headers: ["Warning"], rows: units.configWarnings.map((warning) => [warning]) }]),
@@ -123,6 +185,7 @@ export function unitsView(units: UnitsLike): ArchitectureView {
         ]),
       },
       ...dotnetReferenceTables(units.dotnetReferences),
+      ...dotnetProjectTables(units.dotnetProjects),
       { title: `Cycles between ${between}`, headers: ["Units"], rows: cycles },
       ...(units.rules === undefined ? [] : [{
         title: "Rules",
