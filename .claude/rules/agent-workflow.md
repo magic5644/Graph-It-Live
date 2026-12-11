@@ -43,6 +43,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 - Each correction round goes to a fresh agent with a five-line handoff (CONTEXT, PHASE, BLOCKERS, PRIOR OUTPUTS, ACTION; the item, owned files, criteria, test commands and branch state go inside them). Never resume a finished agent with a new round: it reloads its whole history, so every round costs more than the last.
 - Resume a running agent only for a short clarification.
 - Put every check the orchestrator will run afterwards in the first handoff: black-box runs and failure cases, A/B benchmark (`scripts/bench-e2e.mjs`) on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, Sonar. The agent passes them before handing back.
+- A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each public corpus before handing back, and the handoff gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks. This does not replace QA.
 - The orchestrator makes one- or two-file fixes itself. Reviews and mechanical fixes use a smaller model.
 
 ## Devil Escalation
