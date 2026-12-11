@@ -57,7 +57,7 @@ const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu;
  * more than `max` are needed. `\` is never touched.
  */
 export function neutralize(value: string, max = MAX_TEXT): string {
-  const visible = value.slice(0, max).toWellFormed().replaceAll(UNSAFE, (char) => `\\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`);
+  const visible = value.slice(0, max).toWellFormed().replaceAll(UNSAFE, (char) => String.raw`\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`);
   return visible.slice(0, max).toWellFormed();
 }
 
@@ -507,6 +507,22 @@ function lookup(ctx: Expander, name: string): string | undefined {
   return ctx.bag.get(lower);
 }
 
+/** One `$(` at `open`: the text it stands for (as written when unknown, and reported) and where scanning goes on. */
+function reference(value: string, open: number, ctx: Expander): { text: string; next: number } {
+  PROPERTY_REF.lastIndex = open;
+  const match = PROPERTY_REF.exec(value);
+  if (match === null) {
+    ctx.unresolved(value.slice(open, open + 40));
+    return { text: "$(", next: open + 2 };
+  }
+  const resolved = lookup(ctx, match[1]);
+  if (resolved === undefined) ctx.unresolved(match[0]);
+  return { text: resolved ?? match[0], next: open + match[0].length };
+}
+
+/** The next `$(` to expand, -1 past the 20th (the rest is copied as written). */
+const nextOpen = (value: string, at: number, dollars: number) => (dollars >= MAX_DOLLARS ? -1 : value.indexOf("$(", at));
+
 /**
  * `$(Name)` for a property of the chain or one of the two reserved names; anything else stays as written and is reported
  * (environment, `$([...])`, `@(`, `%(`). The result never passes 1024 characters, whatever the input: appending stops there.
@@ -516,35 +532,24 @@ export function expand(value: string, ctx: Expander): string {
   let at = 0;
   let dollars = 0;
   while (at < value.length) {
-    const room = MAX_VALUE - out.length;
-    if (room <= 0) {
-      ctx.cut();
-      break;
-    }
-    const open = dollars >= MAX_DOLLARS ? -1 : value.indexOf("$(", at);
+    const open = nextOpen(value, at, dollars);
     const end = open < 0 ? value.length : open;
-    out += value.slice(at, Math.min(end, at + room));
+    const room = MAX_VALUE - out.length;
+    out += value.slice(at, Math.min(end, at + Math.max(room, 0)));
     if (end > at + room) {
       ctx.cut();
       break;
     }
     if (open < 0) {
-      if (dollars >= MAX_DOLLARS && value.indexOf("$(", at) >= 0) ctx.cut();
+      if (dollars >= MAX_DOLLARS && value.includes("$(", at)) ctx.cut();
       break;
     }
     dollars += 1;
-    PROPERTY_REF.lastIndex = open;
-    const match = PROPERTY_REF.exec(value);
-    const resolved = match === null ? undefined : lookup(ctx, match[1]);
-    if (match !== null && resolved !== undefined) {
-      const fits = MAX_VALUE - out.length;
-      out += resolved.slice(0, fits);
-      if (resolved.length > fits) ctx.cut();
-    } else {
-      ctx.unresolved(match === null ? value.slice(open, open + 40) : match[0]);
-      out += match === null ? "$(" : match[0];
-    }
-    at = open + (match === null ? 2 : match[0].length);
+    const piece = reference(value, open, ctx);
+    const fits = MAX_VALUE - out.length;
+    out += piece.text.slice(0, fits);
+    if (piece.text.length > fits) ctx.cut();
+    at = piece.next;
   }
   const call = /[@%]\(/.exec(out);
   if (call !== null) ctx.unresolved(out.slice(call.index, call.index + 40));
@@ -716,7 +721,11 @@ interface Collected {
   central: Map<string, Central>;
 }
 
-const applies = (kind: ItemKind, role: Role) => (kind === "globalpackagereference" ? role === "packages" : kind === "packagereference" ? role !== "packages" : true);
+/** A global reference comes from the Packages.props chain, a plain reference from the Build.props chain or the project; a PackageVersion from anywhere. */
+function applies(kind: ItemKind, role: Role): boolean {
+  if (kind === "globalpackagereference") return role === "packages";
+  return kind === "packageversion" || role !== "packages";
+}
 
 /** The `;`-separated parts of an expanded attribute, trimmed, split one at a time so a huge list stops at `left`. */
 function* partsOf(value: string, left: () => number): Generator<string> {

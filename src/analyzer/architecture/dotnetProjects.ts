@@ -18,7 +18,6 @@ import {
   byCodeUnit,
   dirOf,
   leaves,
-  MAX_FILE_BYTES,
   MAX_SHOWN,
   MAX_TOTAL_BYTES,
   MAX_XML_DEPTH,
@@ -34,7 +33,7 @@ import {
   type Tag,
 } from "./dotnetXml";
 
-export { maskXml, shown, MAX_FILE_BYTES };
+export { maskXml, shown, MAX_FILE_BYTES } from "./dotnetXml";
 
 export interface DotnetProject {
   /** Workspace-relative `.csproj`. */
