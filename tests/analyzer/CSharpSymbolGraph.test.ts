@@ -35,7 +35,7 @@ const USER = "namespace Lib { public class User { public static User Create() =>
 describe("getSymbolGraph on .cs", { timeout: 120_000 }, () => {
   it("scans unreferenced files without resolving the edges of every file", async () => {
     const { spider, root } = await open({ "User.cs": USER, "Svc.cs": "using Lib;\npublic class Svc { private User _u; }\n" });
-    const graph = vi.spyOn(spider, "getSymbolGraph");
+    const graph = vi.spyOn(CSharpParser.prototype, "symbolUses");
     const result = await spider.scanUnreferencedFiles(root);
     expect(result.files.length).toBeGreaterThan(0);
     expect(graph).not.toHaveBeenCalled();
