@@ -102,6 +102,8 @@ export function workspaceExportFile(output: string | undefined, workspaceRoot: s
   return Promise.resolve(validateWorkspacePath(path.resolve(workspaceRoot, output), workspaceRoot));
 }
 
+type FileEventType = "create" | "change" | "delete";
+
 /**
  * True for a create or change event of content written before a build started: that build read
  * it. macOS delivers watcher events late, after the Refresh that already drew those files.
@@ -109,7 +111,7 @@ export function workspaceExportFile(output: string | undefined, workspaceRoot: s
  * granularity of the build start (1 s on HFS+, 2 s on FAT), or on a remote file system whose clock runs late; Refresh still
  * rebuilds, compare content hashes if that matters.
  */
-export function writtenBefore(filePath: string | undefined, eventType: "create" | "change" | "delete" | undefined, startedAt: number | undefined): boolean {
+export function writtenBefore(filePath: string | undefined, eventType: FileEventType | undefined, startedAt: number | undefined): boolean {
   if (filePath === undefined || eventType === "delete" || startedAt === undefined) return false;
   try {
     return fs.statSync(filePath).mtimeMs < startedAt;
@@ -753,7 +755,7 @@ export class ArchitectureViewService {
    * and project markers count too. During a build, the build's own summary carries it.
    * ponytail: any created file counts, ignored ones included; check the collector's ignore rules if that shows the banner for nothing.
    */
-  markStale(filePath?: string, eventType?: "create" | "change" | "delete"): void {
+  markStale(filePath?: string, eventType?: FileEventType): void {
     const relative = filePath === undefined ? undefined : normalizePath(path.relative(this.options.workspaceRoot, filePath));
     this.markChanged(filePath, relative, eventType, this.isConfigFile(filePath, relative));
   }
@@ -766,7 +768,7 @@ export class ArchitectureViewService {
    * .NET model reads; any other one (an unrelated `.props`, `*.targets`, `obj/*.nuget.g.props`) leaves the view as it is.
    * Never re-indexes: props change no `.cs` binding (#896).
    */
-  markBuildFileStale(filePath: string, eventType: "create" | "change" | "delete"): void {
+  markBuildFileStale(filePath: string, eventType: FileEventType): void {
     if (this.disposed) return;
     const relative = normalizePath(path.relative(this.options.workspaceRoot, filePath));
     if (relative.startsWith("../") || relative === "..") return;
@@ -781,7 +783,7 @@ export class ArchitectureViewService {
     this.markChanged(filePath, relative, eventType, true);
   }
 
-  private markChanged(filePath: string | undefined, relative: string | undefined, eventType: "create" | "change" | "delete" | undefined, configFile: boolean): void {
+  private markChanged(filePath: string | undefined, relative: string | undefined, eventType: FileEventType | undefined, configFile: boolean): void {
     if (this.disposed) return;
     // The resolver config glob reports every JSON file; only the configs above can alter the graph.
     if (!configFile && filePath?.endsWith(".json")) return;
@@ -808,7 +810,7 @@ export class ArchitectureViewService {
    * files import it unresolved: only their pending re-analysis adds those edges (#387). A resolver
    * config the index has yet to apply starts a re-index, which marks the view stale once it reads.
    */
-  private readByBuild(filePath: string | undefined, eventType: "create" | "change" | "delete" | undefined, startedAt: number | undefined): boolean {
+  private readByBuild(filePath: string | undefined, eventType: FileEventType | undefined, startedAt: number | undefined): boolean {
     if (!writtenBefore(filePath, eventType, startedAt)) return false;
     return eventType !== "create" || this.options.unresolvedImportersOf(filePath!).length === 0;
   }
