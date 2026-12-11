@@ -274,6 +274,10 @@ async function measureCli(workspace, target, runs, scratch) {
   const callers = cli('tool', 'query_call_graph', '--filePath', target.file,
     '--symbolName', target.symbol, '--direction', 'callers');
   const init = cli('init', '--dry-run');
+  // #912: the symbol graph of the corpus file (a `.cs` file for the C# corpora), and the workspace-wide unused-export check.
+  const symbolGraph = cli('tool', 'get_symbol_graph', '--filePath', target.file);
+  const check = cli('check');
+  const dropSymbols = () => rmSync(path.join(cacheDir(workspace), 'symbols.cache'), { force: true });
   const metrics = {
     'cli.coldStart': await sample(runs, () => runCli(['--version'], scratch)),
     'scan.cold': await sample(runs, scan, () => rmSync(cacheDir(workspace), { recursive: true, force: true })),
@@ -284,6 +288,10 @@ async function measureCli(workspace, target, runs, scratch) {
     'init.warm': await sample(runs, init),
     'callGraph.cold': await sample(runs, callers, () => rmSync(path.join(cacheDir(workspace), 'callgraph.db'), { force: true })),
     'callGraph.warm': await sample(runs, callers),
+    'symbolGraph.cold': await sample(runs, symbolGraph, dropSymbols),
+    'symbolGraph.warm': await sample(runs, symbolGraph),
+    'check.cold': await sample(runs, check, dropSymbols),
+    'check.warm': await sample(runs, check),
   };
   const status = JSON.parse((await cli('tool', 'get_index_status')()).stdout);
   return { metrics, cache: status.cacheFiles };
