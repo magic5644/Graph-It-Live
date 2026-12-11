@@ -524,9 +524,9 @@ function build(root: string): Model {
   const facts = new Map<string, DotnetProjectInfo>();
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
   finishEvalRun(run);
-  const read = [...found.projects, ...found.solutions, ...found.buildProps];
-  // Their folders too: a project or solution created beside them changes a folder's mtime (no walk needed to notice).
-  const files = [...read, ...new Set(["", ...read.map(dirOf)])];
+  const read = [...new Set([...found.projects, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
+  // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
+  const files = [...read, ...new Set(read.flatMap((file) => ancestorsOf(dirOf(file))))];
   return { graph: { projects, refs, warnings: cleaned(warnings), found: true, hasBuildProps, facts, readProps: readPropsOf(run) }, files };
 }
 
