@@ -8,10 +8,12 @@ import { WasmParserFactory } from "./WasmParserFactory";
 
 export type NameUseLanguage = "go" | "java" | "csharp";
 
-const GRAMMARS: Record<NameUseLanguage, { grammar: string; extract: (root: Node, filePath: string) => { symbols: SymbolInfo[]; nameUses: NameUses } }> = {
+type Extracted = { symbols: SymbolInfo[]; nameUses: NameUses; overflow?: number };
+
+const GRAMMARS: Record<NameUseLanguage, { grammar: string; extract: (root: Node, filePath: string, rootDir?: string) => Extracted }> = {
   go: { grammar: "go", extract: extractGoSymbols },
   java: { grammar: "java", extract: extractJavaSymbols },
-  csharp: { grammar: "c_sharp", extract: extractCSharpSymbols },
+  csharp: { grammar: "c_sharp", extract: (root, filePath, rootDir) => extractCSharpSymbols(root, filePath, { rootDir }) },
 };
 
 /**
@@ -25,6 +27,8 @@ export class NameUseSymbolAnalyzer {
   constructor(
     private readonly language: NameUseLanguage,
     private readonly extensionPath: string,
+    /** Workspace root: a C# limit error names the file relative to it. */
+    private readonly rootDir?: string,
   ) {}
 
   async ensureInitialized(): Promise<void> {
@@ -44,12 +48,12 @@ export class NameUseSymbolAnalyzer {
   }
 
   /** Call `ensureInitialized()` first. A syntax error is parsed tolerantly: the declarations around it are kept. */
-  analyzeFileContent(filePath: string, content: string): { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses: NameUses } {
+  analyzeFileContent(filePath: string, content: string): { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses: NameUses; overflow?: number } {
     if (!this.parser) throw new Error(`${this.language} parser not initialized: call ensureInitialized() first`);
     const tree = this.parser.parse(content);
     if (!tree) throw new Error(`Failed to parse ${this.language} file: ${filePath}`);
     try {
-      return { ...GRAMMARS[this.language].extract(tree.rootNode, filePath), dependencies: [] };
+      return { ...GRAMMARS[this.language].extract(tree.rootNode, filePath, this.rootDir), dependencies: [] };
     } finally {
       tree.delete();
     }

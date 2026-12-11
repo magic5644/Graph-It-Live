@@ -19,7 +19,7 @@ import type {
   SignatureInfo,
   TypeAliasInfo,
 } from '../SignatureAnalyzer';
-import type { NameUses, SymbolDependency, SymbolInfo } from '../types';
+import { SpiderError, type NameUses, type SymbolDependency, type SymbolInfo } from '../types';
 import type { WorkerRequest, WorkerResponse } from './AstWorkerProtocol';
 
 const log = getLogger('AstWorkerHost');
@@ -180,14 +180,14 @@ export class AstWorkerHost {
   public async analyzeFile(
     filePath: string,
     content: string
-  ): Promise<{ symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses }> {
+  ): Promise<{ symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses; overflow?: number }> {
     const result = await this.sendRequest({
       type: 'analyzeFile',
       id: 0, // will be set by sendRequest
       filePath,
       content,
     });
-    return result as { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses };
+    return result as { symbols: SymbolInfo[]; dependencies: SymbolDependency[]; nameUses?: NameUses; overflow?: number };
   }
 
   /**
@@ -344,7 +344,8 @@ export class AstWorkerHost {
     if (response.type === 'success') {
       pending.resolve(response.result);
     } else {
-      const error = new Error(response.error);
+      // A coded error keeps its code across the worker: no surface guesses a reason from the message.
+      const error = response.code ? new SpiderError(response.error, response.code) : new Error(response.error);
       if (response.stack) {
         error.stack = response.stack;
       }
