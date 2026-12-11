@@ -11,7 +11,27 @@ import * as path from "node:path";
 import type { ProjectFileWarning } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
-import { visibleText } from "../utils/skippedFiles";
+import {
+  ABSOLUTE,
+  byCodeUnit,
+  leaves,
+  MAX_FILE_BYTES,
+  MAX_SHOWN,
+  MAX_TOTAL_BYTES,
+  MAX_XML_DEPTH,
+  maskXml,
+  printable,
+  readProjectText,
+  resolveInclude,
+  scanXml,
+  shown,
+  UNRESOLVED,
+  type Budget,
+  type Resolved,
+  type Tag,
+} from "./dotnetXml";
+
+export { maskXml, shown, MAX_FILE_BYTES };
 
 export interface DotnetProject {
   /** Workspace-relative `.csproj`. */
@@ -69,18 +89,12 @@ export class DotnetSolutionError extends Error {
 
 // `build`, `out` and `dist` are legit project folders: only these four never hold projects.
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "bin", "obj", ".git"]);
-/** Largest project, solution or manifest text read; the dead-code scan applies the same cap. */
-export const MAX_FILE_BYTES = 2 * 1024 * 1024;
-/** Text read across every project and solution file of one run. */
-const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PROJECT_FILES = 2000;
 const MAX_SOLUTION_FILES = 500;
-const MAX_SHOWN = 200;
 const MAX_DIRECTORIES = 20_000;
 const MAX_REFS_PER_PROJECT = 1000;
 /** `ProjectReference`s read across the workspace; the surplus is warned about and the project reads as incomplete. */
 const MAX_REFS_TOTAL = 20_000;
-const MAX_XML_DEPTH = 200;
 const MAX_WARNINGS = 500;
 // Compile items (#898, CWE-400): matching costs items x indexed files, so literals and wildcards are capped apart.
 const MAX_COMPILE_ITEMS = 20_000;
@@ -111,148 +125,6 @@ const MAX_PARTS_PER_TAG = 1000;
 const MAX_ITEM_WARNINGS = 10;
 const FOLDER_TYPE_GUID = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 
-const blank = (part: string) => part.replaceAll(/[^\n]/g, " ");
-
-/** Text from a file or manifest as shown to a reader: control characters written visibly, length capped. */
-export function shown(value: string, max = MAX_SHOWN): string {
-  const visible = visibleText(value.slice(0, max));
-  // Well-formed: a cut or lone surrogate would make encodeURI throw further on.
-  return (value.length > max || visible.length > max ? `${visible.slice(0, max)}…` : visible).toWellFormed();
-}
-
-/**
- * Comment and CDATA bodies become spaces (newlines kept, so lines still count): their text is never read as markup.
- * One forward pass; an opener with no closer ends the masking (the rest stays as written and scanXml reports it).
- */
-export function maskXml(text: string): string {
-  const out: string[] = [];
-  let from = 0;
-  let comment = text.indexOf("<!--");
-  let cdata = text.indexOf("<![CDATA[");
-  while (comment >= 0 || cdata >= 0) {
-    const isComment = cdata < 0 || (comment >= 0 && comment < cdata);
-    const start = isComment ? comment : cdata;
-    const end = blockEnd(text, start, isComment);
-    if (end < 0) break;
-    out.push(text.slice(from, start), blank(text.slice(start, end)));
-    from = end;
-    // An absent opener (-1) is not searched again: that would rescan the text for every block.
-    if (comment >= 0 && comment < end) comment = text.indexOf("<!--", end);
-    if (cdata >= 0 && cdata < end) cdata = text.indexOf("<![CDATA[", end);
-  }
-  out.push(text.slice(from));
-  return out.join("");
-}
-
-/** Index after the closer of the comment or CDATA block opening at `start`, -1 when it has none. */
-function blockEnd(text: string, start: number, isComment: boolean): number {
-  const closer = isComment ? "-->" : "]]>";
-  const stop = text.indexOf(closer, start + (isComment ? 4 : 9));
-  return stop < 0 ? -1 : stop + closer.length;
-}
-
-interface Tag {
-  name: string;
-  attributes: Map<string, string>;
-  /** Name of the enclosing element ("" at the top). */
-  parent: string;
-  /** Index after the tag in the masked text. */
-  end: number;
-  selfClosing: boolean;
-}
-
-interface XmlHandlers {
-  open?: (tag: Tag) => void;
-  close?: (name: string) => void;
-}
-
-// Name then rest are told apart by a lookahead, quoted values by their quotes: no ambiguity, so no backtracking.
-const TAG = /<(\/?)([^\s/>!?"']+)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>/y;
-const ATTRIBUTE = /(?<!\S)([^\s="'<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-
-const lineAt = (text: string, index: number) => text.slice(0, index).split("\n").length;
-
-type Step = { next: number } | { error: string };
-type Open = { name: string; index: number };
-
-/** One tag at `at`, pushed on or popped from `stack`; `next` is where to look for the following `<`. */
-function tagStep(masked: string, at: number, stack: Open[], handlers: XmlHandlers): Step {
-  TAG.lastIndex = at;
-  const match = TAG.exec(masked);
-  if (match === null) return { error: `unterminated tag at line ${lineAt(masked, at)}` };
-  const [whole, closing, name, rest] = match;
-  const next = masked.indexOf("<", at + whole.length);
-  if (closing === "/") {
-    const top = stack.pop();
-    if (top === undefined) return { error: `unexpected </${shown(name, 40)}> at line ${lineAt(masked, at)}` };
-    if (top.name !== name) return { error: `unclosed <${shown(top.name, 40)}> at line ${lineAt(masked, top.index)}` };
-    handlers.close?.(name);
-    return { next };
-  }
-  const attributes = new Map<string, string>();
-  for (const [, key, double, single] of rest.matchAll(ATTRIBUTE)) attributes.set(key, double ?? single);
-  const selfClosing = rest.endsWith("/");
-  handlers.open?.({ name, attributes, parent: stack.at(-1)?.name ?? "", end: at + whole.length, selfClosing });
-  if (selfClosing) return { next };
-  if (stack.length >= MAX_XML_DEPTH) return { error: `nesting too deep at line ${lineAt(masked, at)}` };
-  stack.push({ name, index: at });
-  return { next };
-}
-
-/**
- * Walks the tags of masked text with a stack (self-closing tags and `<?...?>`/`<!...>` skipped) and tells `handlers`.
- * Returns why the text is malformed (first unclosed tag and its line), undefined when it is balanced.
- */
-function scanXml(masked: string, handlers: XmlHandlers): string | undefined {
-  if (/<!--|<!\[CDATA\[/.test(masked)) return `unterminated comment or CDATA at line ${lineAt(masked, Math.max(masked.indexOf("<!--"), masked.indexOf("<![CDATA[")))}`;
-  const stack: Open[] = [];
-  let at = masked.indexOf("<");
-  while (at >= 0) {
-    const declaration = masked.startsWith("<?", at) || masked.startsWith("<!", at);
-    const stop = declaration ? masked.indexOf(">", at) : -1;
-    if (declaration && stop < 0) return `unterminated declaration at line ${lineAt(masked, at)}`;
-    const step: Step = declaration ? { next: masked.indexOf("<", stop) } : tagStep(masked, at, stack, handlers);
-    if ("error" in step) return step.error;
-    at = step.next;
-  }
-  const open = stack.at(-1);
-  return open === undefined ? undefined : `unclosed <${shown(open.name, 40)}> at line ${lineAt(masked, open.index)}`;
-}
-
-const byCodeUnit = (left: string, right: string) => (left < right ? -1 : Number(left > right));
-
-const printable = (value: string) => shown(value, 100);
-
-type ReadResult = { text: string } | { reason: string };
-
-/** Bytes still readable in one run. */
-interface Budget {
-  remaining: number;
-}
-
-/**
- * The text of a project file: canonical root check first, then a regular (not symbolic-link) file within the size
- * cap and the run's budget, no NUL byte. `skipped` ends the reason: what happens to the file. Never throws, never
- * echoes an error message (it can hold an absolute path).
- */
-function readProjectText(root: string, rel: string, skipped: string, budget: Budget): ReadResult {
-  const absolute = path.join(root, rel);
-  try {
-    if (!isPathWithinRootCanonical(absolute, root)) return { reason: `file leaves the workspace; refused. Move it inside the workspace.` };
-    const stat = fs.lstatSync(absolute);
-    if (stat.isSymbolicLink()) return { reason: `symbolic link not followed; ${skipped}.` };
-    if (!stat.isFile()) return { reason: `not a regular file; ${skipped}.` };
-    if (stat.size > MAX_FILE_BYTES) return { reason: `larger than 2 MiB; ${skipped}.` };
-    if (stat.size > budget.remaining) return { reason: `read limit of 64 MiB for all project files reached; ${skipped}.` };
-    budget.remaining -= stat.size;
-    const text = fs.readFileSync(absolute, "utf8");
-    return text.includes("\0") ? { reason: `binary file (NUL byte); ${skipped}.` } : { text };
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    const named = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` (${code})` : "";
-    return { reason: `cannot read file${named}; ${skipped}. Check the file exists and is readable.` };
-  }
-}
 
 interface Walk {
   solutions: string[];
@@ -472,19 +344,6 @@ function scanProject(text: string): ProjectScan {
   return scan;
 }
 
-const ABSOLUTE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
-const UNRESOLVED = /\$\(|@\(|%\(|[*?]/;
-
-type Resolved = { rel: string } | { reason: string };
-
-const leaves = (include: string) => `project reference leaves the workspace (${printable(include)}); refused. Move the project inside the workspace.`;
-
-/** A workspace-relative path from a path written in a project or solution file; refuses what is absolute, NUL or outside. */
-function resolveInclude(folder: string, include: string): Resolved {
-  if (include.includes("\0") || ABSOLUTE.test(include)) return { reason: leaves(include) };
-  const rel = normalizePath(path.posix.normalize(path.posix.join(folder, include.replaceAll("\\", "/"))));
-  return rel === ".." || rel.startsWith("../") ? { reason: leaves(include) } : { rel };
-}
 
 const noBuildProps = () => false;
 
