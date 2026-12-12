@@ -1,6 +1,7 @@
 import { ReverseIndex } from './ReverseIndex';
 import { SymbolReverseIndex } from './SymbolReverseIndex';
 import { normalizePath, type Dependency, type FileHash, type SymbolDependency } from './types';
+import { MISSING_FILE } from './utils/skippedFiles';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
 /**
@@ -77,8 +78,12 @@ export class ReverseIndexManager {
     this.reverseIndex?.removeDependenciesFromSource(sourcePath);
   }
 
-  /** Remembers a file the analysis skipped, so every surface can name it (#886 AC18.5). */
+  /** Remembers a file the analysis skipped, so every surface can name it (#886 AC18.5); a file that no longer exists is forgotten instead. */
   recordSkipped(filePath: string, reason: string): void {
+    if (reason === MISSING_FILE) {
+      this.removeDependenciesFromSource(filePath);
+      return;
+    }
     this.skipped.set(normalizePath(filePath), reason);
   }
 

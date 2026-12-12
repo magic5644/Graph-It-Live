@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CSharpParser } from "@/analyzer/languages/CSharpParser";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { ReverseIndexManager } from "@/analyzer/ReverseIndexManager";
 import { Spider } from "@/analyzer/Spider";
-import { describeSkippedFiles, MAX_REPORTED_FILES, relativeSkippedFiles, skippedFilesField, skipReason, visibleText } from "@/analyzer/utils/skippedFiles";
+import { describeSkippedFiles, MAX_REPORTED_FILES, relativeSkippedFiles, skippedFilesField, skipReason, MISSING_FILE, visibleText } from "@/analyzer/utils/skippedFiles";
 import { copyFixture, forwardEdges, removeCopies, writeFiles } from "./csharpHarness";
 
 /** Broken and empty C# workspaces (#886 S18): tolerant parse, skipped files named, nothing silent. */
@@ -99,6 +100,41 @@ describe("C# files that do not parse or read", { timeout: 60_000 }, () => {
     expect(await instance.analyze(path.join(root, "A.cs"))).toHaveLength(1);
   });
 
+  it("a file deleted since the index was built is forgotten by a re-index, a re-analysis and the index pass, never listed as unreadable", async () => {
+    const root = copyFixture("broken");
+    writeFiles(root, { "Bin.cs": BINARY, "Gone.cs": "namespace App;\npublic class Gone { B1 b; }\n", "Gone2.cs": "namespace App;\npublic class Gone2 { B1 b; }\n" });
+    const instance = await open(root);
+    const [gone, gone2] = [path.join(root, "Gone.cs"), path.join(root, "Gone2.cs")];
+    expect(await forwardEdges(instance, root)).toEqual(expect.arrayContaining(["Gone.cs -> B.cs [App.B1]"]));
+
+    fs.rmSync(gone);
+    await instance.reindexStaleFiles([gone]);
+    expect(instance.getSkippedFiles().map((item) => item.file)).toEqual(["Bin.cs"]);
+    expect(await forwardEdges(instance, root)).not.toEqual(expect.arrayContaining([expect.stringContaining("Gone.cs ->")]));
+
+    fs.rmSync(gone2);
+    await expect(instance.reanalyzeFile(gone2)).resolves.toBeNull();
+    expect(instance.getSkippedFiles().map((item) => item.file)).toEqual(["Bin.cs"]);
+    // The binary file that exists stays listed, by every route.
+    await expect(instance.reanalyzeFile(path.join(root, "Bin.cs"))).resolves.toBeNull();
+    expect(instance.getSkippedFiles()).toEqual([{ file: "Bin.cs", reason: "binary (NUL bytes)" }]);
+  });
+
+  it("a file that vanishes while the index is built is forgotten, not listed", async () => {
+    const root = copyFixture("broken");
+    const vanishing = path.join(root, "Vanish.cs");
+    writeFiles(root, { "Vanish.cs": "namespace App;\npublic class Vanish { }\n" });
+    const original = CSharpParser.prototype.parseImports;
+    vi.spyOn(CSharpParser.prototype, "parseImports").mockImplementation(async function (this: CSharpParser, file: string) {
+      if (!file.endsWith("Vanish.cs")) return original.call(this, file);
+      fs.rmSync(vanishing);
+      return original.call(this, file);
+    });
+    const instance = await open(root);
+    expect(instance.getSkippedFiles()).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
   it("AC18.6 a workspace with .cs files and no declared type has no edge and no skipped file", async () => {
     const root = copyFixture("no-declarations");
     const instance = await open(root);
@@ -123,6 +159,17 @@ describe("skipped files report", () => {
     expect(manager.getSkippedFiles()).toEqual([]);
   });
 
+  it("skipReason says a file is missing only when ENOENT and the file is really gone; ReverseIndexManager forgets it, worker path included", () => {
+    const enoent = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+    expect(skipReason(enoent, path.join(__dirname, "does-not-exist.cs"))).toBe(MISSING_FILE);
+    expect(skipReason(enoent, __filename)).toBe("unreadable");
+    const manager = new ReverseIndexManager("/repo");
+    manager.recordSkipped("/repo/a.cs", "unreadable");
+    manager.recordSkipped("/repo/a.cs", MISSING_FILE);
+    manager.recordSkipped("/repo/never.cs", MISSING_FILE);
+    expect(manager.getSkippedFiles()).toEqual([]);
+  });
+
   it("describeSkippedFiles names at most five files, relative, and is null when none", () => {
     expect(describeSkippedFiles([])).toBeNull();
     expect(describeSkippedFiles([{ file: "a.cs", reason: "binary" }])).toBe("1 file skipped, unreadable or binary: a.cs (binary). The other files are still indexed.");
@@ -144,12 +191,12 @@ describe("skipped files report", () => {
 
   it("reports a reason from a fixed vocabulary, never an error message with a path", () => {
     const denied = Object.assign(new Error("EACCES: permission denied, open '/home/me/secret/A.cs'"), { code: "EACCES" });
-    expect(skipReason(denied)).toBe("unreadable");
-    expect(skipReason(new SpiderError("x is binary (NUL bytes), not C# source", SpiderErrorCode.PARSE_ERROR))).toBe("binary (NUL bytes)");
-    expect(skipReason(new SpiderError("bad /home/me/A.ts", SpiderErrorCode.PARSE_ERROR))).toBe("parse error");
-    expect(skipReason(new SpiderError("/home/me/big.ts", SpiderErrorCode.FILE_TOO_LARGE))).toBe("too large");
-    expect(skipReason("a string with /home/me")).toBe("unreadable");
-    for (const error of [denied, new Error("/abs/path"), "/abs"]) expect(skipReason(error)).not.toContain("/");
+    expect(skipReason(denied, __filename)).toBe("unreadable");
+    expect(skipReason(new SpiderError("x is binary (NUL bytes), not C# source", SpiderErrorCode.PARSE_ERROR), __filename)).toBe("binary (NUL bytes)");
+    expect(skipReason(new SpiderError("bad /home/me/A.ts", SpiderErrorCode.PARSE_ERROR), __filename)).toBe("parse error");
+    expect(skipReason(new SpiderError("/home/me/big.ts", SpiderErrorCode.FILE_TOO_LARGE), __filename)).toBe("too large");
+    expect(skipReason("a string with /home/me", __filename)).toBe("unreadable");
+    for (const error of [denied, new Error("/abs/path"), "/abs"]) expect(skipReason(error, __filename)).not.toContain("/");
   });
 
   it("replaces a reason outside the vocabulary (an older cache) with unreadable", () => {

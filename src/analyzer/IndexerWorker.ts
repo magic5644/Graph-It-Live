@@ -203,7 +203,7 @@ async function analyzeFile(
       size: stats.size,
     };
   } catch (error) {
-    return { skipped: skipReason(error) };
+    return { skipped: skipReason(error, filePath) };
   }
 }
 

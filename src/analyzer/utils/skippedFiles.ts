@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { normalizePath, SpiderError, SpiderErrorCode } from '../types';
 
@@ -14,9 +15,16 @@ export const MAX_REPORTED_FILES = 50;
 /** The only reasons a skipped file is reported with: an error message can carry an absolute path, so it is never shown. */
 const REASONS = ['binary (NUL bytes)', 'unreadable', 'too large', 'nested too deep', 'parse error'] as const;
 
-/** Why a file was skipped, as one word of the fixed vocabulary. */
-export function skipReason(error: unknown): string {
+/** Not a skip reason: the file is gone, so nothing is listed (ReverseIndexManager.recordSkipped forgets it). */
+export const MISSING_FILE = 'missing';
+
+/**
+ * Why a file was skipped, as one word of the fixed vocabulary; `MISSING_FILE` when it no longer exists. Another ENOENT
+ * (a missing asset) is a real failure: the file still exists, so it stays listed.
+ */
+export function skipReason(error: unknown, filePath: string): string {
   const { code, message } = SpiderError.fromError(error);
+  if (code === SpiderErrorCode.FILE_NOT_FOUND && !existsSync(filePath)) return MISSING_FILE;
   if (code === SpiderErrorCode.FILE_TOO_LARGE) return 'too large';
   if (code !== SpiderErrorCode.PARSE_ERROR) return 'unreadable';
   if (message.includes('(NUL bytes)')) return 'binary (NUL bytes)';
