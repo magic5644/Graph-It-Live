@@ -171,11 +171,17 @@ describe("skipped files report", () => {
     expect(manager.getSkippedFiles()).toEqual([]);
   });
 
-  it("skipReason keeps a dangling symlink listed: only a path with no entry at all is missing", () => {
+  it("skipReason keeps a dangling symlink listed: only a path with no entry at all is missing", (ctx) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-dangling-"));
     try {
       const link = path.join(dir, "Link.cs");
-      fs.symlinkSync(path.join(dir, "nowhere.cs"), link);
+      try {
+        fs.symlinkSync(path.join(dir, "nowhere.cs"), link);
+      } catch (error) {
+        // Windows without symlink rights (no Developer Mode, no admin) refuses to create one.
+        if ((error as NodeJS.ErrnoException).code === "EPERM") ctx.skip();
+        throw error;
+      }
       const enoent = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
       expect(skipReason(enoent, link)).toBe("unreadable");
       expect(skipReason(enoent, path.join(dir, "absent.cs"))).toBe(MISSING_FILE);
