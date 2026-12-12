@@ -41,6 +41,14 @@ describe("getSymbolGraph on .cs", { timeout: 120_000 }, () => {
     expect(graph).not.toHaveBeenCalled();
   });
 
+  it("lists a C# file nothing imports but starts no cascade from it: DI, reflection and extension methods reach C# types unseen", async () => {
+    const { spider, root } = await open({ "User.cs": USER, "Svc.cs": "using Lib;\npublic class Svc { private User _u; }\n" });
+    const result = await spider.scanUnreferencedFiles(root);
+    const listed = result.files.map((file) => path.basename(file.filePath));
+    expect(listed).toContain("Svc.cs");
+    expect(listed).not.toContain("User.cs");
+  });
+
   it("lists every symbol and one edge per use of a type of another file, none for same-file types", async () => {
     const { spider, root } = await open({
       "User.cs": USER,
