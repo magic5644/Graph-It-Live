@@ -43,6 +43,9 @@ suite('C# Symbol View (#912)', function () {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
     const all = [WIDGET, WIDGET_PART, HELPER, HUB, ...users.map(user => user.file)];
+    // Linux: a file written right after its folder is created may get no create event, so the folders come first.
+    const folders = [SYMBOLS_UNIT, `${SYMBOLS_UNIT}/Users`].map(uri);
+    await settleFileEvents(folders, async () => { for (const folder of folders) await vscode.workspace.fs.createDirectory(folder); });
     await settleFileEvents(all.map(uri), async () => {
       await write(WIDGET, widgetSource);
       await write(WIDGET_PART, widgetPartSource);
@@ -54,6 +57,9 @@ suite('C# Symbol View (#912)', function () {
 
   suiteTeardown(async () => {
     await vscode.commands.executeCommand('graph-it-live.setViewModeFile');
+    // Files first, one event each: a recursive folder delete may report only the folder, leaving its files indexed.
+    const files = [WIDGET, WIDGET_PART, HELPER, HUB, ...users.map(user => user.file)].map(uri);
+    await settleFileEvents(files, async () => { for (const file of files) await vscode.workspace.fs.delete(file, { useTrash: false }); }, 60_000);
     const folder = uri(SYMBOLS_UNIT);
     await settleFileEvents([folder], () => vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false }), 60_000);
   });
