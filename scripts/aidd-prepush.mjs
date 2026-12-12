@@ -28,6 +28,8 @@ export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\
 const WINDOWS_ILLEGAL = /\\(?:x[01][0-9a-fA-F]|u00[01][0-9a-fA-F])/;
 const PATH_JOIN = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(/;
 const FS_WRITE = /\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
+// Bidirectional controls reorder how a line reads (Sonar S6389, Trojan Source): write them as escapes.
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
 const SONAR_SCRATCH = /(?:^|\/)zzAiddSonar[^/]*$/;
@@ -73,6 +75,11 @@ export function addedLines(diffText) {
 /** Lines added in test files that write a Windows-illegal file name. */
 export function windowsIllegalLines(diffText) {
   return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && (PATH_JOIN.test(text) || FS_WRITE.test(text))).map(({ file, line }) => `${file}:${line}`);
+}
+
+/** Added lines that hold a raw bidirectional control character. */
+export function bidiLines(diffText) {
+  return addedLines(diffText).filter(({ text }) => BIDI.test(text)).map(({ file, line }) => `${file}:${line}`);
 }
 
 const issueLine = (issue) => issue.textRange?.startLine ?? issue.startLine;
@@ -271,6 +278,11 @@ function checkWindows(base) {
   return { ok: lines.length === 0, detail: lines.length ? `control character in a test file name (Windows refuses it; use U+202E or [x]): ${lines.join(', ')}` : 'no Windows-illegal test file name' };
 }
 
+function checkBidi(base) {
+  const lines = bidiLines(git('diff', '-U0', git('merge-base', base, 'HEAD')));
+  return { ok: lines.length === 0, detail: lines.length ? `raw bidirectional character (Sonar S6389; write it as an escape): ${lines.join(', ')}` : 'no raw bidirectional character' };
+}
+
 function checkE2e(files, head) {
   const sensitive = needsE2e(files);
   if (sensitive.length === 0) return { ok: true, detail: 'no file-event or E2E code touched' };
@@ -322,6 +334,7 @@ export async function main(argv) {
     coverage: () => checkCoverage(files),
     sonar: () => checkSonar(files, base),
     windows: () => checkWindows(base),
+    bidi: () => checkBidi(base),
     e2e: () => checkE2e(files, head),
   };
   const results = {};

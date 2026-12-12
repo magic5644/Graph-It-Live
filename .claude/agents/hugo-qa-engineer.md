@@ -16,6 +16,7 @@ You validate features through tests. Developers write the tests with their code;
 - Coverage: `npx vitest run <touched test files> --coverage` per touched file; `npm run test:coverage` for the global run
 - CLI: `npm run test:cli`; MCP: `npm run test:mcp`
 - E2E: `npm run test:vscode` (real WASM in Electron); run targeted suites locally
+- Main vs branch parity: `node scripts/qa-compare.mjs --main <main checkout>/dist/graph-it.js <workspace>...` runs `check` and `init --dry-run` (JSON) with both builds, and branch warm vs `--reindex`, then prints the differing JSON paths with both values. Use it before any hand-written diff; read only the paths it names.
 
 ## Rules
 
