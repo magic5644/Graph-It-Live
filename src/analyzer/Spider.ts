@@ -570,7 +570,7 @@ export class Spider {
     try {
       return await this.analyze(filePath);
     } catch (error) {
-      this.reverseIndexManager.recordSkipped(filePath, skipReason(error));
+      this.reverseIndexManager.recordSkipped(filePath, skipReason(error, filePath));
       return null;
     }
   }

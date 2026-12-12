@@ -93,7 +93,7 @@ describe("C# nesting limit", { timeout: 120_000 }, () => {
 
   it("names the file with a fixed reason on every surface: skipReason, the allow-list, the warning", () => {
     const error = new SpiderError("C# source nested too deep (more than 128 levels of types, namespaces and local functions)", SpiderErrorCode.PARSE_ERROR);
-    expect(skipReason(error)).toBe("nested too deep");
+    expect(skipReason(error, __filename)).toBe("nested too deep");
     const root = path.resolve("ws");
     const skipped = relativeSkippedFiles([{ file: path.join(root, "Deep.cs"), reason: "nested too deep" }], root);
     expect(skipped).toEqual([{ file: "Deep.cs", reason: "nested too deep" }]);

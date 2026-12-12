@@ -54,7 +54,7 @@ export class SpiderIndexingService {
   private async analyzeFileForIndex(filePath: string, fileIndex: number): Promise<boolean> {
     // Skip failed files (malformed/binary/inaccessible)
     const analyzed = await this.dependencyAnalyzer.analyze(filePath).then(() => true, (error: unknown) => {
-      this.reverseIndexManager.recordSkipped(filePath, skipReason(error));
+      this.reverseIndexManager.recordSkipped(filePath, skipReason(error, filePath));
       return false;
     });
     const getSymbolGraph = this.getSymbolGraph;
@@ -240,7 +240,7 @@ export class SpiderIndexingService {
       } catch (error) {
         log.error(`Failed to re-index ${filePath}:`, error);
         this.reverseIndexManager.removeDependenciesFromSource(normalized);
-        this.reverseIndexManager.recordSkipped(filePath, skipReason(error));
+        this.reverseIndexManager.recordSkipped(filePath, skipReason(error, filePath));
       }
 
       processed++;
