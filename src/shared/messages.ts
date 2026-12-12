@@ -188,6 +188,8 @@ export interface SymbolGraphMessage {
     symbolData?: { symbols: SymbolInfo[]; dependencies: SymbolDependency[] };
     incomingDependencies?: SymbolDependency[];
     referencingFiles?: string[];
+    /** Set when the incoming-links scan did not cover every referencing file (a cap or a failed file): never a silent partial list. */
+    incomingScan?: { scanned: number; total: number; failed: number };
     parentCounts?: Record<string, number>;
     nodeMetadata?: NonNullable<GraphData['nodeMetadata']>;
   };

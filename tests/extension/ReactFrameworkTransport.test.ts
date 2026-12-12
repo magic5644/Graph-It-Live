@@ -61,6 +61,7 @@ describe('React framework transport', () => {
       crawl: vi.fn().mockResolvedValue({ nodes: [component, plain, view], edges: [] }),
       getSymbolGraph: vi.fn().mockResolvedValue({ symbols: [], dependencies: [] }),
       findReferencingFiles: vi.fn().mockResolvedValue([]),
+      newSymbolRequest: vi.fn(() => ({})),
     });
     const graph = await new GraphViewService(analyzer, logger, { unusedAnalysisConcurrency: 1, unusedAnalysisMaxEdges: 0 }).buildGraphData(component);
     expect([component, plain, view].map(file => graph.nodeMetadata?.[file]?.framework)).toEqual(['react', undefined, 'vue']);
@@ -79,6 +80,7 @@ describe('React framework transport', () => {
         dependencies: [],
       }),
       findReferencingFiles: vi.fn().mockResolvedValue([]),
+      newSymbolRequest: vi.fn(() => ({})),
     });
     const graph = await new SymbolViewService(analyzer, logger).buildSymbolGraph(component, component);
     expect(graph.nodeMetadata?.[component]?.framework).toBe('react');

@@ -212,7 +212,7 @@ suite('LM Tools Registration Test Suite', () => {
       assert.ok(Number(json.totalExportedSymbols) > 0, JSON.stringify(json));
     }
     const refused = await find(getProjectFile('go-project', 'go.mod'));
-    assert.match(String(refused.error), /^Unsupported file type '\.mod' for the unused-export check: .*go\.mod\. Supported extensions: .*\.go, \.java, \.cs\./, JSON.stringify(refused));
+    assert.match(String(refused.error), /^Unsupported file type '\.mod' for the unused-export check: .*go\.mod\. Supported extensions: .*\.cs, \.go, \.java\./, JSON.stringify(refused));
   });
 
   // #867: graph-it-live_find_decorators on a decorated fixture file, and a scope that matches nothing.

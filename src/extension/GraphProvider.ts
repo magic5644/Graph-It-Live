@@ -47,6 +47,15 @@ const log = getExtensionLogger("GraphProvider");
 
 /** Default delay before starting background indexing (ms) */
 const DEFAULT_INDEXING_START_DELAY = 1000;
+/** E2E view of the last symbol graph the extension sent to the webview. */
+export interface SymbolViewE2EState {
+  filePath: string;
+  symbols: Array<{ id: string; name: string; kind: string; parentSymbolId?: string; partial?: true }>;
+  dependencies: Array<{ sourceSymbolId: string; targetSymbolId: string }>;
+  referencingFileCount: number;
+  incomingScan?: { scanned: number; total: number; failed: number };
+}
+
 type GraphRefreshReason =
   | "manual"
   | "indexing"
@@ -76,6 +85,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastFileGraphMetadata: GraphData["nodeMetadata"];
   /** File the last file graph was rooted on (E2E observability). */
   private _lastFileGraphRoot: string | undefined;
+  /** What the last symbolGraph message carried, for E2E (getContext `graph-it-live.symbolView`). */
+  private _lastSymbolView: SymbolViewE2EState | undefined;
   /** Empty state the view shows, cleared by the next file graph; read by E2E through getContext (#770). */
   private _lastEmptyState: EmptyStateMessage | undefined;
   /** `source->target` of the type-only edges of the last file graph sent (E2E observability, #745). */
@@ -888,6 +899,20 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     return { resolvedFilePath, rootNodeId };
   }
 
+  /** Remember what the webview was last sent (fresh or cached), for E2E (#912). */
+  private _recordSymbolView(
+    rootNodeId: string,
+    symbolGraph: Awaited<ReturnType<SymbolViewService["buildSymbolGraph"]>>,
+  ): void {
+    this._lastSymbolView = {
+      filePath: rootNodeId,
+      symbols: symbolGraph.symbolData.symbols.map(({ id, name, kind, parentSymbolId, partial }) => ({ id, name, kind, parentSymbolId, partial })),
+      dependencies: symbolGraph.symbolData.dependencies.map(({ sourceSymbolId, targetSymbolId }) => ({ sourceSymbolId, targetSymbolId })),
+      referencingFileCount: symbolGraph.referencingFiles.length,
+      incomingScan: symbolGraph.incomingScan,
+    };
+  }
+
   /** Build the symbolGraph webview message and post it (extracted to keep handleDrillDown complexity low). */
   private _sendSymbolGraphToWebview(
     symbolGraph: Awaited<ReturnType<SymbolViewService["buildSymbolGraph"]>>,
@@ -922,6 +947,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         symbolData: symbolGraph.symbolData,
         incomingDependencies: symbolGraph.incomingDependencies,
         referencingFiles: symbolGraph.referencingFiles,
+        incomingScan: symbolGraph.incomingScan,
         parentCounts: symbolGraph.parentCounts,
         nodeMetadata: symbolGraph.nodeMetadata,
       },
@@ -931,6 +957,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       `[GraphProvider] Sending symbolGraph message: ${symbolGraph.symbolData.symbols.length} symbols, ${symbolGraph.symbolData.dependencies.length} dependencies, ${symbolGraph.edges.length} edges`,
     );
 
+    this._recordSymbolView(rootNodeId, symbolGraph);
     this._view.webview.postMessage(response);
     log.debug(
       "Sent symbol graph with",
@@ -973,6 +1000,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
 
     this._stateManager.selectedSymbolId = entry.rootNodeId;
     const sg = entry.result;
+    this._recordSymbolView(entry.rootNodeId, sg);
     this._view.webview.postMessage({
       command: 'symbolGraph',
       filePath: entry.rootNodeId,
@@ -989,6 +1017,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         symbolData: sg.symbolData,
         incomingDependencies: sg.incomingDependencies,
         referencingFiles: sg.referencingFiles,
+        incomingScan: sg.incomingScan,
         parentCounts: sg.parentCounts,
       },
     } satisfies ExtensionToWebviewMessage);
@@ -1429,6 +1458,10 @@ export class GraphProvider implements vscode.WebviewViewProvider {
 
   public getFileGraphNodeMetadata(): GraphData["nodeMetadata"] {
     return this._lastFileGraphMetadata;
+  }
+
+  public getSymbolViewE2EState(): SymbolViewE2EState | undefined {
+    return this._lastSymbolView;
   }
 
   public getFileGraphRoot(): string | undefined {

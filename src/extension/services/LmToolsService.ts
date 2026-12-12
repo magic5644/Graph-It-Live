@@ -45,6 +45,7 @@ import type { ZodType } from 'zod/v4';
 import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
+import { unsupportedSymbolSurface } from '@/analyzer/Spider';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
@@ -678,6 +679,8 @@ export class LmToolsService {
           const rootDir = this.getWorkspaceRoot();
           try {
             const fromCallGraph = await this.collectCallersFromCallGraph(filePath, symbolName, includeTypeOnly, rootDir);
+            const blocked = fromCallGraph ? null : unsupportedSymbolSurface(filePath, 'callers');
+            if (blocked) return this.errorResult(blocked);
             const callers = fromCallGraph
               ?? this.collectCallersFromDependents(await spider.getSymbolDependents(filePath, symbolName), includeTypeOnly, rootDir);
             const typeOnlyCallerCount = callers.filter((c) => c.isTypeOnly).length;
@@ -895,6 +898,8 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
+            const blocked = unsupportedSymbolSurface(filePath, 'impact');
+            if (blocked) return this.errorResult(blocked);
             const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
             if (symbolCheck.status === 'missing') {
               const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
@@ -1215,6 +1220,8 @@ export class LmToolsService {
           const sourceFile = this.resolveWorkspacePath(options.input.sourceFile);
           const targetFile = this.resolveWorkspacePath(options.input.targetFile);
           try {
+            const blocked = unsupportedSymbolSurface(sourceFile, 'verify');
+            if (blocked) return this.errorResult(blocked);
             const isUsed = await spider.verifyDependencyUsage(sourceFile, targetFile);
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
@@ -1331,6 +1338,8 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
+            const blocked = unsupportedSymbolSurface(filePath, 'dependents');
+            if (blocked) return this.errorResult(blocked);
             const dependents = await spider.getSymbolDependents(filePath, symbolName);
             const symbolId = `${filePath}:${symbolName}`;
             return new vscode.LanguageModelToolResult([
@@ -1376,6 +1385,8 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
+            const blocked = unsupportedSymbolSurface(filePath, 'trace');
+            if (blocked) return this.errorResult(blocked);
             const result = await spider.traceFunctionExecution(filePath, symbolName, maxDepth);
             const relativePath = rootDir ? toRelativePath(filePath, rootDir) : filePath;
             return new vscode.LanguageModelToolResult([
@@ -1432,6 +1443,8 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const startTime = Date.now();
           try {
+            const blocked = unsupportedSymbolSurface(filePath, 'logic');
+            if (blocked) return this.errorResult(blocked);
             const symbolGraphData = await spider.getSymbolGraph(filePath);
             const lspData = convertSpiderToLspFormat(symbolGraphData, filePath);
             const analyzer = new LspCallHierarchyAnalyzer();
