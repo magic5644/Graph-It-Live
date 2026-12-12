@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
 import { MAX_NESTING } from "@/analyzer/languages/csharpSyntax";
 import { Spider } from "@/analyzer/Spider";
-import { SpiderErrorCode } from "@/analyzer/types";
+import { SpiderErrorCode, normalizePath } from "@/analyzer/types";
 import { deliver, fixturePath, removeCopies, tempFolder, writeFiles } from "./csharpHarness";
 
 /** The C# symbol graph on real files, through the Spider, the AST worker and the binder (#912, 9.4 and 9.5). */
@@ -25,7 +25,7 @@ async function open(files: Record<string, string>): Promise<{ spider: Spider; ro
 
 /** `source symbol -> target symbol` of a file's edges, root-relative, in source order. */
 async function edgesOf(spider: Spider, root: string, file: string): Promise<string[]> {
-  const rel = (id: string) => id.replace(`${root.replaceAll("\\", "/")}/`, "");
+  const rel = (id: string) => id.replace(`${normalizePath(root)}/`, "");
   const { dependencies } = await spider.getSymbolGraph(path.join(root, file));
   return dependencies.map((d) => `${rel(d.sourceSymbolId)} -> ${rel(d.targetSymbolId)}`);
 }
@@ -156,10 +156,10 @@ describe("getSymbolGraph on .cs", { timeout: 120_000 }, () => {
     await expect(spider.getSymbolGraph(path.join(root, "parse syntax timeout/Ok.cs"))).resolves.toMatchObject({ symbols: expect.any(Array) });
   });
 
-  it("names a path with a newline visibly in the limit error", async () => {
+  it("names a path with an invisible character visibly in the limit error", async () => {
     const nest = `${"class C { ".repeat(MAX_NESTING + 1)}${"}".repeat(MAX_NESTING + 1)}\n`;
-    const { spider, root } = await open({ "bad\nname/Deep.cs": nest });
-    await expect(spider.getSymbolGraph(path.join(root, "bad\nname/Deep.cs"))).rejects.toThrow(String.raw`in bad\u{A}name/Deep.cs`);
+    const { spider, root } = await open({ "bad\u200Bname/Deep.cs": nest });
+    await expect(spider.getSymbolGraph(path.join(root, "bad\u200Bname/Deep.cs"))).rejects.toThrow(String.raw`in bad\u{200B}name/Deep.cs`);
   });
 
   it("throws, never an empty graph, for a file with more non-exported symbols than the listing cap", async () => {
@@ -192,7 +192,7 @@ describe("getSymbolDependents on .cs", { timeout: 120_000 }, () => {
       "C.cs": "class C { }\n",
     });
     const dependents = await spider.getSymbolDependents(path.join(root, "User.cs"), "User");
-    expect(dependents.map((d) => path.relative(root, d.sourceSymbolId.split(":")[0]).replaceAll("\\", "/")).sort()).toEqual(["A.cs", "B.cs"]);
+    expect(dependents.map((d) => path.relative(root, d.sourceSymbolId.slice(0, d.sourceSymbolId.lastIndexOf(":"))).replaceAll("\\", "/")).sort()).toEqual(["A.cs", "B.cs"]);
   });
 });
 
