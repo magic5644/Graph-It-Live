@@ -53,7 +53,8 @@ export function shownText(text: string, maxChars: number = MAX_CSHARP_NAME_CHARS
 
 /** POSIX single quotes around `text` (`'` becomes `'\''`), after `shownText`: a name pasted into a shell stays one word. */
 export function shellQuote(text: string): string {
-  return `'${shownText(text, MAX_CSHARP_ID_CHARS).replaceAll("'", String.raw`'\''`)}'`;
+  const escaped = shownText(text, MAX_CSHARP_ID_CHARS).replaceAll("'", String.raw`'\''`);
+  return `'${escaped}'`;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,50 +247,67 @@ export interface FileCallFlow {
   cycleSymbols: string[];
 }
 
+/** Tarjan state of one graph: discovery index, low link, stack membership, and the nodes found in a cycle. */
+interface SccState {
+  successors: number[][];
+  index: number[];
+  low: number[];
+  onStack: boolean[];
+  stack: number[];
+  cyclic: Set<number>;
+  counter: number;
+}
+
+interface SccFrame { node: number; next: number }
+
+function discover(state: SccState, node: number, work: SccFrame[]): void {
+  state.index[node] = state.low[node] = state.counter++;
+  state.stack.push(node);
+  state.onStack[node] = true;
+  work.push({ node, next: 0 });
+}
+
+/** Pops the component rooted at `root`; two or more nodes, or a node calling itself, are in a cycle. */
+function closeComponent(state: SccState, root: number): void {
+  const component: number[] = [];
+  let member: number;
+  do {
+    member = state.stack.pop()!;
+    state.onStack[member] = false;
+    component.push(member);
+  } while (member !== root);
+  if (component.length > 1 || state.successors[root].includes(root)) component.forEach((node) => state.cyclic.add(node));
+}
+
+/** One step of the iterative walk: follow the next successor of the top frame, or finish the frame. */
+function advance(state: SccState, work: SccFrame[]): void {
+  const frame = work.at(-1)!;
+  const edges = state.successors[frame.node];
+  if (frame.next < edges.length) {
+    const to = edges[frame.next++];
+    if (state.index[to] === -1) discover(state, to, work);
+    else if (state.onStack[to]) state.low[frame.node] = Math.min(state.low[frame.node], state.index[to]);
+    return;
+  }
+  work.pop();
+  const parent = work.at(-1);
+  if (parent) state.low[parent.node] = Math.min(state.low[parent.node], state.low[frame.node]);
+  if (state.low[frame.node] === state.index[frame.node]) closeComponent(state, frame.node);
+}
+
 /** Ids of the nodes in a cycle: a strongly connected component of two or more nodes, or a node that calls itself. Iterative Tarjan. */
 export function cyclicNodes(count: number, successors: number[][]): Set<number> {
-  const index = new Array<number>(count).fill(-1);
-  const low = new Array<number>(count).fill(0);
-  const onStack = new Array<boolean>(count).fill(false);
-  const stack: number[] = [];
-  const cyclic = new Set<number>();
-  let counter = 0;
+  const state: SccState = {
+    successors, index: new Array<number>(count).fill(-1), low: new Array<number>(count).fill(0),
+    onStack: new Array<boolean>(count).fill(false), stack: [], cyclic: new Set<number>(), counter: 0,
+  };
   for (let start = 0; start < count; start++) {
-    if (index[start] !== -1) continue;
-    const work: Array<{ node: number; next: number }> = [{ node: start, next: 0 }];
-    index[start] = low[start] = counter++;
-    stack.push(start);
-    onStack[start] = true;
-    while (work.length > 0) {
-      const frame = work.at(-1)!;
-      const edges = successors[frame.node];
-      if (frame.next < edges.length) {
-        const to = edges[frame.next++];
-        if (index[to] === -1) {
-          index[to] = low[to] = counter++;
-          stack.push(to);
-          onStack[to] = true;
-          work.push({ node: to, next: 0 });
-        } else if (onStack[to]) {
-          low[frame.node] = Math.min(low[frame.node], index[to]);
-        }
-        continue;
-      }
-      work.pop();
-      const parent = work.at(-1);
-      if (parent) low[parent.node] = Math.min(low[parent.node], low[frame.node]);
-      if (low[frame.node] !== index[frame.node]) continue;
-      const component: number[] = [];
-      let member: number;
-      do {
-        member = stack.pop()!;
-        onStack[member] = false;
-        component.push(member);
-      } while (member !== frame.node);
-      if (component.length > 1 || successors[frame.node].includes(frame.node)) component.forEach((node) => cyclic.add(node));
-    }
+    if (state.index[start] !== -1) continue;
+    const work: SccFrame[] = [];
+    discover(state, start, work);
+    while (work.length > 0) advance(state, work);
   }
-  return cyclic;
+  return state.cyclic;
 }
 
 /**

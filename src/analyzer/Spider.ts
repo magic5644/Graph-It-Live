@@ -1146,7 +1146,7 @@ export class Spider {
   }
 
   /** C#: the symbols of `target` that `source` uses (workspace-relative ids), for `verify_dependency_usage`. */
-  async getSymbolUsesBetween(source: string, target: string): Promise<{ usedSymbols: string[]; usedSymbolCount: number }> {
+  getSymbolUsesBetween(source: string, target: string): Promise<{ usedSymbols: string[]; usedSymbolCount: number }> {
     return this.symbolService.getSymbolUsesBetween(source, target);
   }
 
