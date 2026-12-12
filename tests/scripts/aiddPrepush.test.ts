@@ -36,6 +36,11 @@ describe('coverageFailures', () => {
   it('does not match a file by a longer name ending the same way', () => {
     expect(coverageFailures({ '/repo/src/xok.ts': { lines: { pct: 100 } } }, ['src/ok.ts'])).toHaveLength(1);
   });
+
+  it('skips a worker-thread entry file, whose coverage the test process cannot see, but still checks the others', () => {
+    const worker = { '/repo/src/analyzer/ast/AstWorker.ts': { lines: { pct: 0 } }, ...summary };
+    expect(coverageFailures(worker, ['src/analyzer/ast/AstWorker.ts', 'src/analyzer/IndexerWorker.ts', 'src/a/low.ts'])).toEqual(['src/a/low.ts: 70.82 % lines']);
+  });
 });
 
 describe('windowsIllegalLines', () => {
