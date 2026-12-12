@@ -442,9 +442,8 @@ async function loadDependents(
   } catch (error) {
     // Reported, not swallowed: an empty dependents list would read as "nothing is impacted".
     // Only a limit message is built to be shown (relative, escaped); any other message may hold an absolute path.
-    const reason = error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED
-      ? error.message
-      : `lookup failed (${error instanceof SpiderError ? error.code : 'error'})`;
+    const code = error instanceof SpiderError ? error.code : 'error';
+    const reason = code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED ? (error as SpiderError).message : `lookup failed (${code})`;
     limitations.push(`Dependents of ${visibleText(targetNode.id)} not loaded: ${reason}`);
     return [];
   }
