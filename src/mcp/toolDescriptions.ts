@@ -63,7 +63,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
       "WHEN: any question spanning file dependencies, symbol calls, implementations, tests or impact; reach for a specialised tool only when this cannot express the cut you need.",
       "WHY: one deterministic gateway over the same index the specialised tools use, with an explicit token budget so large graphs come back bounded instead of truncated arbitrarily.",
       "MODES: search, neighbors, path, impact, refactor, overview.",
-      "RETURNS: nodes and edges with workspace-relative paths, an index revision and a freshness flag, and a cursor when results are paginated.",
+      "RETURNS: nodes and edges with workspace-relative paths, an index revision and a freshness flag, a cursor when results are paginated, and limitations when an impact or refactor dependents lookup failed (those incoming edges are missing).",
       { lm: `LIMITS: ${LM_CALL_GRAPH_INDEX}` },
     ],
   },
