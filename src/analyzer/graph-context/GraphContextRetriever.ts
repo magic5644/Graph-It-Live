@@ -2,6 +2,8 @@ import { estimateTokens } from '@/shared/toon';
 import type { QueryEngine } from '@/analyzer/QueryEngine';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { normalizePath } from '@/shared/path';
+import { SpiderError, SpiderErrorCode } from '@/analyzer/types';
+import { visibleText } from '@/analyzer/utils/skippedFiles';
 import type {
   GraphContextCandidate,
   GraphContextEdge,
@@ -28,6 +30,7 @@ const MAX_SEARCH_SEEDS = 20;
 const DEPENDENTS_CONCURRENCY = 4;
 const MAX_OVERVIEW_HUBS = 10;
 const MAX_OVERVIEW_COMMUNITIES = 10;
+const MAX_LIMITATIONS = 20;
 
 export interface GraphContextSnapshotProvider {
   buildSnapshot(request: GraphContextRequest): Promise<GraphContextSnapshot>;
@@ -131,7 +134,7 @@ export class GraphContextRetriever {
       ])].slice(0, 5),
       tokenEstimate: 0,
       truncated: omitted.nodes > 0 || omitted.edges > 0,
-      ...(selection.limitations?.length ? { limitations: selection.limitations } : {}),
+      ...(selection.limitations?.length ? { limitations: capLimitations(selection.limitations) } : {}),
     };
     response.tokenEstimate = estimateTokens(JSON.stringify(response));
     return response;
@@ -438,11 +441,22 @@ async function loadDependents(
     }
   } catch (error) {
     // Reported, not swallowed: an empty dependents list would read as "nothing is impacted".
-    limitations.push(`Dependents of ${targetNode.id} not loaded: ${error instanceof Error ? error.message : String(error)}`);
+    // Only a limit message is built to be shown (relative, escaped); any other message may hold an absolute path.
+    const reason = error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED
+      ? error.message
+      : `lookup failed (${error instanceof SpiderError ? error.code : 'error'})`;
+    limitations.push(`Dependents of ${visibleText(targetNode.id)} not loaded: ${reason}`);
     return [];
   }
 
   return [];
+}
+
+function capLimitations(limitations: readonly string[]): string[] {
+  const unique = [...new Set(limitations)];
+  return unique.length > MAX_LIMITATIONS
+    ? [...unique.slice(0, MAX_LIMITATIONS), `+${unique.length - MAX_LIMITATIONS} more`]
+    : unique;
 }
 
 function qualifyWorkspacePath(workspaceRoot: string, filePath: string | undefined): string | undefined {
