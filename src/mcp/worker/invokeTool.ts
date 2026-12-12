@@ -198,15 +198,14 @@ export async function invokeTool(
     });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    // As in the CLI: these messages name workspace files, whose names may hold "outside workspace".
+    const namesWorkspaceFile = error instanceof SpiderError
+      && (error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED || error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE);
     let errorCode = "EXECUTION_ERROR";
     if (error instanceof Error && error.name === "AbortError") {
       errorCode = "CANCELLED";
-    } else if (error instanceof SpiderError && (error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED || error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE)) {
-      // Before the message sniffing, as in the CLI: these messages name workspace files, whose names may hold "outside workspace".
-      errorCode = "EXECUTION_ERROR";
     } else if (
-      errorMessage.includes("Path traversal") ||
-      errorMessage.includes("outside workspace")
+      !namesWorkspaceFile && (errorMessage.includes("Path traversal") || errorMessage.includes("outside workspace"))
     ) {
       errorCode = "SECURITY_ERROR";
     }
