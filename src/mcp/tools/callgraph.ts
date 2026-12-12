@@ -9,6 +9,7 @@
  */
 
 import type { IndexCache } from "@/analyzer/cache/IndexCache";
+import { bfsRelations, countIndexedFiles, shownRelation, shownSymbol, toIndexedSymbolId, type CallGraphRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import { AutoImports, type AutoImportProject } from "@/analyzer/callgraph/autoImports";
 import { CallGraphIndexer, extractionFailure, recordsIndexFailures, type IndexErrorReason } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
@@ -44,19 +45,6 @@ const log = getLogger("McpCallGraph");
 // ---------------------------------------------------------------------------
 // Result types
 // ---------------------------------------------------------------------------
-
-interface CallGraphRelation {
-  sourceId: string;
-  sourceName: string;
-  sourceFile: string;
-  targetId: string;
-  targetName: string;
-  targetFile: string;
-  relation: string;
-  /** 1-based line of the call in the caller's file */
-  sourceLine: number;
-  isCyclic: boolean;
-}
 
 export interface QueryCallGraphResult {
   symbol: CallGraphSymbol | null;
@@ -525,38 +513,6 @@ function indexCallGraphJob(
 // Tool execution
 // ---------------------------------------------------------------------------
 
-/**
- * MCP responses show workspace-relative ids while the index stores absolute ones,
- * so an id copied from a result must be mapped back. Only the prefix of the
- * requested file is rewritten: an id of another file stays foreign and misses.
- */
-function toIndexedSymbolId(
-  symbolId: string | undefined,
-  filePath: string,
-  rootDir: string | undefined,
-): string | undefined {
-  if (!symbolId || !rootDir) return symbolId;
-  const stored = shiftIdLine(symbolId, -1);
-  const relative = normalizePath(path.relative(rootDir, filePath));
-  if (!stored.startsWith(`${relative}:`)) return stored;
-  return `${normalizePath(filePath)}${stored.slice(relative.length)}`;
-}
-
-/**
- * Node ids end with the stored 0-based declaration row; results show it 1-based, the line of
- * `startLine` (#793), and toIndexedSymbolId shifts it back. Only the trailing `:<row>` changes.
- */
-function shiftIdLine(id: string, delta: 1 | -1): string {
-  return id.replace(/:(\d+)$/, (_match, row: string) => `:${Number(row) + delta}`);
-}
-
-const shownSymbol = (symbol: CallGraphSymbol): CallGraphSymbol => ({ ...symbol, id: shiftIdLine(symbol.id, 1) });
-const shownRelation = (relation: CallGraphRelation): CallGraphRelation => ({
-  ...relation,
-  sourceId: shiftIdLine(relation.sourceId, 1),
-  targetId: shiftIdLine(relation.targetId, 1),
-});
-
 export async function executeQueryCallGraph(
   params: QueryCallGraphParams,
 ): Promise<QueryCallGraphResult> {
@@ -616,13 +572,13 @@ export function queryCallGraphInDb(
   // BFS callers (who calls this symbol?)
   let callers: CallGraphRelation[] = [];
   if (direction === "callers" || direction === "both") {
-    callers = bfsRelations(db, symbolId, "callers", depth, relationFilter);
+    callers = bfsRelations(db, symbolId, "callers", depth, relationFilter).relations;
   }
 
   // BFS callees (what does this symbol call?)
   let callees: CallGraphRelation[] = [];
   if (direction === "callees" || direction === "both") {
-    callees = bfsRelations(db, symbolId, "callees", depth, relationFilter);
+    callees = bfsRelations(db, symbolId, "callees", depth, relationFilter).relations;
   }
 
   const result: QueryCallGraphResult = {
@@ -673,105 +629,3 @@ export function queryCallGraphInDb(
   }).result;
 }
 
-// ---------------------------------------------------------------------------
-// BFS traversal helpers
-// ---------------------------------------------------------------------------
-
-function bfsRelations(
-  db: import("sql.js").Database,
-  rootId: string,
-  dir: "callers" | "callees",
-  maxDepth: number,
-  relationFilter: RelationType[] | null,
-): CallGraphRelation[] {
-  const visited = new Set<string>();
-  const results: CallGraphRelation[] = [];
-  let frontier = new Set<string>([rootId]);
-
-  for (let d = 0; d < maxDepth && frontier.size > 0; d++) {
-    const nextFrontier = new Set<string>();
-    for (const nodeId of frontier) {
-      if (visited.has(nodeId)) continue;
-      visited.add(nodeId);
-      expandNode(db, nodeId, dir, relationFilter, results, visited, nextFrontier);
-    }
-    frontier = nextFrontier;
-  }
-
-  return results;
-}
-
-function expandNode(
-  db: import("sql.js").Database,
-  nodeId: string,
-  dir: "callers" | "callees",
-  relationFilter: RelationType[] | null,
-  results: CallGraphRelation[],
-  visited: Set<string>,
-  nextFrontier: Set<string>,
-): void {
-  const edges = queryEdges(db, nodeId, dir, relationFilter);
-  for (const edge of edges) {
-    results.push(edge);
-    const nextId = dir === "callers" ? edge.sourceId : edge.targetId;
-    if (!visited.has(nextId)) {
-      nextFrontier.add(nextId);
-    }
-  }
-}
-
-function queryEdges(
-  db: import("sql.js").Database,
-  nodeId: string,
-  dir: "callers" | "callees",
-  relationFilter: RelationType[] | null,
-): CallGraphRelation[] {
-  // Build query based on direction
-  const isCallers = dir === "callers";
-  const joinCol = isCallers ? "e.target_id" : "e.source_id";
-  const otherCol = isCallers ? "e.source_id" : "e.target_id";
-
-  let sql = `
-    SELECT e.source_id, e.target_id, e.type_relation, e.is_cyclic, e.source_line,
-           src.name AS src_name, src.path AS src_path,
-           tgt.name AS tgt_name, tgt.path AS tgt_path
-    FROM edges e
-    JOIN nodes src ON src.id = e.source_id
-    JOIN nodes tgt ON tgt.id = e.target_id
-    WHERE ${joinCol} = ?`;
-
-  const sqlParams: (string | number)[] = [nodeId];
-
-  if (relationFilter && relationFilter.length > 0) {
-    const placeholders = relationFilter.map(() => "?").join(",");
-    sql += ` AND e.type_relation IN (${placeholders})`;
-    sqlParams.push(...relationFilter);
-  }
-
-  // Skip edges pointing at unresolved external stubs
-  sql += ` AND ${otherCol} NOT LIKE '@@external:%'`;
-  // Stable order so offset pages line up between calls.
-  sql += " ORDER BY e.source_id, e.target_id, e.source_line";
-
-  const rows = db.exec(sql, sqlParams);
-  if (!rows[0]) return [];
-
-  return rows[0].values.map((r) => ({
-    sourceId: r[0] as string,
-    targetId: r[1] as string,
-    relation: r[2] as string,
-    isCyclic: (r[3] as number) === 1,
-    sourceLine: (r[4] as number) + 1,
-    sourceName: r[5] as string,
-    sourceFile: r[6] as string,
-    targetName: r[7] as string,
-    targetFile: r[8] as string,
-  }));
-}
-
-/** Indexed files; marker rows of files that could not be indexed are not counted. */
-function countIndexedFiles(db: import("sql.js").Database): number {
-  const result = db.exec("SELECT COUNT(*) FROM file_index WHERE index_error IS NULL");
-  if (!result[0]) return 0;
-  return result[0].values[0][0] as number;
-}
