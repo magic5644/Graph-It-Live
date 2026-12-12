@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { SpiderError, SpiderErrorCode } from '../../analyzer/types';
 import { Spider } from '../../analyzer/Spider';
 import { validateWorkspacePath } from '../../shared/pathSecurity';
 
@@ -234,6 +235,10 @@ export class EditorNavigationService {
       }
     } catch (symbolError) {
       this.logger.warn('Could not navigate to symbol', symbolError);
+      // A cap is a limitation the user must see, not a jump that silently does not happen.
+      if (symbolError instanceof SpiderError && symbolError.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) {
+        vscode.window.showWarningMessage(`Graph-It-Live: cannot jump to the symbol: ${symbolError.message}`);
+      }
     }
   }
 }

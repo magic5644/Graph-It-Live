@@ -56,6 +56,8 @@ export interface SymbolInfo {
   id: string;
   parentSymbolId?: string;
   category: "function" | "class" | "variable" | "interface" | "type" | "other";
+  /** C#: one part of a `partial` type (every part is listed in its own file). */
+  partial?: true;
 }
 
 export interface SymbolDependency {

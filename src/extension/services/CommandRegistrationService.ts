@@ -279,6 +279,7 @@ export class CommandRegistrationService {
       ['graph-it-live.architectureRendered', () => architecture()?.rendered],
       ['graph-it-live.architectureDependentsGroupCount', () => architecture()?.dependents?.highlightedGroups ?? 0],
       ['graph-it-live.architectureDependents', () => architecture()?.dependents],
+      ['graph-it-live.symbolView', () => this.provider.getSymbolViewE2EState()],
       ['graph-it-live.flowDiagram', () => this.provider.getFlowE2EState()],
     ]);
     // Unknown keys return undefined.

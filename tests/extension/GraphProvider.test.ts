@@ -138,6 +138,7 @@ vi.mock("../../src/analyzer/Spider", () => {
         errorMessage: undefined,
       }),
       findReferencingFiles: vi.fn().mockResolvedValue([]),
+      newSymbolRequest: vi.fn(() => ({})),
       resolveModuleSpecifier: vi
         .fn()
         .mockResolvedValue(path.join(spiderRootDir, "src", "utils.ts")),
@@ -462,6 +463,44 @@ describe("GraphProvider", () => {
     expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
       command: "symbolGraph", data: expect.objectContaining({ nodeMetadata }),
     }));
+  });
+
+  it("forwards the incoming scan of a truncated C# symbol view and exposes it for E2E", () => {
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    expect(provider.getSymbolViewE2EState()).toBeUndefined();
+    const incomingScan = { scanned: 200, total: 250, failed: 1 };
+    (provider as any)._sendSymbolGraphToWebview({
+      nodes: [], edges: [], referencingFiles: ["/ws/R.cs"], incomingScan,
+      symbolData: {
+        symbols: [{ id: "/ws/T.cs:T", name: "T", kind: "Class", line: 1, endLine: 2, isExported: true, category: "class", partial: true }],
+        dependencies: [{ sourceSymbolId: "/ws/T.cs:T", targetSymbolId: "/ws/U.cs:U", targetFilePath: "/ws/U.cs" }],
+      },
+    }, "/ws/T.cs", false);
+    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: "symbolGraph", data: expect.objectContaining({ incomingScan }),
+    }));
+    expect(provider.getSymbolViewE2EState()).toEqual({
+      filePath: "/ws/T.cs",
+      symbols: [{ id: "/ws/T.cs:T", name: "T", kind: "Class", parentSymbolId: undefined, partial: true }],
+      dependencies: [{ sourceSymbolId: "/ws/T.cs:T", targetSymbolId: "/ws/U.cs:U" }],
+      referencingFileCount: 1,
+      incomingScan,
+    });
+  });
+
+  it("replays the incoming scan and the E2E state when a symbol view is served from the cache", () => {
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    const incomingScan = { scanned: 200, total: 250, failed: 0 };
+    (provider as any)._symbolGraphCache = {
+      filePath: "/ws/T.cs", rootNodeId: "/ws/T.cs", timestamp: Date.now(),
+      result: { nodes: [], edges: [], referencingFiles: [], incomingScan, symbolData: { symbols: [], dependencies: [] } },
+    };
+    const seq = (provider as any)._drillDownSeq;
+    expect((provider as any)._trySymbolGraphFromCache("/ws/T.cs", "/ws/T.cs", seq, false, "symbol")).toBe(true);
+    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ incomingScan }) }));
+    expect(provider.getSymbolViewE2EState()).toMatchObject({ filePath: "/ws/T.cs", incomingScan });
   });
 
   it("should trigger force reindex", async () => {

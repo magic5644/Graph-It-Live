@@ -1,5 +1,6 @@
 import { LspCallHierarchyAnalyzer } from "../../analyzer/LspCallHierarchyAnalyzer";
-import { Spider } from "../../analyzer/Spider";
+import { Spider, type SymbolRequest } from "../../analyzer/Spider";
+import { MAX_INCOMING_SCAN_FILES } from "../../analyzer/languages/csharpLimits";
 import { convertSpiderToLspFormat } from "../../shared/converters";
 import { normalizePath } from "../../shared/path";
 import { enrichReactSymbols } from "../../analyzer/ReactIdentity";
@@ -26,10 +27,16 @@ interface SymbolGraphResult {
   symbolData: { symbols: SymbolInfo[]; dependencies: SymbolDependency[] };
   incomingDependencies?: SymbolDependency[];
   referencingFiles: string[];
+  /** Present when the incoming scan skipped files (cap) or lost some (failure). */
+  incomingScan?: IncomingScan;
   parentCounts?: Record<string, number>;
   intraFileGraph?: IntraFileGraph;
   nodeMetadata?: Record<string, GraphNodeMetadata>;
 }
+
+export interface IncomingScan { scanned: number; total: number; failed: number }
+
+const CSHARP_FILE = /\.cs$/i;
 
 /** The symbol view's root is the file: a Vue component as a `.vue`, React when one of its symbols is a component. */
 function rootMetadata(rootNodeId: string, filePath: string, symbols: readonly SymbolInfo[]): Record<string, GraphNodeMetadata> | undefined {
@@ -106,10 +113,18 @@ export class SymbolViewService {
     }
 
     // Collect incoming dependencies from files that reference this one
-    const incomingDependencies = await this.collectIncomingDependencies(
-      referencingFiles,
+    // A C# type can be used by thousands of files: scan the first MAX_INCOMING_SCAN_FILES by sorted path and say so.
+    const toScan = CSHARP_FILE.test(resolvedFilePath)
+      ? [...referencingFiles].sort((a, b) => a.localeCompare(b)).slice(0, MAX_INCOMING_SCAN_FILES)
+      : referencingFiles;
+    const { incoming: incomingDependencies, failed } = await this.collectIncomingDependencies(
+      toScan,
       resolvedFilePath,
     );
+    const incomingScan: IncomingScan | undefined =
+      toScan.length < referencingFiles.length || failed > 0
+        ? { scanned: toScan.length, total: referencingFiles.length, failed }
+        : undefined;
     this.logger.debug(
       `Incoming dependencies: ${incomingDependencies.length} from ${referencingFiles.length} referencing files`,
     );
@@ -129,6 +144,7 @@ export class SymbolViewService {
       symbolData,
       incomingDependencies,
       referencingFiles,
+      incomingScan,
       parentCounts:
         referencingFiles.length > 0
           ? { [rootNodeId]: referencingFiles.length }
@@ -220,16 +236,18 @@ export class SymbolViewService {
   private async collectIncomingDependencies(
     referencingFilePaths: string[],
     targetFilePath: string,
-  ): Promise<SymbolDependency[]> {
+  ): Promise<{ incoming: SymbolDependency[]; failed: number }> {
     const normalizedTarget = normalizePath(targetFilePath);
     const incoming: SymbolDependency[] = [];
+    let failed = 0;
+    const request: SymbolRequest = this.spider.newSymbolRequest();
 
     // NOTE: keep sequential for reliability.
     // Some analyzer/parser paths are not safe under parallel symbolGraph calls.
     for (const refPath of referencingFilePaths) {
       try {
         // eslint-disable-next-line no-await-in-loop -- sequential on purpose: some analyzer/parser paths are not safe under parallel getSymbolGraph calls (see NOTE above)
-        const { dependencies } = await this.spider.getSymbolGraph(refPath);
+        const { dependencies } = await this.spider.getSymbolGraph(refPath, request);
         for (const dep of dependencies) {
           if (normalizePath(dep.targetFilePath) === normalizedTarget) {
             // Reconstruct targetSymbolId with the normalised path so it
@@ -242,13 +260,14 @@ export class SymbolViewService {
           }
         }
       } catch (error) {
+        failed++;
         this.logger.debug(
           `Skipping incoming dependency scan for ${refPath}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
 
-    return incoming;
+    return { incoming, failed };
   }
 
   /**

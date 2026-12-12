@@ -15,6 +15,7 @@ import { SymbolViewService } from '../../src/extension/services/SymbolViewServic
 const createSpider = () => ({
   getSymbolGraph: vi.fn(),
   findReferencingFiles: vi.fn(),
+  newSymbolRequest: vi.fn(() => ({ shared: true })),
 }) as unknown as Spider;
 
 const createLogger = () => ({
@@ -137,6 +138,65 @@ describe('SymbolViewService', () => {
       targetSymbolId: 'fileA.ts:helperFn',
       targetFilePath: 'fileA.ts',
       relationType: 'call',
+    });
+  });
+
+  describe('incoming scan of a C# type (#912)', () => {
+    const csGraph = (filePath: string) => ({ symbols: [{ id: `${filePath}:T`, name: 'T', isExported: true }], dependencies: [] });
+    const refs = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `/w/R${String(i).padStart(4, '0')}.cs` }));
+
+    it('scans the first 200 referencing files by sorted path, sharing one request, and reports the truncation', async () => {
+      const getSymbolGraph = spider.getSymbolGraph as ReturnType<typeof vi.fn>;
+      getSymbolGraph.mockImplementation(async (file: string) => csGraph(file));
+      (spider.findReferencingFiles as ReturnType<typeof vi.fn>).mockResolvedValue(refs(250).reverse());
+
+      const result = await new SymbolViewService(spider, logger).buildSymbolGraph('/w/T.cs', '/w/T.cs');
+
+      const scanned = getSymbolGraph.mock.calls.map((c) => c[0]).filter((f) => f !== '/w/T.cs');
+      expect(scanned).toHaveLength(200);
+      expect(scanned[0]).toBe('/w/R0000.cs');
+      expect(scanned.at(-1)).toBe('/w/R0199.cs');
+      expect(getSymbolGraph.mock.calls.filter((c) => c[0] !== '/w/T.cs').every((c) => (c[1] as { shared: boolean }).shared)).toBe(true);
+      expect(spider.newSymbolRequest).toHaveBeenCalledTimes(1);
+      expect(result.incomingScan).toEqual({ scanned: 200, total: 250, failed: 0 });
+      expect(result.referencingFiles).toHaveLength(250);
+    });
+
+    it('counts failed files and keeps scanning (a limit error is a failure, not an abort)', async () => {
+      const getSymbolGraph = spider.getSymbolGraph as ReturnType<typeof vi.fn>;
+      getSymbolGraph.mockImplementation(async (file: string) => {
+        if (file === '/w/R0001.cs') throw new Error('C# analysis limit exceeded');
+        return csGraph(file);
+      });
+      (spider.findReferencingFiles as ReturnType<typeof vi.fn>).mockResolvedValue(refs(3));
+
+      const result = await new SymbolViewService(spider, logger).buildSymbolGraph('/w/T.cs', '/w/T.cs');
+
+      expect(result.incomingScan).toEqual({ scanned: 3, total: 3, failed: 1 });
+    });
+
+    it('sets no incomingScan when every file was scanned', async () => {
+      (spider.getSymbolGraph as ReturnType<typeof vi.fn>).mockImplementation(async (file: string) => csGraph(file));
+      (spider.findReferencingFiles as ReturnType<typeof vi.fn>).mockResolvedValue(refs(200));
+
+      const result = await new SymbolViewService(spider, logger).buildSymbolGraph('/w/T.cs', '/w/T.cs');
+
+      expect(result.incomingScan).toBeUndefined();
+    });
+
+    it('does not cap a non-C# file but still reports a failed one', async () => {
+      const getSymbolGraph = spider.getSymbolGraph as ReturnType<typeof vi.fn>;
+      getSymbolGraph.mockImplementation(async (file: string) => {
+        if (file === 'bad.ts') throw new Error('parse error');
+        return csGraph(file);
+      });
+      const many = [...Array.from({ length: 250 }, (_, i) => ({ path: `r${i}.ts` })), { path: 'bad.ts' }];
+      (spider.findReferencingFiles as ReturnType<typeof vi.fn>).mockResolvedValue(many);
+
+      const result = await new SymbolViewService(spider, logger).buildSymbolGraph('t.ts', 't.ts');
+
+      expect(getSymbolGraph).toHaveBeenCalledTimes(252);
+      expect(result.incomingScan).toEqual({ scanned: 251, total: 251, failed: 1 });
     });
   });
 

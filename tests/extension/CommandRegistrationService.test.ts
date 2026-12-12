@@ -64,6 +64,7 @@ function createProviderMock(): GraphProvider {
     getCallGraphCycleCount: vi.fn().mockReturnValue(4),
     getFileGraphNodeMetadata: vi.fn().mockReturnValue({}),
     getFileGraphRoot: vi.fn().mockReturnValue(undefined),
+    getSymbolViewE2EState: vi.fn().mockReturnValue({ filePath: '/w/T.cs', symbols: [], dependencies: [], referencingFileCount: 250, incomingScan: { scanned: 200, total: 250, failed: 0 } }),
     getFlowE2EState: vi.fn().mockReturnValue({ requestId: 7, nodes: ['Step 1 of 1: run, a.ts:1, main lane'] }),
     getArchitectureE2EState: vi.fn().mockReturnValue({
       buildCount: 2, renderCount: 3, groupCount: 20, groupEdgeCount: 6, revision: 'r1', communityMode: 'path', stale: true,
@@ -192,6 +193,7 @@ describe('CommandRegistrationService', () => {
     expect(await getContext('graph-it-live.architectureMatrixCount')).toBe(6);
     expect(await getContext('graph-it-live.architectureMatrix')).toEqual({ rows: 11 });
     expect(await getContext('graph-it-live.architectureRendered')).toEqual({ headerHeightPx: 90 });
+    expect(await getContext('graph-it-live.symbolView')).toMatchObject({ incomingScan: { scanned: 200, total: 250, failed: 0 } });
 
     await registeredHandlers.get('graph-it-live.e2eArchitectureControls')?.({ find: 'ui', minImports: 2 });
     expect(provider.setArchitectureControls).toHaveBeenCalledWith({ find: 'ui', minImports: 2 });
