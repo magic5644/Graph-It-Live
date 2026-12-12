@@ -22,6 +22,6 @@ describe("ANALYSIS_LIMIT_EXCEEDED (#912)", () => {
   });
 
   it("writes control and bidirectional characters of the path visibly", () => {
-    expect(limitError("edges", 3, 2, "/ws/‮a\nb.cs", "/ws").message).toBe(String.raw`C# analysis limit exceeded: edges (3 > 2) in \u{202E}a\u{A}b.cs`);
+    expect(limitError("edges", 3, 2, "/ws/\u202Ea\nb.cs", "/ws").message).toBe(String.raw`C# analysis limit exceeded: edges (3 > 2) in \u{202E}a\u{A}b.cs`);
   });
 });
