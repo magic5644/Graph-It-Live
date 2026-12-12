@@ -1,4 +1,5 @@
 import * as nodePath from "node:path";
+import { SpiderError, SpiderErrorCode } from "../../analyzer/types";
 import { workerState } from "../shared/state";
 import {
   executeAnalyzeBreakingChanges,
@@ -200,6 +201,9 @@ export async function invokeTool(
     let errorCode = "EXECUTION_ERROR";
     if (error instanceof Error && error.name === "AbortError") {
       errorCode = "CANCELLED";
+    } else if (error instanceof SpiderError && (error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED || error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE)) {
+      // Before the message sniffing, as in the CLI: these messages name workspace files, whose names may hold "outside workspace".
+      errorCode = "EXECUTION_ERROR";
     } else if (
       errorMessage.includes("Path traversal") ||
       errorMessage.includes("outside workspace")

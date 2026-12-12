@@ -24,6 +24,7 @@ const executors = vi.hoisted(() => {
 
 vi.mock("@/mcp/tools", () => executors);
 
+import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { workerState } from "@/mcp/shared/state";
 import type { McpToolName, McpWorkerResponse } from "@/mcp/types";
 import { invokeTool } from "@/mcp/worker/invokeTool";
@@ -120,6 +121,13 @@ describe("invokeTool", () => {
 
     expect(response).toMatchObject({ type: "error", code: "SECURITY_ERROR" });
     expect(executors.executeAnalyzeDependencies).not.toHaveBeenCalled();
+  });
+
+  it("reports a limit or ambiguity error naming a file called 'outside workspace' as an execution error, not a security one (#912)", async () => {
+    for (const code of [SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, SpiderErrorCode.AMBIGUOUS_REFERENCE]) {
+      executors.executeGetSymbolGraph.mockRejectedValueOnce(new SpiderError("C# analysis limit exceeded: symbols listed (5 > 2) in outside workspace.cs", code));
+      expect(await call("get_symbol_graph", { filePath: "src/a.ts" })).toMatchObject({ type: "error", code: "EXECUTION_ERROR" });
+    }
   });
 
   it("reports validation and initialization errors", async () => {
