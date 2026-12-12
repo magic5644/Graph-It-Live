@@ -129,7 +129,11 @@ suite('C# dependencies by declared type (#886)', function () {
     } finally {
       await settleFileEvents([uri(binary)], () => vscode.workspace.fs.delete(uri(binary), { useTrash: false }));
     }
-    await waitUntil(async () => (await skipped()) === undefined, 'the skipped files list to empty', 30_000);
+    try {
+      await waitUntil(async () => (await skipped()) === undefined, 'the skipped files list to empty', 30_000);
+    } catch (error) {
+      throw new Error(`${(error as Error).message}. Skipped: ${JSON.stringify(await skipped())}`);
+    }
   });
 
   test('AC20.2 a C# file outside the workspace shows no edge to workspace files', async () => {
