@@ -51,7 +51,7 @@ const mkNode = (file: string, name: string, row: number, type: CallGraphNode["ty
 describe("shownText and shellQuote", () => {
   it("makes control and bidi characters visible and refuses a name over the cap", () => {
     expect(shownText("a\u001Bb")).toBe(String.raw`a\u{1B}b`);
-    expect(shownText("a‮b")).toContain(String.raw`\u{202E}`);
+    expect(shownText("a\u202Eb")).toContain(String.raw`\u{202E}`);
     expect(shownText("x".repeat(512))).toHaveLength(512);
     expect(thrown(() => shownText("x".repeat(513)))?.code).toBe(SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
     expect(shownText("x".repeat(4096), 4096)).toHaveLength(4096);
