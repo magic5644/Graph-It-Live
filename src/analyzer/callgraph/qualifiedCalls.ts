@@ -2,6 +2,7 @@ import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Node as TreeNode } from "web-tree-sitter";
+import { parentOf } from "./parentOf";
 import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
 
 /**
@@ -26,12 +27,12 @@ function stub(mode: Mode, key: string, name: string, owners?: string[]): string 
 const ARGUMENT_PARENTS = new Set(["arguments", "argument_list", "argument"]);
 
 function isBareArgument(node: TreeNode): boolean {
-  return node.type === "identifier" && ARGUMENT_PARENTS.has(node.parent?.type ?? "");
+  return node.type === "identifier" && ARGUMENT_PARENTS.has(parentOf(node)?.type ?? "");
 }
 
 /** `f` in `f()` or `register(f)`: a bare name a `use` alias can stand for. */
 function isCalleeOrArgument(node: TreeNode): boolean {
-  return node.type === "identifier" && (node.parent?.type === "call_expression" || isBareArgument(node));
+  return node.type === "identifier" && (parentOf(node)?.type === "call_expression" || isBareArgument(node));
 }
 
 /** A passed name a local variable or parameter holds: a value, not a function, so it links nowhere. */
@@ -41,7 +42,7 @@ function isPassedVariable(node: TreeNode, declared: Set<string>): boolean {
 
 /** Name of the `call` node when it is the `field` of a member node and the member's receiver node. */
 function receiverOf(call: TreeNode, memberType: string, nameField: string, receiverField: string): TreeNode | null {
-  const member = call.parent;
+  const member = parentOf(call);
   if (member?.type !== memberType || member.childForFieldName(nameField)?.id !== call.id) return null;
   return member.childForFieldName(receiverField);
 }

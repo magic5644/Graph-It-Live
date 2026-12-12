@@ -12,7 +12,7 @@ import { normalizePath } from "@/shared/path";
 /** Package root holding dist/wasm and dist/queries. */
 const EXTENSION_PATH = path.resolve(__dirname, "..", "..");
 const HAS_WASM = fs.existsSync(path.join(EXTENSION_PATH, "dist", "wasm", "sqljs.wasm"));
-const REASONS = ["read failed", "parse failed", "extraction failed", "write failed", "file too large"];
+const REASONS = ["read failed", "parse failed", "extraction failed", "write failed", "file too large", "limit exceeded"];
 
 describe.runIf(HAS_WASM)("call graph pass: failures recorded and decorator dependents (MCP/CLI)", () => {
   let tmpDir: string;
@@ -90,12 +90,13 @@ describe.runIf(HAS_WASM)("call graph pass: failures recorded and decorator depen
     const markers = indexer.getNotIndexedFiles();
     expect(markers.map(({ path: file, reason }) => [file, reason])).toEqual([
       [abs("src/auth.ts"), "read failed"],
+      [abs("src/main.py"), "extraction failed"],
       [abs("src/service.ts"), "extraction failed"],
     ]);
     expect(markers.every(({ reason }) => REASONS.includes(reason))).toBe(true);
     expect(JSON.stringify(indexer.getDb().exec("SELECT * FROM file_index"))).not.toContain("secret");
-    // Other languages keep the plain skip: no marker for the Python file.
-    expect(indexer.getFileRecord(abs("src/main.py"))).toBeNull();
+    // Every language records its failures: the Python file is listed too (it was a silent skip before).
+    expect(indexer.getFileRecord(abs("src/main.py"))).not.toBeNull();
 
     // The marker never matches a disk mtime, even 0: the next pass retries the file.
     fs.utimesSync(path.join(tmpDir, "src/service.ts"), 0, 0);

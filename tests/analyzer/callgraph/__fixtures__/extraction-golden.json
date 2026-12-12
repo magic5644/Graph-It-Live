@@ -1,0 +1,1734 @@
+{
+ "typescript": {
+  "nodes": [
+   {
+    "id": "<root>/a.ts:outer:0",
+    "name": "outer",
+    "type": "function",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 0,
+    "endLine": 4,
+    "startCol": 16,
+    "isExported": true,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:inner:1",
+    "name": "inner",
+    "type": "function",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 1,
+    "startCol": 11,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:arrow:2",
+    "name": "arrow",
+    "type": "function",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 8,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:deeper:2",
+    "name": "deeper",
+    "type": "function",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 30,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:Box:5",
+    "name": "Box",
+    "type": "class",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 5,
+    "endLine": 9,
+    "startCol": 21,
+    "isExported": true,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:method:7",
+    "name": "method",
+    "type": "method",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 7,
+    "endLine": 7,
+    "startCol": 2,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:other:8",
+    "name": "other",
+    "type": "method",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 2,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:Local:8",
+    "name": "Local",
+    "type": "class",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 18,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:run:8",
+    "name": "run",
+    "type": "method",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 26,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:Decorated:10",
+    "name": "Decorated",
+    "type": "class",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 10,
+    "endLine": 10,
+    "startCol": 25,
+    "isExported": true,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:m:10",
+    "name": "m",
+    "type": "method",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 10,
+    "endLine": 10,
+    "startCol": 37,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:helper:12",
+    "name": "helper",
+    "type": "function",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 12,
+    "endLine": 12,
+    "startCol": 9,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:Base:13",
+    "name": "Base",
+    "type": "class",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 13,
+    "endLine": 13,
+    "startCol": 6,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.ts:Shape:14",
+    "name": "Shape",
+    "type": "interface",
+    "lang": "typescript",
+    "path": "<root>/a.ts",
+    "folder": "",
+    "startLine": 14,
+    "endLine": 14,
+    "startCol": 10,
+    "isExported": false,
+    "reactEligible": true
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/a.ts:inner:1",
+    "targetId": "<root>/a.ts:helper:12",
+    "typeRelation": "CALLS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/a.ts:deeper:2",
+    "targetId": "<root>/a.ts:helper:12",
+    "typeRelation": "CALLS",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/a.ts:arrow:2",
+    "targetId": "<root>/a.ts:deeper:2",
+    "typeRelation": "CALLS",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/a.ts:outer:0",
+    "targetId": "<root>/a.ts:inner:1",
+    "typeRelation": "CALLS",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/a.ts:outer:0",
+    "targetId": "<root>/a.ts:arrow:2",
+    "typeRelation": "CALLS",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/a.ts:Box:5",
+    "targetId": "<root>/a.ts:Box:5",
+    "typeRelation": "USES",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.ts:Box:5",
+    "targetId": "<root>/a.ts:Base:13",
+    "typeRelation": "INHERITS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.ts:Box:5",
+    "targetId": "<root>/a.ts:Shape:14",
+    "typeRelation": "IMPLEMENTS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.ts:Box:5",
+    "targetId": "<root>/a.ts:Shape:14",
+    "typeRelation": "USES",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.ts:Box:5",
+    "targetId": "<root>/a.ts:helper:12",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.ts:method:7",
+    "targetId": "<root>/a.ts:other:8",
+    "typeRelation": "CALLS",
+    "sourceLine": 7
+   },
+   {
+    "sourceId": "<root>/a.ts:method:7",
+    "targetId": "<root>/a.ts:outer:0",
+    "typeRelation": "CALLS",
+    "sourceLine": 7
+   },
+   {
+    "sourceId": "<root>/a.ts:Local:8",
+    "targetId": "<root>/a.ts:Local:8",
+    "typeRelation": "USES",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.ts:run:8",
+    "targetId": "<root>/a.ts:helper:12",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.ts:other:8",
+    "targetId": "<root>/a.ts:Local:8",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.ts:other:8",
+    "targetId": "<root>/a.ts:run:8",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.ts:Decorated:10",
+    "targetId": "<root>/a.ts:Decorated:10",
+    "typeRelation": "USES",
+    "sourceLine": 10
+   },
+   {
+    "sourceId": "<root>/a.ts:m:10",
+    "targetId": "<root>/a.ts:helper:12",
+    "typeRelation": "CALLS",
+    "sourceLine": 10
+   },
+   {
+    "sourceId": "<root>/a.ts:Base:13",
+    "targetId": "<root>/a.ts:Base:13",
+    "typeRelation": "USES",
+    "sourceLine": 13
+   },
+   {
+    "sourceId": "<root>/a.ts:Shape:14",
+    "targetId": "<root>/a.ts:Shape:14",
+    "typeRelation": "USES",
+    "sourceLine": 14
+   }
+  ],
+  "decorators": {
+   "applications": [
+    {
+     "ordinal": 0,
+     "target": "class",
+     "declaration": "Decorated",
+     "className": null,
+     "isStatic": false,
+     "visibility": null,
+     "spelled": "decorate",
+     "isCall": true,
+     "identity": {
+      "kind": "global",
+      "name": "decorate",
+      "module": null,
+      "moduleIsPackage": false,
+      "importedFrom": null,
+      "specifier": null,
+      "via": [],
+      "reason": null
+     },
+     "arguments": [],
+     "decoratorLine": 11,
+     "decoratorCol": 1,
+     "declarationLine": 11,
+     "declarationCol": 26
+    }
+   ],
+   "members": [
+    {
+     "ordinal": 0,
+     "kind": "class",
+     "name": "Box",
+     "className": null,
+     "visibility": null,
+     "line": 6,
+     "col": 22,
+     "classLine": null,
+     "classCol": null
+    },
+    {
+     "ordinal": 1,
+     "kind": "method",
+     "name": "method",
+     "className": "Box",
+     "visibility": "public",
+     "line": 8,
+     "col": 3,
+     "classLine": 6,
+     "classCol": 22
+    },
+    {
+     "ordinal": 2,
+     "kind": "method",
+     "name": "other",
+     "className": "Box",
+     "visibility": "public",
+     "line": 9,
+     "col": 3,
+     "classLine": 6,
+     "classCol": 22
+    },
+    {
+     "ordinal": 3,
+     "kind": "class",
+     "name": "Local",
+     "className": null,
+     "visibility": null,
+     "line": 9,
+     "col": 19,
+     "classLine": null,
+     "classCol": null
+    },
+    {
+     "ordinal": 4,
+     "kind": "method",
+     "name": "run",
+     "className": "Local",
+     "visibility": "public",
+     "line": 9,
+     "col": 27,
+     "classLine": 9,
+     "classCol": 19
+    },
+    {
+     "ordinal": 5,
+     "kind": "class",
+     "name": "Decorated",
+     "className": null,
+     "visibility": null,
+     "line": 11,
+     "col": 26,
+     "classLine": null,
+     "classCol": null
+    },
+    {
+     "ordinal": 6,
+     "kind": "method",
+     "name": "m",
+     "className": "Decorated",
+     "visibility": "public",
+     "line": 11,
+     "col": 38,
+     "classLine": 11,
+     "classCol": 26
+    },
+    {
+     "ordinal": 7,
+     "kind": "class",
+     "name": "Base",
+     "className": null,
+     "visibility": null,
+     "line": 14,
+     "col": 7,
+     "classLine": null,
+     "classCol": null
+    }
+   ],
+   "parseError": null
+  }
+ },
+ "javascript": {
+  "nodes": [
+   {
+    "id": "<root>/a.js:a:0",
+    "name": "a",
+    "type": "function",
+    "lang": "javascript",
+    "path": "<root>/a.js",
+    "folder": "",
+    "startLine": 0,
+    "endLine": 0,
+    "startCol": 9,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.js:b:1",
+    "name": "b",
+    "type": "function",
+    "lang": "javascript",
+    "path": "<root>/a.js",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 1,
+    "startCol": 9,
+    "isExported": false,
+    "reactEligible": true
+   },
+   {
+    "id": "<root>/a.js:c:2",
+    "name": "c",
+    "type": "function",
+    "lang": "javascript",
+    "path": "<root>/a.js",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 6,
+    "isExported": false,
+    "reactEligible": true
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/a.js:a:0",
+    "targetId": "<root>/a.js:b:1",
+    "typeRelation": "CALLS",
+    "sourceLine": 0
+   },
+   {
+    "sourceId": "<root>/a.js:a:0",
+    "targetId": "<root>/a.js:a:0",
+    "typeRelation": "CALLS",
+    "sourceLine": 0
+   },
+   {
+    "sourceId": "<root>/a.js:b:1",
+    "targetId": "@@external:f",
+    "typeRelation": "CALLS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/a.js:c:2",
+    "targetId": "<root>/a.js:a:0",
+    "typeRelation": "CALLS",
+    "sourceLine": 2
+   }
+  ],
+  "decorators": {
+   "applications": [],
+   "members": [],
+   "parseError": null
+  }
+ },
+ "python": {
+  "nodes": [
+   {
+    "id": "<root>/a.py:top:2",
+    "name": "top",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 5,
+    "startCol": 4,
+    "isExported": true,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:nested:3",
+    "name": "nested",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 4,
+    "startCol": 8,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:decorated:8",
+    "name": "decorated",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 9,
+    "startCol": 4,
+    "isExported": true,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:K:11",
+    "name": "K",
+    "type": "class",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 11,
+    "endLine": 19,
+    "startCol": 6,
+    "isExported": true,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:s:13",
+    "name": "s",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 13,
+    "endLine": 14,
+    "startCol": 8,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:m:15",
+    "name": "m",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 15,
+    "endLine": 19,
+    "startCol": 8,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:Inner:16",
+    "name": "Inner",
+    "type": "class",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 16,
+    "endLine": 18,
+    "startCol": 14,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:q:17",
+    "name": "q",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 17,
+    "endLine": 18,
+    "startCol": 16,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:Base:21",
+    "name": "Base",
+    "type": "class",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 21,
+    "endLine": 21,
+    "startCol": 6,
+    "isExported": true,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.py:helper:22",
+    "name": "helper",
+    "type": "function",
+    "lang": "python",
+    "path": "<root>/a.py",
+    "folder": "",
+    "startLine": 22,
+    "endLine": 22,
+    "startCol": 4,
+    "isExported": true,
+    "reactEligible": false
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/a.py:nested:3",
+    "targetId": "<root>/a.py:helper:22",
+    "typeRelation": "CALLS",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/a.py:top:2",
+    "targetId": "<root>/a.py:nested:3",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.py:decorated:8",
+    "targetId": "<root>/a.py:top:2",
+    "typeRelation": "CALLS",
+    "sourceLine": 9
+   },
+   {
+    "sourceId": "<root>/a.py:K:11",
+    "targetId": "<root>/a.py:Base:21",
+    "typeRelation": "INHERITS",
+    "sourceLine": 11
+   },
+   {
+    "sourceId": "<root>/a.py:K:11",
+    "targetId": "<root>/a.py:Base:21",
+    "typeRelation": "REFERENCES",
+    "sourceLine": 11
+   },
+   {
+    "sourceId": "<root>/a.py:s:13",
+    "targetId": "<root>/a.py:top:2",
+    "typeRelation": "CALLS",
+    "sourceLine": 14
+   },
+   {
+    "sourceId": "<root>/a.py:q:17",
+    "targetId": "<root>/a.py:helper:22",
+    "typeRelation": "CALLS",
+    "sourceLine": 18
+   },
+   {
+    "sourceId": "<root>/a.py:m:15",
+    "targetId": "@@external:self",
+    "typeRelation": "USES",
+    "sourceLine": 19
+   },
+   {
+    "sourceId": "<root>/a.py:m:15",
+    "targetId": "<root>/a.py:s:13",
+    "typeRelation": "CALLS",
+    "sourceLine": 19
+   }
+  ],
+  "decorators": null
+ },
+ "rust": {
+  "nodes": [
+   {
+    "id": "<root>/a.rs:deep:1",
+    "name": "deep",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 1,
+    "startCol": 11,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:local:1",
+    "name": "local",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 1,
+    "startCol": 23,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:S:3",
+    "name": "S",
+    "type": "class",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 3,
+    "startCol": 7,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:T:4",
+    "name": "T",
+    "type": "interface",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 4,
+    "endLine": 4,
+    "startCol": 6,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:t:5",
+    "name": "t",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 5,
+    "endLine": 5,
+    "startCol": 18,
+    "isExported": false,
+    "owner": "S,T",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:u:6",
+    "name": "u",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 6,
+    "endLine": 6,
+    "startCol": 12,
+    "isExported": false,
+    "owner": "S",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:v:6",
+    "name": "v",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 6,
+    "endLine": 6,
+    "startCol": 39,
+    "isExported": false,
+    "owner": "S",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:helper:7",
+    "name": "helper",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 7,
+    "endLine": 7,
+    "startCol": 3,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.rs:main:8",
+    "name": "main",
+    "type": "function",
+    "lang": "rust",
+    "path": "<root>/a.rs",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 3,
+    "isExported": false,
+    "reactEligible": false
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/a.rs:local:1",
+    "targetId": "<root>/a.rs:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/a.rs:deep:1",
+    "targetId": "<root>/a.rs:local:1",
+    "typeRelation": "CALLS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/a.rs:S:3",
+    "targetId": "<root>/a.rs:S:3",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/a.rs:T:4",
+    "targetId": "<root>/a.rs:T:4",
+    "typeRelation": "USES",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/a.rs:t:5",
+    "targetId": "<root>/a.rs:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.rs:t:5",
+    "targetId": "<root>/a.rs:u:6",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.rs:u:6",
+    "targetId": "<root>/a.rs:deep:1",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.rs:v:6",
+    "targetId": "<root>/a.rs:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.rs:v:6",
+    "targetId": "@@external:c",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.rs:main:8",
+    "targetId": "@@qualified:[\"module\",\"S\",\"v\"]",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.rs:main:8",
+    "targetId": "<root>/a.rs:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   }
+  ],
+  "decorators": null
+ },
+ "go": {
+  "nodes": [
+   {
+    "id": "<root>/a.go:S:2",
+    "name": "S",
+    "type": "class",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 5,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.go:I:3",
+    "name": "I",
+    "type": "interface",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 3,
+    "startCol": 5,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.go:M:5",
+    "name": "M",
+    "type": "method",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 5,
+    "endLine": 5,
+    "startCol": 11,
+    "isExported": false,
+    "owner": "S",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.go:N:6",
+    "name": "N",
+    "type": "method",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 6,
+    "endLine": 6,
+    "startCol": 11,
+    "isExported": false,
+    "owner": "S",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.go:helper:7",
+    "name": "helper",
+    "type": "function",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 7,
+    "endLine": 7,
+    "startCol": 5,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/a.go:main:8",
+    "name": "main",
+    "type": "function",
+    "lang": "go",
+    "path": "<root>/a.go",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 5,
+    "isExported": false,
+    "reactEligible": false
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/a.go:S:2",
+    "targetId": "<root>/a.go:S:2",
+    "typeRelation": "USES",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/a.go:I:3",
+    "targetId": "<root>/a.go:I:3",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/a.go:M:5",
+    "targetId": "<root>/a.go:S:2",
+    "typeRelation": "USES",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.go:M:5",
+    "targetId": "<root>/a.go:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.go:M:5",
+    "targetId": "<root>/a.go:N:6",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/a.go:N:6",
+    "targetId": "<root>/a.go:S:2",
+    "typeRelation": "USES",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.go:N:6",
+    "targetId": "<root>/a.go:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.go:N:6",
+    "targetId": "@@external:f",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/a.go:main:8",
+    "targetId": "<root>/a.go:S:2",
+    "typeRelation": "USES",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.go:main:8",
+    "targetId": "<root>/a.go:M:5",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/a.go:main:8",
+    "targetId": "<root>/a.go:helper:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 8
+   }
+  ],
+  "decorators": null
+ },
+ "java": {
+  "nodes": [
+   {
+    "id": "<root>/A.java:A:1",
+    "name": "A",
+    "type": "class",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 6,
+    "startCol": 13,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:Inner:2",
+    "name": "Inner",
+    "type": "class",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 15,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:q:2",
+    "name": "q",
+    "type": "function",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 28,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:m:3",
+    "name": "m",
+    "type": "function",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 3,
+    "startCol": 7,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:helper:4",
+    "name": "helper",
+    "type": "function",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 4,
+    "endLine": 4,
+    "startCol": 7,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:A:5",
+    "name": "A",
+    "type": "function",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 5,
+    "endLine": 5,
+    "startCol": 2,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:B:7",
+    "name": "B",
+    "type": "class",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 7,
+    "endLine": 7,
+    "startCol": 6,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:C:8",
+    "name": "C",
+    "type": "interface",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 10,
+    "isExported": false,
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.java:m:8",
+    "name": "m",
+    "type": "function",
+    "lang": "java",
+    "path": "<root>/A.java",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 19,
+    "isExported": false,
+    "reactEligible": false
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/A.java:A:1",
+    "targetId": "<root>/A.java:B:7",
+    "typeRelation": "INHERITS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.java:A:1",
+    "targetId": "<root>/A.java:B:7",
+    "typeRelation": "USES",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.java:A:1",
+    "targetId": "<root>/A.java:C:8",
+    "typeRelation": "IMPLEMENTS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.java:A:1",
+    "targetId": "<root>/A.java:C:8",
+    "typeRelation": "USES",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.java:q:2",
+    "targetId": "<root>/A.java:helper:4",
+    "typeRelation": "CALLS",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/A.java:m:3",
+    "targetId": "<root>/A.java:helper:4",
+    "typeRelation": "CALLS",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.java:m:3",
+    "targetId": "<root>/A.java:Inner:2",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.java:m:3",
+    "targetId": "<root>/A.java:q:2",
+    "typeRelation": "CALLS",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.java:m:3",
+    "targetId": "@@external:Runnable",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.java:helper:4",
+    "targetId": "<root>/A.java:m:3",
+    "typeRelation": "CALLS",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.java:A:5",
+    "targetId": "<root>/A.java:helper:4",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   }
+  ],
+  "decorators": null
+ },
+ "csharp": {
+  "nodes": [
+   {
+    "id": "<root>/A.cs:A:1",
+    "name": "A",
+    "type": "class",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 1,
+    "endLine": 9,
+    "startCol": 15,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:A:2",
+    "name": "A",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 2,
+    "endLine": 2,
+    "startCol": 11,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Inner:3",
+    "name": "Inner",
+    "type": "class",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 3,
+    "startCol": 10,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Q:3",
+    "name": "Q",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 3,
+    "endLine": 3,
+    "startCol": 23,
+    "isExported": false,
+    "owner": "N.A.Inner",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:M:4",
+    "name": "M",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 4,
+    "endLine": 4,
+    "startCol": 16,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Helper:5",
+    "name": "Helper",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 5,
+    "endLine": 5,
+    "startCol": 9,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:P:6",
+    "name": "P",
+    "type": "variable",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 6,
+    "endLine": 6,
+    "startCol": 15,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Helper2:7",
+    "name": "Helper2",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 7,
+    "endLine": 7,
+    "startCol": 16,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Helper3:8",
+    "name": "Helper3",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 8,
+    "endLine": 8,
+    "startCol": 8,
+    "isExported": false,
+    "owner": "N.A",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:B:10",
+    "name": "B",
+    "type": "class",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 10,
+    "endLine": 10,
+    "startCol": 8,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:IC:11",
+    "name": "IC",
+    "type": "interface",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 11,
+    "endLine": 11,
+    "startCol": 12,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:M:11",
+    "name": "M",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 11,
+    "endLine": 11,
+    "startCol": 22,
+    "isExported": false,
+    "owner": "N.IC",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:S:12",
+    "name": "S",
+    "type": "class",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 12,
+    "endLine": 12,
+    "startCol": 9,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:X:12",
+    "name": "X",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 12,
+    "endLine": 12,
+    "startCol": 18,
+    "isExported": false,
+    "owner": "N.S",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:R:13",
+    "name": "R",
+    "type": "class",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 13,
+    "endLine": 13,
+    "startCol": 9,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:Y:13",
+    "name": "Y",
+    "type": "function",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 13,
+    "endLine": 13,
+    "startCol": 24,
+    "isExported": false,
+    "owner": "N.R",
+    "reactEligible": false
+   },
+   {
+    "id": "<root>/A.cs:E:14",
+    "name": "E",
+    "type": "type",
+    "lang": "csharp",
+    "path": "<root>/A.cs",
+    "folder": "",
+    "startLine": 14,
+    "endLine": 14,
+    "startCol": 7,
+    "isExported": false,
+    "owner": "N",
+    "reactEligible": false
+   }
+  ],
+  "edges": [
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:A:1",
+    "typeRelation": "USES",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:B:10",
+    "typeRelation": "INHERITS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:B:10",
+    "typeRelation": "IMPLEMENTS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:B:10",
+    "typeRelation": "USES",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:IC:11",
+    "typeRelation": "INHERITS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:IC:11",
+    "typeRelation": "IMPLEMENTS",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:1",
+    "targetId": "<root>/A.cs:IC:11",
+    "typeRelation": "USES",
+    "sourceLine": 1
+   },
+   {
+    "sourceId": "<root>/A.cs:A:2",
+    "targetId": "<root>/A.cs:A:1",
+    "typeRelation": "USES",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/A.cs:A:2",
+    "targetId": "<root>/A.cs:Helper:5",
+    "typeRelation": "CALLS",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/A.cs:A:2",
+    "targetId": "<root>/A.cs:Helper:5",
+    "typeRelation": "USES",
+    "sourceLine": 2
+   },
+   {
+    "sourceId": "<root>/A.cs:Inner:3",
+    "targetId": "<root>/A.cs:Inner:3",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.cs:Q:3",
+    "targetId": "<root>/A.cs:Q:3",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.cs:Q:3",
+    "targetId": "<root>/A.cs:Helper2:7",
+    "typeRelation": "CALLS",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.cs:Q:3",
+    "targetId": "<root>/A.cs:Helper2:7",
+    "typeRelation": "USES",
+    "sourceLine": 3
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "USES",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "<root>/A.cs:Helper:5",
+    "typeRelation": "CALLS",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "<root>/A.cs:Helper:5",
+    "typeRelation": "USES",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "@@external:Local",
+    "typeRelation": "USES",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "@@external:Local",
+    "typeRelation": "CALLS",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:M:4",
+    "targetId": "<root>/A.cs:Inner:3",
+    "typeRelation": "USES",
+    "sourceLine": 4
+   },
+   {
+    "sourceId": "<root>/A.cs:Helper:5",
+    "targetId": "<root>/A.cs:Helper:5",
+    "typeRelation": "USES",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/A.cs:Helper:5",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "CALLS",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/A.cs:Helper:5",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "USES",
+    "sourceLine": 5
+   },
+   {
+    "sourceId": "<root>/A.cs:P:6",
+    "targetId": "<root>/A.cs:P:6",
+    "typeRelation": "USES",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/A.cs:P:6",
+    "targetId": "<root>/A.cs:Helper3:8",
+    "typeRelation": "CALLS",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/A.cs:P:6",
+    "targetId": "<root>/A.cs:Helper3:8",
+    "typeRelation": "USES",
+    "sourceLine": 6
+   },
+   {
+    "sourceId": "<root>/A.cs:Helper2:7",
+    "targetId": "<root>/A.cs:Helper2:7",
+    "typeRelation": "USES",
+    "sourceLine": 7
+   },
+   {
+    "sourceId": "<root>/A.cs:Helper3:8",
+    "targetId": "<root>/A.cs:Helper3:8",
+    "typeRelation": "USES",
+    "sourceLine": 8
+   },
+   {
+    "sourceId": "<root>/A.cs:B:10",
+    "targetId": "<root>/A.cs:B:10",
+    "typeRelation": "USES",
+    "sourceLine": 10
+   },
+   {
+    "sourceId": "<root>/A.cs:IC:11",
+    "targetId": "<root>/A.cs:IC:11",
+    "typeRelation": "USES",
+    "sourceLine": 11
+   },
+   {
+    "sourceId": "<root>/A.cs:M:11",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "USES",
+    "sourceLine": 11
+   },
+   {
+    "sourceId": "<root>/A.cs:S:12",
+    "targetId": "<root>/A.cs:S:12",
+    "typeRelation": "USES",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:X:12",
+    "targetId": "<root>/A.cs:X:12",
+    "typeRelation": "USES",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:X:12",
+    "targetId": "@@external:a",
+    "typeRelation": "USES",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:X:12",
+    "targetId": "<root>/A.cs:A:1",
+    "typeRelation": "USES",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:X:12",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "CALLS",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:X:12",
+    "targetId": "<root>/A.cs:M:4",
+    "typeRelation": "USES",
+    "sourceLine": 12
+   },
+   {
+    "sourceId": "<root>/A.cs:R:13",
+    "targetId": "<root>/A.cs:R:13",
+    "typeRelation": "USES",
+    "sourceLine": 13
+   },
+   {
+    "sourceId": "<root>/A.cs:R:13",
+    "targetId": "<root>/A.cs:X:12",
+    "typeRelation": "USES",
+    "sourceLine": 13
+   },
+   {
+    "sourceId": "<root>/A.cs:Y:13",
+    "targetId": "<root>/A.cs:Y:13",
+    "typeRelation": "USES",
+    "sourceLine": 13
+   },
+   {
+    "sourceId": "<root>/A.cs:Y:13",
+    "targetId": "<root>/A.cs:X:12",
+    "typeRelation": "USES",
+    "sourceLine": 13
+   },
+   {
+    "sourceId": "<root>/A.cs:E:14",
+    "targetId": "<root>/A.cs:E:14",
+    "typeRelation": "USES",
+    "sourceLine": 14
+   },
+   {
+    "sourceId": "<root>/A.cs:E:14",
+    "targetId": "@@external:One",
+    "typeRelation": "USES",
+    "sourceLine": 14
+   }
+  ],
+  "decorators": null
+ }
+}

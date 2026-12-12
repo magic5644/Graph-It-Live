@@ -113,12 +113,9 @@ describe("decorator capture in the shared TS/JS query", () => {
     expect(vue.decorators).toBeNull();
   });
 
-  it("keeps nodes and edges and reports why decorators are incomplete", async () => {
-    const large = await withPattern.extractSource(normalizePath(path.join(roots[0], "large.ts")), "typescript", `${DECORATED}\n// ${"x".repeat(2 * 1024 * 1024)}`);
+  it("keeps nodes and edges and reports why decorators are incomplete (a file over the extractor source bound is refused before: ExtractLimits.test.ts)", async () => {
     const broken = await withPattern.extractSource(normalizePath(path.join(roots[0], "broken.ts")), "typescript", "@D() class A {}\nconst = ;");
 
-    expect(large.decorators).toEqual({ applications: [], members: [], parseError: "file larger than 2 MB; decorators not extracted" });
-    expect(large.nodes.length).toBeGreaterThan(0);
     expect(broken.decorators?.parseError).toBe("syntax error at line 2");
     expect(broken.decorators?.applications).toHaveLength(1);
   });
