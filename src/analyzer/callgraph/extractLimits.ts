@@ -52,3 +52,11 @@ export function assertTreeDepth(tree: Tree, filePath: string, rootDir: string): 
 export function assertCaptureCount(count: number, filePath: string, rootDir: string): void {
   if (count > MAX_EXTRACT_CAPTURES) throw extractLimitError("file captures", count, MAX_EXTRACT_CAPTURES, "", filePath, rootDir);
 }
+
+/** A grammar or its query could not be loaded: the extraction never ran. The message names no path (WASM paths are in `cause`). */
+export class LanguageUnavailableError extends Error {
+  constructor(grammar: string, cause: unknown) {
+    super(`Language unavailable: ${grammar}`, { cause });
+    this.name = "LanguageUnavailableError";
+  }
+}

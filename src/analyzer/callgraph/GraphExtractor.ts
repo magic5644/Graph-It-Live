@@ -50,7 +50,7 @@ import { definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFold
 import { enclosingType, methodOwner, objectType, TYPE_SCOPES, type ScopeTypes } from "./receiverTypes";
 import { EnclosingDefinitions } from "./enclosingDefinitions";
 import { parentOf } from "./parentOf";
-import { assertCaptureCount, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError } from "./extractLimits";
+import { assertCaptureCount, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError, LanguageUnavailableError } from "./extractLimits";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -508,6 +508,17 @@ export class GraphExtractor {
     const source = await this.readBounded(filePath);
     return this.extractSource(filePath, lang, source, reads);
   }
+  /** The parser of a grammar; a WASM that cannot be loaded is a `LanguageUnavailableError` (no path in its message). */
+  private async loadParser(grammar: Grammar, treeSitterWasmPath: string, langWasmPath: string) {
+    try {
+      const factory = WasmParserFactory.getInstance();
+      await factory.init(treeSitterWasmPath);
+      return await factory.getParser(grammar, langWasmPath);
+    } catch (error) {
+      throw new LanguageUnavailableError(grammar, error);
+    }
+  }
+
   /** The file as text: a regular file (a FIFO would block the read) at most `MAX_EXTRACT_SOURCE_BYTES`, checked before and after the read. */
   private async readBounded(filePath: string): Promise<string> {
     const stat = await fs.stat(filePath);
@@ -560,13 +571,10 @@ export class GraphExtractor {
     }
 
     // Initialize WASM parser factory
-    const factory = WasmParserFactory.getInstance();
-    await factory.init(treeSitterWasmPath);
-
-    const parser = await factory.getParser(grammar, langWasmPath);
+    const parser = await this.loadParser(grammar, treeSitterWasmPath, langWasmPath);
     const language = parser.language;
     if (!language) {
-      throw new Error(`Language not loaded for ${grammar}`);
+      throw new LanguageUnavailableError(grammar, new Error("language not loaded"));
     }
 
     // Parse the source
@@ -684,7 +692,7 @@ export class GraphExtractor {
       query = new Query(language, querySrc);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Failed to parse Tree-sitter query for ${grammar}: ${msg}`, { cause: err });
+      throw new LanguageUnavailableError(grammar, new Error(`Failed to parse Tree-sitter query for ${grammar}: ${msg}`, { cause: err }));
     }
     this.compiledQueryCache.set(key, query);
     return query;
@@ -856,7 +864,7 @@ export class GraphExtractor {
 
   /**
    * Load the Tree-sitter query source for the given grammar (its query files, concatenated).
-   * Empty string if a file is not found or the files are empty.
+   * Empty string if the files are empty; a file that cannot be read is a `LanguageUnavailableError`, never an empty result.
    */
   private async loadQuerySource(grammar: Grammar): Promise<string> {
     const files = queryFilesOf(grammar);
@@ -871,8 +879,7 @@ export class GraphExtractor {
       return src;
     } catch (err) {
       getLogger('GraphExtractor').error(`Query file not found: ${queryPaths.join(", ")}`, err);
-      this.querySourceCache.set(key, "");
-      return "";
+      throw new LanguageUnavailableError(grammar, err);
     }
   }
 

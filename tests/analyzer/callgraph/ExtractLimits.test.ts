@@ -7,7 +7,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { extractionFailure, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
-import { MAX_AST_DEPTH, MAX_EXTRACT_CAPTURES, MAX_EXTRACT_SOURCE_BYTES, treeDepth } from "@/analyzer/callgraph/extractLimits";
+import { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
+import { LanguageUnavailableError, MAX_AST_DEPTH, MAX_EXTRACT_CAPTURES, MAX_EXTRACT_SOURCE_BYTES, treeDepth } from "@/analyzer/callgraph/extractLimits";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { createTreeSitterHarness } from "./treeSitterHarness";
@@ -195,6 +196,15 @@ describe("extractor bounds", () => {
       const message = await limitMessage(extract("more.cs", "csharp", `class A { void M(){${"G();".repeat(MAX_EXTRACT_CAPTURES / 2 + 1)}} }`));
       expect(message).toMatch(/^Analysis limit exceeded: file captures \(\d+ > 100000\) in more\.cs$/);
     }, 60_000);
+  });
+
+  describe("language unavailable", () => {
+    it("is a typed error without a path when the query or the grammar cannot be loaded", async () => {
+      const broken = new GraphExtractor({ extensionPath: path.join(harness.root, "nowhere"), workspaceRoot: harness.root });
+      const error = await broken.extractSource(path.join(harness.root, "a.cs"), "csharp", "class A {}").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(LanguageUnavailableError);
+      expect((error as Error).message).toBe("Language unavailable: csharp");
+    });
   });
 
   describe("index failures", () => {
