@@ -1466,7 +1466,10 @@ export class SpiderSymbolService {
     // An export-less file (main.ts) or one written to run as a program (`if __name__ == "__main__"`) is most often an
     // entry point no manifest declares: it is listed but keeps what it imports alive, or a whole application would follow it.
     // A file something may still load (a computed import reaches it, a deploy manifest names it) starts none either.
-    const certain = (file: UnreferencedFile): boolean => file.exports > 0 && file.reasons.every((reason) => reason === 'no-importer' || reason === 'test-only-use');
+    // A C# type is reached by convention (DI registration, reflection, extension methods) that type-name binding does not see:
+    // listed, but never the start of a cascade.
+    const certain = (file: UnreferencedFile): boolean => file.exports > 0 && !CSHARP_FILE.test(file.filePath)
+      && file.reasons.every((reason) => reason === 'no-importer' || reason === 'test-only-use');
     const dead = new Set<string>();
     await mapWithConcurrency(direct.filter(certain), DEAD_CODE_SCAN_CONCURRENCY, async ({ filePath }) => {
       if (!runsAsProgram(await this.fileReader.readFile(filePath))) dead.add(filePath);
