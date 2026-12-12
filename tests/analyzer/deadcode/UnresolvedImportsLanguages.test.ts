@@ -77,6 +77,18 @@ describe("unresolved imports in other languages (#774)", () => {
     expect((await scanUnreferencedFiles(spider, root, {})).scannedFiles).toBeGreaterThan(0);
   }, 60_000);
 
+  it("Java: a class nothing imports is listed but starts no cascade, name binding misses DI and reflection (#912)", async () => {
+    const { spider, root } = await workspace({
+      "pom.xml": "<project></project>\n",
+      "src/main/java/com/acme/app/Entry.java": "package com.acme.app;\n\nimport com.acme.app.Helper;\n\npublic class Entry { Helper h; }\n",
+      "src/main/java/com/acme/app/Helper.java": "package com.acme.app;\n\npublic class Helper {}\n",
+    });
+
+    const listed = (await scanUnreferencedFiles(spider, root, {})).unreferencedFiles.map((file) => file.relativePath);
+    expect(listed).toEqual(expect.arrayContaining(["src/main/java/com/acme/app/Entry.java"]));
+    expect(listed).not.toContain("src/main/java/com/acme/app/Helper.java");
+  }, 60_000);
+
   it("Java: a class of a package the source root holds, never the JDK, wildcards or other libraries", async () => {
     const { report } = await workspace({
       "pom.xml": "<project></project>\n",
