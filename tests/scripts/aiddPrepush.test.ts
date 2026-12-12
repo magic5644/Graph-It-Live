@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, coverageFailures, gateThreshold, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('gateThreshold', () => {
   it('reads fail-on-risk from the workflow, quoted or not', () => {
@@ -40,6 +40,28 @@ describe('coverageFailures', () => {
   it('skips a worker-thread entry file, whose coverage the test process cannot see, but still checks the others', () => {
     const worker = { '/repo/src/analyzer/ast/AstWorker.ts': { lines: { pct: 0 } }, ...summary };
     expect(coverageFailures(worker, ['src/analyzer/ast/AstWorker.ts', 'src/analyzer/IndexerWorker.ts', 'src/a/low.ts'])).toEqual(['src/a/low.ts: 70.82 % lines']);
+  });
+});
+
+describe('bidiLines', () => {
+  // Raw characters built at run time, so this file does not itself hold what the check looks for.
+  const rlo = String.fromCodePoint(0x202e);
+  const lri = String.fromCodePoint(0x2066);
+  const diff = [
+    '+++ b/src/a.ts',
+    '@@ -1,0 +1,4 @@',
+    `+const name = "${rlo}cod.exe";`,
+    String.raw`+const escaped = "\u202Ecod.exe";`,
+    '-const removed = "' + lri + '";',
+    `+// ${lri}isolate`,
+  ].join('\n');
+
+  it('names each added line with a raw bidirectional control, not its escape or a removed line', () => {
+    expect(bidiLines(diff)).toEqual(['src/a.ts:1', 'src/a.ts:3']);
+  });
+
+  it('is empty for a diff without one', () => {
+    expect(bidiLines('+++ b/src/a.ts\n@@ -1,0 +1 @@\n+const plain = "abc";')).toEqual([]);
   });
 });
 
