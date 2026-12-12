@@ -337,6 +337,39 @@ describe('GraphContextRetriever golden modes', () => {
     ]);
   });
 
+  it('names only the error code of another failure, never its message, and caps the list (#912)', async () => {
+    const ids = Array.from({ length: 25 }, (_, index) => `symbol:src/T${index}.cs:Logger${index}:1`);
+    const failSnapshot: GraphContextSnapshot = {
+      revision: 'fail',
+      fresh: true,
+      nodes: ids.map((id, index) => node(id, 'symbol', `Logger${index}`, `src/T${index}.cs`, 1)),
+      edges: [],
+    };
+    let call = 0;
+    const failRetriever = new GraphContextRetriever({
+      snapshotProvider: { buildSnapshot: async () => failSnapshot },
+      dependentsProvider: {
+        findReferencingFiles: async () => [],
+        getSymbolDependents: async () => {
+          call += 1;
+          throw call % 2 === 0
+            ? new SpiderError('File too large: /Users/someone/secret/T.cs', SpiderErrorCode.FILE_TOO_LARGE)
+            : new Error("ENOENT: no such file or directory, open '/Users/someone/secret/T.cs'");
+        },
+      },
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    const response = await failRetriever.retrieve({ seeds: ids.map(id => ({ id })), mode: 'impact', maxNodes: 25 });
+
+    expect(response.limitations).toHaveLength(21);
+    expect(response.limitations?.at(-1)).toMatch(/^\+\d+ more$/);
+    expect(response.limitations?.join('\n')).not.toContain('/Users/someone');
+    expect(response.limitations).toEqual(expect.arrayContaining([
+      expect.stringMatching(/not loaded: lookup failed \((FILE_TOO_LARGE|error)\)$/),
+    ]));
+  });
+
   it('prioritizes implementations, runtime callers, and tests for an interface refactor', async () => {
     const response = await retriever.retrieve({
       question: 'What must change if I refactor the AuthGateway interface?',
