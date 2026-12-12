@@ -21,6 +21,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { MAX_CALLGRAPH_BYTES, readCacheFile, refusalMessage, refusalOf } from "../cache/cacheRead";
 import { getLogger } from "../../shared/logger";
+import { SpiderError, SpiderErrorCode } from "../types";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
@@ -75,17 +76,21 @@ export interface IndexedCallGraphFile {
 }
 
 /** Why a file is not indexed: a fixed vocabulary, never an error message (it may hold paths or source text). */
-export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large";
+export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large" | "limit exceeded";
 
-/** Why an extraction failed: a file system error (`ENOENT`, `EACCES`, …) is a read failure, anything else the extractor's. */
+/**
+ * Why an extraction failed: a bound of bounded work per file (source size, nesting, captures) is `limit exceeded`,
+ * a file system error (`ENOENT`, `EACCES`, …) a read failure, anything else the extractor's.
+ */
 export function extractionFailure(error: unknown): IndexErrorReason {
+  if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) return "limit exceeded";
   const code = (error as NodeJS.ErrnoException | null)?.code;
   return typeof code === "string" && /^E[A-Z]+$/.test(code) ? "read failed" : "extraction failed";
 }
 
-/** Decorators are listed for TS/JS files only: their failures are recorded, other languages keep the plain skip. */
-export function recordsIndexFailures(lang: SupportedLang): boolean {
-  return lang === "typescript" || lang === "javascript";
+/** Every language records why a file is not indexed: a silent skip would leave a `.cs` file missing with no word said. */
+export function recordsIndexFailures(_lang: SupportedLang): boolean {
+  return true;
 }
 
 /** Complete read-only view of the call graph index. */

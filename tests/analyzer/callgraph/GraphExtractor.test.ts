@@ -7,6 +7,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // ---------------------------------------------------------------------------
 let mockCapturesResult: Array<{ name: string; node: object }> = [];
 const mockTreeDelete = vi.hoisted(() => vi.fn());
+/** A tree with no children: the extractor's depth pass reads it with a cursor. */
+const mockTree = vi.hoisted(() => () => ({
+  rootNode: { namedChildren: [] },
+  delete: mockTreeDelete,
+  walk: () => ({ gotoFirstChild: () => false, gotoNextSibling: () => false, gotoParent: () => false, delete: () => undefined }),
+}));
+/**
+ * Gives the plain-object nodes of a test the identity and byte span of a real node (`id`, `startIndex`, `endIndex`),
+ * derived from their row and column, since the enclosing-definition lookup reads spans, not parents.
+ */
+const withSpans = vi.hoisted(() => {
+  const seen = new WeakSet<object>();
+  let next = 0;
+  const span = (node: any) => {
+    if (!node || seen.has(node)) return;
+    seen.add(node);
+    node.id = ++next;
+    node.startIndex = node.startPosition.row * 1000 + node.startPosition.column;
+    node.endIndex = node.endPosition.row * 1000 + node.endPosition.column;
+    span(node.parent);
+  };
+  return (captures: Array<{ name: string; node: object }>) => { captures.forEach(({ node }) => span(node)); return captures; };
+});
 
 // ---------------------------------------------------------------------------
 // Mock web-tree-sitter
@@ -16,7 +39,7 @@ const mockTreeDelete = vi.hoisted(() => vi.fn());
 vi.mock("web-tree-sitter", () => {
   class MockQuery {
     captures(_rootNode: unknown) {
-      return mockCapturesResult;
+      return withSpans(mockCapturesResult);
     }
     delete = vi.fn();
   }
@@ -28,7 +51,7 @@ vi.mock("web-tree-sitter", () => {
     };
     language: object = { __isMockLanguage: true };
     setLanguage = vi.fn();
-    parse = vi.fn().mockReturnValue({ rootNode: { namedChildren: [] }, delete: mockTreeDelete });
+    parse = vi.fn().mockImplementation(mockTree);
     getLanguage = vi.fn();
     reset = vi.fn();
     delete = vi.fn();
@@ -52,7 +75,7 @@ vi.mock("@/analyzer/languages/WasmParserFactory", () => ({
       init: vi.fn().mockResolvedValue(undefined),
       getParser: vi.fn().mockResolvedValue({
         language: { __isMockLanguage: true },
-        parse: vi.fn().mockReturnValue({ rootNode: { namedChildren: [] }, delete: mockTreeDelete }),
+        parse: vi.fn().mockImplementation(mockTree),
         setLanguage: vi.fn(),
       }),
     }),
@@ -67,6 +90,7 @@ vi.mock("@/analyzer/languages/WasmParserFactory", () => ({
 vi.mock("node:fs/promises", () => ({
   default: {
     readFile: vi.fn(),
+    stat: vi.fn(),
   },
 }));
 
@@ -139,6 +163,7 @@ describe("GraphExtractor", () => {
     mockCapturesResult = [];
     extractor = new GraphExtractor(defaultConfig);
     setupFsMock("// default source", "(identifier) @def.function");
+    vi.mocked(fs.stat).mockResolvedValue({ isFile: () => true, size: 10 } as Awaited<ReturnType<typeof fs.stat>>);
   });
 
   afterEach(() => {

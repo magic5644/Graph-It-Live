@@ -48,6 +48,9 @@ import { fileReturns, type FileReturns } from "./returnedTypes";
 import { extractGraphQL } from "./graphqlExtractor";
 import { definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFolder } from "./qualifiedCalls";
 import { enclosingType, methodOwner, objectType, TYPE_SCOPES, type ScopeTypes } from "./receiverTypes";
+import { EnclosingDefinitions } from "./enclosingDefinitions";
+import { parentOf } from "./parentOf";
+import { assertCaptureCount, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError } from "./extractLimits";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -183,7 +186,7 @@ const MEMBER_ACCESS_PARENT_TYPES = new Set([
 ]);
 
 function isMemberAccessCapture(node: TreeNode): boolean {
-  return MEMBER_ACCESS_PARENT_TYPES.has(node.parent?.type ?? "");
+  return MEMBER_ACCESS_PARENT_TYPES.has(parentOf(node)?.type ?? "");
 }
 
 function resolveEdgeTarget(
@@ -231,7 +234,7 @@ function isSelfObject(memberType: string | undefined, object: TreeNode | null | 
 
 /** The object of `node`'s member reference (`this` in `this.save`), or undefined when `node` is no member. */
 function memberObject(node: TreeNode): TreeNode | null | undefined {
-  const member = node.parent;
+  const member = parentOf(node);
   if (member?.type === "method_reference") return member.namedChildren[0];
   const objectField = MEMBER_OBJECT_FIELD[member?.type ?? ""];
   return objectField === undefined ? undefined : member?.childForFieldName(objectField);
@@ -242,8 +245,8 @@ function memberObject(node: TreeNode): TreeNode | null | undefined {
  * (a same-name function elsewhere in the file is not one of them); every candidate for any other reference.
  */
 function ownMembers(node: TreeNode, candidates: string[] | undefined): string[] | undefined {
-  if (!candidates || candidates.length < 2 || !isSelfObject(node.parent?.type, memberObject(node))) return candidates;
-  let owner = node.parent;
+  if (!candidates || candidates.length < 2 || !isSelfObject(parentOf(node)?.type, memberObject(node))) return candidates;
+  let owner = parentOf(node);
   while (owner && !TYPE_SCOPES.has(owner.type)) owner = owner.parent;
   if (!owner) return candidates;
   const [start, end] = [owner.startPosition.row, owner.endPosition.row];
@@ -272,7 +275,7 @@ interface HomonymContext { definitions: Map<string, TreeNode>; declarations: Sco
 
 /** Type of the receiver of a member call: `this`/`self`, a variable, a type (`B.m()`) or a construction (`new B()`). */
 function receiverType(node: TreeNode, object: TreeNode, declarations: ScopeTypes): string | null {
-  if (isSelfObject(node.parent?.type, object)) return enclosingType(object);
+  if (isSelfObject(parentOf(node)?.type, object)) return enclosingType(object);
   return objectType(object, declarations);
 }
 
@@ -290,7 +293,7 @@ function homonymTargets(node: TreeNode, candidates: string[] | undefined, contex
   const object = memberObject(node) ?? undefined;
   let owner: string | null = null;
   if (object) owner = receiverType(node, object, context.declarations);
-  else if (IMPLICIT_THIS_CALLS.has(node.parent?.type ?? "")) owner = enclosingType(node);
+  else if (IMPLICIT_THIS_CALLS.has(parentOf(node)?.type ?? "")) owner = enclosingType(node);
   if (object && owner === null) return null;
   const matching = candidates.filter((id) => {
     const definition = context.definitions.get(id);
@@ -324,7 +327,7 @@ function isExactReference(
   if (importTargets.has(node.id)) return true;
   if (targetId.startsWith("@@external:") || targetNodeIds?.length !== 1) return false;
   const object = memberObject(node);
-  return object === undefined || isSelfObject(node.parent?.type, object);
+  return object === undefined || isSelfObject(parentOf(node)?.type, object);
 }
 
 /**
@@ -384,7 +387,7 @@ function isEsModule(root: TreeNode): boolean {
  */
 function bindUnimportedNames(captures: ReturnType<Query["captures"]>, importTargets: Map<number, string | null>, imported: ReadonlySet<string>): void {
   for (const { name, node } of captures) {
-    const bare = node.type === "identifier" || (node.type === "type_identifier" && node.parent?.type !== "nested_type_identifier");
+    const bare = node.type === "identifier" || (node.type === "type_identifier" && parentOf(node)?.type !== "nested_type_identifier");
     if (bare && MODULE_SCOPED_CAPTURES.has(name) && !importTargets.has(node.id) && !imported.has(node.text)) importTargets.set(node.id, LOCAL_ONLY);
   }
 }
@@ -502,9 +505,19 @@ export class GraphExtractor {
     _mtime?: number,
     reads?: DeclarationReads,
   ): Promise<ExtractionResult> {
-    const source = await fs.readFile(filePath, "utf8");
+    const source = await this.readBounded(filePath);
     return this.extractSource(filePath, lang, source, reads);
   }
+  /** The file as text: a regular file (a FIFO would block the read) at most `MAX_EXTRACT_SOURCE_BYTES`, checked before and after the read. */
+  private async readBounded(filePath: string): Promise<string> {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTSUP" });
+    if (stat.size > MAX_EXTRACT_SOURCE_BYTES) throw extractLimitError("file size", stat.size, MAX_EXTRACT_SOURCE_BYTES, " bytes", filePath, this.config.workspaceRoot);
+    const source = await fs.readFile(filePath, "utf8");
+    assertSourceSize(source, filePath, this.config.workspaceRoot);
+    return source;
+  }
+
   /**
    * `reads`: module contents and re-export resolutions shared by the files of one indexing pass (per file when absent).
    * `source` is the file as stored: a Vue/Svelte SFC is reduced here to its script blocks, positions kept.
@@ -516,6 +529,7 @@ export class GraphExtractor {
     reads?: DeclarationReads,
   ): Promise<ExtractionResult> {
     const normalizedPath = normalizePath(filePath);
+    assertSourceSize(source, normalizedPath, this.config.workspaceRoot);
     // No tree-sitter grammar ships for GraphQL: it has its own scanner.
     if (lang === "graphql") return { ...extractGraphQL(source, normalizedPath, this.computeFolder(normalizedPath)), decorators: null };
     const listsDecorators = (lang === "typescript" || lang === "javascript") && DECORATOR_FILE.test(normalizedPath);
@@ -561,9 +575,11 @@ export class GraphExtractor {
       return { nodes: [], edges: [], decorators: noDecorators("tree-sitter produced no tree") };
     }
     try {
+      assertTreeDepth(tree, normalizedPath, this.config.workspaceRoot);
       // Run query (compiled Query is cached per language — safe to reuse across files)
       const query = this.getOrCompileQuery(language, querySrc, grammar);
       const captures = query.captures(tree.rootNode);
+      assertCaptureCount(captures.length, normalizedPath, this.config.workspaceRoot);
       const calls = captures.filter(c => IMPORT_RESOLVED_CAPTURES.has(c.name)).map(c => c.node);
       // A reference can only reach an import or a name this file declares: other passed values are left out early.
       const declared = new Set(captures.filter(c => DEF_CAPTURE_NAMES.has(c.name)).map(c => c.node.text));
@@ -687,7 +703,7 @@ export class GraphExtractor {
     { jsxImportSource, template }: { jsxImportSource?: string; template?: TemplateGraph } = {},
   ): Omit<ExtractionResult, "decorators"> {
     const folder = this.computeFolder(normalizedFilePath);
-    const { nodeMap, positionToNodeId, nameToNodeIds, definitions } =
+    const { nodeMap, enclosing, nameToNodeIds, definitions } =
       this.buildNodeMap(captures, normalizedFilePath, lang, folder, source);
     const identity = analyzeReactIdentity(normalizedFilePath, source, jsxImportSource);
     for (const node of nodeMap.values()) {
@@ -696,7 +712,7 @@ export class GraphExtractor {
     }
     // Vue compiler macros are compiled away: never a call target, even of a same-named workspace function.
     const edgeCaptures = template ? captures.filter(c => c.name !== "call" || !VUE_COMPILER_MACROS.has(c.node.text)) : captures;
-    const edges = this.buildEdges(edgeCaptures, positionToNodeId, nameToNodeIds, definitions, importTargets, identity.isReact);
+    const edges = this.buildEdges(edgeCaptures, enclosing, nameToNodeIds, definitions, importTargets, identity.isReact);
     if (template) edges.push(...addTemplateGraph(template, { lang, path: normalizedFilePath, folder }, nodeMap, nameToNodeIds));
     return { nodes: [...nodeMap.values()], edges };
   }
@@ -709,7 +725,7 @@ export class GraphExtractor {
     source: string,
   ): {
     nodeMap: Map<string, CallGraphNode>;
-    positionToNodeId: Map<string, string>;
+    enclosing: EnclosingDefinitions;
     nameToNodeIds: Map<string, string[]>;
     /** Name node of each definition, read only to tell same-named methods apart. */
     definitions: Map<string, TreeNode>;
@@ -717,6 +733,7 @@ export class GraphExtractor {
     const nodeMap = new Map<string, CallGraphNode>();
     const defCaptures: Array<{ captureName: string; node: TreeNode }> = [];
     const positionToNodeId = new Map<string, string>();
+    const declarations: Array<{ node: TreeNode; key: string }> = [];
     const nameToNodeIds = new Map<string, string[]>();
     const definitions = new Map<string, TreeNode>();
 
@@ -752,23 +769,23 @@ export class GraphExtractor {
       if (returns) cgNode.returns = returns;
       nodeMap.set(nodeId, cgNode);
       definitions.set(nodeId, node);
-      // Store the containing DECLARATION node's position for AST ancestor walking.
-      // The def capture node is the *name identifier* (e.g. `foo` in `function foo()`),
-      // but findEnclosingDefinitionId walks up and compares full declaration node positions
-      // (e.g. `function_declaration` starts at the `function` keyword, not the name).
-      // Using node.parent's position ensures the walk can find a match.
+      // The def capture node is the *name identifier* (e.g. `foo` in `function foo()`); the enclosing lookup
+      // works on the containing DECLARATION node (`function_declaration` starts at the `function` keyword).
       const declNode = node.parent ?? node;
       positionToNodeId.set(positionKey(declNode), nodeId);
+      declarations.push({ node: declNode, key: positionKey(declNode) });
       const existing = nameToNodeIds.get(symbolName) ?? [];
       existing.push(nodeId);
       nameToNodeIds.set(symbolName, existing);
     }
-    return { nodeMap, positionToNodeId, nameToNodeIds, definitions };
+    // Declarations of one `row:col:type` key share the id written last, as the ancestor walk read it.
+    const enclosing = new EnclosingDefinitions(declarations.map(({ node, key }) => ({ node, nodeId: positionToNodeId.get(key) as string })));
+    return { nodeMap, enclosing, nameToNodeIds, definitions };
   }
 
   private buildEdges(
     captures: ReturnType<Query["captures"]>,
-    positionToNodeId: Map<string, string>,
+    enclosing: EnclosingDefinitions,
     nameToNodeIds: Map<string, string[]>,
     definitions: Map<string, TreeNode>,
     importTargets: Map<number, string | null>,
@@ -787,35 +804,15 @@ export class GraphExtractor {
       const targetNodeIds = REFERENCE_CAPTURES.has(capture.name) ? ownMembers(capture.node, named) : callTargets(capture, named, homonyms, importTargets);
       if (targetNodeIds === null) continue;
       const targetId = resolveEdgeTarget(capture.node, targetNodeIds, importTargets);
-      // Target first: most passed values are variables that link nowhere, and the ancestor walk below is costly.
+      // Target first: most passed values are variables that link nowhere, and the enclosing lookup below is costly.
       if (!targetId || isGuessedTarget(capture.name, capture.node, targetId, targetNodeIds, importTargets)) continue;
       const sourceLine = capture.node.startPosition.row;
-      const sourceNodeId = this.findEnclosingDefinitionId(capture.node, positionToNodeId);
+      const sourceNodeId = enclosing.find(capture.node);
       if (!sourceNodeId) continue;
 
       addEdge(seenEdges, edges, { sourceId: sourceNodeId, targetId, typeRelation: relationType, sourceLine }, capture.name === 'jsx' && reactContext);
     }
     return edges;
-  }
-
-  /**
-   * Walk up the AST from a reference node to find the nearest enclosing definition.
-   * Returns the Call Graph Node ID for that definition, or null if not inside any definition.
-   *
-   * positionToNodeId is keyed by the *declaration* node's start position and type (e.g. `function_declaration`
-   * starts at the `function` keyword), which matches the ancestor nodes encountered during the walk.
-   */
-  private findEnclosingDefinitionId(
-    refNode: TreeNode,
-    positionToNodeId: Map<string, string>,
-  ): string | null {
-    let current: TreeNode | null = refNode.parent;
-    while (current !== null) {
-      const nodeId = positionToNodeId.get(positionKey(current));
-      if (nodeId) return nodeId;
-      current = current.parent;
-    }
-    return null;
   }
 
   /**
