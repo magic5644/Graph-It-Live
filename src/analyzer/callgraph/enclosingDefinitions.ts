@@ -25,6 +25,12 @@ function isAncestor(ancestor: TreeNode, node: TreeNode): boolean {
   return false;
 }
 
+/** Outer before inner for two nodes of one range; 0 when neither contains the other. */
+function compareNesting(a: TreeNode, b: TreeNode): number {
+  if (isAncestor(a, b)) return -1;
+  return isAncestor(b, a) ? 1 : 0;
+}
+
 /**
  * The innermost definition around a reference, found from byte ranges instead of climbing `.parent`
  * (each `.parent` read costs O(depth) in web-tree-sitter, so a climb per capture is cubic in nesting).
@@ -36,8 +42,7 @@ export class EnclosingDefinitions {
   constructor(declarations: readonly DeclarationSpan[]) {
     const items = declarations.map(({ node, nodeId }) => ({ node, span: { start: node.startIndex, end: node.endIndex, treeId: node.id, nodeId, parent: -1 } }));
     // Outer first; two spans of one range (a wrapper and what it wraps) are ordered by the tree.
-    items.sort((a, b) => a.span.start - b.span.start || b.span.end - a.span.end
-      || (isAncestor(a.node, b.node) ? -1 : isAncestor(b.node, a.node) ? 1 : 0));
+    items.sort((a, b) => a.span.start - b.span.start || b.span.end - a.span.end || compareNesting(a.node, b.node));
     this.spans = items.map(item => item.span);
     const open: number[] = [];
     this.spans.forEach((span, index) => {
