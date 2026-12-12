@@ -8,7 +8,7 @@ import { Cache } from '@/analyzer/Cache';
 import type { FileReader } from '@/analyzer/FileReader';
 import type { LanguageService } from '@/analyzer/LanguageService';
 import {
-  MAX_CSHARP_EDGES_PER_FILE, MAX_DEPENDENT_FILES, MAX_PARTS_PER_TYPE, MAX_TARGET_FILES_PER_REQUEST,
+  MAX_CSHARP_EDGES_PER_FILE, MAX_DEPENDENT_FILES, MAX_PARTS_PER_TYPE, MAX_REQUEST_RETAINED_CHARS, MAX_TARGET_FILES_PER_REQUEST,
 } from '@/analyzer/languages/csharpLimits';
 import { CSharpSymbolGraph, newSymbolRequest, type CSharpSymbolDeps } from '@/analyzer/spider/SpiderCSharpSymbols';
 import { SpiderSymbolService, unsupportedSymbolSurface } from '@/analyzer/spider/SpiderSymbolService';
@@ -131,6 +131,33 @@ describe('CSharpSymbolGraph (#912)', () => {
     await first.graph.build(SRC, SRC, shared);
     const second = builder({ declared: { ...declared, [SRC]: srcSymbols }, resolutions, uses: uses.slice(400, 1001) });
     await expect(second.graph.build(SRC, SRC, shared)).rejects.toMatchObject({ code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED });
+  });
+
+  it('charges what a request keeps of its targets to one budget shared by its calls: the next target over it is a limit error', async () => {
+    // Each target lists many members under a long owner id, so a few files hold more than the budget.
+    const owner = 'P'.repeat(4000);
+    const heavy = (file: string, name: string): SymbolInfo[] => [type(file, owner), ...Array.from({ length: 2000 }, (_, i) => member(file, owner, `${name}${i}`))];
+    const targets = files(8, 'Heavy');
+    const declared = Object.fromEntries(targets.map((file, i): [string, SymbolInfo[]] => [file, heavy(file, `m${i}_`)]));
+    const resolutions = Object.fromEntries(targets.map((file, i) => [`N.H${i}`, [file]]));
+    const uses = targets.map((_, i) => ({ module: `N.H${i}`, line: 2, column: 0 }));
+    const make = (count: number) => builder({ declared: { ...declared, [SRC]: srcSymbols }, resolutions, uses: uses.slice(0, count) });
+
+    const probe = newSymbolRequest();
+    await make(1).graph.build(SRC, SRC, probe);
+    const perFile = probe.retained;
+    expect(perFile).toBeGreaterThan(0);
+    const fits = Math.floor(MAX_REQUEST_RETAINED_CHARS / perFile);
+    expect(fits).toBeLessThan(targets.length);
+
+    const within = newSymbolRequest();
+    await make(fits).graph.build(SRC, SRC, within);
+    expect(within.retained).toBeLessThanOrEqual(MAX_REQUEST_RETAINED_CHARS);
+    await expect(make(fits + 1).graph.build(SRC, SRC, newSymbolRequest())).rejects.toMatchObject({
+      code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, message: expect.stringContaining('characters kept from target files'),
+    });
+    // A second call of the same request starts from what the first one kept.
+    await expect(make(fits + 1).graph.build(SRC, SRC, within)).rejects.toMatchObject({ code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED });
   });
 
   it('reads each target once per request even when several sources use it', async () => {

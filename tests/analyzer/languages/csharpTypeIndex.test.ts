@@ -213,6 +213,8 @@ describe("C# type index: nested types and generics (S5)", { timeout: 30_000 }, (
   it("parses full names with arity keys", () => {
     expect(parseFullName("MyApp.Repo<T>")).toEqual({ scope: "MyApp", key: "Repo`1" });
     expect(parseFullName("MyApp.Map<TKey,TValue>")).toEqual({ scope: "MyApp", key: "Map`2" });
+    expect(parseFullName("MyApp.Map<TKey,List<A,B>>")).toEqual({ scope: "MyApp", key: "Map`2" });
+    expect(parseFullName("MyApp.Box<Map<A,B>>")).toEqual({ scope: "MyApp", key: "Box`1" });
     expect(parseFullName("MyApp.Outer<T>.Inner<U>")).toEqual({ scope: "MyApp.Outer`1", key: "Inner`1" });
     expect(parseFullName("User")).toEqual({ scope: "", key: "User" });
   });

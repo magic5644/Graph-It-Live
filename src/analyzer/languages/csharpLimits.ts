@@ -12,6 +12,8 @@ export const MAX_CSHARP_ID_CHARS = 4096;
 export const MAX_CSHARP_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** Distinct target files read by one request (a Symbol View scan, one `getSymbolDependents`). */
 export const MAX_TARGET_FILES_PER_REQUEST = 1000;
+/** Sum of `string.length` of what one request keeps of its target files (type keys, ids, member keys). */
+export const MAX_REQUEST_RETAINED_CHARS = 32 * 1024 * 1024;
 export const MAX_PARTS_PER_TYPE = 64;
 export const MAX_CSHARP_EDGES_PER_FILE = 10_000;
 /** Referencing files `getSymbolDependents` analyses for a C# file. */

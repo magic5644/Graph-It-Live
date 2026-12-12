@@ -2,7 +2,7 @@ import { mapWithConcurrency } from "../../shared/concurrency";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { attributeUses } from "../languages/csharpSymbolEdges";
 import {
-  MAX_CSHARP_EDGES_PER_FILE, MAX_PARTS_PER_TYPE, MAX_TARGET_FILES_PER_REQUEST, limitError,
+  MAX_CSHARP_EDGES_PER_FILE, MAX_PARTS_PER_TYPE, MAX_REQUEST_RETAINED_CHARS, MAX_TARGET_FILES_PER_REQUEST, limitError,
 } from "../languages/csharpLimits";
 import { parseFullName, type FullName } from "../languages/csharpTypeIndex";
 import type { LanguageService } from "../LanguageService";
@@ -13,21 +13,24 @@ const CONCURRENCY = 8;
 
 /** What one target file declares, as the edges of a source file read it. */
 interface TargetTypes {
-  /** `scope\0key` of the type's full name -> the type's symbol (the first of a file). */
-  types: Map<string, SymbolInfo>;
+  /** `scope\0key` of the type's full name -> the id of the type's symbol (the first of a file). */
+  types: Map<string, string>;
   /** `type id\0member name` of every listed member. */
   members: Set<string>;
 }
 
 /**
  * What one request (a Symbol View incoming scan, one `getSymbolDependents`) shares across its `getSymbolGraph` calls: the
- * declarations of each target file are read once, and at most `MAX_TARGET_FILES_PER_REQUEST` distinct files.
+ * declarations of each target file are read once, at most `MAX_TARGET_FILES_PER_REQUEST` distinct files, and what is kept
+ * of them stays under `MAX_REQUEST_RETAINED_CHARS`.
  */
 export interface SymbolRequest {
   readonly targets: Map<string, Promise<TargetTypes>>;
+  /** Characters kept so far across `targets`. */
+  retained: number;
 }
 
-export const newSymbolRequest = (): SymbolRequest => ({ targets: new Map() });
+export const newSymbolRequest = (): SymbolRequest => ({ targets: new Map(), retained: 0 });
 
 export interface CSharpSymbolDeps {
   readFile: (file: string) => Promise<string>;
@@ -43,9 +46,28 @@ const typeKey = (scope: string, key: string): string => `${scope}\0${key}`;
 
 /** The id of what a use names in one target file: the member the type declares, else the type; undefined when the file declares no such type. */
 function symbolNamed(declared: TargetTypes | undefined, name: FullName, member: string): string | undefined {
-  const type = declared?.types.get(typeKey(name.scope, name.key));
-  if (!declared || !type) return undefined;
-  return member && declared.members.has(`${type.id}\0${member}`) ? `${type.id}.${member}` : type.id;
+  const id = declared?.types.get(typeKey(name.scope, name.key));
+  if (!declared || id === undefined) return undefined;
+  return member && declared.members.has(`${id}\0${member}`) ? `${id}.${member}` : id;
+}
+
+/** Records what a target file declares that `symbolNamed` needs; returns the characters it keeps. */
+function keep(declared: TargetTypes, symbols: readonly SymbolInfo[]): number {
+  let kept = 0;
+  for (const symbol of symbols) {
+    const name = symbol.fullName ? parseFullName(symbol.fullName) : null;
+    if (name) {
+      const id = typeKey(name.scope, name.key);
+      if (declared.types.has(id)) continue;
+      declared.types.set(id, symbol.id);
+      kept += id.length + symbol.id.length;
+    } else if (symbol.parentSymbolId) {
+      const member = `${symbol.parentSymbolId}\0${symbol.name}`;
+      if (!declared.members.has(member)) kept += member.length;
+      declared.members.add(member);
+    }
+  }
+  return kept;
 }
 
 /** The symbol graph of a `.cs` file: its symbols, and one edge per (symbol, type or member it uses) to the files declaring them. */
@@ -108,12 +130,12 @@ export class CSharpSymbolGraph {
     if (request.targets.size >= MAX_TARGET_FILES_PER_REQUEST) {
       throw limitError("target files read", request.targets.size + 1, MAX_TARGET_FILES_PER_REQUEST, source, this.deps.rootDir());
     }
-    const target = this.readTarget(file);
+    const target = this.readTarget(file, source, request);
     request.targets.set(file, target);
     return target;
   }
 
-  private async readTarget(file: string): Promise<TargetTypes> {
+  private async readTarget(file: string, source: string, request: SymbolRequest): Promise<TargetTypes> {
     const declared: TargetTypes = { types: new Map(), members: new Set() };
     let content: string;
     try {
@@ -125,15 +147,12 @@ export class CSharpSymbolGraph {
     }
     const analyzed = await this.deps.analyze(file, content);
     this.assertListed(analyzed, file);
-    for (const symbol of analyzed.symbols) {
-      const name = symbol.fullName ? parseFullName(symbol.fullName) : null;
-      if (name) {
-        const id = typeKey(name.scope, name.key);
-        if (!declared.types.has(id)) declared.types.set(id, symbol);
-      } else if (symbol.parentSymbolId) {
-        declared.members.add(`${symbol.parentSymbolId}\0${symbol.name}`);
-      }
+    const kept = keep(declared, analyzed.symbols);
+    // Charged in one step (no await between the check and the update), so concurrent reads cannot overshoot together.
+    if (request.retained + kept > MAX_REQUEST_RETAINED_CHARS) {
+      throw limitError("characters kept from target files", request.retained + kept, MAX_REQUEST_RETAINED_CHARS, source, this.deps.rootDir());
     }
+    request.retained += kept;
     return declared;
   }
 }
