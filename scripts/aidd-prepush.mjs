@@ -19,6 +19,8 @@ const require = createRequire(import.meta.url);
 const { runRiskGate } = require('../.github/actions/graph-it-review-gate/riskGate.cjs');
 
 export const COVERAGE_MIN = 80;
+// Worker-thread entry files: V8 coverage of the test process never sees them, real-worker tests cover their behaviour.
+export const WORKER_ENTRIES = ['src/analyzer/ast/AstWorker.ts', 'src/analyzer/IndexerWorker.ts'];
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 // Code run on every file event or by the E2E suites: testing.md requires a green e2e-os.yml run on Linux first.
 export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\.ts$/, /^src\/analyzer\/spider\//, /[Ww]atcher[^/]*\.ts$/, /^tests\/vscode-e2e\//];
@@ -99,7 +101,7 @@ export function newIssues(headIssues, headText, baseIssues, baseText) {
 
 /** Touched source files below the coverage floor, from a vitest json-summary. */
 export function coverageFailures(summary, files) {
-  return files.flatMap((file) => {
+  return files.filter((file) => !WORKER_ENTRIES.includes(file)).flatMap((file) => {
     const entry = Object.entries(summary).find(([key]) => key.replaceAll('\\', '/').endsWith(`/${file}`));
     if (!entry) return [`${file}: no coverage (no test imports it)`];
     const pct = entry[1].lines.pct;
