@@ -269,6 +269,9 @@ const App: React.FC = () => {
     IntraFileGraph | undefined
   >(undefined);
   const [referencingFiles, setReferencingFiles] = React.useState<string[]>([]);
+  const [incomingScan, setIncomingScan] = React.useState<
+    NonNullable<SymbolGraphMessage["data"]>["incomingScan"]
+  >(undefined);
   const [lastExpandedNode, setLastExpandedNode] = React.useState<string | null>(
     null,
   );
@@ -403,6 +406,8 @@ const App: React.FC = () => {
         // Default behavior: switch to symbol mode for new drill-downs
         setViewMode("symbol");
       }
+      // Cleared on every symbolGraph message without it: no stale notice after a file switch.
+      setIncomingScan(message.data?.incomingScan);
       if (message.data) {
         setGraphData(message.data);
         if (message.data.symbolData) {
@@ -896,6 +901,26 @@ const App: React.FC = () => {
           </div>
         )}
 
+
+        {viewMode === "symbol" && incomingScan && (
+          <output
+            data-testid="incoming-scan-notice"
+            style={{
+              position: "absolute",
+              bottom: 40,
+              left: 12,
+              zIndex: 2000,
+              background: "var(--vscode-editor-background)",
+              border: "1px solid var(--vscode-widget-border)",
+              color: "var(--vscode-descriptionForeground)",
+              borderRadius: 6,
+              padding: "6px 10px",
+              fontSize: 12,
+            }}
+          >
+            {`Incoming links: scanned ${incomingScan.scanned} of ${incomingScan.total} referencing files (${incomingScan.failed} failed)`}
+          </output>
+        )}
 
         {/* Symbol List View for List Mode (dedicated mode) */}
         {viewMode === "list" && symbolData && (
