@@ -13,11 +13,13 @@ import {
 import { CSharpSymbolGraph, newSymbolRequest, type CSharpSymbolDeps } from '@/analyzer/spider/SpiderCSharpSymbols';
 import { SpiderSymbolService, unsupportedSymbolSurface } from '@/analyzer/spider/SpiderSymbolService';
 import { SymbolDependencyHelper } from '@/analyzer/SymbolDependencyHelper';
-import { SpiderErrorCode, type SpiderConfig, type SymbolInfo, type SymbolUse } from '@/analyzer/types';
+import { SpiderErrorCode, normalizePath, type SpiderConfig, type SymbolInfo, type SymbolUse } from '@/analyzer/types';
 import type { PathResolver } from '@/analyzer/utils/PathResolver';
 
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-cs-unit-')));
 afterEach(() => vi.restoreAllMocks());
+/** Index keys are normalized (forward slashes, lowercase drive): the fake files are keyed the way the Spider keys them. */
+const inRoot = (name: string): string => normalizePath(path.join(ROOT, name));
 
 const type = (file: string, name: string, extra: Partial<SymbolInfo> = {}): SymbolInfo => ({
   name, kind: 'Class', category: 'class', isExported: true, line: 1, startLine: 1, endLine: 5, id: `${file}:${name}`, fullName: `N.${name}`, ...extra,
@@ -25,7 +27,7 @@ const type = (file: string, name: string, extra: Partial<SymbolInfo> = {}): Symb
 const member = (file: string, owner: string, name: string): SymbolInfo => ({
   name, kind: 'Method', category: 'function', isExported: true, line: 2, startLine: 2, endLine: 2, id: `${file}:${owner}.${name}`, parentSymbolId: `${file}:${owner}`,
 });
-const SRC = path.join(ROOT, 'Src.cs');
+const SRC = inRoot('Src.cs');
 
 /** A builder over fake files: `declared` maps a file to its symbols, `resolutions` a full name to the files declaring it. */
 function builder(options: {
@@ -52,14 +54,14 @@ function builder(options: {
   return { graph: new CSharpSymbolGraph(deps), analyze, readFile };
 }
 
-const files = (count: number, prefix = 'T') => Array.from({ length: count }, (_, i) => path.join(ROOT, `${prefix}${i}.cs`));
+const files = (count: number, prefix = 'T') => Array.from({ length: count }, (_, i) => inRoot(`${prefix}${i}.cs`));
 const touch = (file: string) => fs.writeFileSync(file, '');
 
 describe('CSharpSymbolGraph (#912)', () => {
   const srcSymbols = [type(SRC, 'Src', { endLine: 20 }), { ...member(SRC, 'Src', 'Run'), endLine: 8 }];
 
   it('points a use to the target type, and a Type.Member use to the member the target declares', async () => {
-    const target = path.join(ROOT, 'Util.cs');
+    const target = inRoot('Util.cs');
     touch(target);
     const { graph } = builder({
       declared: { [SRC]: srcSymbols, [target]: [type(target, 'Util'), member(target, 'Util', 'Make')] },
@@ -74,7 +76,7 @@ describe('CSharpSymbolGraph (#912)', () => {
   });
 
   it('makes one edge per part of a partial type, the member edge only on the part that declares it', async () => {
-    const [a, b] = [path.join(ROOT, 'PartA.cs'), path.join(ROOT, 'PartB.cs')];
+    const [a, b] = [inRoot('PartA.cs'), inRoot('PartB.cs')];
     [a, b].forEach(touch);
     const { graph } = builder({
       declared: { [SRC]: srcSymbols, [a]: [type(a, 'P', { partial: true }), member(a, 'P', 'One')], [b]: [type(b, 'P', { partial: true })] },
@@ -87,9 +89,9 @@ describe('CSharpSymbolGraph (#912)', () => {
 
   it('draws no edge to itself, to a file outside the root, to an external name, or to a name no symbol carries', async () => {
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-cs-out-')));
-    const stranger = path.join(outside, 'Stranger.cs');
+    const stranger = normalizePath(path.join(outside, 'Stranger.cs'));
     touch(stranger);
-    const none = path.join(ROOT, 'Empty.cs');
+    const none = inRoot('Empty.cs');
     touch(none);
     const { graph, analyze } = builder({
       declared: { [SRC]: srcSymbols, [none]: [type(none, 'Else')] },
@@ -132,7 +134,7 @@ describe('CSharpSymbolGraph (#912)', () => {
   });
 
   it('reads each target once per request even when several sources use it', async () => {
-    const target = path.join(ROOT, 'Shared.cs');
+    const target = inRoot('Shared.cs');
     touch(target);
     const request = newSymbolRequest();
     const one = builder({ declared: { [SRC]: srcSymbols, [target]: [type(target, 'Shared')] }, resolutions: { 'N.Shared': [target] }, uses: [{ module: 'N.Shared', line: 2, column: 0 }] });
@@ -143,7 +145,7 @@ describe('CSharpSymbolGraph (#912)', () => {
 
   it('stops expanding at 10,000 distinct edges', async () => {
     expect(MAX_CSHARP_EDGES_PER_FILE).toBe(10_000);
-    const target = path.join(ROOT, 'Wide.cs');
+    const target = inRoot('Wide.cs');
     touch(target);
     const owners = Array.from({ length: MAX_CSHARP_EDGES_PER_FILE + 1 }, (_, i) => member(SRC, 'Src', `M${i}`));
     const lines = owners.map((o, i) => ({ ...o, startLine: i + 2, line: i + 2, endLine: i + 2 }));
@@ -155,7 +157,7 @@ describe('CSharpSymbolGraph (#912)', () => {
   });
 
   it('fails, naming the file, when the source or a target has symbols over the listing caps', async () => {
-    const target = path.join(ROOT, 'Big.cs');
+    const target = inRoot('Big.cs');
     touch(target);
     const source = builder({ declared: { [SRC]: srcSymbols }, resolutions: {}, uses: [], overflow: { [SRC]: 3 } });
     await expect(source.graph.build(SRC, SRC, newSymbolRequest())).rejects.toMatchObject({ code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, message: 'C# analysis limit exceeded: symbols listed (5 > 2) in Src.cs' });
@@ -164,7 +166,7 @@ describe('CSharpSymbolGraph (#912)', () => {
   });
 
   it('propagates a limit error of a target analysis, and skips a target deleted since the index was built', async () => {
-    const target = path.join(ROOT, 'Gone.cs');
+    const target = inRoot('Gone.cs');
     const gone = builder({
       declared: { [SRC]: srcSymbols }, resolutions: { 'N.Gone': [target] }, uses: [{ module: 'N.Gone', line: 2, column: 0 }],
       readFile: async (file) => {
@@ -207,7 +209,7 @@ describe('SpiderSymbolService on .cs (#912)', () => {
   });
 
   it('throws ANALYSIS_LIMIT_EXCEEDED for an overflow file, also on a cache hit, never an empty graph', async () => {
-    const dir = fs.mkdtempSync(path.join(ROOT, 'cache-'));
+    const dir = fs.mkdtempSync(inRoot('cache-'));
     const overflowing = { symbols: [type(SRC, 'Src')], dependencies: [], nameUses: { bare: [], members: [], supertypes: [] }, overflow: 4 };
     const analyze = vi.fn().mockResolvedValue(overflowing);
     const { svc } = service({ analyze, cache: new SymbolAnalysisCache(dir, 'b1') });

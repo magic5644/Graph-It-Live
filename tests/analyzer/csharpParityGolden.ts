@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Spider } from "@/analyzer/Spider";
+import { normalizePath } from "@/analyzer/types";
 import { copyFixture, csFiles, fixturePath, removeCopies, tempFolder } from "./csharpHarness";
 
 /**
@@ -27,7 +28,7 @@ async function ofGenerated(): Promise<Record<string, unknown>> {
       const abs = path.join(root, file);
       const exported = await spider.getExportedSymbols(abs); // NOSONAR: sequential, stable output
       const unused = await spider.findUnusedSymbols(abs); // NOSONAR: sequential, stable output
-      result[`generated/${file}`] = JSON.parse(JSON.stringify({ exported, unused }).replaceAll(root.replaceAll("\\", "/"), "<root>"));
+      result[`generated/${file}`] = JSON.parse(JSON.stringify({ exported, unused }).replaceAll(normalizePath(root), "<root>"));
     }
   } finally {
     await spider.dispose();
@@ -51,7 +52,7 @@ async function ofFixtures(): Promise<Record<string, unknown>> {
           const abs = path.join(root, file);
           const exported = await spider.getExportedSymbols(abs); // NOSONAR: sequential, stable output
           const unused = await spider.findUnusedSymbols(abs); // NOSONAR: sequential, stable output
-          result[`${name}/${file}`] = JSON.parse(JSON.stringify({ exported, unused }).replaceAll(root.replaceAll("\\", "/"), "<root>"));
+          result[`${name}/${file}`] = JSON.parse(JSON.stringify({ exported, unused }).replaceAll(normalizePath(root), "<root>"));
         }
       } finally {
         await spider.dispose(); // NOSONAR: one workspace at a time
