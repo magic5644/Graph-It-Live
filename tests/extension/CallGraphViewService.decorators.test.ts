@@ -144,10 +144,11 @@ describe("CallGraphViewService keeps decorator rows fresh and records failures (
       for (const file of ["src/late.ts", "src/auth.ts", "src/main.py"]) service.markFileChanged(abs(file), "change");
       await show();
 
-      // Python keeps the plain skip: no marker.
+      // Every language records its failures (#913): the Python file is listed too.
       expect(indexer.getNotIndexedFiles().map(({ path: file, reason }) => [file, reason])).toEqual([
         [abs("src/auth.ts"), "read failed"],
         [abs("src/late.ts"), "extraction failed"],
+        [abs("src/main.py"), "extraction failed"],
       ]);
       const logged = appendLine.mock.calls.map(([line]) => String(line)).join("\n");
       expect(logged).toContain("A file was not indexed (extraction failed)");
