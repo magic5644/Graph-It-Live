@@ -157,4 +157,6 @@ export interface GraphContextResponse {
   nextCursor?: string;
   tokenEstimate: number;
   truncated: boolean;
+  /** Dependents lookups that failed (an analysis limit, for one): those seeds' incoming edges are missing. */
+  limitations?: string[];
 }
