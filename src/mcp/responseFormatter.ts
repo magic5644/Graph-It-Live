@@ -163,6 +163,9 @@ function formatGraphContextAsToon<T>(
       data.nextQueries.map(query => ({ query })),
       { objectName: 'nextQueries' },
     ));
+    if (data.limitations?.length) {
+      sections.push(jsonToToon(data.limitations.map(message => ({ message })), { objectName: 'limitations' }));
+    }
     sections.push(jsonToToon([], { objectName: 'errors' }));
   } else {
     sections.push(jsonToToon(

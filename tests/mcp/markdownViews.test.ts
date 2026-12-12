@@ -35,6 +35,12 @@ describe("markdown views (#769)", () => {
     expect(renderToolMarkdown("graphitlive_graph_context", { mode: "search", nodes: [] })).toContain("_No node matches the request._");
   });
 
+  it("lists graph_context limitations (#912)", () => {
+    const text = renderToolMarkdown("graphitlive_graph_context", { mode: "impact", nodes: [], limitations: ["Dependents of Logger not loaded: limit"] });
+    expect(text).toContain("## Limitations (1)");
+    expect(text).toContain("- Dependents of Logger not loaded: limit");
+  });
+
   it("says when imports resolve to no file, with examples, in the index status and the dead-code scan (#774)", () => {
     const unresolvedImports = {
       count: 3,

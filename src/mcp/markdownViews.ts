@@ -520,6 +520,7 @@ const VIEWS: Record<string, View> = {
     "",
     ...bullets([["Seeds", Array.isArray(d.seeds) ? d.seeds.length : undefined], ["Fresh index", d.fresh]]),
     ...(d.truncated === true ? [`_Partial result.${d.nextCursor ? " Pass nextCursor as cursor to read the rest." : ""}_`, ""] : []),
+    ...list("Limitations", d.limitations),
     ...(rows(d.nodes).length === 0 ? ["_No node matches the request._", ""] : []),
     ...table("Nodes", d.nodes, ["id", "kind", "name", "path", "startLine", "score"]),
     ...table("Edges", d.edges, ["source", "target", "relation", "confidence"]),

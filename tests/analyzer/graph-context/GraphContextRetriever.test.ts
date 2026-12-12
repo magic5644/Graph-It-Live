@@ -9,6 +9,7 @@ import { QueryEngine } from '../../../src/analyzer/QueryEngine';
 import { describeEdge } from '../../../src/analyzer/graph-context/GraphContextEvidence';
 import { GraphContextRetriever } from '../../../src/analyzer/graph-context/GraphContextRetriever';
 import { GraphContextScorer } from '../../../src/analyzer/graph-context/GraphContextScorer';
+import { SpiderError, SpiderErrorCode } from '../../../src/analyzer/types';
 import type {
   GraphContextEdge,
   GraphContextNode,
@@ -306,6 +307,34 @@ describe('GraphContextRetriever golden modes', () => {
       target: gatewayId,
       relation: 'IMPACTED_BY',
     }));
+    expect(response.limitations).toBeUndefined();
+  });
+
+  it('reports a failed symbol dependents lookup as a limitation, not an empty impact (#912)', async () => {
+    const loggerId = 'symbol:src/Logger.cs:Logger:3';
+    const limitSnapshot: GraphContextSnapshot = {
+      revision: 'limit',
+      fresh: true,
+      nodes: [node(loggerId, 'symbol', 'Logger', 'src/Logger.cs', 3)],
+      edges: [],
+    };
+    const limitRetriever = new GraphContextRetriever({
+      snapshotProvider: { buildSnapshot: async () => limitSnapshot },
+      dependentsProvider: {
+        findReferencingFiles: async () => [],
+        getSymbolDependents: async () => {
+          throw new SpiderError('Logger is referenced by 1001 files (> 1000)', SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+        },
+      },
+      workspaceRoot: WORKSPACE_ROOT,
+    });
+
+    const response = await limitRetriever.retrieve({ question: 'What breaks if I change Logger?', mode: 'impact', maxNodes: 1 });
+
+    expect(response.seeds).toEqual([loggerId]);
+    expect(response.limitations).toEqual([
+      `Dependents of ${loggerId} not loaded: Logger is referenced by 1001 files (> 1000)`,
+    ]);
   });
 
   it('prioritizes implementations, runtime callers, and tests for an interface refactor', async () => {

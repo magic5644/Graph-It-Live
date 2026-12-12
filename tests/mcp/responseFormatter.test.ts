@@ -201,6 +201,20 @@ describe('formatToolResponse failures and metadata (#238)', () => {
     expect(text.match(/errors\(/g)).toHaveLength(1);
     expect(text).toContain('bad seed');
   });
+
+  it('lists graph_context limitations in TOON only when there are some (#912)', () => {
+    const data = {
+      indexRevision: 'r', fresh: true, mode: 'impact', seeds: [], nodes: [], edges: [], paths: [], ambiguous: [],
+      omitted: { nodes: 0, edges: 0 }, nextQueries: [], tokenEstimate: 0, truncated: false,
+    };
+    const toon = (extra: object) => formatToolResponse(
+      createSuccessResponse({ ...data, ...extra }, 5, '/workspace'), 'toon', 'graphitlive_graph_context',
+    ).content[0].text;
+
+    expect(toon({ limitations: ['Dependents of Logger not loaded: limit'] })).toContain('limitations(message)');
+    expect(toon({ limitations: ['Dependents of Logger not loaded: limit'] })).toContain('Dependents of Logger not loaded: limit');
+    expect(toon({})).not.toContain('limitations');
+  });
 });
 
 describe('formatDataAsToon', () => {

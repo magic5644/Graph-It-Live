@@ -67,6 +67,7 @@ interface RetrievalSelection {
   eligibleEdgeCount: number;
   suggestionSnapshot?: GraphContextSnapshot;
   nextQueries?: string[];
+  limitations?: string[];
 }
 
 /** Retrieves a ranked graph response before token-budget selection is applied. */
@@ -130,6 +131,7 @@ export class GraphContextRetriever {
       ])].slice(0, 5),
       tokenEstimate: 0,
       truncated: omitted.nodes > 0 || omitted.edges > 0,
+      ...(selection.limitations?.length ? { limitations: selection.limitations } : {}),
     };
     response.tokenEstimate = estimateTokens(JSON.stringify(response));
     return response;
@@ -155,6 +157,7 @@ export class GraphContextRetriever {
       : [];
     const seeds = mergeSeeds(resolvedSeeds, searchSeeds);
     const depth = mode === 'neighbors' ? 1 : normalizeDepth(request.depth);
+    const limitations: string[] = [];
     const retrievalSnapshot = mode === 'impact' || mode === 'refactor'
       ? await augmentWithDependents(
         snapshot,
@@ -162,6 +165,7 @@ export class GraphContextRetriever {
         depth,
         this.options.dependentsProvider,
         this.options.workspaceRoot,
+        limitations,
       )
       : snapshot;
     const direction = mode === 'impact' || mode === 'refactor' ? 'incoming' : 'both';
@@ -205,6 +209,7 @@ export class GraphContextRetriever {
       eligibleNodeCount: traversal.eligibleNodeCount,
       eligibleEdgeCount: traversal.eligibleEdgeCount,
       suggestionSnapshot: retrievalSnapshot,
+      limitations,
     };
   }
 
@@ -356,6 +361,7 @@ async function augmentWithDependents(
   maxDepth: number,
   provider: GraphContextDependentsProvider | undefined,
   workspaceRoot: string,
+  limitations: string[],
 ): Promise<GraphContextSnapshot> {
   if (!provider || seeds.length === 0 || maxDepth === 0) return snapshot;
 
@@ -368,7 +374,7 @@ async function augmentWithDependents(
     // Load the whole level in parallel, then merge in frontier order: same edges and visit order as one by one.
     // eslint-disable-next-line no-await-in-loop -- BFS levels: the next frontier comes from this level's results
     const levelDependents = await mapWithConcurrency(frontier, DEPENDENTS_CONCURRENCY, targetNode =>
-      loadDependents(targetNode, snapshot, provider, workspaceRoot));
+      loadDependents(targetNode, snapshot, provider, workspaceRoot, limitations));
     for (const [index, targetNode] of frontier.entries()) {
       for (const dependent of levelDependents[index]) {
         const key = `${dependent.id}\u0000${targetNode.id}`;
@@ -399,6 +405,7 @@ async function loadDependents(
   snapshot: GraphContextSnapshot,
   provider: GraphContextDependentsProvider,
   workspaceRoot: string,
+  limitations: string[],
 ): Promise<GraphContextNode[]> {
   const targetPath = qualifyWorkspacePath(workspaceRoot, targetNode.path);
   if (!targetPath) return [];
@@ -429,7 +436,9 @@ async function loadDependents(
         return match ? [match] : [];
       }));
     }
-  } catch {
+  } catch (error) {
+    // Reported, not swallowed: an empty dependents list would read as "nothing is impacted".
+    limitations.push(`Dependents of ${targetNode.id} not loaded: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
 
