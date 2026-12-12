@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
@@ -168,6 +169,19 @@ describe("skipped files report", () => {
     manager.recordSkipped("/repo/a.cs", MISSING_FILE);
     manager.recordSkipped("/repo/never.cs", MISSING_FILE);
     expect(manager.getSkippedFiles()).toEqual([]);
+  });
+
+  it("skipReason keeps a dangling symlink listed: only a path with no entry at all is missing", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-dangling-"));
+    try {
+      const link = path.join(dir, "Link.cs");
+      fs.symlinkSync(path.join(dir, "nowhere.cs"), link);
+      const enoent = Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT" });
+      expect(skipReason(enoent, link)).toBe("unreadable");
+      expect(skipReason(enoent, path.join(dir, "absent.cs"))).toBe(MISSING_FILE);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("describeSkippedFiles names at most five files, relative, and is null when none", () => {

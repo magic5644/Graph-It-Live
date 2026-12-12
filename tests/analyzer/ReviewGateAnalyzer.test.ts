@@ -506,6 +506,15 @@ describe("ReviewGateAnalyzer", { timeout: GIT_TEST_TIMEOUT }, () => {
     expect(result.limitations).toContain("Signature and symbol evidence unavailable for unsupported file type: src/tool.go.");
   });
 
+  it("never asks for symbol dependents of a changed .cs file: it is listed as unsupported, not dropped (#912)", async () => {
+    const workspace = await createGitWorkspaceWithDiff("public class A { }\n", "public class A { public int X; }\n", "src/A.cs");
+    const getSymbolDependents = vi.fn(async () => []);
+    const result = await new ReviewGateAnalyzer(workspace, { getSymbolDependents } as unknown as SymbolDependentsProvider).analyze({ baseRef: "main" });
+    expect(getSymbolDependents).not.toHaveBeenCalled();
+    expect(result.isPartial).toBe(true);
+    expect(result.limitations).toContain("Signature and symbol evidence unavailable for unsupported file type: src/A.cs.");
+  });
+
   it("continues with an explicit limitation when signature analysis fails for one file", async () => {
     const workspace = await createGitWorkspace();
     const analyzer = new ReviewGateAnalyzer(workspace);

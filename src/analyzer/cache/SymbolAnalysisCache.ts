@@ -89,12 +89,18 @@ function isCSharpSymbol(value: unknown, key: string): boolean {
     && isOptional(s.entryPoint, isLongest(64)) && isOptional(s.isDecorated, (v) => typeof v === "boolean") && isOptional(s.overrides, (v) => typeof v === "boolean");
 }
 
+/** What the extractor can write: each name costs at least 2 of the output budget (its characters and one more), so no list is longer than half of it. */
+const isNameList = (value: unknown): boolean => isStringArray(value) && value.length <= MAX_CSHARP_OUTPUT_BYTES / 2;
+
 function isCSharpNameUses(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   const uses = value as Record<string, unknown>;
-  return ["bare", "members", "supertypes"].every((field) => isStringArray(uses[field]))
-    && ["types", "globalSupertypes"].every((field) => isOptional(uses[field], isStringArray));
+  return ["bare", "members", "supertypes"].every((field) => isNameList(uses[field]))
+    && ["types", "globalSupertypes"].every((field) => isOptional(uses[field], isNameList));
 }
+
+/** An omitted symbol cost the extractor at least one output unit too, so the count cannot pass the budget. */
+const isOverflow = (value: unknown): boolean => isCount(value) && (value as number) <= MAX_CSHARP_OUTPUT_BYTES;
 
 /**
  * A `.cs` entry is read back only when it is what the extractor writes (a repository can ship a forged cache file):
@@ -104,7 +110,7 @@ function isCSharpNameUses(value: unknown): boolean {
 function isCSharpGraph(value: unknown, key: string): value is SymbolGraph {
   if (!isGraph(value)) return false;
   const graph = value as SymbolGraph & Record<string, unknown>;
-  return graph.dependencies.length === 0 && isOptional(graph.overflow, isCount) && isCSharpNameUses(graph.nameUses)
+  return graph.dependencies.length === 0 && isOptional(graph.overflow, isOverflow) && isCSharpNameUses(graph.nameUses)
     && graph.symbols.filter((symbol) => symbol?.isExported === false).length <= MAX_CSHARP_SYMBOLS_PER_FILE
     && graph.symbols.every((symbol) => isCSharpSymbol(symbol, key));
 }

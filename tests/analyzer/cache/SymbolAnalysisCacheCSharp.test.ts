@@ -65,6 +65,7 @@ describe("SymbolAnalysisCache - .cs entries", () => {
     ["a negative overflow", () => graph({ overflow: -1 })],
     ["a fractional overflow", () => graph({ overflow: 1.5 })],
     ["an unsafe overflow", () => graph({ overflow: Number.MAX_SAFE_INTEGER + 2 })],
+    ["an overflow past the output budget", () => graph({ overflow: MAX_CSHARP_OUTPUT_BYTES + 1 })],
     ["a string overflow", () => graph({ overflow: "3" as never })],
     ["name uses of the wrong shape", () => graph({ nameUses: { bare: "A" } as never })],
     ["name uses with a number in a list", () => graph({ nameUses: { bare: [1], members: [], supertypes: [] } as never })],
@@ -76,6 +77,11 @@ describe("SymbolAnalysisCache - .cs entries", () => {
     const warnings = await captureWarnings(() => { found = read(); });
     expect(found).toBeUndefined();
     expect(warnings).toHaveLength(1);
+  });
+
+  it("reads back an overflow at the output budget", () => {
+    forge(graph({ overflow: MAX_CSHARP_OUTPUT_BYTES }));
+    expect(read()).toEqual(graph({ overflow: MAX_CSHARP_OUTPUT_BYTES }));
   });
 
   it("does not cap the exported symbols by count", () => {

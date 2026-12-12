@@ -124,7 +124,15 @@ export interface FullName {
 function arityKey(segment: string): string {
   const open = segment.indexOf("<");
   if (open < 0) return segment;
-  return `${segment.slice(0, open)}\`${segment.split(",").length}`;
+  // Commas of nested arguments (`Map<K, List<V>>`) are not parameters of this type.
+  let depth = 0;
+  let arity = 1;
+  for (const char of segment.slice(open)) {
+    if (char === "<") depth++;
+    else if (char === ">") depth--;
+    else if (char === "," && depth === 1) arity++;
+  }
+  return `${segment.slice(0, open)}\`${arity}`;
 }
 
 /**
