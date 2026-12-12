@@ -162,6 +162,11 @@ describe('OSS_CORPORA', () => {
       expect([corpus.edit, corpus.file, corpus.symbol].every(Boolean)).toBe(true);
     }
   });
+
+  it('names an unambiguous member to time the trace and impact tools on for the C# project (#913)', () => {
+    expect(OSS_CORPORA.csharp.memberSymbol).toBe('IsEnabled');
+    expect(OSS_CORPORA.csharp.symbol).not.toBe(OSS_CORPORA.csharp.memberSymbol);
+  });
 });
 
 // Real git processes: spawning ~10 of them exceeds the 5 s default on Windows runners.
@@ -390,7 +395,7 @@ describe.runIf(cliBuilt && wasmBuilt)('main', () => {
     expect(corpus.files).toBe(23);
     expect(Object.keys(corpus.metrics)).toEqual([
       'cli.coldStart', 'scan.cold', 'scan.warm', 'scan.afterEdit', 'init.cold', 'init.warm',
-      'callGraph.cold', 'callGraph.warm', 'symbolGraph.cold', 'symbolGraph.warm', 'check.cold', 'check.warm', 'mcp.firstResponse', 'mcp.findReferencingFiles', 'mcp.queryCallGraph', 'mcp.concurrent5', 'mcp.concurrent5.queueWait',
+      'callGraph.cold', 'callGraph.warm', 'symbolGraph.cold', 'symbolGraph.warm', 'check.cold', 'check.warm', 'codemap.cold', 'codemap.warm', 'trace.warm', 'impact.warm', 'mcp.firstResponse', 'mcp.findReferencingFiles', 'mcp.queryCallGraph', 'mcp.concurrent5', 'mcp.concurrent5.queueWait',
     ]);
     expect(corpus.metrics['mcp.concurrent5'].runs).toBe(5);
     expect(corpus.metrics['mcp.concurrent5.queueWait'].p50Ms).toBeLessThanOrEqual(corpus.metrics['mcp.concurrent5'].p50Ms);

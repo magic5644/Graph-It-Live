@@ -38,17 +38,20 @@ export const CORPORA_DIR = path.join(REPO_ROOT, '.reports', 'bench-e2e', 'corpor
  */
 export const OSS_CORPORA = JSON.parse(readFileSync(path.join(REPO_ROOT, 'scripts', 'bench-corpora.json'), 'utf8'));
 
-/** Each corpus names one file to edit and one hub symbol to query. */
+/**
+ * Each corpus names one file to edit and one hub symbol to query. `memberSymbol` is the unambiguous member (one
+ * declaration) the trace and impact tools are timed on for a C# corpus, where `symbol` is a type (#913); other corpora use `symbol`.
+ */
 const TARGETS = {
   self: { edit: 'src/shared/path.ts', file: 'src/shared/path.ts', symbol: 'normalizePath' },
   // matrixUnit: the unit whose Matrix view is timed, one row per 100 generated modules.
   generated: { edit: 'src/d0/m1.ts', file: 'src/hub.ts', symbol: 'hub', matrixUnit: 'src' },
   // #886: C# edges come from the workspace declaration index; the edit hits a type that other files use.
-  'csharp-generated': { edit: 'src/d0/C1.cs', file: 'src/Core/Hub.cs', symbol: 'Hub' },
+  'csharp-generated': { edit: 'src/d0/C1.cs', file: 'src/Core/Hub.cs', symbol: 'Hub', memberSymbol: 'Value' },
   // #898: the same corpus split in 10 chained SDK projects (each references the previous: scope, pass 2, undeclared findings)...
-  'csharp-split': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub' },
+  'csharp-split': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub', memberSymbol: 'Value' },
   // ...and as 10 legacy projects listing every file as a literal Compile Include (the owner lookup of a 10 000-file corpus).
-  'csharp-legacy': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub' },
+  'csharp-legacy': { edit: 'src/p0/d0/C1.cs', file: 'src/p0/Core/Hub.cs', symbol: 'Hub', memberSymbol: 'Value' },
   ...OSS_CORPORA,
 };
 
@@ -277,6 +280,11 @@ async function measureCli(workspace, target, runs, scratch) {
   // #912: the symbol graph of the corpus file (a `.cs` file for the C# corpora), and the workspace-wide unused-export check.
   const symbolGraph = cli('tool', 'get_symbol_graph', '--filePath', target.file);
   const check = cli('check');
+  // #913: the symbol-level tools on the same file (codemap) and on one member (trace, impact).
+  const member = target.memberSymbol ?? target.symbol;
+  const codemap = cli('tool', 'generate_codemap', '--filePath', target.file);
+  const trace = cli('tool', 'trace_function_execution', '--filePath', target.file, '--symbolName', member);
+  const impact = cli('tool', 'get_impact_analysis', '--filePath', target.file, '--symbolName', member);
   const dropSymbols = () => rmSync(path.join(cacheDir(workspace), 'symbols.cache'), { force: true });
   const metrics = {
     'cli.coldStart': await sample(runs, () => runCli(['--version'], scratch)),
@@ -292,6 +300,10 @@ async function measureCli(workspace, target, runs, scratch) {
     'symbolGraph.warm': await sample(runs, symbolGraph),
     'check.cold': await sample(runs, check, dropSymbols),
     'check.warm': await sample(runs, check),
+    'codemap.cold': await sample(runs, codemap, dropSymbols),
+    'codemap.warm': await sample(runs, codemap),
+    'trace.warm': await sample(runs, trace),
+    'impact.warm': await sample(runs, impact),
   };
   const status = JSON.parse((await cli('tool', 'get_index_status')()).stdout);
   return { metrics, cache: status.cacheFiles };
