@@ -23,6 +23,7 @@ import { isPythonOrRust, namesModule, pythonStarExports, readImportBindings } fr
 import { mayReExport, readModuleReExports, type ModuleReExports, type ReExportTarget } from '../utils/reExports';
 import { DEFAULT_ONLY, findDeclaration, type DeclarationReads } from '../utils/declarations';
 import { getRelativePath } from '../../shared/path';
+import { toWorkspaceRelativePath } from '../../shared/pathSecurity';
 import { classifyUnused, codeForNames, EVIDENCE_PATHS, inDeepImportedPackage, isGeneratedFile, isMigrationFile, isTestFile, runsAsProgram, loadsReaching, namedAgain, rustQualifiedUse, type DeadCodeConfidence, type ExcludedExport, type ExcludedFile, type UnreferencedFile, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
 import { declaredReason, isDeployCommandReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
 import { DeadCodeTextIndex, type WorkspaceTextFacts } from '../deadcode/DeadCodeTextIndex';
@@ -674,6 +675,24 @@ export class SpiderSymbolService {
       })
     );
     return [...new Map(chains.flat().map((onward) => [`${onward.filePath}:${onward.name}`, onward])).values()];
+  }
+
+  /**
+   * C#: the symbols of `target` that `source` uses, from the binder-proven uses of the symbol graph (a `using` alone
+   * is none). Ids are workspace-relative (`Lib/Thing.cs:Thing.Make`), distinct and sorted; a cap or a parse failure of
+   * the source file is an error, never an empty answer.
+   */
+  async getSymbolUsesBetween(source: string, target: string): Promise<{ usedSymbols: string[]; usedSymbolCount: number }> {
+    const normalizedTarget = normalizePath(target);
+    const { rootDir } = this.getConfig();
+    const { dependencies } = await this.getSymbolGraph(source);
+    const used = new Set<string>();
+    for (const dependency of dependencies) {
+      if (normalizePath(dependency.targetFilePath) !== normalizedTarget) continue;
+      used.add(`${toWorkspaceRelativePath(normalizedTarget, rootDir)}${dependency.targetSymbolId.slice(dependency.targetSymbolId.lastIndexOf(':'))}`);
+    }
+    const usedSymbols = [...used].sort((a, b) => a.localeCompare(b));
+    return { usedSymbols, usedSymbolCount: usedSymbols.length };
   }
 
   async getSymbolDependents(filePath: string, symbolName: string): Promise<SymbolDependency[]> {
