@@ -47,7 +47,7 @@ import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
-import { initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
+import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
 import { readBounded } from '@/mcp/shared/helpers';
 import {
   csharpCallFlow,
@@ -1636,7 +1636,9 @@ export class LmToolsService {
           }
           try {
             if (nodePath.extname(filePath).toLowerCase() === '.cs') {
-              await initCSharpSignatures(this.extensionPath ?? '');
+              // Without the extension path the grammar cannot be found: fail closed with the fixed init error, never a guessed path.
+              if (this.extensionPath === undefined) return this.errorResult(INIT_FAILED);
+              await initCSharpSignatures(this.extensionPath);
             }
             const { SignatureAnalyzer } = await import('../../analyzer/SignatureAnalyzer.js');
             const analyzer = new SignatureAnalyzer();
