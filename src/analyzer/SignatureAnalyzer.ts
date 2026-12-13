@@ -21,12 +21,22 @@ import { closestNames, symbolNotFoundMessage } from './utils/SymbolLookup';
 import { pythonImportBindings, pythonReExports, pythonStarExports } from './utils/pyRsImports';
 import { isPublicPythonName, pythonDeclarations, type PythonDeclarationKind } from './utils/pythonSignatures';
 import { startLineOf } from './utils/lineNumbers';
+import { compareCSharpModules } from './utils/csharpApiDiff';
+import { csharpDeclaredNames, readCSharpApi, withFileNotes, type CSharpApi } from './utils/csharpSignatures';
+import { MAX_CSHARP_SYMBOL_FILTER_CHARS, limitError } from './languages/csharpLimits';
 
 /** Export name `export * from '<module>'` is reported under. */
 const wildcardExport = (specifier: string | undefined): string => `* from '${specifier}'`;
 
 /** Python modules are compared by the text scan in pythonSignatures.ts, never parsed as TypeScript. */
 const isPythonFile = (filePath: string): boolean => /\.py(?:\.(?:old|new))?$/i.test(filePath);
+
+/** C# modules are compared by the tree-sitter reader in utils/csharpSignatures.ts, never parsed as TypeScript. `.cs.old`/`.cs.new` are the names of the two sides. */
+export const isCSharpFile = (filePath: string): boolean => /\.cs(?:\.(?:old|new))?$/i.test(filePath);
+
+const csharpUnsupported = (what: string): Error => new Error(`C# files are compared by analyzeBreakingChanges only: ${what} does not support .cs`);
+
+const csharpNoReexports = (): Error => new Error('Re-export resolution is not supported for C#: C# has no re-exports');
 
 const PYTHON_KIND_LABELS: Record<PythonDeclarationKind, string> = { function: 'Function', class: 'Class', variable: 'Variable' };
 
@@ -91,51 +101,8 @@ export interface TypeAliasInfo {
   unionMembers?: string[];
 }
 
-/**
- * Types of breaking changes that can be detected
- */
-export type BreakingChangeType =
-  | 'parameter-added-required'     // New required parameter added
-  | 'parameter-removed'            // Parameter removed
-  | 'parameter-type-changed'       // Parameter type changed
-  | 'parameter-optional-to-required' // Optional param became required
-  | 'return-type-changed'          // Return type changed
-  | 'visibility-reduced'           // public → private/protected
-  | 'member-removed'               // Interface/class member removed
-  | 'member-renamed'               // Interface/class member renamed
-  | 'member-type-changed'          // Interface/class member type changed
-  | 'member-optional-to-required'  // Optional member became required
-  | 'type-alias-changed'           // Type alias definition changed
-  | 'member-added'                 // Union or enum gained members: exhaustive consumers stop compiling
-  | 'symbol-moved';                // Removed here, declared by another changed file (review_pr)
-
-/**
- * Represents a detected breaking change
- */
-export interface BreakingChange {
-  type: BreakingChangeType;
-  symbolName: string;
-  description: string;
-  severity: 'error' | 'warning';
-  oldValue?: string;
-  newValue?: string;
-  line?: number;
-  /**
-   * Set when the removed parameter could be omitted (optional, defaulted or rest):
-   * only a call passing at least this many arguments breaks.
-   */
-  breaksCallsWithArgs?: number;
-}
-
-/**
- * Result of signature comparison
- */
-export interface SignatureComparisonResult {
-  symbolName: string;
-  hasBreakingChanges: boolean;
-  breakingChanges: BreakingChange[];
-  nonBreakingChanges: string[];
-}
+export type { BreakingChange, BreakingChangeType, SignatureComparisonResult } from './utils/signatureTypes';
+import type { BreakingChange, BreakingChangeType, SignatureComparisonResult } from './utils/signatureTypes';
 
 /** A module a re-export points to, loaded by the caller (it owns resolution, workspace bounds and the ref read). */
 export interface ReexportedModule {
@@ -169,6 +136,7 @@ function literalSet(node: Node): string | undefined {
 export class SignatureAnalyzer {
   private readonly project: Project;
   /** The two versions of the file whose functions are compared: where a parameter type's names are declared. */
+  private lastCSharp: { oldContent: string; newContent: string; old: CSharpApi; now: CSharpApi } | null = null;
   private typeScope: { old: SourceFile; new: SourceFile } | undefined;
 
   constructor() {
@@ -187,6 +155,7 @@ export class SignatureAnalyzer {
    * Extract all function/method signatures from a file
    */
   public extractSignatures(filePath: string, content: string): SignatureInfo[] {
+    if (isCSharpFile(filePath)) throw csharpUnsupported('extractSignatures');
     if (isPythonFile(filePath)) return pythonDeclarations(content).functions;
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const signatures: SignatureInfo[] = [];
@@ -258,6 +227,7 @@ export class SignatureAnalyzer {
    * Extract interface members for comparison
    */
   public extractInterfaceMembers(filePath: string, content: string): Map<string, InterfaceMemberInfo[]> {
+    if (isCSharpFile(filePath)) throw csharpUnsupported('extractInterfaceMembers');
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const result = new Map<string, InterfaceMemberInfo[]>();
 
@@ -310,6 +280,7 @@ export class SignatureAnalyzer {
    * Extract type alias definitions
    */
   public extractTypeAliases(filePath: string, content: string): TypeAliasInfo[] {
+    if (isCSharpFile(filePath)) throw csharpUnsupported('extractTypeAliases');
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const types: TypeAliasInfo[] = [];
 
@@ -598,17 +569,24 @@ export class SignatureAnalyzer {
     newContent: string,
     symbolName?: string
   ): SignatureComparisonResult[] {
+    const csharp = isCSharpFile(filePath);
+    if (csharp && symbolName && symbolName.length > MAX_CSHARP_SYMBOL_FILTER_CHARS) {
+      throw limitError('symbolName length', symbolName.length, MAX_CSHARP_SYMBOL_FILTER_CHARS, filePath, undefined);
+    }
     const results = this.analyzeAllBreakingChanges(filePath, oldContent, newContent);
     if (!symbolName) return results;
 
+    // C# names carry their namespace (`Ns.Type.Member`): the symbol may sit in the middle.
     const matches = (name: string) =>
-      name === symbolName || name.startsWith(`${symbolName}.`) || name.endsWith(`.${symbolName}`);
-    // A Python module exports what it declares: there is no export syntax to add.
-    const exportsOf = (side: string, content: string) => (isPythonFile(filePath) ? [] : [...this.exportNames(`${filePath}.${side}`, content)]);
+      name === symbolName || name.startsWith(`${symbolName}.`) || name.endsWith(`.${symbolName}`) || (csharp && name.includes(`.${symbolName}.`));
+    // The "not compared" notes belong to the file, not to a symbol: a filter must not drop them.
+    const finish = (list: SignatureComparisonResult[]) => (csharp ? withFileNotes(results, list, filePath) : list);
+    // A Python or C# module exports what it declares: there is no export syntax to add.
+    const exportsOf = (side: string, content: string) => (isPythonFile(filePath) || csharp ? [] : [...this.exportNames(`${filePath}.${side}`, content)]);
     const oldNames = [...this.declaredNames(filePath, 'old', oldContent), ...exportsOf('old', oldContent)];
     const newNames = [...this.declaredNames(filePath, 'new', newContent), ...exportsOf('new', newContent)];
     if (oldNames.some(matches)) {
-      return results.filter((r) => matches(r.symbolName));
+      return finish(results.filter((r) => matches(r.symbolName)));
     }
     if (!newNames.some(matches)) {
       const names = [...new Set([...oldNames, ...newNames])];
@@ -621,12 +599,12 @@ export class SignatureAnalyzer {
         `Symbol '${symbolName}' is not declared in oldContent; cannot compare. Pass the full previous file content.`,
       );
     }
-    return [{
+    return finish([{
       symbolName,
       hasBreakingChanges: false,
       breakingChanges: [],
       nonBreakingChanges: [`'${symbolName}' is new: it is not declared in oldContent, so no existing caller can break`],
-    }];
+    }]);
   }
 
   private analyzeAllBreakingChanges(
@@ -635,6 +613,7 @@ export class SignatureAnalyzer {
     newContent: string
   ): SignatureComparisonResult[] {
     if (isPythonFile(filePath)) return this.comparePythonModules(oldContent, newContent);
+    if (isCSharpFile(filePath)) return this.compareCSharp(filePath, oldContent, newContent);
     const results: SignatureComparisonResult[] = [];
 
     // Compare functions
@@ -659,6 +638,21 @@ export class SignatureAnalyzer {
     }
 
     return results;
+  }
+
+  /** The two sides are read once: a `symbolName` filter takes its names from the same APIs (no second parse). */
+  private compareCSharp(filePath: string, oldContent: string, newContent: string): SignatureComparisonResult[] {
+    this.lastCSharp = null;
+    const { results, old, now } = compareCSharpModules(filePath, oldContent, newContent);
+    this.lastCSharp = { oldContent, newContent, old, now };
+    return results;
+  }
+
+  private csharpApi(filePath: string, side: 'old' | 'new', content: string): CSharpApi {
+    const last = this.lastCSharp;
+    if (side === 'old' && last?.oldContent === content) return last.old;
+    if (side === 'new' && last?.newContent === content) return last.now;
+    return readCSharpApi(content, filePath, undefined, side);
   }
 
   /**
@@ -698,6 +692,7 @@ export class SignatureAnalyzer {
 
   /** Names of the top-level declarations `content` exports directly (re-exports excluded). */
   public exportedDeclarationNames(filePath: string, content: string): Set<string> {
+    if (isCSharpFile(filePath)) return new Set(csharpDeclaredNames(this.csharpApi(filePath, 'new', content), true));
     if (isPythonFile(filePath)) return new Set([...pythonDeclarations(content).names.keys()].filter(isPublicPythonName));
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const names = new Set<string>();
@@ -727,6 +722,7 @@ export class SignatureAnalyzer {
     symbolName: string,
     target: ReexportedModule,
   ): SignatureComparisonResult | undefined {
+    if (isCSharpFile(filePath)) throw csharpNoReexports();
     return this.compareMovedSymbol(filePath, oldContent, symbolName, { ...target, importedName: symbolName.split('.')[0] });
   }
 
@@ -736,6 +732,7 @@ export class SignatureAnalyzer {
    * imports, `export *`, dynamic `import()`, `require()`, `import x = require()` and `import()` types.
    */
   public specifiersThatMayImport(filePath: string, content: string, name?: string): string[] {
+    if (isCSharpFile(filePath)) throw csharpNoReexports();
     if (isPythonFile(filePath)) {
       // `import m` and `from m import *` bind the whole module, and `from . import m` may bind a submodule:
       // whether `name` is used through them is not followed.
@@ -777,6 +774,7 @@ export class SignatureAnalyzer {
     limitations: Set<string>,
     visited: Set<string>,
   ): Promise<MovedDeclaration | undefined> {
+    if (isCSharpFile(fromFile)) throw csharpNoReexports();
     const reexports = isPythonFile(fromFile)
       ? pythonReexportsOf(content, name)
       : this.reexportsOf(this.getOrCreateSourceFile(fromFile, content), name);
@@ -1155,6 +1153,7 @@ export class SignatureAnalyzer {
    */
   private declaredNames(filePath: string, side: 'old' | 'new', content: string): string[] {
     if (isPythonFile(filePath)) return [...pythonDeclarations(content).names.keys()];
+    if (isCSharpFile(filePath)) return csharpDeclaredNames(this.csharpApi(filePath, side, content));
     const sideFilePath = `${filePath}.${side}`;
     const names = [
       ...this.extractSignatures(sideFilePath, content).map((s) => s.name),

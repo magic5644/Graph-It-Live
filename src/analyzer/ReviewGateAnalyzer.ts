@@ -10,7 +10,7 @@ import { detectCycles } from "../shared/cycleUtils";
 import { ArchitectureReviewError, renderArchitectureMarkdown, type ArchitectureReview } from "./architecture/architectureReview";
 import { renderStructureMarkdown } from "./architecture/architectureStructure";
 import type { ArchitectureStructureDiff } from "../shared/architecture-model";
-import { SignatureAnalyzer, type BreakingChange, type ReexportedModule, type SignatureComparisonResult, type SignatureInfo } from "./SignatureAnalyzer";
+import { isCSharpFile, SignatureAnalyzer, type BreakingChange, type ReexportedModule, type SignatureComparisonResult, type SignatureInfo } from "./SignatureAnalyzer";
 import type { SymbolDependency, SymbolInfo } from "./types";
 import { compareVueContracts, readVueContract } from "./sfc/vueContract";
 import { PathResolver } from "./utils/PathResolver";
@@ -1093,7 +1093,9 @@ export class ReviewGateAnalyzer {
     try {
       return this.signatures.extractSignatures(absolutePath, content)
         .filter((signature) => signature.kind === "function" || signature.kind === "arrow");
-    } catch {
+    } catch (error) {
+      // A C# file never reaches here today (#920 wires it); the pre-init or syntax error must not read as "no function".
+      if (isCSharpFile(absolutePath)) throw error;
       return [];
     }
   }

@@ -1,0 +1,97 @@
+export type CSharpAccessibility =
+  'public' | 'protected internal' | 'protected' | 'internal' | 'private protected' | 'private' | 'file';
+
+export interface CSharpParam {
+  name: string;
+  /** canonical text */
+  type: string;
+  refKind: '' | 'ref' | 'out' | 'in' | 'ref readonly';
+  isParams: boolean;
+  hasDefault: boolean;
+  isThis: boolean;
+  isScoped: boolean;
+}
+
+export interface CSharpMember {
+  kind: 'method' | 'constructor' | 'property' | 'indexer' | 'field' | 'event' | 'operator' | 'conversion' | 'enum-member';
+  name: string;
+  typeParamArity: number;
+  params: CSharpParam[];
+  returnType: string;
+  accessibility: CSharpAccessibility;
+  /** Who may use the member (`ACCESS` bits), declaring types included. */
+  mask: number;
+  isStatic: boolean; isAbstract: boolean; isSealed: boolean; isReadonly: boolean;
+  isVirtual: boolean; isOverride: boolean; isRequired: boolean;
+  constraints: string[][];
+  /** Accessor masks (effective); `init` is a mask too, so narrowing it is seen. */
+  accessors?: { get?: number; set?: number; init?: number };
+  hasBody: boolean;
+  enumValue?: string;
+  line: number;
+  identity: string;
+}
+
+export interface CSharpType {
+  key: string;
+  display: string;
+  kind: 'class' | 'struct' | 'interface' | 'enum' | 'record' | 'record struct' | 'delegate';
+  accessibility: CSharpAccessibility;
+  mask: number;
+  /** Key of the declaring type, when nested. */
+  outer?: string;
+  isStatic: boolean; isAbstract: boolean; isSealed: boolean; isReadonly: boolean;
+  constraints: string[][];
+  members: CSharpMember[];
+  line: number;
+}
+
+export interface CSharpApi { types: CSharpType[]; notes: string[]; }
+
+/** Who may use a symbol: outside code, outside derived types, same-assembly code, same-assembly derived types. */
+const OUTSIDE = 1;
+const OUTSIDE_DERIVED = 2;
+const INSIDE = 4;
+const INSIDE_DERIVED = 8;
+
+export const ACCESS = {
+  public: OUTSIDE | OUTSIDE_DERIVED | INSIDE | INSIDE_DERIVED,
+  'protected internal': OUTSIDE_DERIVED | INSIDE | INSIDE_DERIVED,
+  protected: OUTSIDE_DERIVED | INSIDE_DERIVED,
+  internal: INSIDE | INSIDE_DERIVED,
+  'private protected': INSIDE_DERIVED,
+  private: 0,
+  file: 0,
+} as const satisfies Record<CSharpAccessibility, number>;
+
+/** Names of the masks `&` of two accessibilities can give. */
+const NAME_OF_MASK = new Map<number, CSharpAccessibility>([
+  [ACCESS.public, 'public'], [ACCESS['protected internal'], 'protected internal'], [ACCESS.protected, 'protected'],
+  [ACCESS.internal, 'internal'], [ACCESS['private protected'], 'private protected'], [0, 'private'],
+]);
+
+export const accessName = (mask: number): CSharpAccessibility => NAME_OF_MASK.get(mask) ?? 'private';
+
+/** On the API surface: code outside the assembly can use it. */
+export const isOnSurface = (mask: number): boolean => (mask & (OUTSIDE | OUTSIDE_DERIVED)) !== 0;
+
+/** Someone who could use `before` cannot use `after`. */
+export const isNarrowed = (before: number, after: number): boolean => (before & ~after) !== 0;
+
+/** A type nobody derives from: its `protected` members are not reachable by derived types. */
+export const withoutDerived = (own: number): number => (own === ACCESS.public ? own : own & ~OUTSIDE_DERIVED);
+
+function protectedMask(mods: readonly string[]): number {
+  if (mods.includes('internal')) return ACCESS['protected internal'];
+  return mods.includes('private') ? ACCESS['private protected'] : ACCESS.protected;
+}
+
+/** The mask a modifier list declares; `fallback` when it names no accessibility (the default of the container). */
+export function maskOfModifiers(mods: readonly string[], fallback: number): number {
+  const has = (name: string) => mods.includes(name);
+  if (has('file')) return ACCESS.file;
+  if (has('public')) return ACCESS.public;
+  if (has('protected')) return protectedMask(mods);
+  if (has('internal')) return ACCESS.internal;
+  return has('private') ? ACCESS.private : fallback;
+}

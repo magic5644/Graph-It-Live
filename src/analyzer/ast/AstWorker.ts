@@ -41,7 +41,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { getLogger } from '../../shared/logger';
 import { detectLanguageFromExtension } from '../../shared/utils/languageDetection';
-import { SignatureAnalyzer } from '../SignatureAnalyzer';
+import { isCSharpFile, SignatureAnalyzer } from '../SignatureAnalyzer';
+import { initCSharpSignatures } from '../languages/csharpSignatureParser';
 import { SymbolAnalyzer } from '../SymbolAnalyzer';
 import { NameUseSymbolAnalyzer, type NameUseLanguage } from '../languages/NameUseSymbolAnalyzer';
 import { PythonSymbolAnalyzer } from '../languages/PythonSymbolAnalyzer';
@@ -203,6 +204,8 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
       }
 
       case 'analyzeBreakingChanges': {
+        // The C# grammar loads once per worker; the comparison itself stays synchronous.
+        if (isCSharpFile(message.filePath)) await initCSharpSignatures(extensionPath);
         result = signatureAnalyzer.analyzeBreakingChanges(
           message.filePath,
           message.oldContent,
