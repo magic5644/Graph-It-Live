@@ -157,12 +157,17 @@ describe("extractor bounds", () => {
       const { file, build } = NESTED[lang];
       const { base, per } = await depthModel(lang);
       const fits = Math.floor((MAX_AST_DEPTH - base) / per);
-      const calls = CALL[lang].repeat(CALLS_UNDER_CAP[lang]);
-      const started = performance.now();
-      const result = await extract(file, lang, build(fits, calls));
-      expect(result.edges.length).toBeGreaterThan(0);
-      // Measured 1-3 s on a laptop; the bound is for a runner several times slower, and the point is "not minutes".
-      expect(performance.now() - started).toBeLessThan(15_000);
+      const timed = async (count: number) => {
+        const started = performance.now();
+        const result = await extract(file, lang, build(fits, CALL[lang].repeat(count)));
+        expect(result.edges.length).toBeGreaterThan(0);
+        return performance.now() - started;
+      };
+      const tenth = await timed(CALLS_UNDER_CAP[lang] / 10);
+      const full = await timed(CALLS_UNDER_CAP[lang]);
+      // Ten times the calls: linear work takes about ten times longer, work per call that grows with the call
+      // count about a hundred. A ratio holds on a loaded or slow runner, where a wall-clock bound does not.
+      expect(full / tenth).toBeLessThan(40);
       const message = await limitMessage(extract(file, lang, build(fits + 1, CALL[lang])));
       expect(message).toMatch(/^Analysis limit exceeded: file nesting depth \(\d+ > 1000\) in /);
     }, 60_000);
