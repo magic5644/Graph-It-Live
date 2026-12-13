@@ -33,6 +33,8 @@ interface Frame {
   fallback: number;
   /** The declaring type has no derived type. */
   noDerived: boolean;
+  /** Inside the initializer of an enum member: a `,` in an error there means the next member was swallowed. */
+  enumValue?: boolean;
 }
 
 const isDeclaration = (type: string): boolean => TYPE_DECLARATIONS[type] !== undefined || NAMESPACES.has(type) || MEMBER_DECLARATIONS.has(type);
@@ -68,6 +70,7 @@ function frameOf(node: Node, field: string | null, parent: Frame): Frame {
   // `#if` wrappers sit between a list and its declarations: they keep the list's view.
   if (type.startsWith("preproc_")) return { ...parent, type };
   // An initializer or expression body the parser could not read: `= ;` or `=> x y z;` after a declarator.
+  if (parent.type === "enum_member_declaration" && (field === "value" || (type === "ERROR" && node.previousSibling?.type === "="))) return { ...parent, type, region: "code", enumValue: true };
   const code = CODE_TYPES.has(type) || (type === "ERROR" && INITIALIZER_TOKENS.has(node.child(0)?.type ?? "")) || field === "body" || (parent.type === "variable_declarator" && field !== "name");
   if (code) return { ...parent, type, region: "code" };
   return { ...parent, type, region: parent.region === "list" || parent.region === "unit" ? "code" : parent.region };
@@ -79,6 +82,7 @@ function refusalAt(node: Node, parent: Frame, own: Frame): ErrorScan["refusal"] 
   if (parent.region === "unit" || parent.region === "list" || parent.region === "swallow") return { line, where: "type or namespace level" };
   if (node.type === "ERROR" && node.namedChildren.some((child) => isDeclaration(child.type))) return { line, where: "type or namespace level" };
   if (node.isMissing && isDeclaration(node.type)) return { line, where: "type or namespace level" };
+  if (own.enumValue && node.type === "ERROR" && node.children.some((child) => child.type === ",")) return { line, where: "public declaration header" };
   return own.region === "header" && parent.surface ? { line, where: "public declaration header" } : null;
 }
 

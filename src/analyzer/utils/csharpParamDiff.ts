@@ -14,8 +14,27 @@ const modifiersOfParam = (param: CSharpParam): string =>
 
 const typeWithModifiers = (param: CSharpParam): string => [modifiersOfParam(param), param.type].filter(Boolean).join(" ");
 
-/** `string` and `string?` differ by an annotation only: a warning, not an error. */
-const nullableOnly = (a: string, b: string): boolean => a === `${b}?` || b === `${a}?`;
+const VALUE_KEYWORDS = new Set(["int", "long", "short", "byte", "sbyte", "uint", "ulong", "ushort", "bool", "char", "float", "double", "decimal", "nint", "nuint"]);
+const WELL_KNOWN_STRUCTS = new Set(["DateTime", "DateTimeOffset", "TimeSpan", "Guid", "DateOnly", "TimeOnly", "CancellationToken", "Span", "ReadOnlySpan", "Memory", "ReadOnlyMemory"]);
+
+/** A value type by its keyword, a tuple, a struct or enum of the file, or a well-known one of the framework. */
+function isValueType(out: Changes, text: string): boolean {
+  const name = text.split("<")[0].replace(/^System\./, "");
+  return VALUE_KEYWORDS.has(name) || text.startsWith("(") || WELL_KNOWN_STRUCTS.has(name) || out.facts.valueTypes.has(name);
+}
+
+/** `plain` when `annotated` is `plain?`. */
+const unannotated = (annotated: string, plain: string): string | undefined => (annotated === `${plain}?` ? plain : undefined);
+
+/**
+ * A type text that changed: `string` and `string?` differ by an annotation only (a warning), `int` and `int?` are another
+ * type, and a text naming an alias declared with two targets cannot be compared: a warning.
+ */
+export function typeChangeSeverity(out: Changes, old: string, now: string): "error" | "warning" {
+  if (out.facts.uncertain.has(old) || out.facts.uncertain.has(now)) return "warning";
+  const plain = unannotated(old, now) ?? unannotated(now, old);
+  return plain !== undefined && !isValueType(out, plain) ? "warning" : "error";
+}
 
 function comparePositions(site: ParamSite, old: CSharpParam, now: CSharpParam, position: number): void {
   const { out, symbol, signature, line } = site;
@@ -28,7 +47,7 @@ function comparePositions(site: ParamSite, old: CSharpParam, now: CSharpParam, p
   }
   if (old.type !== now.type) {
     out.add("parameter-type-changed", symbol, line, `${where} type changed ${old.type} -> ${now.type}`, {
-      oldValue: old.type, newValue: now.type, severity: nullableOnly(old.type, now.type) ? "warning" : "error",
+      oldValue: old.type, newValue: now.type, severity: typeChangeSeverity(out, old.type, now.type),
     });
   }
   if (old.hasDefault && !now.hasDefault) out.add("parameter-optional-to-required", symbol, line, `${where} lost its default value`, { oldValue: old.type, newValue: now.type });

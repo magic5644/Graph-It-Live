@@ -5,7 +5,7 @@ import { readCSharpApi } from "@/analyzer/utils/csharpSignatures";
 import { compare, useCSharpGrammar } from "./csharpSignatureHarness";
 
 const INIT_FAILED = "Failed to initialize C# WASM parser: language files could not be loaded";
-const NOT_INITIALIZED = "C# signature analysis is not initialized: await initCSharpSignatures(extensionPath) before comparing .cs files";
+const NOT_INITIALIZED = "C# signature analysis parser is not ready: await initCSharpSignatures(extensionPath) before comparing .cs files";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,7 +23,7 @@ describe("before initialisation (isolated module instance)", () => {
     vi.resetModules();
     const { SignatureAnalyzer } = await import("@/analyzer/SignatureAnalyzer");
     const analyzer = new SignatureAnalyzer();
-    expect(() => analyzer.analyzeBreakingChanges("A.cs", "class A {}", "class A {}")).toThrow(/^C# signature analysis is not initialized:/);
+    expect(() => analyzer.analyzeBreakingChanges("A.cs", "class A {}", "class A {}")).toThrow(/^C# signature analysis parser is not ready:/);
   });
 
   it("extractTopLevelFunctions of the review gate rethrows for a .cs file", async () => {

@@ -116,7 +116,6 @@ describe("member rows of the C# comparison (3.5 M1-M12, E1-E3, P1)", () => {
     ["default value changed (not detected)", "public void M(int a = 1) {}", "public void M(int a = 2) {}"],
     ["attribute added (not detected)", "public void M() {}", "[System.Obsolete] public void M() {}"],
     ["new modifier (not detected)", "public int F;", "public new int F;"],
-    ["const -> static readonly (not detected)", "public const int F = 1;", "public static readonly int F = 1;"],
     ["struct field added (not detected)", "public int A;", "public int A; public int B;", "public struct C"],
     ["member under an inactive #if is not compared", "public void M() {}", "public void M() {}\n#if NEVER\npublic void X() {}\n#endif"],
   ];
@@ -140,9 +139,9 @@ describe("member rows of the C# comparison (3.5 M1-M12, E1-E3, P1)", () => {
     expect(breaking(inClass("public T M() => default;", "public class C<T>"), inClass("public U M() => default;", "public class C<U>"))).toEqual([]);
   });
 
-  it("E2/E3: an unchanged enum is quiet; an implicit value is shown as such", () => {
+  it("E2/E3: an unchanged enum is quiet; an implicit value is compared as its number", () => {
     expect(breaking(inClass("public enum E { A, B = 5 }"), inClass("public enum E { A, B = 5 }"))).toEqual([]);
-    expect(find(breaking(inClass("public enum E { A }"), inClass("public enum E { A = 3 }")), { type: "member-type-changed", oldValue: "" })).toBeDefined();
+    expect(find(breaking(inClass("public enum E { A }"), inClass("public enum E { A = 3 }")), { type: "member-type-changed", oldValue: "0", newValue: "3" })).toBeDefined();
   });
 
   it("P1: a positional record parameter removed is a constructor change and a property removal", () => {

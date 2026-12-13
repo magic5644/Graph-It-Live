@@ -30,6 +30,12 @@ export interface CSharpMember {
   /** The compiler's own parameterless constructor: never a renamed explicit one. */
   isImplicit?: boolean;
   enumValue?: string;
+  /** Value of an enum member as an integer, when its initializer is an integer literal (or implicit after one). */
+  enumNumber?: bigint;
+  /** `const`: its value is baked into callers. */
+  isConst?: boolean;
+  /** Canonical text of a `const` initializer. */
+  constValue?: string;
   line: number;
   identity: string;
 }
@@ -44,11 +50,18 @@ export interface CSharpType {
   outer?: string;
   isStatic: boolean; isAbstract: boolean; isSealed: boolean; isReadonly: boolean;
   constraints: string[][];
+  /** Canonical texts of the base class and interfaces (the underlying type of an enum). */
+  bases: string[];
   members: CSharpMember[];
   line: number;
 }
 
-export interface CSharpApi { types: CSharpType[]; notes: string[]; }
+export interface CSharpApi {
+  types: CSharpType[];
+  notes: string[];
+  /** Canonical type texts that name a `using` alias declared with two targets: compared, never an error. */
+  uncertain: Set<string>;
+}
 
 /** Who may use a symbol: outside code, outside derived types, same-assembly code, same-assembly derived types. */
 const OUTSIDE = 1;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Node } from "web-tree-sitter";
 import { limitError, MAX_CSHARP_ID_CHARS, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_SYMBOLS_PER_FILE, type OutputBudget } from "../languages/csharpLimits";
 import { visibleText } from "./skippedFiles";
@@ -11,6 +12,10 @@ export interface ReadContext {
   typeParams: Map<string, string>;
   /** Declarations met so far (types, members, enum members, accessors). */
   declared: number;
+  /** `using X = T;` aliases of the file by name -> canonical target; null when the name has two targets. */
+  aliases: Map<string, string | null>;
+  /** Canonical texts that name an ambiguous alias. */
+  uncertain: Set<string>;
 }
 
 export const limit = (ctx: ReadContext, what: string, count: number, cap: number): Error => limitError(what, count, cap, ctx.filePath, ctx.rootDir);
@@ -78,12 +83,29 @@ export function canonicalText(ctx: ReadContext, node: Node): string {
   assertSpan(ctx, node, "type text length", MAX_CSHARP_ID_CHARS);
   let text = "";
   let previous = "";
+  let ambiguous = false;
   for (const token of leafTokens(node)) {
-    const renamed = token.identifier && previous !== "." && previous !== "::" ? ctx.typeParams.get(token.text) : undefined;
-    const next = renamed ?? token.text;
+    const free = token.identifier && previous !== "." && previous !== "::";
+    const param = free ? ctx.typeParams.get(token.text) : undefined;
+    const alias = free && param === undefined ? ctx.aliases.get(token.text) : undefined;
+    ambiguous ||= alias === null;
+    const next = param ?? alias ?? token.text;
     text += previous !== "" && WORD.test(previous.at(-1) as string) && WORD.test(next[0]) ? ` ${next}` : next;
+    // An alias target can be as long as a type text: the expansion of many of them is bounded as it grows.
+    if (alias && text.length > MAX_CSHARP_ID_CHARS) throw limit(ctx, "type text length", text.length, MAX_CSHARP_ID_CHARS);
     previous = token.text;
   }
-  const folded = text.replaceAll("global::", "").replaceAll(ALIAS_PATTERN, (_all, name: string) => ALIASES[name]);
-  return ctx.budget.charge(visibleText(folded));
+  const folded = visibleText(text.replaceAll("global::", "").replaceAll(ALIAS_PATTERN, (_all, name: string) => ALIASES[name]));
+  if (ambiguous) ctx.uncertain.add(folded);
+  return ctx.budget.charge(folded);
+}
+
+/**
+ * The comparable text of a `const` initializer: leaf tokens joined by one space (comments and layout left out). A long one
+ * (a text constant can be a whole script) is compared by digest, so a legal file is never refused for it.
+ */
+export function valueText(ctx: ReadContext, node: Node): string {
+  const span = node.endIndex - node.startIndex;
+  if (span > MAX_CSHARP_ID_CHARS) return ctx.budget.charge(`#${createHash("sha256").update(node.text).digest("hex").slice(0, 16)} (${span} chars)`);
+  return ctx.budget.charge(visibleText(leafTokens(node).map((token) => token.text).join(" ")));
 }

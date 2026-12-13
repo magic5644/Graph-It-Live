@@ -313,18 +313,23 @@ export function namespaceNames(root: Node, isInactive: (index: number) => boolea
   return [...names];
 }
 
-function conditionHolds(node: Node | null): boolean {
+/** Error of a `#if` condition nested deeper than `MAX_NESTING` (the symbol paths' default; the signature comparison names the file). */
+const conditionTooDeep = (depth: number): Error => new SpiderError(`C# conditional directive nested too deep (${depth} > ${MAX_NESTING} levels)`, SpiderErrorCode.PARSE_ERROR);
+
+function conditionHolds(node: Node | null, depth: number, tooDeep: (depth: number) => Error): boolean {
   if (!node) return false;
+  if (depth > MAX_NESTING) throw tooDeep(depth);
+  const holds = (child: Node | null): boolean => conditionHolds(child, depth + 1, tooDeep);
   switch (node.type) {
     case "boolean_literal":
       return node.text === "true";
     case "parenthesized_expression":
-      return conditionHolds(node.namedChild(0));
+      return holds(node.namedChild(0));
     case "unary_expression":
-      return !conditionHolds(node.childForFieldName("argument") ?? node.namedChild(0));
+      return !holds(node.childForFieldName("argument") ?? node.namedChild(0));
     case "binary_expression": {
-      const left = conditionHolds(node.childForFieldName("left"));
-      const right = conditionHolds(node.childForFieldName("right"));
+      const left = holds(node.childForFieldName("left"));
+      const right = holds(node.childForFieldName("right"));
       const operator = node.childForFieldName("operator")?.text ?? node.child(1)?.text;
       if (operator === "&&") return left && right;
       if (operator === "||") return left || right;
@@ -350,14 +355,14 @@ function branchHead(directive: Node): { condition: Node | null; end: number } {
 }
 
 /** Moves the stack of open `#if` groups past one directive. */
-function stepBranch(stack: BranchState[], directive: Node, condition: Node | null): void {
+function stepBranch(stack: BranchState[], directive: Node, condition: Node | null, tooDeep: (depth: number) => Error): void {
   const top = stack.at(-1);
   if (directive.type === "preproc_if") {
     const parentActive = top?.active ?? true;
-    const holds = parentActive && conditionHolds(condition);
+    const holds = parentActive && conditionHolds(condition, 0, tooDeep);
     stack.push({ parentActive, taken: holds, active: holds });
   } else if (top && directive.type === "preproc_elif") {
-    top.active = top.parentActive && !top.taken && conditionHolds(condition);
+    top.active = top.parentActive && !top.taken && conditionHolds(condition, 0, tooDeep);
     top.taken ||= top.active;
   } else if (top && directive.type === "preproc_else") {
     top.active = top.parentActive && !top.taken;
@@ -371,13 +376,13 @@ function stepBranch(stack: BranchState[], directive: Node, condition: Node | nul
  * The `[start, end)` ranges of `#if` branches that do not compile when no symbol is defined: their text is not code.
  * The grammar keeps the nodes of every branch, so the ranges are what tells an active use from an inactive one.
  */
-export function inactiveRanges(root: Node): Array<[number, number]> {
+export function inactiveRanges(root: Node, tooDeep: (depth: number) => Error = conditionTooDeep): Array<[number, number]> {
   const directives = root.descendantsOfType(["preproc_if", "preproc_elif", "preproc_else", "#endif"]);
   const ranges: Array<[number, number]> = [];
   const stack: BranchState[] = [];
   for (const [i, directive] of directives.entries()) {
     const { condition, end } = branchHead(directive);
-    stepBranch(stack, directive, condition);
+    stepBranch(stack, directive, condition, tooDeep);
     if (stack.at(-1)?.active ?? true) continue;
     ranges.push([directive.type === "#endif" ? directive.endIndex : end, directives[i + 1]?.startIndex ?? Number.MAX_SAFE_INTEGER]);
   }
@@ -385,9 +390,9 @@ export function inactiveRanges(root: Node): Array<[number, number]> {
 }
 
 /** The ranges sorted and merged once, so a query is a binary search, not a scan of every range. */
-export function inactiveTest(root: Node): (index: number) => boolean {
+export function inactiveTest(root: Node, tooDeep?: (depth: number) => Error): (index: number) => boolean {
   const merged: Array<[number, number]> = [];
-  for (const [start, end] of inactiveRanges(root).toSorted((a, b) => a[0] - b[0] || a[1] - b[1])) {
+  for (const [start, end] of inactiveRanges(root, tooDeep).toSorted((a, b) => a[0] - b[0] || a[1] - b[1])) {
     const last = merged.at(-1);
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);

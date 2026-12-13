@@ -10,10 +10,10 @@ import { parseCSharp, type ParseSource } from "../languages/csharpSignatureParse
 import { assertNesting, inactiveRanges, inactiveTest, MAX_NESTING, modifiersOf, namespaceName } from "../languages/csharpSyntax";
 import { ACCESS, accessName, isOnSurface, maskOfModifiers, type CSharpApi, type CSharpMember, type CSharpType } from "./csharpApiModel";
 import { hasNoDerived, MEMBER_DECLARATIONS, scanErrors, type ErrorScan } from "./csharpErrorScope";
-import { delegateInvoke, implicitConstructor, membersOf, primaryMembers, pushScope, readConstraints, typeParameterList, type Declaring } from "./csharpMembers";
+import { delegateInvoke, implicitConstructor, membersOf, numberEnumMembers, primaryMembers, pushScope, readBases, readConstraints, typeParameterList, type Declaring } from "./csharpMembers";
 import type { SignatureComparisonResult } from "./signatureTypes";
 import { visibleText } from "./skippedFiles";
-import { limit, nameOf, tick, type ReadContext } from "./csharpTypeText";
+import { assertSpan, canonicalText, limit, nameOf, tick, type ReadContext } from "./csharpTypeText";
 
 export type { CSharpApi, CSharpMember, CSharpParam, CSharpType } from "./csharpApiModel";
 
@@ -42,6 +42,12 @@ const joinName = (...parts: string[]): string => parts.filter(Boolean).join(".")
 function kindOf(node: Node): Kind {
   const kind = KINDS[node.type] ?? "class";
   return kind === "record" && node.children.some((child) => child.type === "struct") ? "record struct" : kind;
+}
+
+/** The listed bases; an enum without a base list is `int`, so `enum E` and `enum E : int` are the same type. */
+function basesOf(ctx: ReadContext, node: Node, kind: Kind): string[] {
+  const bases = readBases(ctx, node);
+  return kind === "enum" && bases.length === 0 ? ["int"] : bases;
 }
 
 /** What the file leaves out, so a clean result is never read as "everything compared". */
@@ -75,10 +81,17 @@ class Walk {
   private visit(node: Node, ns: string, frame: Frame | null, stack: Item[]): void {
     const { type } = node;
     if (type === "compilation_unit") this.pushUnit(node, stack);
-    else if (NAMESPACES.has(type)) this.pushAll(node.childForFieldName("body")?.namedChildren ?? [], joinName(ns, namespaceName(node)), frame, stack);
+    else if (NAMESPACES.has(type)) this.pushAll(node.childForFieldName("body")?.namedChildren ?? [], joinName(ns, this.namespaceOf(node)), frame, stack);
     else if (type.startsWith("preproc_")) this.pushAll(node.namedChildren, ns, frame, stack);
     else if (TYPE_DECLARATIONS[type]) this.enterType(node, ns, frame, stack);
     else if (frame && MEMBER_DECLARATIONS.has(type)) frame.type.members.push(...membersOf(this.ctx, frame, node));
+  }
+
+  /** A namespace's dotted name: the span is checked before the text is built, the text is made visible and charged. */
+  private namespaceOf(node: Node): string {
+    const name = node.childForFieldName("name");
+    if (name) assertSpan(this.ctx, name, "name length", MAX_CSHARP_ID_CHARS);
+    return this.ctx.budget.charge(visibleText(namespaceName(node)));
   }
 
   /** `namespace A;` holds nothing in the grammar: the declarations that follow it are its. */
@@ -86,7 +99,7 @@ class Walk {
     let ns = "";
     const items: Item[] = [];
     for (const child of unit.namedChildren) {
-      if (child.type === "file_scoped_namespace_declaration") ns = namespaceName(child);
+      if (child.type === "file_scoped_namespace_declaration") ns = this.namespaceOf(child);
       else items.push({ node: child, ns, frame: null });
     }
     for (const item of items.toReversed()) stack.push(item);
@@ -114,7 +127,7 @@ class Walk {
     const type = this.merge({
       key, display: key.replaceAll(/`\d+/g, ""), kind, accessibility: mods.includes("file") ? "file" : accessName(mask), mask, outer: outer?.type.key,
       isStatic: mods.includes("static"), isAbstract: mods.includes("abstract"), isSealed: mods.includes("sealed"),
-      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), members: [], line: node.startPosition.row + 1,
+      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), members: [], line: node.startPosition.row + 1,
     }, mods.includes("partial"));
     const frame: Frame = {
       type, base: mask, noDerived: hasNoDerived(node, mods),
@@ -158,6 +171,7 @@ class Walk {
     existing.isAbstract ||= type.isAbstract;
     existing.isSealed ||= type.isSealed;
     existing.isReadonly ||= type.isReadonly;
+    existing.bases = [...new Set([...existing.bases, ...type.bases])];
     for (const [index, list] of type.constraints.entries()) existing.constraints[index] = [...new Set([...(existing.constraints[index] ?? []), ...list])];
     return existing;
   }
@@ -178,6 +192,7 @@ class Walk {
   private finish(): CSharpType[] {
     for (const type of this.byKey.values()) {
       this.addImplicitConstructor(type);
+      if (type.kind === "enum") numberEnumMembers(type.members);
       const declared = new Set(type.members.filter((member) => !this.synthetic.has(member)).map((member) => member.name));
       type.members = type.members.filter((member) => !this.synthetic.has(member) || !declared.has(member.name));
     }
@@ -190,12 +205,12 @@ class Walk {
  * are inactive (no symbol defined) blanked, since a directive between a type header and its body is an error of the
  * grammar and the tree then holds no directive node to ask. The caller deletes the returned tree.
  */
-function parseScanned(text: string, source: ParseSource): { tree: Tree; scan: ErrorScan | null; inactive?: number } {
+function parseScanned(text: string, source: ParseSource, tooDeep: (depth: number) => Error): { tree: Tree; scan: ErrorScan | null; inactive?: number } {
   const first = parseCSharp(text, source);
   let blanked: ReturnType<typeof blankConditionals>;
   try {
     const scan = first.rootNode.hasError ? scanErrors(first.rootNode) : null;
-    blanked = scan?.refusal ? blankConditionals(text) : null;
+    blanked = scan?.refusal ? blankConditionals(text, tooDeep) : null;
     if (!blanked) return { tree: first, scan };
   } catch (error) {
     first.delete();
@@ -211,6 +226,23 @@ function parseScanned(text: string, source: ParseSource): { tree: Tree; scan: Er
   }
 }
 
+/** `using X = T;` aliases of the file, namespace-level ones included: one name with two targets is ambiguous (null). */
+function readAliases(ctx: ReadContext, root: Node, isInactive: (index: number) => boolean): void {
+  const found = new Map<string, string | null>();
+  for (const directive of root.descendantsOfType("using_directive")) {
+    const name = directive.childForFieldName("name");
+    const equals = directive.children.findIndex((child) => child.type === "=");
+    const target = equals < 0 ? undefined : directive.children.slice(equals + 1).find((child) => child.type !== "comment" && child.type !== ";");
+    if (!name || !target || isInactive(directive.startIndex)) continue;
+    tick(ctx);
+    const alias = nameOf(ctx, name);
+    const text = canonicalText(ctx, target);
+    found.set(alias, found.has(alias) && found.get(alias) !== text ? null : text);
+  }
+  // Applied only now: an alias target never reads another alias.
+  for (const [alias, text] of found) ctx.aliases.set(alias, text);
+}
+
 /** The size cap of one side (6.1), checked before any other work on it. */
 export function assertSourceSize(content: string, filePath: string, rootDir?: string): void {
   if (content.length > MAX_CSHARP_SIGNATURE_SOURCE_CHARS) throw limitError("source size", content.length, MAX_CSHARP_SIGNATURE_SOURCE_CHARS, filePath, rootDir);
@@ -218,12 +250,13 @@ export function assertSourceSize(content: string, filePath: string, rootDir?: st
 
 /** The surface-relevant declarations of one side of a C# file; throws on every input it cannot read completely. */
 export function readCSharpApi(content: string, filePath: string, rootDir?: string, side: "old" | "new" = "new", budget = new OutputBudget(filePath, rootDir)): CSharpApi {
-  const ctx: ReadContext = { filePath, rootDir, budget, typeParams: new Map(), declared: 0 };
+  const ctx: ReadContext = { filePath, rootDir, budget, typeParams: new Map(), declared: 0, aliases: new Map(), uncertain: new Set() };
   assertSourceSize(content, filePath, rootDir);
   const shown = visibleText(path.basename(filePath)).slice(0, 512);
+  const tooDeep = (depth: number): Error => limitError("directive nesting", depth, MAX_NESTING, filePath, rootDir);
   if (content.includes("\0")) throw new SpiderError(`${shown} is binary (NUL bytes), not C# source`, SpiderErrorCode.PARSE_ERROR, { filePath });
-  if (content.trim() === "") return { types: [], notes: [] };
-  const { tree, scan, inactive } = parseScanned(content.startsWith("﻿") ? content.slice(1) : content, { side, filePath, rootDir });
+  if (content.trim() === "") return { types: [], notes: [], uncertain: new Set() };
+  const { tree, scan, inactive } = parseScanned(content.startsWith("\uFEFF") ? content.slice(1) : content, { side, filePath, rootDir }, tooDeep);
   try {
     const root = tree.rootNode;
     const notes: string[] = [];
@@ -233,10 +266,12 @@ export function readCSharpApi(content: string, filePath: string, rootDir?: strin
       if (noted.count > 0) notes.push(budget.charge(`Not compared: ${noted.count} syntax error(s) in code outside the public surface (method bodies, initializers, non-public declarations) (first at line ${noted.firstLine} in ${side} content); only declarations were compared`));
     }
     assertNesting(root, (depth) => limitError("nesting", depth, MAX_NESTING, filePath, rootDir));
-    const walk = new Walk(ctx, inactiveTest(root));
+    const isInactive = inactiveTest(root, tooDeep);
+    readAliases(ctx, root, isInactive);
+    const walk = new Walk(ctx, isInactive);
     const types = walk.run(root);
-    notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root).length, walk.partials));
-    return { types, notes };
+    notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root, tooDeep).length, walk.partials));
+    return { types, notes, uncertain: ctx.uncertain };
   } finally {
     tree.delete();
   }

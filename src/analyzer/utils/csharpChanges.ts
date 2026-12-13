@@ -14,12 +14,20 @@ export interface ChangeOptions {
   breaksCallsWithArgs?: number;
 }
 
+/** What the two sides of one file say about types: names that are value types, and texts that name an ambiguous alias. */
+export interface TypeFacts {
+  valueTypes: ReadonlySet<string>;
+  uncertain: ReadonlySet<string>;
+}
+
+const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set() };
+
 /** Collects what a comparison finds, grouped by symbol; every line is charged and counted against the per-file caps. */
 export class Changes {
   private readonly groups = new Map<string, Group>();
   private lines = 0;
 
-  constructor(private readonly budget: OutputBudget, private readonly filePath: string, private readonly rootDir: string | undefined) {}
+  constructor(private readonly budget: OutputBudget, private readonly filePath: string, private readonly rootDir: string | undefined, readonly facts: TypeFacts = NO_FACTS) {}
 
   private group(symbol: string, line: number): Group {
     let group = this.groups.get(symbol);
