@@ -1372,7 +1372,7 @@
         "displayName": "Graph-It-Live: Get Symbol Dependents",
         "icon": "$(call-outgoing)",
         "userDescription": "Find all symbols across the codebase that directly depend on (use) a specific symbol",
-        "modelDescription": "Lists the symbols that use one given symbol - one hop, computed from source at call time.\n\nWHEN: changing a signature and needing every call site, or assessing the blast radius of a symbol-level change.\nWHY: walks the symbol graphs of every file that references the target, so file-level imports count as well as calls.\nRETURNS: caller symbol id, file path and workspace-relative path per dependent, plus a total count.\nPICKING BETWEEN THE THREE: this one for every reference, including file-level imports, computed fresh; graph-it-live_get_symbol_callers for call sites only; graph-it-live_query_call_graph for multi-hop traversal, callees, or relation types.\nPARAMETERS: filePath, symbolName, response_format.",
+        "modelDescription": "Lists the symbols that use one given symbol - one hop, computed from source at call time.\n\nWHEN: changing a signature and needing every call site, or assessing the blast radius of a symbol-level change.\nWHY: walks the symbol graphs of every file that references the target, so file-level imports count as well as calls.\nRETURNS: caller symbol id, file path and workspace-relative path per dependent, plus a total count.\nC# (.cs): a type lists its users from the symbol graph; a member lists its callers from the call graph index. symbolId or startLine choose one of several same-name symbols such as overloads; both are errors on a file that is not C#.\nPICKING BETWEEN THE THREE: this one for every reference, including file-level imports, computed fresh; graph-it-live_get_symbol_callers for call sites only; graph-it-live_query_call_graph for multi-hop traversal, callees, or relation types.\nPARAMETERS: filePath, symbolName, symbolId, startLine, response_format.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1383,6 +1383,17 @@
             "symbolName": {
               "type": "string",
               "description": "The name of the symbol to find dependents for"
+            },
+            "symbolId": {
+              "description": "C# files only: exact node id taken from a previous result or candidate (valid for the current index only, since ids embed the line). Narrows symbolName to that node; on any other file the call is an error.",
+              "type": "string",
+              "maxLength": 500
+            },
+            "startLine": {
+              "description": "C# files only: declaration line of the symbol, 1-based (the editor line). Selects one of several same-name symbols such as the overloads of a method; on any other file the call is an error.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
             },
             "response_format": {
               "type": "string",

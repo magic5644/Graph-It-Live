@@ -158,7 +158,7 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
 
     it("refuses symbolId and startLine on a file that is not C#, and a missing file", async () => {
       await expect(executeTraceFunctionExecution({ filePath: file("note.ts"), symbolName: "a", startLine: 1 }))
-        .rejects.toThrow("symbolId and startLine supported C# files only; got note.ts");
+        .rejects.toThrow("symbolId and startLine are supported for C# files only; got note.ts");
       await expect(executeTraceFunctionExecution({ filePath: file("Missing.cs"), symbolName: "a" })).rejects.toThrow(/File not found/);
     });
 
@@ -173,7 +173,7 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
         workerState.callGraphIndexer = poisoned;
         await fs.writeFile(file("P.cs"), "class P { void Run() { } }\n");
         const error = await executeTraceFunctionExecution({ filePath: file("P.cs"), symbolName: "Run" }).catch((caught: unknown) => caught);
-        expect((error as Error).message).toBe("The call graph index references path outside workspace: run rebuild_index");
+        expect((error as Error).message).toBe("The call graph index references a path outside workspace: run rebuild_index");
         expect(classifyError(error).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
       } finally {
         poisoned.dispose();
@@ -220,13 +220,13 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
     it("refuses includeTransitive on a type, and a type the symbol graph does not know", async () => {
       workerState.callGraphIndexer = null;
       await expect(executeGetImpactAnalysis({ filePath: file("Svc.cs"), symbolName: "Svc", includeTransitive: true }))
-        .rejects.toThrow("Transitive impact C# type 'Svc' not available: users listed type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.");
+        .rejects.toThrow("Transitive impact of the C# type 'Svc' is not available: its users are listed at type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.");
       await expect(executeGetImpactAnalysis({ filePath: file("Svc.cs"), symbolName: "Base" })).rejects.toThrow(/Type 'Base' not found in Svc\.cs/);
       expect(spider.getSymbolDependents).not.toHaveBeenCalled();
     });
 
     it("refuses symbolId and startLine on a file that is not C#", async () => {
-      await expect(executeGetImpactAnalysis({ filePath: file("note.ts"), symbolName: "a", symbolId: "x" })).rejects.toThrow("symbolId and startLine supported C# files only; got note.ts");
+      await expect(executeGetImpactAnalysis({ filePath: file("note.ts"), symbolName: "a", symbolId: "x" })).rejects.toThrow("symbolId and startLine are supported for C# files only; got note.ts");
     });
   });
 
@@ -281,7 +281,7 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
 
     it("needs a C# target for a C# source, and shows the target workspace-relative", async () => {
       await expect(executeVerifyDependencyUsage({ sourceFile: file("Use.cs"), targetFile: file("note.ts") }))
-        .rejects.toThrow("verify_dependency_usage on C# file needs C# target; got note.ts.");
+        .rejects.toThrow("verify_dependency_usage on a C# file needs a C# target; got note.ts.");
       expect(spider.getSymbolUsesBetween).not.toHaveBeenCalled();
     });
 

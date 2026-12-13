@@ -26,7 +26,7 @@ import {
 import type { CsharpPaging, ImpactedItem, TraceFunctionExecutionResult } from '@/mcp/types';
 import type { CallGraphViewService } from './CallGraphViewService';
 
-export const CALL_GRAPH_NOT_BUILT = 'The call graph index not built: open Show Call Graph or wait for background indexing, then retry.';
+export const CALL_GRAPH_NOT_BUILT = 'The call graph index is not built: open Show Call Graph or wait for background indexing, then retry.';
 
 /** What a C# tool needs from the extension: the workspace, the parser location, the symbol graph and the call graph. */
 export interface CsharpToolContext {

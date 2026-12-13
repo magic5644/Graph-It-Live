@@ -115,6 +115,7 @@ vi.mock('../../../src/mcp/tools/graph.js', () => ({ crawlDependencyGraph }));
 
 vi.mock('node:fs/promises', () => ({
   readFile: vi.fn().mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+  stat: vi.fn().mockResolvedValue({ isFile: () => true, size: 64 }),
 }));
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

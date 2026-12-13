@@ -15,6 +15,7 @@ import {
 } from "../../shared/pathSecurity";
 import { normalizePath, normalizePathForComparison } from "../../shared/path";
 import { sanitizeText } from "../../shared/sanitizeText";
+import { visibleText } from "../../analyzer/utils/skippedFiles";
 import { estimateTokens } from "../../shared/toon";
 import { detectLanguageFromExtension } from "../../shared/utils/languageDetection";
 import type { EdgeInfo, NodeInfo } from "../types";
@@ -437,3 +438,16 @@ export function validateScopePath(scopePath: string, rootDir: string): void {
 
 export { convertSpiderToLspFormat, mapKindToLspNumber } from "../../shared/converters";
 
+const MAX_CODEMAP_FILE_BYTES = 5 * 1024 * 1024;
+
+/** The file text, after a `stat` check: a file over the limit is an error naming it workspace-relative, never read into memory. */
+export async function readBounded(filePath: string, relativePath: string): Promise<string> {
+  const fs = await import("node:fs/promises");
+  const stats = await fs.stat(filePath);
+  if (!stats.isFile()) throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: not a regular file`);
+  const { size } = stats;
+  if (size > MAX_CODEMAP_FILE_BYTES) {
+    throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: too large (${size} > ${MAX_CODEMAP_FILE_BYTES} bytes)`);
+  }
+  return fs.readFile(filePath, "utf-8");
+}

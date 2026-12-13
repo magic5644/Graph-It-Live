@@ -46,6 +46,7 @@ import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
+import { readBounded } from '@/mcp/shared/helpers';
 import {
   csharpCallFlow,
   csharpImpact,
@@ -134,6 +135,8 @@ interface InvalidateFilesInput {
 interface GetSymbolDependentsInput {
   filePath: string;
   symbolName: string;
+  symbolId?: string;
+  startLine?: number;
 }
 
 interface TraceFunctionExecutionInput {
@@ -1143,7 +1146,7 @@ export class LmToolsService {
 
             // C#: one bounded read gives the line count and the call flow; a failure is an error, never an empty flow.
             const csharp = ext === '.cs' ? await csharpCallFlow(this.requireCsharpContext(spider), filePath) : undefined;
-            const lineCount = csharp?.lineCount ?? (await fs.readFile(filePath, 'utf-8')).split('\n').length;
+            const lineCount = csharp?.lineCount ?? (await readBounded(filePath, relativePath)).split('\n').length;
 
             const [{ symbols, dependencies: symbolDeps }, deps] = await Promise.all([
               spider.getSymbolGraph(filePath),
@@ -1409,8 +1412,10 @@ export class LmToolsService {
           const rootDir = this.getWorkspaceRoot();
           try {
             const symbolId = `${filePath}:${symbolName}`;
+            const request = { filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine };
+            if (rootDir) assertSelectorLanguage(request, rootDir);
             if (CSHARP_FILE.test(filePath)) {
-              const impact = await csharpImpact(this.requireCsharpContext(spider), { filePath, symbolName }, 1);
+              const impact = await csharpImpact(this.requireCsharpContext(spider), request, 1);
               const users = impact.kind === 'type'
                 ? impact.dependents.map((dep) => this.buildImpactItem(dep, 1, rootDir))
                 : impact.items;
