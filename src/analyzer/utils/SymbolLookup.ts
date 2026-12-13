@@ -43,9 +43,14 @@ export function symbolNotFoundMessage(symbolName: string, fileLabel: string, sug
   return `${kind} '${symbolName}' not found in ${fileLabel}.${hint}`;
 }
 
-/** Up to `limit` names within a small edit distance of `target`, closest first (case-insensitive). */
+/** The suggestion pass is quadratic in name length: past these sizes it offers nothing (the error stays an error). */
+const MAX_SUGGESTION_CANDIDATES = 2000;
+const MAX_SUGGESTION_CHARS = 256;
+
+/** Up to `limit` names within a small edit distance of `target`, closest first (case-insensitive); none for an input too large to rank in bounded time. */
 export function closestNames(names: string[], target: string, limit = 3): string[] {
-  return rankByDistance(names, (name) => name.toLowerCase(), target.toLowerCase(), Math.max(2, Math.floor(target.length / 3)), limit);
+  if (names.length > MAX_SUGGESTION_CANDIDATES || target.length > MAX_SUGGESTION_CHARS) return [];
+  return rankByDistance(names.filter((name) => name.length <= MAX_SUGGESTION_CHARS), (name) => name.toLowerCase(), target.toLowerCase(), Math.max(2, Math.floor(target.length / 3)), limit);
 }
 
 /**
@@ -62,6 +67,8 @@ export function closestFileNames(names: string[], target: string): string[] {
 
 function rankByDistance(names: string[], key: (name: string) => string, wanted: string, maxDistance: number, limit: number): string[] {
   return names
+    // A distance is at least the difference of lengths: the cheap test spares most of the matrix work.
+    .filter((name) => Math.abs(key(name).length - wanted.length) <= maxDistance)
     .map((name) => ({ name, distance: editDistance(key(name), wanted) }))
     .filter((c) => c.distance <= maxDistance)
     .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
