@@ -79,6 +79,28 @@ describe("scope lookups of a call do not climb the tree", () => {
     expect(await edgesAt(SHALLOW_TREE_DEPTH + 10)).toEqual(shallow);
   });
 
+  it("a name declared with two types in many functions costs one scope walk per scope, not one per receiver", async () => {
+    // `n` sibling functions bind `b` to A or B; `n` receivers `b.m()` sit in a function that binds no `b`.
+    const source = (n: number) => [
+      "class A { m() {} }",
+      "class B { m() {} }",
+      ...Array.from({ length: n }, (_, i) => `function f${i}() { const b = new ${i % 2 ? "A" : "B"}(); }`),
+      `function run() {\n${"  b.m();\n".repeat(n)}}`,
+    ].join("\n");
+    const time = async (n: number) => {
+      const start = performance.now();
+      const result = await harness.extractor.extractSource(path.join(harness.root, `w${n}.ts`), "typescript", source(n));
+      // Two types for `b` in the file: the receiver stays unresolved, so no call reaches A.m or B.m.
+      expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toEqual([]);
+      return performance.now() - start;
+    };
+    await time(300); // warm the parser
+    const small = await time(600);
+    const large = await time(12_000);
+    // Linear work grows about 20 times; a filter of every binding per receiver grows about 400 times.
+    expect(large / small).toBeLessThan(60);
+  }, 120_000);
+
   it("rust: the declarations of a function are read once, not once per call", async () => {
     const source = `struct B;\nimpl B {\n fn m(&self) {}\n}\nfn run(x: B) {\n${"x.m();\n".repeat(500)}}\n`;
     const descendants = vi.spyOn(Node.prototype, "descendantsOfType");
