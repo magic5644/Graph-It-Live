@@ -15,6 +15,17 @@ export const MAX_TARGET_FILES_PER_REQUEST = 1000;
 /** Sum of `string.length` of what one request keeps of its target files (type keys, ids, member keys). */
 export const MAX_REQUEST_RETAINED_CHARS = 32 * 1024 * 1024;
 export const MAX_PARTS_PER_TYPE = 64;
+/** Bounds of the C# signature comparison (#919). */
+export const MAX_CSHARP_SIGNATURE_SOURCE_CHARS = 1_048_576;
+export const MAX_CSHARP_PARAMS_PER_MEMBER = 256;
+export const MAX_CSHARP_TYPE_PARAMS = 64;
+/** Breaking lines, non-breaking lines and notes of one comparison together. */
+export const MAX_CSHARP_CHANGES_PER_FILE = 10_000;
+export const MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM = 64;
+/** Wall clock one side may take to parse: error recovery on garbage costs about 8 microseconds a byte. */
+export const MAX_CSHARP_PARSE_MS = 1_500;
+/** `symbolName` filter of a C# comparison. */
+export const MAX_CSHARP_SYMBOL_FILTER_CHARS = 500;
 export const MAX_CSHARP_EDGES_PER_FILE = 10_000;
 /** Referencing files `getSymbolDependents` analyses for a C# file. */
 export const MAX_DEPENDENT_FILES = 1000;
@@ -26,6 +37,20 @@ export const MAX_INCOMING_SCAN_FILES = 200;
  * the code survives the worker, so no surface guesses a reason from the text.
  */
 export function limitError(what: string, count: number, cap: number, filePath: string, rootDir: string | undefined): SpiderError {
-  const shown = visibleText(rootDir ? toWorkspaceRelativePath(filePath, rootDir) : filePath.split(/[\\/]/).at(-1) ?? "");
+  // Capped after visibleText (one character can expand 8x) so the message stays far below 1 KiB.
+  const shown = visibleText(rootDir ? toWorkspaceRelativePath(filePath, rootDir) : filePath.split(/[\\/]/).at(-1) ?? "").slice(0, 512);
   return new SpiderError(`C# analysis limit exceeded: ${what} (${count} > ${cap}) in ${shown}`, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, { filePath });
+}
+
+/** Sum of `string.length` of every string one comparison builds (keys, identities, types, names, descriptions, notes). */
+export class OutputBudget {
+  private used = 0;
+  constructor(private readonly filePath: string, private readonly rootDir: string | undefined) {}
+
+  /** Charges `text` as emitted and returns it; overflow is an error, never a truncated list. */
+  charge(text: string): string {
+    this.used += text.length;
+    if (this.used > MAX_CSHARP_OUTPUT_BYTES) throw limitError("output size", this.used, MAX_CSHARP_OUTPUT_BYTES, this.filePath, this.rootDir);
+    return text;
+  }
 }

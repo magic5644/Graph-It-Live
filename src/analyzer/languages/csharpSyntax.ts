@@ -146,7 +146,7 @@ export interface TypeDecl {
   fileLocal: boolean;
 }
 
-function modifiersOf(decl: Node): string[] {
+export function modifiersOf(decl: Node): string[] {
   return decl.namedChildren.filter((child) => child.type === "modifier").map((child) => child.text);
 }
 
