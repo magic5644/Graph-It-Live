@@ -2553,7 +2553,7 @@ graph-it tool find_referencing_files --targetPath=/abs/path/to/utils.ts
 graph-it tool verify_dependency_usage --sourceFile=/abs/path/to/app.ts --targetFile=/abs/path/to/node_modules/lodash/index.d.ts
 ```
 
-**Output fields:** `sourceFile`, `targetFile`, `isUsed` (boolean), and optional `usedSymbolCount`
+**Output fields:** `sourceFile`, `targetFile`, `isUsed` (boolean), and optional `usedSymbolCount`. For C#: `usedSymbols` (the target's symbols the source uses, at most 20) and `usedSymbolsOmitted`; the target must be a `.cs` file.
 
 ---
 
@@ -2577,7 +2577,7 @@ graph-it tool resolve_module_path --fromFile=/abs/path/to/app.ts --moduleSpecifi
 graph-it tool get_index_status
 ```
 
-**Output fields:** `state`, `isReady`, `reverseIndexEnabled`, `cacheSize`, `reverseIndexStats`, `outOfRootImports`, `warmup`, optional `callGraph`, optional `filesOutsideProjects` (C# files no `.csproj` owns: `count`, first 5 `examples`; absent without a .NET project), and `cacheFiles` — the on-disk size in bytes of `.graph-it/cache/reverse-index.json` (`reverseIndexBytes`) and `callgraph.db` (`callGraphBytes`), 0 for one not written yet. When `outOfRootImports` is above 0 (imports skipped because they resolve outside the workspace root), it also returns `outOfRootImportExamples`, `monorepoRoot` (relative to the workspace root, when one is detected) and a `warning`.
+**Output fields:** `state`, `isReady`, `reverseIndexEnabled`, `cacheSize`, `reverseIndexStats`, `outOfRootImports`, `warmup`, optional `callGraph` (`indexedFiles`, `symbols`, `relations`, and `notIndexed`: `count` and up to 50 `files` with `file` and `reason`, for call-graph files that could not be indexed), optional `filesOutsideProjects` (C# files no `.csproj` owns: `count`, first 5 `examples`; absent without a .NET project), and `cacheFiles` — the on-disk size in bytes of `.graph-it/cache/reverse-index.json` (`reverseIndexBytes`) and `callgraph.db` (`callGraphBytes`), 0 for one not written yet. When `outOfRootImports` is above 0 (imports skipped because they resolve outside the workspace root), it also returns `outOfRootImportExamples`, `monorepoRoot` (relative to the workspace root, when one is detected) and a `warning`.
 
 ---
 
@@ -2634,7 +2634,7 @@ graph-it tool trace_function_execution --filePath=/abs/path/to/Spider.ts --symbo
 graph-it tool trace_function_execution --filePath=/abs/path/to/Spider.ts --symbolName=crawl --maxDepth=5
 ```
 
-**Output fields:** `rootSymbol`, `maxDepth`, `callCount`, `uniqueSymbolCount`, `maxDepthReached`, `callChain[]`, `visitedSymbols[]`
+**Output fields:** `rootSymbol`, `maxDepth`, `callCount`, `uniqueSymbolCount`, `maxDepthReached`, `callChain[]`, `visitedSymbols[]`. On a `.cs` file also `dataSource` (`call-graph`); `--symbolId` or `--startLine` choose one of several same-name symbols (an error on a file that is not C#). Past 1000 relations the result sets `truncated`, `nextOffset` and `nextPageCommand`; text output prints them as notes.
 
 ---
 
@@ -2660,7 +2660,7 @@ graph-it tool analyze_breaking_changes --filePath=/abs/path/to/api.ts --oldConte
 graph-it tool get_impact_analysis --filePath=/abs/path/to/utils.ts --symbolName=formatUser
 ```
 
-**Output fields:** `targetSymbol`, `impactLevel`, impact counts, `impactedItems[]`, `affectedFiles[]`, and `summary`
+**Output fields:** `targetSymbol`, `impactLevel`, impact counts, `impactedItems[]`, `affectedFiles[]`, and `summary`. On a `.cs` file also `dataSource` (`call-graph` for a member, `symbol-graph` for a type), the selectors `--symbolId` and `--startLine`, and the paging fields `truncated`, `nextOffset` and `nextPageCommand`.
 
 ---
 
@@ -2672,7 +2672,7 @@ graph-it tool get_impact_analysis --filePath=/abs/path/to/utils.ts --symbolName=
 graph-it tool generate_codemap --filePath=/abs/path/to/Spider.ts --format toon
 ```
 
-**Output fields:** `filePath`, `relativePath`, `language`, `lineCount`, `exports[]`, `internals[]`, `dependencies[]`, `dependents[]` (`typeOnly: true` on type-only links), `callFlow`, cycle data, and `analysisTimeMs`. For a `.cs` file in a .NET workspace also `projects`: the owning `.csproj` files (at most 5, then `projectsTotal`) with `targetFrameworks`, `outputType`, `rootNamespace`, `assemblyName`, `centralVersions`, `partial` and the first 20 NuGet packages (then `packagesTotal`); `projects: []` with a note when no `.csproj` owns the file; absent without a .NET project
+**Output fields:** `filePath`, `relativePath`, `language`, `lineCount`, `exports[]`, `internals[]`, `dependencies[]`, `dependents[]` (`typeOnly: true` on type-only links), `callFlow`, cycle data, and `analysisTimeMs`. A call flow that cannot be read (too large, parse failure, language unavailable, unreadable) is an error for every language, not an empty `callFlow`. For a `.cs` file in a .NET workspace also `projects`: the owning `.csproj` files (at most 5, then `projectsTotal`) with `targetFrameworks`, `outputType`, `rootNamespace`, `assemblyName`, `centralVersions`, `partial` and the first 20 NuGet packages (then `packagesTotal`); `projects: []` with a note when no `.csproj` owns the file; absent without a .NET project
 
 > **Tip:** Use `--format toon` for repeated node and edge rows, then measure the
 > result for your payload; the reduction is data-dependent.
