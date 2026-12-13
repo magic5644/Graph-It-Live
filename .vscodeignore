@@ -19,6 +19,8 @@ __pycache__/**
 .graphifyignore
 .worktrees/**
 .superpowers/**
+.archify/**
+site/**
 
 # Build info & generated metadata files
 tsconfig.tsbuildinfo
@@ -96,6 +98,7 @@ package-lock.json
 .markdownlintignore
 skills-lock.json
 tsconfig.eslint.json
+tsconfig.type-fixtures.json
 
 
 # Development & documentation files
