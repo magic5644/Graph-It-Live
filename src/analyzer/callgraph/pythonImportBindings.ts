@@ -2,6 +2,7 @@ import type { PathResolver } from "@/analyzer/utils/PathResolver";
 import type { Node as TreeNode } from "web-tree-sitter";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import { objectType, type ScopeTypes } from "./receiverTypes";
+import { EnclosingDefinitions } from "./enclosingDefinitions";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
 import { resolveName, returnedReceiverStub, type ChainContext, type ChainMemo } from "./returnedTypes";
 
@@ -164,47 +165,41 @@ async function collectBindings(root: TreeNode, filePath: string, resolver: PathR
   return { bindings, wildcard };
 }
 
-const BINDING_SCOPE_KIND: ScopeKind = { types: SCOPES };
-
-/** Per file: the entries of each name grouped by scope id, and the answers found, keyed `name\0<scope id>`. */
-interface VisibleIndex { byScope: Map<string, Map<number, Entry[]>>; found: Map<string, Entry[]> }
-const visibleIndexes = new WeakMap<Map<string, Entry[]>, VisibleIndex>();
+/** Per name: its entries grouped by scope id, and those scopes indexed by byte range. */
+interface NameScopes { byScope: Map<string, Entry[]>; spans: EnclosingDefinitions }
+const visibleIndexes = new WeakMap<Map<string, Entry[]>, Map<string, NameScopes>>();
 
 /**
  * Entries of `name` bound in the innermost scope containing `node`: one when proven, several when ambiguous.
- * The enclosing scopes are walked innermost first and every answer is kept per name and scope, so many calls
- * of one name cost one walk, not one filter of all its bindings per call.
+ * Each name's scopes are indexed once per file, so a call costs a lookup among the scopes binding its name,
+ * not a filter of all its bindings, nor a walk through every enclosing scope.
  */
 function visibleEntries(bindings: Map<string, Entry[]>, name: string, node: TreeNode): Entry[] {
-  let index = visibleIndexes.get(bindings);
-  if (!index) {
-    index = { byScope: new Map(), found: new Map() };
-    visibleIndexes.set(bindings, index);
+  const entries = bindings.get(name);
+  if (!entries) return [];
+  let perName = visibleIndexes.get(bindings);
+  if (!perName) {
+    perName = new Map();
+    visibleIndexes.set(bindings, perName);
   }
-  let byScope = index.byScope.get(name);
-  if (!byScope) {
-    byScope = new Map();
-    for (const entry of bindings.get(name) ?? []) {
-      const inScope = byScope.get(entry.scope.id);
+  let scopes = perName.get(name);
+  if (!scopes) {
+    const byScope = new Map<string, Entry[]>();
+    const nodes: TreeNode[] = [];
+    for (const entry of entries) {
+      const id = String(entry.scope.id);
+      const inScope = byScope.get(id);
       if (inScope) inScope.push(entry);
-      else byScope.set(entry.scope.id, [entry]);
+      else {
+        byScope.set(id, [entry]);
+        nodes.push(entry.scope);
+      }
     }
-    index.byScope.set(name, byScope);
+    scopes = { byScope, spans: new EnclosingDefinitions(nodes.map(scope => ({ node: scope, nodeId: String(scope.id) }))) };
+    perName.set(name, scopes);
   }
-  const walked: string[] = [];
-  let found: Entry[] | undefined;
-  let scope = nearestScope(node, BINDING_SCOPE_KIND);
-  while (found === undefined) {
-    const at = scope ?? node.tree.rootNode;
-    const key = `${name}\0${at.id}`;
-    found = index.found.get(key);
-    if (found !== undefined) break;
-    walked.push(key);
-    found = byScope.get(at.id) ?? (scope ? undefined : []);
-    scope = scope && nearestScope(scope, BINDING_SCOPE_KIND);
-  }
-  for (const key of walked) index.found.set(key, found);
-  return found;
+  const scope = scopes.spans.find(node);
+  return scope === null ? [] : scopes.byScope.get(scope) ?? [];
 }
 
 /**
