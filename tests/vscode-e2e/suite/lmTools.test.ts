@@ -215,6 +215,31 @@ suite('LM Tools Registration Test Suite', () => {
     assert.match(String(refused.error), /^Unsupported file type '\.mod' for the unused-export check: .*go\.mod\. Supported extensions: .*\.cs, \.go, \.java\./, JSON.stringify(refused));
   });
 
+  // #919: a removed public C# member is a breaking change read from the file on disk; a missing file fails with a relative path.
+  test('analyze_breaking_changes compares a C# file and refuses a missing one', async function () {
+    this.timeout(180000);
+    if (typeof vscode.lm.invokeTool !== 'function') {
+      this.skip();
+    }
+    const analyze = async (input: object): Promise<Record<string, unknown>> => {
+      const result = await vscode.lm.invokeTool('graph-it-live_analyze_breaking_changes', {
+        input: { response_format: 'json', ...input },
+        toolInvocationToken: undefined,
+      });
+      return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Record<string, unknown>;
+    };
+    const file = getProjectFile('csharp-project', 'Models', 'User.cs');
+    const oldContent = 'namespace MyApp.Models { public class User { public int Id { get; set; } public string Phone { get; set; } = ""; } }';
+    const found = await analyze({ filePath: file.fsPath, oldContent });
+    assert.strictEqual(found.error, undefined, JSON.stringify(found));
+    assert.strictEqual(found.hasBreakingChanges, true, JSON.stringify(found));
+    assert.ok(Number(found.breakingChangesCount) > 0, JSON.stringify(found));
+
+    const missing = await analyze({ filePath: getProjectFile('csharp-project', 'Models', 'Nope919.cs').fsPath, oldContent });
+    assert.match(String(missing.error), /^Cannot read current file: /, JSON.stringify(missing));
+    assert.ok(!String(missing.error).includes(file.fsPath.replace(/Models.*$/, '')), JSON.stringify(missing));
+  });
+
   // #867: graph-it-live_find_decorators on a decorated fixture file, and a scope that matches nothing.
   test('find_decorators lists a decorated class and refuses a scope that matches nothing', async function () {
     this.timeout(180000);

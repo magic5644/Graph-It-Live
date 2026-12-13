@@ -46,6 +46,8 @@ import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
+import { readCurrentFile } from '@/analyzer/utils/currentFile';
+import { initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
 import { readBounded } from '@/mcp/shared/helpers';
 import {
   csharpCallFlow,
@@ -62,7 +64,6 @@ import {
   validateWorkspacePath,
 } from '@/shared/pathSecurity';
 import { detectLanguageFromExtension } from '@/shared/utils/languageDetection';
-import * as fs from 'node:fs/promises';
 import * as nodePath from 'node:path';
 import * as vscode from 'vscode';
 import type { GraphProvider } from '../GraphProvider';
@@ -1627,12 +1628,16 @@ export class LmToolsService {
           let newContent = inputNewContent;
           if (newContent === undefined) {
             try {
-              newContent = await fs.readFile(filePath, 'utf-8');
-            } catch {
-              return this.errorResult(`Cannot read current file: ${filePath}`);
+              newContent = readCurrentFile(filePath, this.getWorkspaceRoot() ?? nodePath.dirname(filePath));
+            } catch (error) {
+              // Fixed texts naming the workspace-relative path: never rewrapped, never an absolute path.
+              return this.errorResult(error instanceof Error ? error.message : String(error));
             }
           }
           try {
+            if (nodePath.extname(filePath).toLowerCase() === '.cs') {
+              await initCSharpSignatures(this.extensionPath ?? '');
+            }
             const { SignatureAnalyzer } = await import('../../analyzer/SignatureAnalyzer.js');
             const analyzer = new SignatureAnalyzer();
             const results = analyzer.analyzeBreakingChanges(filePath, oldContent, newContent, symbolName);

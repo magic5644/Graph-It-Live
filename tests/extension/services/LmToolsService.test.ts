@@ -80,6 +80,13 @@ vi.mock('@/analyzer/SignatureAnalyzer', () => ({
   },
 }));
 
+const { readCurrentFile, initCSharpSignatures } = vi.hoisted(() => ({
+  readCurrentFile: vi.fn(),
+  initCSharpSignatures: vi.fn(),
+}));
+vi.mock('@/analyzer/utils/currentFile', () => ({ readCurrentFile }));
+vi.mock('@/analyzer/languages/csharpSignatureParser', () => ({ initCSharpSignatures }));
+
 vi.mock('@/analyzer/ReviewGateAnalyzer', () => ({
   ReviewGateAnalyzer: class {
     constructor(...args: unknown[]) {
@@ -214,6 +221,8 @@ describe('LmToolsService', () => {
     executeGraphContextWithIndexes.mockReset();
     queryCallGraphInDb.mockReset();
     crawlDependencyGraph.mockReset();
+    readCurrentFile.mockReset();
+    initCSharpSignatures.mockReset();
     vi.mocked(fsPromises.readFile).mockRejectedValue(
       Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
     );
@@ -811,19 +820,23 @@ describe('LmToolsService', () => {
       expect(resultNonMatching).toMatchObject({ error: expect.stringContaining("Symbol 'other' not found") });
     });
 
-    it('returns error when newContent is missing and file cannot be read', async () => {
-      vi.mocked(fsPromises.readFile).mockRejectedValue(new Error('File not found'));
-
-      const result = await invokeTool(TOOL, {
-        filePath: '/workspace/src/missing.ts',
-        oldContent: 'export function myFn() {}',
-      }) as Record<string, unknown>;
-
-      expect(result).toMatchObject({ error: expect.stringContaining('Cannot read current file') });
+    it('returns the fixed read errors as they are, without rewrapping or an absolute path', async () => {
+      for (const message of [
+        'Cannot read current file: src/missing.ts',
+        'File too large to compare: src/big.ts is above 1 MiB.',
+        'Cannot compare src/link.ts: not a regular file.',
+      ]) {
+        readCurrentFile.mockImplementationOnce(() => { throw new Error(message); });
+        const result = await invokeTool(TOOL, {
+          filePath: '/workspace/src/x.ts',
+          oldContent: 'export function myFn() {}',
+        }) as Record<string, unknown>;
+        expect(result).toEqual({ error: message });
+      }
     });
 
     it('analyzes an empty newContent instead of reading the file on disk (#223)', async () => {
-      vi.mocked(fsPromises.readFile).mockClear();
+      readCurrentFile.mockClear();
 
       const result = await invokeTool(TOOL, {
         filePath: '/workspace/src/a.ts',
@@ -832,13 +845,11 @@ describe('LmToolsService', () => {
       }) as Record<string, unknown>;
 
       expect(result).not.toHaveProperty('error');
-      expect(fsPromises.readFile).not.toHaveBeenCalled();
+      expect(readCurrentFile).not.toHaveBeenCalled();
     });
 
-    it('reads current file content when newContent is not provided', async () => {
-      vi.mocked(fsPromises.readFile).mockResolvedValue(
-        'export function myFn(x: string) {}' as unknown as Awaited<ReturnType<typeof fsPromises.readFile>>,
-      );
+    it('reads current file content, bounded and from the workspace root, when newContent is not provided', async () => {
+      readCurrentFile.mockReturnValueOnce('export function myFn(x: string) {}');
 
       const result = await invokeTool(TOOL, {
         filePath: '/workspace/src/a.ts',
@@ -846,10 +857,33 @@ describe('LmToolsService', () => {
       }) as Record<string, unknown>;
 
       expect(result.hasBreakingChanges).toBe(true);
-      expect(fsPromises.readFile).toHaveBeenCalledWith(
-        path.resolve('/workspace/src/a.ts'),
-        'utf-8',
-      );
+      expect(readCurrentFile).toHaveBeenCalledWith(path.resolve('/workspace/src/a.ts'), expect.any(String));
+      expect(initCSharpSignatures).not.toHaveBeenCalled();
+    });
+
+    it('initializes the C# grammar before a .cs comparison', async () => {
+      initCSharpSignatures.mockResolvedValueOnce(undefined);
+      const result = await invokeTool(TOOL, {
+        filePath: '/workspace/Models/User.cs',
+        oldContent: 'class A {}',
+        newContent: 'class A {}',
+      }) as Record<string, unknown>;
+
+      expect(initCSharpSignatures).toHaveBeenCalledTimes(1);
+      expect(result.hasBreakingChanges).toBe(true);
+    });
+
+    it('returns the fixed init failure message for a .cs file, without a path separator', async () => {
+      const message = 'Failed to initialize C# WASM parser: language files could not be loaded';
+      initCSharpSignatures.mockRejectedValueOnce(new Error(message));
+      const result = await invokeTool(TOOL, {
+        filePath: '/workspace/Models/User.cs',
+        oldContent: 'class A {}',
+        newContent: 'class A {}',
+      }) as { error: string };
+
+      expect(result.error).toBe(message);
+      expect(result.error).not.toMatch(/[\\/]/);
     });
   });
 
