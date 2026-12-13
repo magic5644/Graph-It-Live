@@ -37,13 +37,13 @@ export interface CsharpSymbolRequest {
 export function assertSelectorLanguage(request: CsharpSymbolRequest, rootDir: string): void {
   if (request.symbolId === undefined && request.startLine === undefined) return;
   if (CSHARP_FILE.test(request.filePath)) return;
-  throw new Error(`symbolId and startLine supported C# files only; got ${visibleText(toWorkspaceRelativePath(request.filePath, rootDir))}`);
+  throw new Error(`symbolId and startLine are supported for C# files only; got ${visibleText(toWorkspaceRelativePath(request.filePath, rootDir))}`);
 }
 
 /** A path read from the call graph index: it must stay inside the workspace (the database is read from disk, not trusted). */
 export function indexedRelativePath(absolutePath: string, rootDir: string): string {
   if (!isPathWithinRoot(absolutePath, rootDir)) {
-    throw new Error("The call graph index references path outside workspace: run rebuild_index");
+    throw new Error("The call graph index references a path outside workspace: run rebuild_index");
   }
   return visibleText(toWorkspaceRelativePath(absolutePath, rootDir));
 }
@@ -58,7 +58,7 @@ export function pickMember(db: Database, rootDir: string, request: CsharpSymbolR
 
 /** includeTransitive on a C# type: its users are listed at type level only. */
 export function transitiveTypeError(symbolName: string): string {
-  return `Transitive impact C# type '${shownText(symbolName)}' not available: users listed type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.`;
+  return `Transitive impact of the C# type '${shownText(symbolName)}' is not available: its users are listed at type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.`;
 }
 
 /** The command that reads the next page: `query_call_graph` walks the same BFS, so `--offset` lines up. */
@@ -173,7 +173,7 @@ export async function verifyCsharpUsage(
   rootDir: string,
 ): Promise<VerifyDependencyUsageResult> {
   if (!CSHARP_FILE.test(targetFile)) {
-    throw new Error(`verify_dependency_usage on C# file needs C# target; got ${visibleText(toWorkspaceRelativePath(targetFile, rootDir))}.`);
+    throw new Error(`verify_dependency_usage on a C# file needs a C# target; got ${visibleText(toWorkspaceRelativePath(targetFile, rootDir))}.`);
   }
   const { usedSymbols, usedSymbolCount } = await spider.getSymbolUsesBetween(sourceFile, targetFile);
   const omitted = usedSymbols.length - MAX_USED_SYMBOLS;

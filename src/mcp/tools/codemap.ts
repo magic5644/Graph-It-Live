@@ -6,9 +6,8 @@ import type { DotnetPackage, DotnetProjectInfo } from "../../shared/architecture
 import { normalizePath } from "../../shared/path";
 import { detectLanguageFromExtension } from "../../shared/utils/languageDetection";
 import { readCsharpCallFlow } from "../../analyzer/callgraph/csharpSymbolTools";
-import { visibleText } from "../../analyzer/utils/skippedFiles";
 import { withExtractor } from "./csharpExtractor";
-import { convertSpiderToLspFormat, getRelativePath } from "../shared/helpers";
+import { convertSpiderToLspFormat, getRelativePath, readBounded } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { workerState } from "../shared/state";
 import type { GenerateCodemapParams } from "../types";
@@ -201,18 +200,6 @@ export async function executeGenerateCodemap(
 // ============================================================================
 // Helpers
 // ============================================================================
-
-const MAX_CODEMAP_FILE_BYTES = 5 * 1024 * 1024;
-
-/** The file text, after a `stat` check: a file over the limit is an error naming it workspace-relative, never read into memory. */
-async function readBounded(filePath: string, relativePath: string): Promise<string> {
-  const fs = await import("node:fs/promises");
-  const { size } = await fs.stat(filePath);
-  if (size > MAX_CODEMAP_FILE_BYTES) {
-    throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: too large (${size} > ${MAX_CODEMAP_FILE_BYTES} bytes)`);
-  }
-  return fs.readFile(filePath, "utf-8");
-}
 
 function toCodemapSymbol(s: {
   name: string;

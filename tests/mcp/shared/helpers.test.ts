@@ -12,6 +12,7 @@ import {
   buildEdgeInfo,
   buildNodeInfo,
   convertSpiderToLspFormat,
+  readBounded,
   findCircularDependencies,
   pageOwners,
   fitToTokenBudget,
@@ -703,5 +704,32 @@ describe("MCP Worker Helpers", () => {
         await fs.rm(root, { recursive: true, force: true });
       }
     });
+  });
+});
+
+describe("readBounded", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "read-bounded-"));
+  });
+
+  it("returns the text of a regular file under the limit", async () => {
+    const file = path.join(dir, "a.ts");
+    await fs.writeFile(file, "line1\nline2");
+    expect(await readBounded(file, "a.ts")).toBe("line1\nline2");
+  });
+
+  it("refuses a file over 5 MiB before reading it, naming it relative", async () => {
+    const file = path.join(dir, "big.ts");
+    const handle = await fs.open(file, "w");
+    await handle.truncate(5 * 1024 * 1024 + 1);
+    await handle.close();
+    await expect(readBounded(file, "src/big.ts")).rejects.toThrow(
+      "Codemap of src/big.ts could not be read: too large (5242881 > 5242880 bytes)",
+    );
+  });
+
+  it("refuses a path that is not a regular file", async () => {
+    await expect(readBounded(dir, "src")).rejects.toThrow("Codemap of src could not be read: not a regular file");
   });
 });

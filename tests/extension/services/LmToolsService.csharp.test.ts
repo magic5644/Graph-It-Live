@@ -121,7 +121,7 @@ describe('C# on the symbol language model tools (#913)', () => {
 
     it('refuses a selector on a file that is not C#', async () => {
       const result = await invoke('trace_function_execution', { filePath: file('note.ts'), symbolName: 'a', startLine: 1 });
-      expect(result.error).toBe('symbolId and startLine supported C# files only; got note.ts');
+      expect(result.error).toBe('symbolId and startLine are supported for C# files only; got note.ts');
     });
 
     it('reports a missing file as an error naming it', async () => {
@@ -156,7 +156,7 @@ describe('C# on the symbol language model tools (#913)', () => {
       expect(result).toMatchObject({ dataSource: 'symbol-graph', totalImpactCount: 1 });
       expect(spider.getSymbolDependents).toHaveBeenCalledWith(file('Svc.cs'), 'Svc');
       const transitive = await invoke('get_impact_analysis', { filePath: file('Svc.cs'), symbolName: 'Svc', includeTransitive: true });
-      expect(transitive.error).toContain("Transitive impact C# type 'Svc' not available");
+      expect(transitive.error).toContain("Transitive impact of the C# type 'Svc' is not available");
     });
 
     it('cuts a hub at 1000 relations and says how to read the rest', async () => {
@@ -182,6 +182,15 @@ describe('C# on the symbol language model tools (#913)', () => {
       spider.getSymbolDependents.mockResolvedValue([{ sourceSymbolId: `${file('Use.cs')}:Use`, targetFilePath: file('Svc.cs') }]);
       const type = await invoke('get_symbol_dependents', { filePath: file('Svc.cs'), symbolName: 'Svc' });
       expect(type).toMatchObject({ dependentCount: 1, dataSource: 'symbol-graph', dependents: [{ relativePath: 'Use.cs' }] });
+    });
+
+    it('get_symbol_dependents chooses one overload by startLine and refuses a selector on a file that is not C#', async () => {
+      expect((await invoke('get_symbol_dependents', { filePath: file('Svc.cs'), symbolName: 'Write' })).error).toMatch(/2 declarations/);
+      const byLine = await invoke('get_symbol_dependents', { filePath: file('Svc.cs'), symbolName: 'Write', startLine: 5 });
+      expect(byLine).toMatchObject({ dataSource: 'call-graph' });
+      expect(byLine.error).toBeUndefined();
+      expect((await invoke('get_symbol_dependents', { filePath: file('note.ts'), symbolName: 'a', startLine: 1 })).error)
+        .toBe('symbolId and startLine are supported for C# files only; got note.ts');
     });
   });
 
@@ -223,7 +232,7 @@ describe('C# on the symbol language model tools (#913)', () => {
 
     it('refuses a target that is not C#', async () => {
       const result = await invoke('verify_dependency_usage', { sourceFile: file('Use.cs'), targetFile: file('note.ts') });
-      expect(result.error).toBe('verify_dependency_usage on C# file needs C# target; got note.ts.');
+      expect(result.error).toBe('verify_dependency_usage on a C# file needs a C# target; got note.ts.');
     });
 
     it('keeps a TypeScript pair on the file-level check', async () => {

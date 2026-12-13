@@ -214,6 +214,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
       "WHEN: changing a signature and needing every call site, or assessing the blast radius of a symbol-level change.",
       "WHY: walks the symbol graphs of every file that references the target, so file-level imports count as well as calls.",
       "RETURNS: caller symbol id, file path and workspace-relative path per dependent, plus a total count.",
+      "C# (.cs): a type lists its users from the symbol graph; a member lists its callers from the call graph index. symbolId or startLine choose one of several same-name symbols such as overloads; both are errors on a file that is not C#.",
       "PICKING BETWEEN THE THREE: this one for every reference, including file-level imports, computed fresh; graphitlive_get_symbol_callers for call sites only; graphitlive_query_call_graph for multi-hop traversal, callees, or relation types.",
     ],
   },
