@@ -10,13 +10,18 @@ import {
   shownText,
   walkCallGraph,
   type CallGraphWalk,
+  type FileCallFlow,
 } from "@/analyzer/callgraph/csharpSymbolTools";
 import { shownRelation, shownSymbol, type CallGraphRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import type { CallGraphSymbol } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { visibleText } from "@/analyzer/utils/skippedFiles";
 import { isPathWithinRoot, toWorkspaceRelativePath } from "@/shared/pathSecurity";
-import type { CallChainEntry, CsharpPaging, ImpactedItem, TraceFunctionExecutionResult } from "../types";
+import type { CallChainEntry, CsharpPaging, ImpactedItem, TraceFunctionExecutionResult, VerifyDependencyUsageResult } from "../types";
+import type { LspCallHierarchyAnalyzer } from "@/analyzer/LspCallHierarchyAnalyzer";
+import { MAX_CSHARP_ID_CHARS } from "@/analyzer/languages/csharpLimits";
+import { normalizePath } from "@/shared/path";
+import type { IntraFileGraph } from "@/shared/types";
 
 export const CSHARP_FILE = /\.cs$/i;
 
@@ -49,6 +54,11 @@ export function pickMember(db: Database, rootDir: string, request: CsharpSymbolR
   if (pick.ok) return pick.symbol;
   const code = pick.code === "ambiguous" ? SpiderErrorCode.AMBIGUOUS_REFERENCE : SpiderErrorCode.SYMBOL_UNRESOLVED;
   throw new SpiderError(pick.message, code);
+}
+
+/** includeTransitive on a C# type: its users are listed at type level only. */
+export function transitiveTypeError(symbolName: string): string {
+  return `Transitive impact C# type '${shownText(symbolName)}' not available: users listed type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.`;
 }
 
 /** The command that reads the next page: `query_call_graph` walks the same BFS, so `--offset` lines up. */
@@ -150,4 +160,62 @@ export function impactCsharpMember(
     items,
     paging: pagingOf(walk, (offset) => nextPageCommand(request, rootDir, "callers", depth, offset)),
   };
+}
+
+/** Most used symbols a C# verify answer lists. */
+const MAX_USED_SYMBOLS = 20;
+
+/** A `using` alone is not a use: the symbols are the target's types the source's binder-proven uses reach. */
+export async function verifyCsharpUsage(
+  spider: { getSymbolUsesBetween(source: string, target: string): Promise<{ usedSymbols: string[]; usedSymbolCount: number }> },
+  sourceFile: string,
+  targetFile: string,
+  rootDir: string,
+): Promise<VerifyDependencyUsageResult> {
+  if (!CSHARP_FILE.test(targetFile)) {
+    throw new Error(`verify_dependency_usage on C# file needs C# target; got ${visibleText(toWorkspaceRelativePath(targetFile, rootDir))}.`);
+  }
+  const { usedSymbols, usedSymbolCount } = await spider.getSymbolUsesBetween(sourceFile, targetFile);
+  const omitted = usedSymbols.length - MAX_USED_SYMBOLS;
+  return {
+    sourceFile,
+    targetFile,
+    isUsed: usedSymbolCount > 0,
+    usedSymbolCount,
+    ...(usedSymbolCount > 0 ? { usedSymbols: usedSymbols.slice(0, MAX_USED_SYMBOLS).map((symbol) => shownText(symbol, MAX_CSHARP_ID_CHARS)) } : {}),
+    ...(omitted > 0 ? { usedSymbolsOmitted: omitted } : {}),
+  };
+}
+
+type LspData = Parameters<LspCallHierarchyAnalyzer["buildIntraFileGraph"]>[1];
+
+/**
+ * The nodes of the symbol graph with the intra-file calls of the extraction. An overload label `Write:190` is the node
+ * `Write`; a bare `Emit` is the one node named `X.Emit` (explicit interface implementation). A call whose name matches no
+ * node, or several, is counted in `dropped`, never silently lost.
+ */
+export function csharpLogicGraph(
+  analyzer: LspCallHierarchyAnalyzer,
+  filePath: string,
+  lspData: LspData,
+  flow: FileCallFlow,
+): { graph: IntraFileGraph; dropped: number } {
+  const graph = analyzer.buildIntraFileGraph(filePath, { ...lspData, outgoingCalls: new Map() });
+  const ids = new Set(graph.nodes.map((node) => node.id));
+  const prefix = `${normalizePath(filePath)}:`;
+  const idOf = (label: string): string | undefined => {
+    const name = label.replace(/:\d+$/, "");
+    if (ids.has(prefix + name)) return prefix + name;
+    const qualified = [...ids].filter((id) => id.startsWith(prefix) && id.endsWith(`.${name}`));
+    return qualified.length === 1 ? qualified[0] : undefined;
+  };
+  const edges: IntraFileGraph["edges"] = [];
+  let dropped = 0;
+  for (const edge of flow.edges) {
+    const [source, target] = [idOf(edge.caller), idOf(edge.callee)];
+    if (source === undefined || target === undefined) dropped++;
+    else edges.push({ source, target, relation: "calls", direction: "outgoing", line: edge.line });
+  }
+  const cycleNodes = [...new Set(flow.cycleSymbols.map(idOf).filter((id): id is string => id !== undefined))];
+  return { graph: { ...graph, edges, hasCycle: flow.hasCycle, cycleNodes: flow.hasCycle ? cycleNodes : undefined }, dropped };
 }

@@ -250,24 +250,29 @@ function list(heading: string, items: unknown): string[] {
 }
 
 /** The files the call graph could not index, as one bullet value: `file (reason)`, five named. */
-function callGraphNotIndexed(callGraph: Data | undefined): string | undefined {
+export function callGraphNotIndexed(callGraph: Data | undefined, cell: (value: string) => string = markdownCell): string | undefined {
   const notIndexed = callGraph?.notIndexed as { count: number; files: Array<{ file: string; reason: string }> } | undefined;
   if (!notIndexed) return undefined;
   const named = notIndexed.files.slice(0, 5).map(({ file, reason }) => `${file} (${reason})`).join(", ");
-  return markdownCell(`${notIndexed.count}: ${named}${notIndexed.count > 5 ? ", and more" : ""}`);
+  return cell(`${notIndexed.count}: ${named}${notIndexed.count > 5 ? ", and more" : ""}`);
 }
 
 /** A command as a code span no backtick inside it can end: the delimiter is one backtick longer than the longest run. */
-function commandSpan(command: string): string {
+export function commandSpan(command: string): string {
   const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
   return `${fence} ${command} ${fence}`;
 }
 
-/** What a cut C# answer says: where it ends and the command of the next page. */
+/** What a cut C# answer says: where it ends and the command of the next page; `show` wraps the command (a code span by default). */
+export function nextPageLine(d: Data, show: (command: string) => string = commandSpan): string | undefined {
+  if (d.truncated !== true || typeof d.nextPageCommand !== "string") return undefined;
+  return `Relations past the first ${text(d.nextOffset)} are not shown. Next page (POSIX shell, from the workspace root): ${show(d.nextPageCommand.replaceAll(/[\r\n]/g, " "))}`;
+}
+
 function nextPageLines(d: Data): string[] {
-  if (d.truncated !== true || typeof d.nextPageCommand !== "string") return [];
-  return [`Relations past the first ${text(d.nextOffset)} are not shown. Next page (POSIX shell, from the workspace root): ${commandSpan(d.nextPageCommand.replaceAll(/[\r\n]/g, " "))}`, ""];
+  const line = nextPageLine(d);
+  return line === undefined ? [] : [line, ""];
 }
 
 function bullets(entries: Array<[string, unknown]>): string[] {

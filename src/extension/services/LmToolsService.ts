@@ -45,7 +45,14 @@ import type { ZodType } from 'zod/v4';
 import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
-import { unsupportedSymbolSurface } from '@/analyzer/Spider';
+import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
+import {
+  csharpCallFlow,
+  csharpImpact,
+  csharpMemberId,
+  csharpTrace,
+  type CsharpToolContext,
+} from './LmCsharpTools';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
@@ -95,6 +102,8 @@ interface GetSymbolCallersInput {
 interface GetImpactAnalysisInput {
   filePath: string;
   symbolName: string;
+  symbolId?: string;
+  startLine?: number;
   includeTransitive?: boolean;
   maxDepth?: number;
 }
@@ -130,6 +139,8 @@ interface GetSymbolDependentsInput {
 interface TraceFunctionExecutionInput {
   filePath: string;
   symbolName: string;
+  symbolId?: string;
+  startLine?: number;
   maxDepth?: number;
 }
 
@@ -416,6 +427,17 @@ export class LmToolsService {
     return this.provider.getWorkspaceRoot();
   }
 
+  private csharpContext(spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>, rootDir: string): CsharpToolContext {
+    return { rootDir, extensionPath: this.extensionPath, spider, callGraph: this.provider.getCallGraphViewServiceForLmTools() };
+  }
+
+  /** The context of a C# answer; a C# tool without an open workspace is an error, not an empty answer. */
+  private requireCsharpContext(spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>): CsharpToolContext {
+    const rootDir = this.getWorkspaceRoot();
+    if (!rootDir) throw new Error('No workspace open.');
+    return this.csharpContext(spider, rootDir);
+  }
+
   private resolveWorkspacePath(inputPath: string): string {
     if (inputPath.length > 1024 || inputPath.includes('\0')) {
       throw new Error('File path must be at most 1024 characters, without null bytes.');
@@ -678,9 +700,9 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const fromCallGraph = await this.collectCallersFromCallGraph(filePath, symbolName, includeTypeOnly, rootDir);
-            const blocked = fromCallGraph ? null : unsupportedSymbolSurface(filePath, 'callers');
-            if (blocked) return this.errorResult(blocked);
+            const fromCallGraph = rootDir !== undefined && CSHARP_FILE.test(filePath)
+              ? await this.collectCsharpCallers(this.csharpContext(spider, rootDir), filePath, symbolName, includeTypeOnly)
+              : await this.collectCallersFromCallGraph(filePath, symbolName, includeTypeOnly, rootDir);
             const callers = fromCallGraph
               ?? this.collectCallersFromDependents(await spider.getSymbolDependents(filePath, symbolName), includeTypeOnly, rootDir);
             const typeOnlyCallerCount = callers.filter((c) => c.isTypeOnly).length;
@@ -737,7 +759,26 @@ export class LmToolsService {
     const symbolRows = db.exec('SELECT id FROM nodes WHERE path = ? AND name = ?', [normalizePath(filePath), symbolName]);
     const symbolId = symbolRows[0]?.values[0]?.[0] as string | undefined;
     if (!symbolId) return [];
+    return this.callersOfSymbol(db, symbolId, includeTypeOnly, rootDir);
+  }
 
+  /** C# callers: the call graph is built on demand; an unknown or ambiguous name is an error, never an empty list (#913). */
+  private async collectCsharpCallers(
+    context: CsharpToolContext,
+    filePath: string,
+    symbolName: string,
+    includeTypeOnly: boolean,
+  ): Promise<LmCallerInfo[]> {
+    const { db, id } = await csharpMemberId(context, { filePath, symbolName });
+    return this.callersOfSymbol(db, id, includeTypeOnly, context.rootDir);
+  }
+
+  private callersOfSymbol(
+    db: ReturnType<CallGraphIndexer['getDb']>,
+    symbolId: string,
+    includeTypeOnly: boolean,
+    rootDir: string | undefined,
+  ): LmCallerInfo[] {
     const relations: LmCallerInfo['relation'][] = includeTypeOnly ? ['CALLS', 'REFERENCES', 'USES'] : ['CALLS', 'REFERENCES'];
     const edges = this.callGraphBfs(db, symbolId, 'callers', 1, relations) as Array<{
       relation: LmCallerInfo['relation']; sourceLine: number; sourceName: string; sourceFile: string;
@@ -882,6 +923,51 @@ export class LmToolsService {
     }
   }
 
+  private impactPayload(
+    symbolId: string,
+    filePath: string,
+    symbolName: string,
+    impactedItems: Array<{ filePath: string; depth: number; usageType: 'runtime' | 'type-only' }>,
+    paging: object = {},
+  ): vscode.LanguageModelToolResult {
+    const runtimeCount = impactedItems.filter((i) => i.usageType === 'runtime').length;
+    const affectedFiles = new Set(impactedItems.map((i) => i.filePath));
+    return new vscode.LanguageModelToolResult([
+      new vscode.LanguageModelTextPart(
+        JSON.stringify({
+          symbolId,
+          filePath,
+          symbolName,
+          impactLevel: this.computeImpactLevel(runtimeCount, impactedItems.length),
+          totalImpactCount: impactedItems.length,
+          directCount: impactedItems.filter((i) => i.depth === 1).length,
+          affectedFileCount: affectedFiles.size,
+          affectedFiles: [...affectedFiles],
+          runtimeCount,
+          typeOnlyCount: impactedItems.filter((i) => i.usageType === 'type-only').length,
+          impactedItems,
+          ...paging,
+        }),
+      ),
+    ]);
+  }
+
+  /** C# impact: users of a type from the symbol graph, callers of a member from the call graph (same routing as the MCP tool). */
+  private async csharpImpactResult(
+    context: CsharpToolContext,
+    input: GetImpactAnalysisInput,
+    filePath: string,
+  ): Promise<vscode.LanguageModelToolResult> {
+    const { symbolName, includeTransitive = false, maxDepth = 3 } = input;
+    const request = { filePath, symbolName, symbolId: input.symbolId, startLine: input.startLine };
+    const impact = await csharpImpact(context, request, includeTransitive ? maxDepth : 1, includeTransitive);
+    if (impact.kind === 'type') {
+      const items = impact.dependents.map((dep) => this.buildImpactItem(dep, 1, context.rootDir));
+      return this.impactPayload(`${filePath}:${symbolName}`, filePath, symbolName, items, impact.paging);
+    }
+    return this.impactPayload(impact.target.id, filePath, symbolName, impact.items, impact.paging);
+  }
+
   private registerGetImpactAnalysis(): vscode.Disposable {
     return this.registerTool<GetImpactAnalysisInput>(
       'graph-it-live_get_impact_analysis',
@@ -898,8 +984,8 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const blocked = unsupportedSymbolSurface(filePath, 'impact');
-            if (blocked) return this.errorResult(blocked);
+            if (rootDir) assertSelectorLanguage({ filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine }, rootDir);
+            if (CSHARP_FILE.test(filePath)) return await this.csharpImpactResult(this.requireCsharpContext(spider), options.input, filePath);
             const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
             if (symbolCheck.status === 'missing') {
               const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
@@ -915,26 +1001,7 @@ export class LmToolsService {
               impactedItems.push(...transitiveItems);
             }
 
-            const runtimeCount = impactedItems.filter((i) => i.usageType === 'runtime').length;
-            const affectedFiles = new Set(impactedItems.map((i) => i.filePath));
-
-            return new vscode.LanguageModelToolResult([
-              new vscode.LanguageModelTextPart(
-                JSON.stringify({
-                  symbolId: `${filePath}:${symbolName}`,
-                  filePath,
-                  symbolName,
-                  impactLevel: this.computeImpactLevel(runtimeCount, impactedItems.length),
-                  totalImpactCount: impactedItems.length,
-                  directCount: impactedItems.filter((i) => i.depth === 1).length,
-                  affectedFileCount: affectedFiles.size,
-                  affectedFiles: [...affectedFiles],
-                  runtimeCount,
-                  typeOnlyCount: impactedItems.filter((i) => i.usageType === 'type-only').length,
-                  impactedItems,
-                }),
-              ),
-            ]);
+            return this.impactPayload(`${filePath}:${symbolName}`, filePath, symbolName, impactedItems);
           } catch (error) {
             return this.errorResult(error instanceof Error ? error.message : String(error));
           }
@@ -1037,6 +1104,23 @@ export class LmToolsService {
 
   // ─── Tool: generate_codemap ───────────────────────────────────────────────
 
+  /** The calls between the symbols of a file; a failed analysis is non-fatal and returns an empty flow. */
+  private intraFileCallFlow(
+    filePath: string,
+    symbolGraph: Parameters<typeof convertSpiderToLspFormat>[0],
+  ): { callFlow: Array<{ caller: string; callee: string; line: number }>; hasCycle: boolean; cycleSymbols: string[] } {
+    try {
+      const graph = new LspCallHierarchyAnalyzer().buildIntraFileGraph(filePath, convertSpiderToLspFormat(symbolGraph, filePath));
+      return {
+        callFlow: graph.edges.map((e) => ({ caller: stripFilePrefix(e.source), callee: stripFilePrefix(e.target), line: e.line })),
+        hasCycle: graph.hasCycle,
+        cycleSymbols: (graph.cycleNodes ?? []).map(stripFilePrefix),
+      };
+    } catch {
+      return { callFlow: [], hasCycle: false, cycleSymbols: [] }; // call hierarchy analysis failed: partial result
+    }
+  }
+
   private registerGenerateCodemap(): vscode.Disposable {
     return this.registerTool<GenerateCodemapInput>(
       'graph-it-live_generate_codemap',
@@ -1057,8 +1141,9 @@ export class LmToolsService {
             const language = detectLanguageFromExtension(ext);
             const relativePath = rootDir ? toRelativePath(filePath, rootDir) : filePath;
 
-            const content = await fs.readFile(filePath, 'utf-8');
-            const lineCount = content.split('\n').length;
+            // C#: one bounded read gives the line count and the call flow; a failure is an error, never an empty flow.
+            const csharp = ext === '.cs' ? await csharpCallFlow(this.requireCsharpContext(spider), filePath) : undefined;
+            const lineCount = csharp?.lineCount ?? (await fs.readFile(filePath, 'utf-8')).split('\n').length;
 
             const [{ symbols, dependencies: symbolDeps }, deps] = await Promise.all([
               spider.getSymbolGraph(filePath),
@@ -1072,26 +1157,9 @@ export class LmToolsService {
               // reverse index may not be ready yet — non-fatal
             }
 
-            let callFlow: Array<{ caller: string; callee: string; line: number }> = [];
-            let hasCycle = false;
-            let cycleSymbols: string[] = [];
-            try {
-              const lspData = convertSpiderToLspFormat(
-                { symbols, dependencies: symbolDeps },
-                filePath,
-              );
-              const analyzer = new LspCallHierarchyAnalyzer();
-              const graph = analyzer.buildIntraFileGraph(filePath, lspData);
-              callFlow = graph.edges.map((e) => ({
-                caller: stripFilePrefix(e.source),
-                callee: stripFilePrefix(e.target),
-                line: e.line,
-              }));
-              hasCycle = graph.hasCycle;
-              cycleSymbols = (graph.cycleNodes ?? []).map(stripFilePrefix);
-            } catch {
-              // call hierarchy analysis failed — non-fatal, return partial result
-            }
+            const { callFlow, hasCycle, cycleSymbols } = csharp
+              ? { callFlow: csharp.edges, hasCycle: csharp.hasCycle, cycleSymbols: csharp.cycleSymbols }
+              : this.intraFileCallFlow(filePath, { symbols, dependencies: symbolDeps });
 
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
@@ -1220,8 +1288,10 @@ export class LmToolsService {
           const sourceFile = this.resolveWorkspacePath(options.input.sourceFile);
           const targetFile = this.resolveWorkspacePath(options.input.targetFile);
           try {
-            const blocked = unsupportedSymbolSurface(sourceFile, 'verify');
-            if (blocked) return this.errorResult(blocked);
+            if (CSHARP_FILE.test(sourceFile)) {
+              const answer = await verifyCsharpUsage(spider, sourceFile, targetFile, this.requireCsharpContext(spider).rootDir);
+              return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(answer))]);
+            }
             const isUsed = await spider.verifyDependencyUsage(sourceFile, targetFile);
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
@@ -1338,10 +1408,22 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const blocked = unsupportedSymbolSurface(filePath, 'dependents');
-            if (blocked) return this.errorResult(blocked);
-            const dependents = await spider.getSymbolDependents(filePath, symbolName);
             const symbolId = `${filePath}:${symbolName}`;
+            if (CSHARP_FILE.test(filePath)) {
+              const impact = await csharpImpact(this.requireCsharpContext(spider), { filePath, symbolName }, 1);
+              const users = impact.kind === 'type'
+                ? impact.dependents.map((dep) => this.buildImpactItem(dep, 1, rootDir))
+                : impact.items;
+              return new vscode.LanguageModelToolResult([
+                new vscode.LanguageModelTextPart(JSON.stringify({
+                  symbolId,
+                  dependentCount: users.length,
+                  dependents: users.map(({ symbolId: id, filePath: dependentPath, relativePath }) => ({ symbolId: id, filePath: dependentPath, relativePath })),
+                  ...impact.paging,
+                })),
+              ]);
+            }
+            const dependents = await spider.getSymbolDependents(filePath, symbolName);
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
@@ -1385,8 +1467,15 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const blocked = unsupportedSymbolSurface(filePath, 'trace');
-            if (blocked) return this.errorResult(blocked);
+            if (rootDir) assertSelectorLanguage({ filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine }, rootDir);
+            if (CSHARP_FILE.test(filePath)) {
+              const traced = await csharpTrace(
+                this.requireCsharpContext(spider),
+                { filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine },
+                maxDepth,
+              );
+              return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(traced))]);
+            }
             const result = await spider.traceFunctionExecution(filePath, symbolName, maxDepth);
             const relativePath = rootDir ? toRelativePath(filePath, rootDir) : filePath;
             return new vscode.LanguageModelToolResult([
@@ -1443,12 +1532,13 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const startTime = Date.now();
           try {
-            const blocked = unsupportedSymbolSurface(filePath, 'logic');
-            if (blocked) return this.errorResult(blocked);
             const symbolGraphData = await spider.getSymbolGraph(filePath);
             const lspData = convertSpiderToLspFormat(symbolGraphData, filePath);
             const analyzer = new LspCallHierarchyAnalyzer();
-            const graph = analyzer.buildIntraFileGraph(filePath, lspData);
+            // C#: the symbol graph has no edge inside a file, the bounded single-file extraction does.
+            const { graph, dropped } = CSHARP_FILE.test(filePath)
+              ? csharpLogicGraph(analyzer, filePath, lspData, await csharpCallFlow(this.requireCsharpContext(spider), filePath))
+              : { graph: analyzer.buildIntraFileGraph(filePath, lspData), dropped: 0 };
             const analysisTimeMs = Date.now() - startTime;
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
@@ -1462,6 +1552,9 @@ export class LmToolsService {
                     cycleType: graph.cycleType,
                   },
                   analysisTimeMs,
+                  ...(dropped > 0
+                    ? { isPartial: true, warnings: [`${dropped} call(s) not drawn: their name matches no single symbol of the file.`] }
+                    : {}),
                 }),
               ),
             ]);

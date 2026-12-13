@@ -20,8 +20,7 @@ import { SpiderIndexingService } from './spider/SpiderIndexingService';
 import { SpiderReferenceLookup } from './spider/SpiderReferenceLookup';
 import { SpiderSymbolService, type SymbolRequest } from './spider/SpiderSymbolService';
 
-export { unsupportedSymbolSurface } from './spider/SpiderSymbolService';
-export type { SymbolRequest, SymbolSurface } from './spider/SpiderSymbolService';
+export type { SymbolRequest } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
 import type { Dependency, ILanguageAnalyzer, IndexingProgressCallback, SpiderConfig } from './types';

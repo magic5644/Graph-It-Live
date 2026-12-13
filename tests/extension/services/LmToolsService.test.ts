@@ -2008,47 +2008,8 @@ describe('LmToolsService call graph freshness (#867)', () => {
   });
 });
 
-describe('C# files on the tools that would answer wrongly until #913', () => {
-  const CS = '/workspace/src/A.cs';
-  const guarded: Array<[string, Record<string, unknown>, string]> = [
-    ['graph-it-live_get_impact_analysis', { filePath: CS, symbolName: 'A' }, 'get_impact_analysis'],
-    ['graph-it-live_get_symbol_dependents', { filePath: CS, symbolName: 'A' }, 'get_symbol_dependents'],
-    ['graph-it-live_trace_function_execution', { filePath: CS, symbolName: 'A' }, 'trace_function_execution'],
-    ['graph-it-live_analyze_file_logic', { filePath: CS }, 'analyze_file_logic'],
-    ['graph-it-live_verify_dependency_usage', { sourceFile: CS, targetFile: '/workspace/src/B.cs' }, 'verify_dependency_usage'],
-    ['graph-it-live_get_symbol_callers', { filePath: CS, symbolName: 'A' }, 'get_symbol_callers'],
-  ];
-  const spiderCalls = () => ({
-    getSymbolDependents: vi.fn(), traceFunctionExecution: vi.fn(), getSymbolGraph: vi.fn(),
-    verifyDependencyUsage: vi.fn(), findReferencingFiles: vi.fn(),
-  });
-
-  it.each(guarded)('%s answers the #913 error and never reaches the analyzer', async (tool, input, name) => {
-    const spider = spiderCalls();
-    new LmToolsService({ provider: createProvider({ spider }), logger: createLogger() }).registerAll();
-
-    const result = await invokeTool(tool, input) as { error: string };
-
-    expect(result.error).toContain(`${name} does not support C# files yet (#913)`);
-    expect(result.error).toContain('Use query_call_graph.');
-    for (const fn of Object.values(spider)) expect(fn).not.toHaveBeenCalled();
-  });
-
-  it('get_symbol_callers keeps the call-graph answer for a .cs file (guard only on the dependents fallback)', async () => {
-    const exec = vi.fn()
-      .mockReturnValueOnce([{ values: [['sym1']] }])
-      .mockReturnValueOnce([{ values: [] }]);
-    const spider = spiderCalls();
-    const service = { ...liveIndex({ getDb: () => ({ exec }) }) };
-    new LmToolsService({ provider: createProvider({ spider, callGraphService: service }), logger: createLogger() }).registerAll();
-
-    const result = await invokeTool('graph-it-live_get_symbol_callers', { filePath: CS, symbolName: 'A' }) as Record<string, unknown>;
-
-    expect(result).toMatchObject({ source: 'call-graph', callerCount: 0 });
-    expect(spider.getSymbolDependents).not.toHaveBeenCalled();
-  });
-
-  it('leaves a .ts file untouched (verify still answers isUsed)', async () => {
+describe('a .ts file on the symbol tools', () => {
+  it('keeps the file-level answer of verify_dependency_usage', async () => {
     const spider = { verifyDependencyUsage: vi.fn().mockResolvedValue(true) };
     new LmToolsService({ provider: createProvider({ spider }), logger: createLogger() }).registerAll();
 

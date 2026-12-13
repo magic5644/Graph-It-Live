@@ -9,6 +9,7 @@
  */
 
 import { buildGroupedDiagram } from "../analyzer/wiki/DiagramBuilder";
+import { callGraphNotIndexed, commandSpan, nextPageLine } from "../mcp/markdownViews";
 import { CliError, ExitCode } from "./errors";
 import type { GraphData } from "../shared/graph-types";
 import { normalizePath, relativizeWorkspacePaths } from "../shared/path";
@@ -122,7 +123,10 @@ function formatText(data: unknown, command: string): string {
   }
 
   if (typeof data === "object") {
-    return formatTextObject(data as Record<string, unknown>, 0);
+    const record = data as Record<string, unknown>;
+    if (command !== "tool") return formatTextObject(record, 0);
+    const { rest, notes } = splitCsharpNotes(record, false);
+    return [formatTextObject(rest, 0), ...notes].filter((part) => part !== "").join("\n");
   }
 
   // Remaining non-object, non-string values (e.g. number/boolean/bigint/symbol/function)
@@ -299,11 +303,44 @@ function formatTrace(data: Record<string, unknown>): string {
   ].join("\n");
 }
 
+/** Fields of a C# answer a reader must see: where it comes from, where a cut answer ends, the symbols a verify names. */
+const CSHARP_NOTE_KEYS = new Set(["dataSource", "truncated", "nextOffset", "nextPageCommand", "usedSymbols", "usedSymbolsOmitted"]);
+
+/**
+ * The C# notes of a `graph-it tool` answer as lines, and the answer without those keys (and without
+ * `callGraph.notIndexed`), so the generic key dump never prints them. `markdown` wraps what a source can contain in code spans and escapes cells.
+ */
+function splitCsharpNotes(
+  data: Record<string, unknown>,
+  markdown: boolean,
+): { rest: Record<string, unknown>; notes: string[] } {
+  const show = markdown ? commandSpan : (value: string) => value;
+  const notes: string[] = [];
+  if (typeof data["dataSource"] === "string") notes.push(`Data source: ${data["dataSource"]}`);
+  const nextPage = nextPageLine(data, show);
+  if (nextPage !== undefined) notes.push(nextPage);
+  if (Array.isArray(data["usedSymbols"])) {
+    const omitted = typeof data["usedSymbolsOmitted"] === "number" ? ` (${data["usedSymbolsOmitted"]} not listed)` : "";
+    notes.push(`Used symbols${omitted}: ${data["usedSymbols"].map((symbol) => show(String(symbol))).join(", ")}`);
+  }
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => !CSHARP_NOTE_KEYS.has(key)));
+  const callGraph = toRecord(data["callGraph"]);
+  if (callGraph && "notIndexed" in callGraph) {
+    const notIndexed = callGraphNotIndexed(callGraph, markdown ? undefined : (value) => value);
+    if (notIndexed !== undefined) notes.push(`Call graph, files not indexed: ${notIndexed}`);
+    const { notIndexed: _omitted, ...others } = callGraph;
+    rest["callGraph"] = others;
+  }
+  return { rest, notes };
+}
+
 function formatMarkdown(data: unknown, command: string, workspaceRoot?: string): string {
   const record = toRecord(data);
   if (Array.isArray(record?.["unreferencedFiles"])) return formatUnreferencedFilesMarkdown(record, command);
   // The json fence below stays raw data (absolute ids); only the candidates table is workspace-relative.
-  const header = `## graph-it ${command}\n\n${formatCandidates(data, workspaceRoot)}`;
+  const notes = command === "tool" && record ? splitCsharpNotes(record, true).notes : [];
+  const noteBlock = notes.map((note) => note + "\n\n").join("");
+  const header = `## graph-it ${command}\n\n${formatCandidates(data, workspaceRoot)}${noteBlock}`;
 
   const mermaid = tryBuildMermaid(data, workspaceRoot);
   const diagram = mermaid ? "```mermaid\n" + mermaid + "\n```\n\n" : "";

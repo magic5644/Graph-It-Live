@@ -13,7 +13,7 @@ import { normalizePath } from "../../shared/path";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { ensureCallGraphReady } from "./callgraph";
-import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember } from "./csharpCallGraph";
+import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember, transitiveTypeError } from "./csharpCallGraph";
 import { withExtractor } from "./csharpExtractor";
 import { workerState } from "../shared/state";
 import type {
@@ -401,7 +401,7 @@ async function executeCsharpImpact(params: GetImpactAnalysisParams): Promise<Get
   const nodes = (await withExtractor((extractor) => readCsharpExtraction(filePath, rootDir, extractor))).extraction.nodes;
   if (routeCsharpSymbol(nodes, selector) === "type") {
     if (includeTransitive) {
-      throw new Error(`Transitive impact C# type '${shownText(symbolName)}' not available: users listed type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.`);
+      throw new Error(transitiveTypeError(symbolName));
     }
     const { key, dependents } = await csharpTypeDependents(workerState.getSpider(), filePath, rootDir, nodes, selector);
     const items = dependents.map((dep) => createImpactedItem(dep, 1, rootDir));
