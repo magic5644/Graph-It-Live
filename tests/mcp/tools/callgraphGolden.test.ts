@@ -5,11 +5,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fileExtToLang, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
 import { queryCallGraphInDb } from "@/mcp/tools/callgraph";
 import { normalizePath } from "@/shared/path";
-import { createTreeSitterHarness } from "../../analyzer/callgraph/treeSitterHarness";
+import { createTreeSitterHarness, writeFiles } from "../../analyzer/callgraph/treeSitterHarness";
 
 const GOLDEN = path.resolve("tests/mcp/tools/__fixtures__/query-call-graph-golden.json");
+// The index is rewritten under this root: the token budget measures the JSON with absolute paths, so the
+// length (and the random characters) of the OS temp folder must not reach it.
+const FIXED_ROOT = "/fixed/root";
 const FILES = {
   "a.ts": "import { b } from './b';\nexport function a() { b(); c(); }\nexport function c() { b(); }\nexport function top() { a(); }\n",
   "b.ts": "export function b() { d(); }\nexport function d() { b(); }\n",
@@ -24,9 +28,17 @@ describe("query_call_graph golden", () => {
   it("keeps the exact JSON of every direction, depth, paging and budget", async () => {
     const indexer = await harness.newIndexer();
     try {
-      await harness.indexInto(indexer, FILES);
+      await writeFiles(harness.root, FILES);
+      const realRoot = normalizePath(harness.root);
+      for (const [name, source] of Object.entries(FILES)) {
+        const real = `${realRoot}/${name}`;
+        const lang = fileExtToLang(real)!;
+        const extracted = JSON.parse(JSON.stringify(await harness.extractor.extractSource(real, lang, source)).replaceAll(realRoot, FIXED_ROOT)) as ExtractionResult;
+        indexer.indexFile(extracted.nodes, extracted.edges, `${FIXED_ROOT}/${name}`, lang, 1, extracted.decorators);
+      }
+      indexer.resolveExternalEdges();
       const db = indexer.getDb();
-      const file = (name: string) => normalizePath(path.join(harness.root, name));
+      const file = (name: string) => `${FIXED_ROOT}/${name}`;
       const cases: Array<[string, Parameters<typeof queryCallGraphInDb>[2]]> = [
         ["both depth 2", { filePath: file("a.ts"), symbolName: "a" }],
         ["callers depth 3", { filePath: file("b.ts"), symbolName: "b", direction: "callers", depth: 3 }],
@@ -39,9 +51,9 @@ describe("query_call_graph golden", () => {
       const actual: Record<string, string> = {};
       for (const [name, params] of cases) {
         try {
-          actual[name] = JSON.stringify(queryCallGraphInDb(db, harness.root, params)).replaceAll(harness.root, "<root>");
+          actual[name] = JSON.stringify(queryCallGraphInDb(db, FIXED_ROOT, params));
         } catch (error) {
-          actual[name] = `throws: ${(error as Error).message.replaceAll(harness.root, "<root>")}`;
+          actual[name] = `throws: ${(error as Error).message}`;
         }
       }
       if (process.env.WRITE_GOLDEN) writeFileSync(GOLDEN, JSON.stringify(actual, null, 1));
