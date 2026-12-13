@@ -68,7 +68,7 @@ suite('C# symbol language model tools (#913)', function () {
     assert.strictEqual(impact.error, undefined, JSON.stringify(impact));
     assert.strictEqual(impact.dataSource, 'symbol-graph');
     const transitive = await invoke('get_impact_analysis', { filePath: uri(SVC).fsPath, symbolName: 'Svc', includeTransitive: true });
-    assert.match(String(transitive.error), /Transitive impact of the C# type 'Svc' not available/);
+    assert.match(String(transitive.error), /Transitive impact of the C# type 'Svc' is not available/);
   });
 
   test('verify lists the symbols of the target the source uses', async () => {
