@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { extractionFailure, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
 import { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { LanguageUnavailableError, MAX_AST_DEPTH, MAX_EXTRACT_CAPTURES, MAX_EXTRACT_SOURCE_BYTES, treeDepth } from "@/analyzer/callgraph/extractLimits";
+import { Parser } from "web-tree-sitter";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { createTreeSitterHarness } from "./treeSitterHarness";
@@ -79,13 +80,16 @@ describe("extractor bounds", () => {
       expect(message).not.toContain(harness.root);
     });
 
-    it("refuses a 5 MiB file of call sites at once, in TypeScript and C#, without growing memory", async () => {
-      const rss = process.memoryUsage().rss;
-      const started = performance.now();
-      await limitMessage(extract("calls.ts", "typescript", `function f(){${"g();".repeat(1_300_000)}}`));
-      await limitMessage(extract("Calls.cs", "csharp", `class A { void M(){${"G();".repeat(1_300_000)}} }`));
-      expect(performance.now() - started).toBeLessThan(1000);
-      expect(process.memoryUsage().rss - rss).toBeLessThan(50 * 1024 * 1024);
+    it("refuses a 5 MiB file of call sites before parsing it, in TypeScript and C#", async () => {
+      // Refused before the parse, so no tree is built: a work check, which holds where wall-clock and RSS do not.
+      const parse = vi.spyOn(Parser.prototype, "parse");
+      try {
+        await limitMessage(extract("calls.ts", "typescript", `function f(){${"g();".repeat(1_300_000)}}`));
+        await limitMessage(extract("Calls.cs", "csharp", `class A { void M(){${"G();".repeat(1_300_000)}} }`));
+        expect(parse).not.toHaveBeenCalled();
+      } finally {
+        parse.mockRestore();
+      }
     });
 
     it("applies to every language, GraphQL included", async () => {
