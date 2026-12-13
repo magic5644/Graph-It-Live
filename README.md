@@ -137,7 +137,8 @@ Full setup, the 26 MCP tools, the native Copilot tools, and ready-to-copy config
 | Svelte | Yes | Yes | Yes |
 | Python | Yes | Yes | Yes |
 | Rust | Yes | Yes | Yes |
-| C# / Go / Java | Yes | No | Yes |
+| C# | Yes | Yes | Yes |
+| Go / Java | Yes | No | Yes |
 | GraphQL | Yes | No | Yes |
 
 Vue single-file components, React components, and the limits per language: [Supported languages](docs/features.md#supported-languages).
