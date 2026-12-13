@@ -8,6 +8,7 @@ import {
   pickCallGraphSymbol, readCsharpCallFlow, routeCsharpSymbol, shellQuote, shownText, walkCallGraph,
 } from "@/analyzer/callgraph/csharpSymbolTools";
 import { GraphExtractor, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
+import { normalizePath } from "@/shared/path";
 import { Spider } from "@/analyzer/Spider";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { removeCopies, tempFolder, writeFiles } from "../csharpHarness";
@@ -131,7 +132,7 @@ describe("type route on the symbol graph", () => {
     const nodes = (await harness.extractor.extractFile(abs, "csharp")).nodes;
     return csharpTypeDependents(spider, abs, root, nodes, { symbolName, ...rest });
   };
-  const users = (result: Awaited<ReturnType<typeof dependents>>) => result.dependents.map((dependent) => path.basename(dependent.sourceSymbolId.split(":")[0]));
+  const users = (result: Awaited<ReturnType<typeof dependents>>) => result.dependents.map((dependent) => path.basename(dependent.sourceSymbolId.slice(0, dependent.sourceSymbolId.lastIndexOf(":"))));
 
   it.each([["Box", "Box"], ["Inner", "Box.Inner"], ["Foo", "Foo"], ["S", "S"], ["R", "R"], ["E", "E"], ["D", "D"], ["IThing", "IThing"]])("keys the type %s as %s and lists its users", async (name, key) => {
     const result = await dependents("Types.cs", name);
@@ -196,7 +197,7 @@ describe("getSymbolUsesBetween", () => {
 describe("pickCallGraphSymbol and walkCallGraph", () => {
   let indexer: CallGraphIndexer;
   const ROOT = path.resolve("/ws");
-  const FILE = path.join(ROOT, "src", "Logger.cs").replaceAll("\\", "/");
+  const FILE = normalizePath(path.join(ROOT, "src", "Logger.cs"));
   const node = (name: string, row: number, file = FILE) => mkNode(file, name, row);
   const edge = (from: CallGraphNode, to: CallGraphNode): CallGraphEdge => ({ sourceId: from.id, targetId: to.id, typeRelation: "CALLS", sourceLine: from.startLine });
   beforeAll(async () => { indexer = await harness.newIndexer(); });
@@ -257,7 +258,7 @@ describe("pickCallGraphSymbol and walkCallGraph", () => {
   });
 
   it("cuts the answer where its text passes the output budget, and says where to resume", () => {
-    const long = `${ROOT}/${"x".repeat(3500)}/Big.cs`.replaceAll("\\", "/");
+    const long = normalizePath(`${ROOT}/${"x".repeat(3500)}/Big.cs`);
     const hub = node("Hub", 0, long);
     const callers = Array.from({ length: 300 }, (_, i) => node(`C${i}`, i + 1, long));
     indexer.indexFile([hub, ...callers], callers.map((caller) => edge(caller, hub)), long, "csharp", 1);

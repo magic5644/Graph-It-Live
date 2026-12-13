@@ -2,6 +2,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallGraphIndexer, type CallGraphEdge, type CallGraphNode } from "@/analyzer/callgraph/CallGraphIndexer";
 import { bfsRelations, shiftIdLine, shownRelation, toIndexedSymbolId } from "@/analyzer/callgraph/CallGraphRelations";
+import { normalizePath } from "@/shared/path";
 import { SQL_WASM_PATH } from "./treeSitterHarness";
 
 const FILE = "/w/Graph.cs";
@@ -116,7 +117,7 @@ describe("id conventions", () => {
   it("maps a shown relative id back to the stored absolute one, only for the requested file", () => {
     const root = path.resolve("/w");
     const file = path.join(root, "src", "A.cs");
-    expect(toIndexedSymbolId("src/A.cs:Run:5", file, root)).toBe(`${file.replaceAll("\\", "/")}:Run:4`);
+    expect(toIndexedSymbolId("src/A.cs:Run:5", file, root)).toBe(`${normalizePath(file)}:Run:4`);
     expect(toIndexedSymbolId("src/B.cs:Run:5", file, root)).toBe("src/B.cs:Run:4");
     expect(toIndexedSymbolId(undefined, file, root)).toBeUndefined();
   });
