@@ -918,3 +918,50 @@ describe("formatOutput - toon keeps the nested lists of a review (#345)", () => 
     }
   });
 });
+
+describe("formatOutput - C# answers of graph-it tool (#913)", () => {
+  const COMMAND = "graph-it tool query_call_graph --filePath 'Hub.cs' --symbolName 'Target' --direction callers --depth 1 --offset 1000";
+  const cut = { dataSource: "call-graph", callCount: 1000, truncated: true, nextOffset: 1000, nextPageCommand: COMMAND };
+
+  it("text names the cut and the command of the next page once, with no key dump of it", () => {
+    const out = formatOutput(cut, "text", "tool");
+    expect(out).toContain("Data source: call-graph");
+    expect(out).toContain(`Relations past the first 1000 are not shown. Next page (POSIX shell, from the workspace root): ${COMMAND}`);
+    expect(out).toContain("callCount: 1000");
+    for (const key of ["truncated:", "nextOffset:", "nextPageCommand:", "dataSource:"]) expect(out).not.toContain(key);
+  });
+
+  it("markdown puts the command in a code span before the raw json, even when a backtick is in it", () => {
+    const out = formatOutput({ ...cut, nextPageCommand: "graph-it tool x --symbolName 'a`b'" }, "markdown", "tool");
+    expect(out).toContain("Next page (POSIX shell, from the workspace root): `` graph-it tool x --symbolName 'a`b' ``");
+    expect(out.indexOf("Next page")).toBeLessThan(out.indexOf("```json"));
+  });
+
+  it("says nothing of a cut for an answer that is whole, in text and markdown", () => {
+    for (const format of ["text", "markdown"] as const) {
+      expect(formatOutput({ dataSource: "symbol-graph", callCount: 2 }, format, "tool")).not.toContain("not shown");
+    }
+  });
+
+  it("lists the symbols a verify names and how many are not listed", () => {
+    const verify = { isUsed: true, usedSymbolCount: 25, usedSymbols: ["Svc.cs:Svc", "Svc.cs:Svc.Run"], usedSymbolsOmitted: 23 };
+    expect(formatOutput(verify, "text", "tool")).toContain("Used symbols (23 not listed): Svc.cs:Svc, Svc.cs:Svc.Run");
+    expect(formatOutput(verify, "markdown", "tool")).toContain("Used symbols (23 not listed): ` Svc.cs:Svc `, ` Svc.cs:Svc.Run `");
+    expect(formatOutput({ isUsed: true, usedSymbolCount: 1, usedSymbols: ["A.cs:A"] }, "text", "tool")).toContain("Used symbols: A.cs:A");
+  });
+
+  it("names the files the call graph could not index, five at most, instead of dumping the key", () => {
+    const files = Array.from({ length: 7 }, (_, i) => ({ file: `f${i}.cs`, reason: "limit exceeded" }));
+    const status = { callGraph: { indexed: 3, notIndexed: { count: 7, files } } };
+    const named = (open: string, close: string) => Array.from({ length: 5 }, (_, i) => `f${i}.cs ${open}limit exceeded${close}`).join(", ");
+    expect(formatOutput(status, "text", "tool")).toContain(`Call graph, files not indexed: 7: ${named("(", ")")}, and more`);
+    expect(formatOutput(status, "markdown", "tool")).toContain(`Call graph, files not indexed: 7: ${named(String.raw`\(`, String.raw`\)`)}, and more`);
+    expect(formatOutput(status, "text", "tool")).toContain("indexed: 3");
+    expect(formatOutput(status, "text", "tool")).not.toContain("notIndexed");
+  });
+
+  it("leaves other commands' text and a callGraph without notIndexed untouched", () => {
+    expect(formatOutput({ truncated: true, nextOffset: 5 }, "text", "scan")).toContain("truncated: true");
+    expect(formatOutput({ callGraph: { indexed: 3 } }, "text", "tool")).toContain("indexed: 3");
+  });
+});

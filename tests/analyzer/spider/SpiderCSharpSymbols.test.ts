@@ -11,7 +11,7 @@ import {
   MAX_CSHARP_EDGES_PER_FILE, MAX_DEPENDENT_FILES, MAX_PARTS_PER_TYPE, MAX_REQUEST_RETAINED_CHARS, MAX_TARGET_FILES_PER_REQUEST,
 } from '@/analyzer/languages/csharpLimits';
 import { CSharpSymbolGraph, newSymbolRequest, type CSharpSymbolDeps } from '@/analyzer/spider/SpiderCSharpSymbols';
-import { SpiderSymbolService, unsupportedSymbolSurface } from '@/analyzer/spider/SpiderSymbolService';
+import { SpiderSymbolService } from '@/analyzer/spider/SpiderSymbolService';
 import { SymbolDependencyHelper } from '@/analyzer/SymbolDependencyHelper';
 import { SpiderErrorCode, normalizePath, type SpiderConfig, type SymbolInfo, type SymbolUse } from '@/analyzer/types';
 import type { PathResolver } from '@/analyzer/utils/PathResolver';
@@ -266,15 +266,5 @@ describe('SpiderSymbolService on .cs (#912)', () => {
     const { svc, analyzeFile } = service({ referencing: files(1000, 'R') });
     await expect(svc.getSymbolDependents(SRC, 'Src')).resolves.toEqual([]);
     expect(analyzeFile).toHaveBeenCalledTimes(1001);
-  });
-});
-
-describe('unsupportedSymbolSurface (#912)', () => {
-  it.each(['trace', 'impact', 'logic', 'verify', 'dependents', 'callers'] as const)('answers one message for %s on a .cs file and none for TypeScript', (surface) => {
-    const message = unsupportedSymbolSurface('/ws/A.cs', surface);
-    expect(message).toMatch(/^[a-z_]+ does not support C# files yet \(#913\): .+\. Use query_call_graph\.$/);
-    expect(unsupportedSymbolSurface('/ws/A.CS', surface)).toBe(message);
-    expect(unsupportedSymbolSurface('/ws/a.ts', surface)).toBeNull();
-    expect(unsupportedSymbolSurface('/ws/app.csproj', surface)).toBeNull();
   });
 });

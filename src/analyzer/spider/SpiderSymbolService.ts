@@ -123,25 +123,6 @@ const PYTHON_FILE = /\.pyi?$/i;
 const RUST_FILE = /\.rs$/i;
 const CSHARP_FILE = /\.cs$/i;
 
-/** The tool entry points whose answer for a `.cs` file would be wrong until #913 (trace, impact and parity of the symbol tools). */
-export type SymbolSurface = 'trace' | 'impact' | 'logic' | 'verify' | 'dependents' | 'callers';
-
-const UNSUPPORTED_SURFACES: Readonly<Record<SymbolSurface, [tool: string, wrongly: string]>> = {
-  trace: ['trace_function_execution', 'it would report the symbol as not found'],
-  impact: ['get_impact_analysis', 'it would list type-level users only and miss the users of members'],
-  logic: ['analyze_file_logic', 'it would draw nodes without edges'],
-  verify: ['verify_dependency_usage', 'it would always answer that the dependency is used'],
-  dependents: ['get_symbol_dependents', 'it would list type-level users only and miss the users of members'],
-  callers: ['get_symbol_callers', 'it would list the users of a type as its callers'],
-};
-
-/** The message a tool entry point answers for a `.cs` file (one source for every surface), null for any other file. */
-export function unsupportedSymbolSurface(filePath: string, surface: SymbolSurface): string | null {
-  if (!CSHARP_FILE.test(filePath)) return null;
-  const [tool, wrongly] = UNSUPPORTED_SURFACES[surface];
-  return `${tool} does not support C# files yet (#913): ${wrongly}. Use query_call_graph.`;
-}
-
 const SYMBOL_ANALYSIS_EXTENSIONS: ReadonlySet<string> = new Set(SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS);
 
 export type ReferencingFilesProvider = (targetPath: string) => Promise<Dependency[]>;
