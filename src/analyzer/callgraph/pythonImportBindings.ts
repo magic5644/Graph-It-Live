@@ -164,13 +164,47 @@ async function collectBindings(root: TreeNode, filePath: string, resolver: PathR
   return { bindings, wildcard };
 }
 
-/** Entries of `name` bound in the innermost scope containing `node`: one when proven, several when ambiguous. */
+const BINDING_SCOPE_KIND: ScopeKind = { types: SCOPES };
+
+/** Per file: the entries of each name grouped by scope id, and the answers found, keyed `name\0<scope id>`. */
+interface VisibleIndex { byScope: Map<string, Map<number, Entry[]>>; found: Map<string, Entry[]> }
+const visibleIndexes = new WeakMap<Map<string, Entry[]>, VisibleIndex>();
+
+/**
+ * Entries of `name` bound in the innermost scope containing `node`: one when proven, several when ambiguous.
+ * The enclosing scopes are walked innermost first and every answer is kept per name and scope, so many calls
+ * of one name cost one walk, not one filter of all its bindings per call.
+ */
 function visibleEntries(bindings: Map<string, Entry[]>, name: string, node: TreeNode): Entry[] {
-  const inScope = (bindings.get(name) ?? [])
-    .filter(({ scope }) => scope.startIndex <= node.startIndex && scope.endIndex >= node.endIndex);
-  const innermost = inScope.reduce<TreeNode | null>((best, { scope }) =>
-    !best || scope.startIndex > best.startIndex || (scope.startIndex === best.startIndex && scope.endIndex < best.endIndex) ? scope : best, null);
-  return inScope.filter(({ scope }) => scope.id === innermost?.id);
+  let index = visibleIndexes.get(bindings);
+  if (!index) {
+    index = { byScope: new Map(), found: new Map() };
+    visibleIndexes.set(bindings, index);
+  }
+  let byScope = index.byScope.get(name);
+  if (!byScope) {
+    byScope = new Map();
+    for (const entry of bindings.get(name) ?? []) {
+      const inScope = byScope.get(entry.scope.id);
+      if (inScope) inScope.push(entry);
+      else byScope.set(entry.scope.id, [entry]);
+    }
+    index.byScope.set(name, byScope);
+  }
+  const walked: string[] = [];
+  let found: Entry[] | undefined;
+  let scope = nearestScope(node, BINDING_SCOPE_KIND);
+  while (found === undefined) {
+    const at = scope ?? node.tree.rootNode;
+    const key = `${name}\0${at.id}`;
+    found = index.found.get(key);
+    if (found !== undefined) break;
+    walked.push(key);
+    found = byScope.get(at.id) ?? (scope ? undefined : []);
+    scope = scope && nearestScope(scope, BINDING_SCOPE_KIND);
+  }
+  for (const key of walked) index.found.set(key, found);
+  return found;
 }
 
 /**
