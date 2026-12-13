@@ -85,7 +85,10 @@ const { readCurrentFile, initCSharpSignatures } = vi.hoisted(() => ({
   initCSharpSignatures: vi.fn(),
 }));
 vi.mock('@/analyzer/utils/currentFile', () => ({ readCurrentFile }));
-vi.mock('@/analyzer/languages/csharpSignatureParser', () => ({ initCSharpSignatures }));
+vi.mock('@/analyzer/languages/csharpSignatureParser', () => ({
+  initCSharpSignatures,
+  INIT_FAILED: 'Failed to initialize C# WASM parser: language files could not be loaded',
+}));
 
 vi.mock('@/analyzer/ReviewGateAnalyzer', () => ({
   ReviewGateAnalyzer: class {
@@ -781,7 +784,7 @@ describe('LmToolsService', () => {
 
     beforeEach(() => {
       const provider = createProvider();
-      new LmToolsService({ provider, logger }).registerAll();
+      new LmToolsService({ provider, logger, extensionPath: '/ext' }).registerAll();
     });
 
     it('returns breaking changes when both oldContent and newContent provided', async () => {
@@ -871,6 +874,19 @@ describe('LmToolsService', () => {
 
       expect(initCSharpSignatures).toHaveBeenCalledTimes(1);
       expect(result.hasBreakingChanges).toBe(true);
+    });
+
+    it('fails closed with the fixed init error for a .cs file when the extension path is unknown', async () => {
+      registeredTools.clear();
+      new LmToolsService({ provider: createProvider(), logger }).registerAll();
+      const result = await invokeTool(TOOL, {
+        filePath: '/workspace/Models/User.cs',
+        oldContent: 'class A {}',
+        newContent: 'class A {}',
+      }) as { error: string };
+
+      expect(result.error).toBe('Failed to initialize C# WASM parser: language files could not be loaded');
+      expect(initCSharpSignatures).not.toHaveBeenCalled();
     });
 
     it('returns the fixed init failure message for a .cs file, without a path separator', async () => {
