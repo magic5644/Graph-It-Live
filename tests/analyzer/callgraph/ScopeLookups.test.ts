@@ -101,6 +101,27 @@ describe("scope lookups of a call do not climb the tree", () => {
     expect(large / small).toBeLessThan(60);
   }, 120_000);
 
+  it("python: a name bound in many functions costs one scope walk per scope, not one filter of its bindings per call", async () => {
+    // `n` sibling functions bind `b`; `n` calls `b.m()` sit in a function that binds no `b`.
+    const source = (n: number) => [
+      "class A:\n    def m(self):\n        pass",
+      ...Array.from({ length: n }, (_, i) => `def f${i}():\n    b = A()`),
+      `def run():\n${"    b.m()\n".repeat(n)}`,
+    ].join("\n");
+    const time = async (n: number) => {
+      const start = performance.now();
+      const result = await harness.extractor.extractSource(path.join(harness.root, `w${n}.py`), "python", source(n));
+      // `b` is not bound in `run` nor in the module, so its type is unproven; the file's only `m` still answers the call.
+      expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toHaveLength(1);
+      return performance.now() - start;
+    };
+    await time(300); // warm the parser
+    const small = await time(600);
+    const large = await time(12_000);
+    // Linear work grows about 20 times; a filter of every binding per call grows about 400 times.
+    expect(large / small).toBeLessThan(60);
+  }, 120_000);
+
   it("rust: the declarations of a function are read once, not once per call", async () => {
     const source = `struct B;\nimpl B {\n fn m(&self) {}\n}\nfn run(x: B) {\n${"x.m();\n".repeat(500)}}\n`;
     const descendants = vi.spyOn(Node.prototype, "descendantsOfType");
