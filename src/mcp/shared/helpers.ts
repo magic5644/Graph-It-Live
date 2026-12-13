@@ -449,5 +449,10 @@ export async function readBounded(filePath: string, relativePath: string): Promi
   if (size > MAX_CODEMAP_FILE_BYTES) {
     throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: too large (${size} > ${MAX_CODEMAP_FILE_BYTES} bytes)`);
   }
-  return fs.readFile(filePath, "utf-8");
+  const content = await fs.readFile(filePath, "utf-8");
+  // The file can grow between stat and read: the read text is checked too (UTF-16 units, at most the byte count).
+  if (content.length > MAX_CODEMAP_FILE_BYTES) {
+    throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: too large (over ${MAX_CODEMAP_FILE_BYTES} bytes)`);
+  }
+  return content;
 }
