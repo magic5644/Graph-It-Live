@@ -173,7 +173,7 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
         workerState.callGraphIndexer = poisoned;
         await fs.writeFile(file("P.cs"), "class P { void Run() { } }\n");
         const error = await executeTraceFunctionExecution({ filePath: file("P.cs"), symbolName: "Run" }).catch((caught: unknown) => caught);
-        expect((error as Error).message).toBe("The call graph index references a path outside workspace: run rebuild_index");
+        expect((error as Error).message).toBe("The call graph index references a path outside the workspace: run rebuild_index");
         expect(classifyError(error).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
       } finally {
         poisoned.dispose();

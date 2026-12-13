@@ -130,6 +130,11 @@ describe("invokeTool", () => {
     }
   });
 
+  it("reports a call graph row outside the workspace as a security error (#913)", async () => {
+    executors.executeGetSymbolGraph.mockRejectedValueOnce(new Error("The call graph index references a path outside the workspace: run rebuild_index"));
+    expect(await call("get_symbol_graph", { filePath: "src/a.ts" })).toMatchObject({ type: "error", code: "SECURITY_ERROR" });
+  });
+
   it("reports validation and initialization errors", async () => {
     expect(await call("analyze_dependencies", {})).toMatchObject({ type: "error", code: "VALIDATION_ERROR" });
 

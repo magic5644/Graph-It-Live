@@ -43,7 +43,7 @@ export function assertSelectorLanguage(request: CsharpSymbolRequest, rootDir: st
 /** A path read from the call graph index: it must stay inside the workspace (the database is read from disk, not trusted). */
 export function indexedRelativePath(absolutePath: string, rootDir: string): string {
   if (!isPathWithinRoot(absolutePath, rootDir)) {
-    throw new Error("The call graph index references a path outside workspace: run rebuild_index");
+    throw new Error("The call graph index references a path outside the workspace: run rebuild_index");
   }
   return visibleText(toWorkspaceRelativePath(absolutePath, rootDir));
 }

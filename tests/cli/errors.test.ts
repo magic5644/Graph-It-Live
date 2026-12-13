@@ -32,6 +32,7 @@ describe("classifyError", () => {
   it.each([
     "Path traversal detected",
     "path is outside workspace",
+    "The call graph index references a path outside the workspace: run rebuild_index",
     "File path escapes workspace through a symbolic link: linked",
   ])("classifies %s as security violation", (message) => {
     expect(classifyError(new Error(message)).exitCode).toBe(ExitCode.SECURITY_VIOLATION);

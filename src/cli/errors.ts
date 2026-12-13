@@ -63,7 +63,7 @@ export function classifyError(error: unknown): { message: string; exitCode: Exit
     return { message, exitCode: ExitCode.GENERAL_ERROR };
   }
 
-  if (message.includes("Path traversal") || message.includes("outside workspace") || message.includes("escapes workspace")) {
+  if (message.includes("Path traversal") || message.includes("outside workspace") || message.includes("outside the workspace") || message.includes("escapes workspace")) {
     return { message, exitCode: ExitCode.SECURITY_VIOLATION };
   }
 
