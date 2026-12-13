@@ -2,6 +2,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Node } from "web-tree-sitter";
 import type { SupportedLang } from "@/analyzer/callgraph/GraphExtractor";
+import { SHALLOW_TREE_DEPTH } from "@/analyzer/callgraph/scopeIndex";
 import { createTreeSitterHarness } from "./treeSitterHarness";
 
 type Harness = Awaited<ReturnType<typeof createTreeSitterHarness>>;
@@ -63,6 +64,19 @@ describe("scope lookups of a call do not climb the tree", () => {
     const calls = result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"));
     expect(new Set(calls.map(edge => edge.targetId)).size).toBe(1);
     expect(reads).toBeLessThan(CALLS * 20);
+  });
+
+  it.each(Object.keys(CASES))("%s: a shallow tree climbs and gives the same edges as the index of a deep one", async (name) => {
+    const { lang, file, source } = CASES[name];
+    const edgesAt = async (depth: number) => {
+      const result = await harness.extractor.extractSource(path.join(harness.root, file), lang, source(depth, 3));
+      return result.edges.filter(edge => edge.typeRelation === "CALLS").map(edge => `${edge.sourceId}>${edge.targetId}`).sort((a, b) => a.localeCompare(b));
+    };
+    const parentReads = vi.spyOn(Node.prototype, "parent", "get");
+    const shallow = await edgesAt(2);
+    expect(parentReads).toHaveBeenCalled();
+    parentReads.mockRestore();
+    expect(await edgesAt(SHALLOW_TREE_DEPTH + 10)).toEqual(shallow);
   });
 
   it("rust: the declarations of a function are read once, not once per call", async () => {
