@@ -88,11 +88,6 @@ export function extractionFailure(error: unknown): IndexErrorReason {
   return typeof code === "string" && /^E[A-Z]+$/.test(code) ? "read failed" : "extraction failed";
 }
 
-/** Every language records why a file is not indexed: a silent skip would leave a `.cs` file missing with no word said. */
-export function recordsIndexFailures(_lang: SupportedLang): boolean {
-  return true;
-}
-
 /** Complete read-only view of the call graph index. */
 export interface CallGraphIndexSnapshot {
   files: readonly IndexedCallGraphFile[];

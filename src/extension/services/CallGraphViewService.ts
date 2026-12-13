@@ -14,7 +14,7 @@
  */
 
 import { IndexCache } from "@/analyzer/cache/IndexCache";
-import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, extractionFailure, getSqlJsWasmPath, type IndexErrorReason, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
+import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, extractionFailure, getSqlJsWasmPath, type IndexErrorReason } from "@/analyzer/callgraph/CallGraphIndexer";
 import { queryNeighbourhood } from "@/analyzer/callgraph/CallGraphQuery";
 import { collectChangedFiles, fileExtToLang, getQueryFreshnessCutoffs, GraphExtractor, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
 import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
@@ -1288,13 +1288,11 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   }
 
   /**
-   * A TS/JS file that could not be indexed keeps a marker row with a fixed reason (listed by notIndexedFiles);
-   * the always-on output channel gets that reason only, never a path or the error message. Other languages
-   * keep the plain skip.
+   * A file of any language that could not be indexed keeps a marker row with a fixed reason (listed by notIndexedFiles);
+   * the always-on output channel gets that reason only, never a path or the error message.
    */
   private recordNotIndexed(indexer: CallGraphIndexer, job: IndexJob, reason: IndexErrorReason): void {
     this.log(`[CallGraph] A file was not indexed (${reason})`);
-    if (!recordsIndexFailures(job.lang)) return;
     try {
       indexer.markNotIndexed(job.filePath, job.lang, reason);
     } catch {

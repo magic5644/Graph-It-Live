@@ -261,19 +261,25 @@ export class LspCallHierarchyAnalyzer {
       adjacencyList.get(edge.source)?.push(edge.target);
     }
 
-    // DFS helper function
-    const dfs = (nodeId: string): boolean => {
-      visited.add(nodeId);
-      recursionStack.add(nodeId);
-
-      const neighbors = adjacencyList.get(nodeId) || [];
-      for (const neighbor of neighbors) {
+    // Iterative DFS (an explicit frame stack, so a long call chain cannot overflow the JS stack).
+    // Same visit order as the recursive form: a found cycle returns at once and leaves the stack marked.
+    const dfs = (startId: string): boolean => {
+      visited.add(startId);
+      recursionStack.add(startId);
+      const frames = [{ id: startId, next: 0 }];
+      while (frames.length > 0) {
+        const frame = frames.at(-1)!;
+        const neighbors = adjacencyList.get(frame.id) ?? [];
+        if (frame.next >= neighbors.length) {
+          recursionStack.delete(frame.id);
+          frames.pop();
+          continue;
+        }
+        const neighbor = neighbors[frame.next++];
         if (!visited.has(neighbor)) {
-          // Recurse but don't mark this node as part of the cycle
-          // Only nodes actually in the cycle should be marked
-          if (dfs(neighbor)) {
-            return true;
-          }
+          visited.add(neighbor);
+          recursionStack.add(neighbor);
+          frames.push({ id: neighbor, next: 0 });
         } else if (recursionStack.has(neighbor)) {
           // Cycle detected: mark all nodes in the recursion stack as part of the cycle
           // This captures the entire cycle path (e.g., A→B→C→A marks all 3 nodes)
@@ -284,8 +290,6 @@ export class LspCallHierarchyAnalyzer {
           return true;
         }
       }
-
-      recursionStack.delete(nodeId);
       return false;
     };
 
