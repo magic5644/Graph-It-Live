@@ -5,6 +5,9 @@ import { getDotnetGraph } from "../../analyzer/architecture/dotnetProjects";
 import type { DotnetPackage, DotnetProjectInfo } from "../../shared/architecture-model";
 import { normalizePath } from "../../shared/path";
 import { detectLanguageFromExtension } from "../../shared/utils/languageDetection";
+import { readCsharpCallFlow } from "../../analyzer/callgraph/csharpSymbolTools";
+import { visibleText } from "../../analyzer/utils/skippedFiles";
+import { withExtractor } from "./csharpExtractor";
 import { convertSpiderToLspFormat, getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { workerState } from "../shared/state";
@@ -114,10 +117,9 @@ export async function executeGenerateCodemap(
   const language = detectLanguageFromExtension(ext);
   const relativePath = getRelativePath(filePath, config.rootDir);
 
-  // --- 1. Line count (lightweight) ---
-  const fs = await import("node:fs/promises");
-  const content = await fs.readFile(filePath, "utf-8");
-  const lineCount = content.split("\n").length;
+  // --- 1. Line count (lightweight), from one bounded read ---
+  const csharp = ext === ".cs" ? await withExtractor((extractor) => readCsharpCallFlow(filePath, config.rootDir, extractor)) : undefined;
+  const lineCount = csharp?.lineCount ?? (await readBounded(filePath, relativePath)).split("\n").length;
 
   // --- 2. Symbol graph (functions, classes, exports) ---
   const { symbols, dependencies: symbolDeps } =
@@ -156,19 +158,18 @@ export async function executeGenerateCodemap(
     // Reverse index may not be ready yet — non-fatal
   }
 
-  // --- 5. Intra-file call flow ---
-  let callFlow: CodemapCallEdge[] = [];
-  let hasCycle = false;
-  let cycleSymbols: string[] = [];
-
-  try {
+  // --- 5. Intra-file call flow: a failure is an error, never an empty flow ---
+  let callFlow: CodemapCallEdge[];
+  let hasCycle: boolean;
+  let cycleSymbols: string[];
+  if (csharp) {
+    ({ edges: callFlow, hasCycle, cycleSymbols } = csharp);
+  } else {
     const lspData = convertSpiderToLspFormat(
       { symbols, dependencies: symbolDeps },
       filePath,
     );
-    const analyzer = new LspCallHierarchyAnalyzer();
-    const graph = analyzer.buildIntraFileGraph(filePath, lspData);
-
+    const graph = new LspCallHierarchyAnalyzer().buildIntraFileGraph(filePath, lspData);
     callFlow = graph.edges.map((e) => ({
       caller: stripFilePath(e.source),
       callee: stripFilePath(e.target),
@@ -176,8 +177,6 @@ export async function executeGenerateCodemap(
     }));
     hasCycle = graph.hasCycle;
     cycleSymbols = (graph.cycleNodes ?? []).map(stripFilePath);
-  } catch {
-    // Call hierarchy analysis failed — non-fatal, return partial result
   }
 
   const analysisTimeMs = Date.now() - startTime;
@@ -202,6 +201,18 @@ export async function executeGenerateCodemap(
 // ============================================================================
 // Helpers
 // ============================================================================
+
+const MAX_CODEMAP_FILE_BYTES = 5 * 1024 * 1024;
+
+/** The file text, after a `stat` check: a file over the limit is an error naming it workspace-relative, never read into memory. */
+async function readBounded(filePath: string, relativePath: string): Promise<string> {
+  const fs = await import("node:fs/promises");
+  const { size } = await fs.stat(filePath);
+  if (size > MAX_CODEMAP_FILE_BYTES) {
+    throw new Error(`Codemap of ${visibleText(relativePath)} could not be read: too large (${size} > ${MAX_CODEMAP_FILE_BYTES} bytes)`);
+  }
+  return fs.readFile(filePath, "utf-8");
+}
 
 function toCodemapSymbol(s: {
   name: string;

@@ -32,7 +32,7 @@ const markdown = (result: object) => renderToolMarkdown("graphitlive_explore_arc
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-mcp-packages-")));
-  workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 3 };
+  workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 3, extensionPath: process.cwd() };
   vi.spyOn(workerState, "getSpider").mockReturnValue({ analyzeFromIndex: () => Promise.resolve([]) } as never);
 });
 afterEach(() => {

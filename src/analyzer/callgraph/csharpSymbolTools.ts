@@ -358,26 +358,35 @@ function failureReason(error: unknown): string {
 }
 
 /**
- * The call flow of a `.cs` file from one bounded read: `stat` (a regular file only), `FileReader` (5 MiB), then one
- * single-file extraction of that same content; `lineCount` comes from it too. A failure is a `SpiderError` whose text
- * is `Call flow of <relative path> could not be read: <reason>`; a cap keeps its own message (it is already sanitized).
+ * The single-file extraction of a `.cs` file from one bounded read: `stat` (a regular file only), `FileReader` (5 MiB),
+ * then the extraction of that same content. A failure is a `SpiderError` whose text is
+ * `Call flow of <relative path> could not be read: <reason>`; a cap keeps its own message (it is already sanitized).
  */
-export async function readCsharpCallFlow(
+export async function readCsharpExtraction(
   filePath: string,
   rootDir: string,
   extractor: Pick<GraphExtractor, "extractSource">,
-): Promise<FileCallFlow & { lineCount: number }> {
+): Promise<{ extraction: ExtractionResult; content: string }> {
   try {
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) throw new SpiderError("not a regular file", SpiderErrorCode.UNKNOWN);
     if (stat.size > FILE_READER_MAX_BYTES) throw new SpiderError("too large", SpiderErrorCode.FILE_TOO_LARGE);
     const content = await new FileReader({ maxSize: FILE_READER_MAX_BYTES }).readFile(filePath);
-    const extraction = await extractor.extractSource(filePath, "csharp", content);
-    return { ...csharpFileCallFlow(extraction, filePath, rootDir), lineCount: content.split("\n").length };
+    return { extraction: await extractor.extractSource(filePath, "csharp", content), content };
   } catch (error) {
     if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) throw error;
     const label = visibleText(toWorkspaceRelativePath(filePath, rootDir));
     const code = error instanceof SpiderError ? error.code : SpiderErrorCode.UNKNOWN;
     throw new SpiderError(`Call flow of ${label} could not be read: ${failureReason(error)}`, code, { filePath });
   }
+}
+
+/** The call flow of a `.cs` file from one bounded read (see {@link readCsharpExtraction}); `lineCount` comes from the same content. */
+export async function readCsharpCallFlow(
+  filePath: string,
+  rootDir: string,
+  extractor: Pick<GraphExtractor, "extractSource">,
+): Promise<FileCallFlow & { lineCount: number }> {
+  const { extraction, content } = await readCsharpExtraction(filePath, rootDir, extractor);
+  return { ...csharpFileCallFlow(extraction, filePath, rootDir), lineCount: content.split("\n").length };
 }

@@ -63,7 +63,7 @@ describe("intra-file logic analysis integration (T070-T074)", () => {
     workerState.spider = workspaceSpider;
     workerState.parser = {} as typeof workerState.parser;
     workerState.resolver = {} as typeof workerState.resolver;
-    workerState.config = { rootDir: tempDir, excludeNodeModules: true, maxDepth: 50 };
+    workerState.config = { rootDir: tempDir, excludeNodeModules: true, maxDepth: 50, extensionPath: process.cwd() };
     workerState.isReady = true;
   }, 20000);
 
@@ -268,8 +268,6 @@ struct Point {
 
     it("should accept .ts, .tsx, .js, .jsx, .py, .rs extensions", async () => {
       for (const ext of SUPPORTED_SYMBOL_ANALYSIS_EXTENSIONS) {
-        // .cs is accepted by the validation but refused by the logic guard (#912, #913): see the next test.
-        if (ext === ".cs") continue;
         const file = path.join(tempDir, `test${ext}`);
 
         // Create minimal valid content for each extension
@@ -279,6 +277,8 @@ struct Point {
           content = "def test(): pass";
         } else if (language === "rust") {
           content = "fn test() {}\n";
+        } else if (language === "csharp") {
+          content = "class T { void M() { } }\n";
         } else {
           content = "function test() {}\n";
         }
@@ -296,11 +296,45 @@ struct Point {
     });
   });
 
-  it("refuses a .cs file with the #913 error, not an unsupported-language one (#912)", async () => {
-    const csFile = path.join(tempDir, "Logger.cs");
-    await fs.writeFile(csFile, "class Logger {}");
+  describe("C# file (#913)", () => {
+    const source = [
+      "class Logger {",
+      "  void Write(string a) { if (IsEnabled()) Emit(a); }",
+      "  void Write(string a, int b) { if (IsEnabled()) Emit(a); }",
+      "  bool IsEnabled() { return true; }",
+      "  void Emit(string a) { Ping(); }",
+      "  void Ping() { Emit(\"\"); }",
+      "}",
+      "",
+    ].join("\n");
 
-    await expect(executeAnalyzeFileLogic({ filePath: csFile })).rejects.toThrow(/analyze_file_logic does not support C# files yet \(#913\)/);
+    it("draws the calls between members, an overload being one node, and finds the cycle", async () => {
+      const file = path.join(tempDir, "Logger.cs");
+      await fs.writeFile(file, source);
+      const result = await invokeAnalyze({ filePath: file });
+      const name = (id: string) => id.slice(id.lastIndexOf(":") + 1);
+      const calls = result.graph.edges.map((edge) => `${name(edge.source)}>${name(edge.target)}@${edge.line}`);
+      expect(calls).toEqual(expect.arrayContaining(["Write>IsEnabled@2", "Write>Emit@2", "Write>IsEnabled@3", "Emit>Ping@5", "Ping>Emit@6"]));
+      expect(result.graph.hasCycle).toBe(true);
+      expect(result.graph.cycleNodes?.map(name).sort((a, b) => a.localeCompare(b))).toEqual(["Emit", "Ping"]);
+      expect(result.isPartial).toBeUndefined();
+    });
+
+    it("answers a file without intra-file calls with nodes and no edge", async () => {
+      const file = path.join(tempDir, "Plain.cs");
+      await fs.writeFile(file, "class Plain { int x; }\n");
+      const result = await invokeAnalyze({ filePath: file });
+      expect(result.graph.nodes.length).toBeGreaterThan(0);
+      expect(result.graph.edges).toEqual([]);
+      expect(result.graph.hasCycle).toBe(false);
+    });
+
+    it("fails on a missing .cs file with the file error, and on one over the read limit with its reason", async () => {
+      await expect(executeAnalyzeFileLogic({ filePath: path.join(tempDir, "Missing.cs") })).rejects.toThrow(/not found|ENOENT/i);
+      const big = path.join(tempDir, "Big.cs");
+      await fs.writeFile(big, Buffer.alloc(5 * 1024 * 1024 + 1, 0x20));
+      await expect(executeAnalyzeFileLogic({ filePath: big })).rejects.toThrow(/Big\.cs/);
+    });
   });
 
   describe("T074: JSON format output", () => {

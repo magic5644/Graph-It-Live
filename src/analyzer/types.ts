@@ -29,6 +29,8 @@ export enum SpiderErrorCode {
   AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE",
   /** A bounded analysis (C# symbol graph) went past one of its caps: the answer would be partial, so it is an error. */
   ANALYSIS_LIMIT_EXCEEDED = "ANALYSIS_LIMIT_EXCEEDED",
+  /** A symbol selector the index does not resolve (not found, stale): the message names a workspace file, never read as a path violation. */
+  SYMBOL_UNRESOLVED = "SYMBOL_UNRESOLVED",
 }
 
 /**

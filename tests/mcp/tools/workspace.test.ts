@@ -1,3 +1,4 @@
+import { renderToolMarkdown } from "../../../src/mcp/markdownViews";
 import { UNTRACKED_IMPORTS } from "../../../src/analyzer/utils/unresolvedImports";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -64,6 +65,7 @@ describe("workspace tools", () => {
       // file count is legitimately lower than the dependency index's.
       workerState.callGraphIndexer = {
         getCounts: () => ({ files: 478, symbols: 3446, relations: 5697 }),
+        getNotIndexedFiles: () => [],
         dispose: vi.fn(),
       } as any;
 
@@ -75,6 +77,20 @@ describe("workspace tools", () => {
         symbols: 3446,
         relations: 5697,
       });
+    });
+
+    it("names the files the call graph could not index, workspace-relative, with their reason", async () => {
+      setupWorkerState(idleSpider);
+      workerState.callGraphIndexer = {
+        getCounts: () => ({ files: 1, symbols: 1, relations: 0 }),
+        getNotIndexedFiles: () => [{ path: "/test/src/Huge.cs", lang: "csharp", reason: "limit exceeded" }],
+        dispose: vi.fn(),
+      } as any;
+
+      const result = await executeGetIndexStatus();
+
+      expect(result.callGraph?.notIndexed).toEqual({ count: 1, files: [{ file: "src/Huge.cs", reason: "limit exceeded" }] });
+      expect(renderToolMarkdown("get_index_status", result)).toContain("src/Huge.cs");
     });
 
     it("omits cacheFiles when this process runs without the shared cache", async () => {

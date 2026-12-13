@@ -4,12 +4,17 @@ import { readReviewTrees, reviewArchitecture, type ReviewTrees } from "../../ana
 import { addedFileCycles, BranchWatchAnalyzer } from "../../analyzer/BranchWatchAnalyzer";
 import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { ReviewGateAnalyzer, type SymbolDependentsProvider } from "../../analyzer/ReviewGateAnalyzer";
-import { unsupportedSymbolSurface, type Spider } from "../../analyzer/Spider";
+import type { Spider } from "../../analyzer/Spider";
 import type { SymbolDependency } from "../../analyzer/types";
+import { csharpTypeDependents, readCsharpExtraction, routeCsharpSymbol, shownText } from "../../analyzer/callgraph/csharpSymbolTools";
+import { toIndexedSymbolId } from "../../analyzer/callgraph/CallGraphRelations";
 import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
+import { ensureCallGraphReady } from "./callgraph";
+import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember } from "./csharpCallGraph";
+import { withExtractor } from "./csharpExtractor";
 import { workerState } from "../shared/state";
 import type {
     AnalyzeBreakingChangesParams,
@@ -18,6 +23,7 @@ import type {
     GetImpactAnalysisParams,
     GetImpactAnalysisResult,
     ImpactedItem,
+    CsharpPaging,
     ReviewPrParams,
     ReviewPrResult,
 } from "../types";
@@ -355,6 +361,60 @@ function generateImpactSummary(
   return summary;
 }
 
+/** The result of an impact analysis from its items: counts, level and summary are the same for every language. */
+function impactResult(
+  target: GetImpactAnalysisResult["targetSymbol"],
+  items: ImpactedItem[],
+  symbolVerified: boolean,
+  paging: CsharpPaging = {},
+): GetImpactAnalysisResult {
+  const metrics = calculateImpactMetrics(items);
+  const impactLevel = determineImpactLevel(metrics.runtimeCount, items.length);
+  const affectedFiles = [...new Set(items.map((item) => item.filePath))];
+  return {
+    targetSymbol: target,
+    impactLevel,
+    totalImpactCount: items.length,
+    directImpactCount: metrics.directCount,
+    transitiveImpactCount: metrics.transitiveCount,
+    runtimeImpactCount: metrics.runtimeCount,
+    typeOnlyImpactCount: metrics.typeOnlyCount,
+    impactedItems: items,
+    affectedFiles,
+    summary: generateImpactSummary(target.symbolName, items.length, metrics.runtimeCount, metrics.typeOnlyCount, affectedFiles.length, impactLevel, symbolVerified),
+    ...paging,
+  };
+}
+
+/**
+ * A C# symbol is a type (its users come from the symbol graph) or a member (its callers from the call graph), decided
+ * from the single-file extraction of its file: the call graph index is opened for a member only.
+ */
+async function executeCsharpImpact(params: GetImpactAnalysisParams): Promise<GetImpactAnalysisResult> {
+  const { filePath, symbolName, includeTransitive = false, maxDepth = 3 } = params;
+  const { rootDir } = workerState.getConfig();
+  const selector = {
+    symbolName,
+    ...(params.symbolId === undefined ? {} : { symbolId: toIndexedSymbolId(params.symbolId, filePath, rootDir) }),
+    ...(params.startLine === undefined ? {} : { startLine: params.startLine }),
+  };
+  const nodes = (await withExtractor((extractor) => readCsharpExtraction(filePath, rootDir, extractor))).extraction.nodes;
+  if (routeCsharpSymbol(nodes, selector) === "type") {
+    if (includeTransitive) {
+      throw new Error(`Transitive impact C# type '${shownText(symbolName)}' not available: users listed type level. Run get_impact_analysis on one of its members, or set includeTransitive=false.`);
+    }
+    const { key, dependents } = await csharpTypeDependents(workerState.getSpider(), filePath, rootDir, nodes, selector);
+    const items = dependents.map((dep) => createImpactedItem(dep, 1, rootDir));
+    const target = { id: `${filePath}:${key}`, filePath, relativePath: getRelativePath(filePath, rootDir), symbolName: shownText(symbolName) };
+    return impactResult(target, items, true, { dataSource: "symbol-graph" });
+  }
+  await ensureCallGraphReady();
+  const indexer = workerState.callGraphIndexer;
+  if (!indexer) throw new Error("Call graph indexer not initialized");
+  const { target, items, paging } = impactCsharpMember(indexer.getDb(), rootDir, { filePath, symbolName, symbolId: params.symbolId, startLine: params.startLine }, includeTransitive ? maxDepth : 1);
+  return impactResult(target, items, true, paging);
+}
+
 /**
  * Get comprehensive impact analysis for a symbol modification
  */
@@ -370,8 +430,8 @@ export async function executeGetImpactAnalysis(
   const spider = workerState.getSpider();
   const config = workerState.getConfig();
   await validateFileExists(filePath);
-  const unsupported = unsupportedSymbolSurface(filePath, "impact");
-  if (unsupported) throw new Error(unsupported);
+  assertSelectorLanguage(params, config.rootDir);
+  if (CSHARP_FILE.test(filePath)) return executeCsharpImpact(params);
 
   // An unknown symbol has no dependents too: tell it apart from a safe change.
   const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
