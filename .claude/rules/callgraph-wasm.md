@@ -10,6 +10,7 @@ paths:
 # Live Call Graph and WASM
 
 - Keep analyzer call-graph code VS Code-agnostic.
+- Keep per-capture work in extraction bounded. Find enclosing scopes and definitions by byte range (`nearestScope`, `EnclosingDefinitions`), never by climbing `.parent`, which costs O(depth) per read in web-tree-sitter. A memo keeps one key per lookup, never one per scope walked.
 - Map `CallGraphEdge` before cycle detection: `edges.map(e => ({ source: e.sourceId, target: e.targetId }))`.
 - Cytoscape visibility uses collection APIs: reset with `cy.elements().removeStyle("display")`, then set collection `display`; do not call nonexistent singular-node `hide()`/`show()`.
 - Call-graph panel loads `dist/callgraph.js`, never `dist/webview.js`.
