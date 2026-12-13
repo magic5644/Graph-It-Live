@@ -44,8 +44,8 @@ describe("6.1 source size, per side", () => {
   });
 
   it("the limit message of a file name with control characters shows them as text and stays small", () => {
-    const message = failure(() => compare("x".repeat(MIB + 1), base, undefined, `a/${"‮".repeat(300)}.cs`)).message;
-    expect(message).not.toMatch(/‮/);
+    const message = failure(() => compare("x".repeat(MIB + 1), base, undefined, `a/${"\u202e".repeat(300)}.cs`)).message;
+    expect(message).not.toMatch(/\u202e/);
     expect(message.length).toBeLessThan(1024);
   });
 });
