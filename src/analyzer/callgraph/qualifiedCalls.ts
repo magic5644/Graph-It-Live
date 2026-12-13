@@ -281,22 +281,22 @@ function rustUseAliases(root: TreeNode): Map<string, UseAlias> {
 function rustReceiverType(receiver: TreeNode | null, call: TreeNode, declared: Map<number, Map<string, Set<string | null>>>): string | null {
   if (receiver?.type !== "identifier") return null;
   const fn = nearestScope(call, RUST_FUNCTION);
-  let types = new Map<string, Set<string | null>>();
-  if (fn) {
-    // The declarations of a function are read once, not once per call.
-    const known = declared.get(fn.id);
-    if (known) types = known;
-    else {
-      for (const decl of fn.descendantsOfType(["parameter", "let_declaration"])) {
-        const name = decl.childForFieldName("pattern")?.text.replace(/^mut\s+/, "");
-        if (name !== undefined) types.set(name, (types.get(name) ?? new Set()).add(rustTypeName(decl.childForFieldName("type"))));
-      }
-      declared.set(fn.id, types);
-    }
-  }
-  const own = types.get(receiver.text);
+  const own = fn ? rustDeclaredTypes(fn, declared).get(receiver.text) : undefined;
   if (!own) return TYPE_NAME.test(receiver.text) ? receiver.text : null;
   return own.size === 1 ? [...own][0] : null;
+}
+
+/** The types a function's parameters and `let`s give each name, read once per function, not once per call. */
+function rustDeclaredTypes(fn: TreeNode, memo: Map<number, Map<string, Set<string | null>>>): Map<string, Set<string | null>> {
+  const known = memo.get(fn.id);
+  if (known) return known;
+  const types = new Map<string, Set<string | null>>();
+  for (const decl of fn.descendantsOfType(["parameter", "let_declaration"])) {
+    const name = decl.childForFieldName("pattern")?.text.replace(/^mut\s+/, "");
+    if (name !== undefined) types.set(name, (types.get(name) ?? new Set()).add(rustTypeName(decl.childForFieldName("type"))));
+  }
+  memo.set(fn.id, types);
+  return types;
 }
 
 /**

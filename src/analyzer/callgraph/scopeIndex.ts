@@ -38,8 +38,8 @@ const indexes = new WeakMap<Tree, Map<ScopeKind, ScopeIndex>>();
  * listed once per tree and found by byte range, as EnclosingDefinitions does for definitions.
  */
 export function nearestScope(node: TreeNode, kind: ScopeKind): TreeNode | null {
-  let perTree = indexes.get(node.tree);
-  if (!perTree) indexes.set(node.tree, (perTree = new Map()));
+  const perTree = indexes.get(node.tree) ?? new Map<ScopeKind, ScopeIndex>();
+  indexes.set(node.tree, perTree);
   let index = perTree.get(kind);
   if (!index) {
     const nodes = collect(node.tree, kind);
