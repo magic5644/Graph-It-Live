@@ -1,4 +1,3 @@
-import * as fs from "node:fs/promises";
 import type { AnalyzeFile } from "../../analyzer/architecture/ArchitectureGraphBuilder";
 import { readReviewTrees, reviewArchitecture, type ReviewTrees } from "../../analyzer/architecture/architectureReview";
 import { addedFileCycles, BranchWatchAnalyzer } from "../../analyzer/BranchWatchAnalyzer";
@@ -8,6 +7,7 @@ import type { Spider } from "../../analyzer/Spider";
 import type { SymbolDependency } from "../../analyzer/types";
 import { csharpTypeDependents, readCsharpExtraction, routeCsharpSymbol, shownText } from "../../analyzer/callgraph/csharpSymbolTools";
 import { toIndexedSymbolId } from "../../analyzer/callgraph/CallGraphRelations";
+import { readCurrentFile } from "../../analyzer/utils/currentFile";
 import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { getRelativePath } from "../shared/helpers";
@@ -107,11 +107,8 @@ export async function executeAnalyzeBreakingChanges(
   // Only an omitted newContent falls back to the file on disk: "" means the file was emptied.
   let newContent = params.newContent;
   if (newContent === undefined) {
-    try {
-      newContent = await fs.readFile(filePath, "utf-8");
-    } catch {
-      throw new Error(`Cannot read current file: ${filePath}`);
-    }
+    // Bounded read (1 MiB, no link followed); its fixed messages name the workspace-relative path only.
+    newContent = readCurrentFile(filePath, workerState.getConfig().rootDir);
   }
 
   const astWorkerHost = workerState.getAstWorkerHost();

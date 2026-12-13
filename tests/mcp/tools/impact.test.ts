@@ -92,6 +92,7 @@ describe("impact tools", () => {
         return new SignatureAnalyzer().analyzeBreakingChanges(filePath, oldText, newText, symbolName);
       });
       workerState.astWorkerHost = { analyzeBreakingChanges: analyze, stop: () => {} } as any;
+      workerState.config = { rootDir: tempDir, excludeNodeModules: false, maxDepth: 3 };
       return analyze;
     };
 
@@ -147,7 +148,7 @@ describe("impact tools", () => {
       const filePath = path.join(tempDir, "missing.ts");
 
       await expect(executeAnalyzeBreakingChanges({ filePath, oldContent })).rejects.toThrow(
-        `Cannot read current file: ${filePath}`,
+        "Cannot read current file: missing.ts",
       );
     });
 
