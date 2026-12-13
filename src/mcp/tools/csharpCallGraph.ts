@@ -101,13 +101,15 @@ export function traceCsharpMember(db: Database, rootDir: string, request: Csharp
   const callChain: CallChainEntry[] = walk.relations.map((stored) => {
     const relation = shownRelation(stored);
     visited.add(relation.targetId);
+    // Refuses a stored path outside the root before anything of it is shown.
+    const resolvedRelativePath = indexedRelativePath(relation.targetFile, rootDir);
     return {
       depth: stored.depth ?? 1,
       callerSymbolId: relation.sourceId,
       calledSymbolId: relation.targetId,
-      calledFilePath: relation.targetFile,
-      resolvedFilePath: relation.targetFile,
-      resolvedRelativePath: indexedRelativePath(relation.targetFile, rootDir),
+      calledFilePath: visibleText(relation.targetFile),
+      resolvedFilePath: visibleText(relation.targetFile),
+      resolvedRelativePath,
       line: relation.sourceLine,
       ...referenceOnly(relation),
     };
@@ -140,10 +142,12 @@ export function impactCsharpMember(
   const walk = walkCallGraph(db, root, "callers", depth);
   const items: ImpactedItem[] = walk.relations.map((stored) => {
     const relation = shownRelation(stored);
+    // Refuses a stored path outside the root before anything of it is shown.
+    const relativePath = indexedRelativePath(relation.sourceFile, rootDir);
     return {
       symbolId: relation.sourceId,
-      filePath: relation.sourceFile,
-      relativePath: indexedRelativePath(relation.sourceFile, rootDir),
+      filePath: visibleText(relation.sourceFile),
+      relativePath,
       line: relation.sourceLine,
       usageType: "runtime",
       ...referenceOnly(relation),
