@@ -19,6 +19,8 @@ export const MAX_PARTS_PER_TYPE = 64;
 export const MAX_CSHARP_SIGNATURE_SOURCE_CHARS = 1_048_576;
 export const MAX_CSHARP_PARAMS_PER_MEMBER = 256;
 export const MAX_CSHARP_TYPE_PARAMS = 64;
+/** Base class and interfaces a type lists. */
+export const MAX_CSHARP_BASES_PER_TYPE = 64;
 /** Breaking lines, non-breaking lines and notes of one comparison together. */
 export const MAX_CSHARP_CHANGES_PER_FILE = 10_000;
 export const MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM = 64;

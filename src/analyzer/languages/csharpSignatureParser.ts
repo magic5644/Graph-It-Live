@@ -8,9 +8,9 @@ import { WasmParserFactory } from "./WasmParserFactory";
 let parser: Parser | null = null;
 let initPromise: Promise<void> | null = null;
 
-const NOT_INITIALIZED = "C# signature analysis is not initialized: await initCSharpSignatures(extensionPath) before comparing .cs files";
+const NOT_INITIALIZED = "C# signature analysis parser is not ready: await initCSharpSignatures(extensionPath) before comparing .cs files";
 /** Fixed text: the factory messages embed the absolute wasm path, so they only travel as `cause`. */
-const INIT_FAILED = "Failed to initialize C# WASM parser: language files could not be loaded";
+export const INIT_FAILED = "Failed to initialize C# WASM parser: language files could not be loaded";
 
 /** Loads the shipped grammar once; a failure is not memoised, so a later call with a right path can succeed. */
 export function initCSharpSignatures(extensionPath: string): Promise<void> {

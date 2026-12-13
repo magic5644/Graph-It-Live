@@ -1,6 +1,6 @@
 import { accessName, isNarrowed, isOnSurface, type CSharpMember, type CSharpType } from "./csharpApiModel";
 import type { Changes } from "./csharpChanges";
-import { compareParams, type ParamSite } from "./csharpParamDiff";
+import { compareParams, typeChangeSeverity, type ParamSite } from "./csharpParamDiff";
 
 const CALLABLE = new Set<CSharpMember["kind"]>(["method", "constructor", "indexer", "operator", "conversion"]);
 const TYPE_KINDS = new Set<CSharpMember["kind"]>(["property", "field", "event", "indexer"]);
@@ -124,7 +124,31 @@ function compareModifiers(out: Changes, at: Site, old: CSharpMember, now: CSharp
 function compareTypes(out: Changes, symbol: string, line: number, sig: string, old: CSharpMember, now: CSharpMember): void {
   if (old.returnType === now.returnType) return;
   const type = TYPE_KINDS.has(old.kind) ? "member-type-changed" : "return-type-changed";
-  out.add(type, symbol, line, `${sig}: ${TYPE_KINDS.has(old.kind) ? "type" : "return type"} changed ${old.returnType} -> ${now.returnType}`, { oldValue: old.returnType, newValue: now.returnType });
+  out.add(type, symbol, line, `${sig}: ${TYPE_KINDS.has(old.kind) ? "type" : "return type"} changed ${old.returnType} -> ${now.returnType}`, {
+    oldValue: old.returnType, newValue: now.returnType, severity: typeChangeSeverity(out, old.returnType, now.returnType),
+  });
+}
+
+/** `const` is baked into callers: its value and its being const both break them when they change; becoming const does not. */
+function compareConst(out: Changes, at: Site, old: CSharpMember, now: CSharpMember): void {
+  const { symbol, line, signature } = at;
+  if (old.isConst && !now.isConst) out.add("modifier-changed", symbol, line, `${signature}: const removed`, { oldValue: "true", newValue: "false" });
+  else if (!old.isConst && now.isConst) out.info(symbol, line, `${signature}: const added`);
+  else if (old.isConst && old.constValue !== now.constValue) {
+    out.add("member-type-changed", symbol, line, `${signature}: const value changed ${old.constValue ?? "(unreadable)"} -> ${now.constValue ?? "(unreadable)"}`, { oldValue: old.constValue ?? "", newValue: now.constValue ?? "" });
+  }
+}
+
+/** The value of an enum member: compared as an integer when both are known, else noted (a computed initializer, or implicit after one). */
+function compareEnumValue(out: Changes, at: Site, old: CSharpMember, now: CSharpMember): void {
+  const { symbol, line, signature } = at;
+  if (old.enumNumber !== undefined && now.enumNumber !== undefined) {
+    if (old.enumNumber === now.enumNumber) return;
+    const [before, after] = [String(old.enumNumber), String(now.enumNumber)];
+    out.add("member-type-changed", symbol, line, `${signature}: value changed ${before} -> ${after}`, { oldValue: before, newValue: after });
+  } else if (old.enumValue === undefined || old.enumValue !== now.enumValue) {
+    out.info(symbol, line, `Not compared: enum value of ${symbol}`);
+  }
 }
 
 /** A matched pair: accessibility first (a narrowed member reports nothing else), then modifiers, parameters, types, accessors. */
@@ -145,9 +169,8 @@ function comparePair(out: Changes, parent: CSharpType, old: CSharpMember, now: C
   compareParams(site, old.params, now.params, old.line);
   compareTypes(out, symbol, now.line, sig, old, now);
   compareAccessors(out, symbol, now.line, old, now);
-  if (old.kind === "enum-member" && old.enumValue !== now.enumValue) {
-    out.add("member-type-changed", symbol, now.line, `${sig}: value changed ${old.enumValue ?? "(implicit)"} -> ${now.enumValue ?? "(implicit)"}`, { oldValue: old.enumValue ?? "", newValue: now.enumValue ?? "" });
-  }
+  if (old.kind === "field") compareConst(out, { symbol, line: now.line, signature: sig }, old, now);
+  if (old.kind === "enum-member") compareEnumValue(out, { symbol, line: now.line, signature: sig }, old, now);
 }
 
 /** A member in the new type with no old counterpart: an interface member without a body breaks implementers. */
@@ -155,7 +178,9 @@ function reportAdded(out: Changes, parent: CSharpType, member: CSharpMember): vo
   const symbol = `${parent.display}.${member.name}`;
   const text = `Member ${signatureOf(member)} added`;
   if (member.kind === "enum-member") out.add("member-added", symbol, member.line, `Enum member ${member.name} added: exhaustive switches may stop covering every value`, { severity: "warning", newValue: member.name });
-  else if (parent.kind === "interface" && !member.hasBody && member.kind !== "field" && (!member.isStatic || member.isAbstract)) {
+  else if ((parent.kind === "class" || parent.kind === "record") && parent.isAbstract && member.isAbstract) {
+    out.add("member-added", symbol, member.line, `Abstract member ${signatureOf(member)} added: derived types stop compiling`, { newValue: signatureOf(member) });
+  } else if (parent.kind === "interface" && !member.hasBody && member.kind !== "field" && (!member.isStatic || member.isAbstract)) {
     out.add("member-added", symbol, member.line, `Interface member ${signatureOf(member)} added without a default implementation: implementers stop compiling`, { newValue: signatureOf(member) });
   } else out.info(symbol, member.line, text);
 }

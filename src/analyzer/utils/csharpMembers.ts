@@ -1,9 +1,9 @@
 import type { Node } from "web-tree-sitter";
-import { MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM, MAX_CSHARP_ID_CHARS, MAX_CSHARP_PARAMS_PER_MEMBER, MAX_CSHARP_TYPE_PARAMS } from "../languages/csharpLimits";
+import { MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM, MAX_CSHARP_ID_CHARS, MAX_CSHARP_PARAMS_PER_MEMBER, MAX_CSHARP_TYPE_PARAMS } from "../languages/csharpLimits";
 import { modifiersOf } from "../languages/csharpSyntax";
 import { accessName, maskOfModifiers, withoutDerived, type CSharpMember, type CSharpParam } from "./csharpApiModel";
 import { visibleText } from "./skippedFiles";
-import { assertSpan, canonicalText, limit, nameOf, tick, type ReadContext } from "./csharpTypeText";
+import { assertSpan, canonicalText, limit, nameOf, tick, valueText, type ReadContext } from "./csharpTypeText";
 
 /** What a member needs to know of the type that declares it. */
 export interface Declaring {
@@ -55,11 +55,24 @@ export function readConstraints(ctx: ReadContext, decl: Node, names: readonly st
   return constraints;
 }
 
+/** Canonical texts of the base class and interfaces (`: B(a), I`: the arguments of a primary-constructor base are no part of it). */
+export function readBases(ctx: ReadContext, decl: Node): string[] {
+  const list = decl.namedChildren.find((child) => child.type === "base_list");
+  if (!list) return [];
+  if (list.namedChildCount > MAX_CSHARP_BASES_PER_TYPE) throw limit(ctx, "bases per type", list.namedChildCount, MAX_CSHARP_BASES_PER_TYPE);
+  return list.namedChildren
+    .filter((child) => child.type !== "comment")
+    .map((child) => canonicalText(ctx, child.type === "primary_constructor_base_type" ? child.childForFieldName("type") ?? child : child));
+}
+
 function refKindOf(mods: readonly string[]): CSharpParam["refKind"] {
   if (mods.includes("ref")) return mods.includes("readonly") ? "ref readonly" : "ref";
   if (mods.includes("out")) return "out";
   return mods.includes("in") ? "in" : "";
 }
+
+/** An ERROR node whose first token is `token`: the code part of a declaration the parser could not read. */
+const isBroken = (node: Node | undefined, token: string): boolean => node?.type === "ERROR" && node.child(0)?.type === token;
 
 function readParam(ctx: ReadContext, node: Node): CSharpParam {
   const mods = node.children.filter((child) => child.type === "modifier").map((child) => child.text);
@@ -88,7 +101,10 @@ export function readParams(ctx: ReadContext, list: Node | null | undefined): CSh
   const items = list.children;
   for (let i = 0; i < items.length; i++) {
     if (items[i].type === "parameter") {
-      params.push(readParam(ctx, items[i]));
+      const param = readParam(ctx, items[i]);
+      // `int a = )`: the default is unreadable, the parameter still has one (an ERROR sibling that starts with `=`).
+      param.hasDefault ||= isBroken(items[i + 1], "=");
+      params.push(param);
     } else if (items[i].type === "params") {
       params.push(readParamsArray(ctx, items[i + 1], items[i + 2]));
       i += 2;
@@ -120,6 +136,7 @@ interface Shape {
   accessors?: CSharpMember["accessors"];
   hasBody?: boolean;
   enumValue?: string;
+  constValue?: string;
 }
 
 /** What the modifiers allow, inside what the declaring types allow. */
@@ -141,6 +158,7 @@ function build(ctx: ReadContext, declaring: Declaring, shape: Shape): CSharpMemb
     isStatic: mods.includes("static") || isConst, isAbstract: mods.includes("abstract") || implicitAbstract, isSealed: mods.includes("sealed"),
     isReadonly: mods.includes("readonly") || isConst, isVirtual: mods.includes("virtual"), isOverride: mods.includes("override"), isRequired: mods.includes("required"),
     constraints: shape.constraints ?? [], accessors: shape.accessors, hasBody, enumValue: shape.enumValue,
+    isConst, constValue: shape.constValue,
     line: shape.node.startPosition.row + 1, identity: "",
   };
   member.identity = identityOf(ctx, member);
@@ -192,15 +210,31 @@ function propertyOf(ctx: ReadContext, declaring: Declaring, node: Node): CSharpM
   return [build(ctx, declaring, { node, kind: "property", name: nameOf(ctx, node.childForFieldName("name")), mods, returnType: typeOf(ctx, node), accessors, hasBody })];
 }
 
+/** The expression after the `=` of a declarator. */
+const initializerOf = (declarator: Node): Node | undefined => {
+  const children = declarator.children;
+  const equals = children.findIndex((child) => child.type === "=");
+  return equals < 0 ? undefined : children.slice(equals + 1).find((child) => child.type !== "comment");
+};
+
 /** One member per declarator: `int A, B;` declares two fields. */
 function fieldsOf(ctx: ReadContext, declaring: Declaring, node: Node, kind: "field" | "event"): CSharpMember[] {
   const declaration = node.namedChildren.find((child) => child.type === "variable_declaration");
   if (!declaration) return [];
   const mods = modifiersOf(node);
   const returnType = typeOf(ctx, declaration);
-  return declaration.namedChildren
-    .filter((child) => child.type === "variable_declarator")
-    .map((declarator) => build(ctx, declaring, { node: declarator, kind, name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType }));
+  const declarators = declaration.namedChildren.filter((child) => child.type === "variable_declarator");
+  // `int P => ;`: the grammar reads a field and an ERROR sibling that starts with `=>`; it is an expression-bodied property.
+  if (kind === "field" && declarators.length === 1 && node.children.some((child) => isBroken(child, "=>"))) {
+    const [declarator] = declarators;
+    const accessors = { get: declaredMask(mods, declaring) };
+    return [build(ctx, declaring, { node: declarator, kind: "property", name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType, accessors, hasBody: true })];
+  }
+  const isConst = kind === "field" && mods.includes("const");
+  return declarators.map((declarator) => {
+    const value = isConst ? initializerOf(declarator) : undefined;
+    return build(ctx, declaring, { node: declarator, kind, name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType, constValue: value ? valueText(ctx, value) : undefined });
+  });
 }
 
 function enumMemberOf(ctx: ReadContext, declaring: Declaring, node: Node): CSharpMember[] {
@@ -265,4 +299,24 @@ export function implicitConstructor(ctx: ReadContext, declaring: Declaring, node
   const member = build(ctx, declaring, { node, kind: "constructor", name: ".ctor", mods: [isAbstract ? "protected" : "public"], hasBody: true });
   member.isImplicit = true;
   return member;
+}
+
+const INTEGER_LITERAL = /^(-?)(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*)[uUlL]{0,2}$/;
+
+/** The value of an integer literal (`-1`, `0x10`, `1_000L`); undefined for any other expression. */
+export function integerValue(text: string | undefined): bigint | undefined {
+  const match = text !== undefined && text.length <= 40 ? INTEGER_LITERAL.exec(text) : null;
+  if (!match) return undefined;
+  const value = BigInt(match[2].replaceAll("_", ""));
+  return match[1] ? -value : value;
+}
+
+/** Sets `enumNumber` on each member of an enum: an integer literal, or the previous value plus one; unknown after any other expression. */
+export function numberEnumMembers(members: readonly CSharpMember[]): void {
+  let next: bigint | undefined = 0n;
+  for (const member of members) {
+    if (member.kind !== "enum-member") continue;
+    member.enumNumber = member.enumValue === undefined ? next : integerValue(member.enumValue);
+    next = member.enumNumber === undefined ? undefined : member.enumNumber + 1n;
+  }
 }

@@ -6,23 +6,35 @@
  * costs a file that was already refused, and upgrade when such a file shows up in a corpus.
  */
 
+import { MAX_NESTING } from "./csharpSyntax";
+
 const DIRECTIVE = /^[ \t]*#[ \t]*(if|elif|else|endif)\b(.*)$/;
 const TOKEN = /&&|\|\||==|!=|[!()]|\w+/g;
 
-/** `a || b`, `a && b`, `a == b`, `a != b`, `!a`, `(a)`, `true`, `false`, any other name is false. */
-function holds(condition: string): boolean {
+/** The error of a condition whose `(` and `!` nest deeper than `MAX_NESTING`, when the caller names none. */
+const tooDeepError = (depth: number): Error => new Error(`C# conditional directive nested too deep (${depth} > ${MAX_NESTING} levels)`);
+
+/** `a || b`, `a && b`, `a == b`, `a != b`, `!a`, `(a)`, `true`, `false`, any other name is false; `(` and `!` nest at most `MAX_NESTING` deep. */
+function holds(condition: string, tooDeep: (depth: number) => Error): boolean {
   const comment = condition.indexOf("//");
   const tokens = (comment < 0 ? condition : condition.slice(0, comment)).match(TOKEN) ?? [];
   let at = 0;
   const peek = () => tokens[at];
+  let depth = 0;
+  const nested = (read: () => boolean): boolean => {
+    if (++depth > MAX_NESTING) throw tooDeep(depth);
+    const value = read();
+    depth--;
+    return value;
+  };
   const primary = (): boolean => {
     const token = tokens[at++];
     if (token === "(") {
-      const value = or();
+      const value = nested(or);
       at++;
       return value;
     }
-    if (token === "!") return !primary();
+    if (token === "!") return !nested(primary);
     return token === "true";
   };
   const equality = (): boolean => {
@@ -56,11 +68,11 @@ interface Group {
 }
 
 /** Moves the open `#if` groups past one directive; true when the branch it starts is inactive. */
-function step(groups: Group[], kind: string, condition: string): boolean {
+function step(groups: Group[], kind: string, condition: string, tooDeep: (depth: number) => Error): boolean {
   const top = groups.at(-1);
   if (kind === "if") {
     const parentActive = top?.active ?? true;
-    const active = parentActive && holds(condition);
+    const active = parentActive && holds(condition, tooDeep);
     groups.push({ parentActive, taken: active, active });
     return !active;
   }
@@ -69,7 +81,7 @@ function step(groups: Group[], kind: string, condition: string): boolean {
     return false;
   }
   if (!top) return false;
-  top.active = top.parentActive && !top.taken && (kind === "else" || holds(condition));
+  top.active = top.parentActive && !top.taken && (kind === "else" || holds(condition, tooDeep));
   top.taken ||= top.active;
   return !top.active;
 }
@@ -79,8 +91,9 @@ const blank = (line: string): string => line.replaceAll(/[^\r\n]/g, " ");
 /**
  * `text` with every `#if`/`#elif`/`#else`/`#endif` line and every line of an inactive branch replaced by spaces (offsets
  * and line numbers stay), and the number of inactive branches; null when the text holds no such directive.
+ * A condition nested deeper than `MAX_NESTING` throws `tooDeep(depth)`.
  */
-export function blankConditionals(text: string): { text: string; inactive: number } | null {
+export function blankConditionals(text: string, tooDeep: (depth: number) => Error = tooDeepError): { text: string; inactive: number } | null {
   const groups: Group[] = [];
   let inactive = 0;
   let found = false;
@@ -88,7 +101,7 @@ export function blankConditionals(text: string): { text: string; inactive: numbe
     const directive = DIRECTIVE.exec(line.replace(/\r?\n$/, ""));
     if (directive) {
       found = true;
-      if (step(groups, directive[1], directive[2])) inactive++;
+      if (step(groups, directive[1], directive[2], tooDeep)) inactive++;
       return blank(line);
     }
     return groups.at(-1)?.active === false ? blank(line) : line;

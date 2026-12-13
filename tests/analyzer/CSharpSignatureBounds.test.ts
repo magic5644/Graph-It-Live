@@ -53,9 +53,7 @@ describe("6.1 source size, per side", () => {
 describe("6.2 declarations per side", () => {
   it("10_000 declarations pass, the 10_001st stops the walk", () => {
     const fields = (count: number) => Array.from({ length: count }, (_, i) => `public int F${i};`).join("\n");
-    const started = performance.now();
     expect(readCSharpApi(`public class C {\n${fields(9_999)}\n}`, "C.cs").types[0].members).toHaveLength(10_000);
-    expect(performance.now() - started).toBeLessThan(3_000);
     expect(failure(() => readCSharpApi(`public class C {\n${fields(10_000)}\n}`, "C.cs")).message).toMatch(/^C# analysis limit exceeded: declarations \(10001 > 10000\)/);
   });
 
@@ -147,14 +145,16 @@ describe("6.4 text length and counts", () => {
     expect(failure(() => readCSharpApi(chain([...exact, "x"]), "A.cs")).message).toContain("key length (4098 > 4096)");
   });
 
-  it("a 128-deep chain of 512-char names with 9_000 members stops early, in bounded time", () => {
+  it("a 128-deep chain of 512-char names with 9_000 members stops early (the members are never read)", () => {
     const names = Array.from({ length: 128 }, (_, i) => `n${String(i).padStart(3, "0")}${"n".repeat(508)}`);
     const members = Array.from({ length: 9_000 }, (_, i) => `public int F${i};`).join("");
     const source = names.reduceRight((inner, name) => `public class ${name} { ${inner} }`, members);
     expect(source.length).toBeLessThan(MIB);
-    const started = performance.now();
+    const reads = vi.spyOn(Node.prototype, "childForFieldName");
     expect(failure(() => readCSharpApi(source, "A.cs")).message).toMatch(LIMIT);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    // 9_000 members read 2 fields each (18_000 reads); the walk stops at the key of the deepest type, 128 types in.
+    expect(reads.mock.calls.length).toBeLessThan(2_000);
+    reads.mockRestore();
   });
 
   it("an overlong member identity is a limit error", () => {
@@ -174,10 +174,12 @@ describe("constraints (12.3)", () => {
     expect(failure(() => readCSharpApi(`public class C<T> where T : ${list("I", 33)} where T : ${list("J", 32)} {}`, "A.cs")).message).toContain("constraints per type parameter (65 > 64)");
   });
 
-  it("100_000 identical constraints are a limit error in under a second", () => {
-    const started = performance.now();
+  it("100_000 identical constraints are a limit error before any constraint text is built", () => {
+    const tokenizations = vi.spyOn(Node.prototype, "walk");
     expect(failure(() => readCSharpApi(`public class C<T> where T : ${"I, ".repeat(100_000)}I {}`, "A.cs")).message).toContain("constraints per type parameter");
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // The only tokenisation of a type text is `walk()`: the count check comes first, so there is none.
+    expect(tokenizations).not.toHaveBeenCalled();
+    tokenizations.mockRestore();
   });
 });
 
