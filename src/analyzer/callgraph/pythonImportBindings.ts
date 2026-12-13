@@ -2,6 +2,7 @@ import type { PathResolver } from "@/analyzer/utils/PathResolver";
 import type { Node as TreeNode } from "web-tree-sitter";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import { objectType, type ScopeTypes } from "./receiverTypes";
+import { nearestScope, type ScopeKind } from "./scopeIndex";
 import { resolveName, returnedReceiverStub, type ChainContext, type ChainMemo } from "./returnedTypes";
 
 /**
@@ -14,6 +15,8 @@ const SCOPES = new Set([
   "function_definition", "lambda", "list_comprehension", "set_comprehension",
   "dictionary_comprehension", "generator_expression",
 ]);
+
+const SCOPE_KIND: ScopeKind = { types: new Set([...SCOPES, "class_definition"]) };
 
 type Binding = { kind: "symbol"; stub: string | null } | { kind: "module"; path: string | null };
 interface Entry { node: TreeNode; scope: TreeNode; binding?: Binding }
@@ -47,13 +50,9 @@ function patternNames(node: TreeNode | null): TreeNode[] {
  * Null inside a class body: class scope is invisible to nested functions and not modelled.
  */
 function scopeOf(node: TreeNode): TreeNode | null {
-  let scope = node.parent;
-  while (scope) {
-    if (SCOPES.has(scope.type) || !scope.parent) return scope;
-    if (scope.type === "class_definition") return null;
-    scope = scope.parent;
-  }
-  return null;
+  const scope = nearestScope(node, SCOPE_KIND);
+  if (scope) return scope.type === "class_definition" ? null : scope;
+  return node.tree.rootNode;
 }
 
 async function resolveModule(resolver: PathResolver, filePath: string, specifier: string): Promise<string | null> {
