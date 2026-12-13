@@ -157,7 +157,26 @@ function declaredBindings(declaration: TreeNode, wanted?: ReadonlySet<string>): 
  * One file's declarations, read once: each name with the start of every declaration binding it and the type it
  * gives. `wanted`: the only names looked up, when known, so the types of the others are never read.
  */
-export interface ScopeTypes { byName?: Map<string, Array<[number, string | null]>>; wanted?: ReadonlySet<string> }
+export interface ScopeTypes {
+  byName?: Map<string, Array<[number, string | null]>>;
+  wanted?: ReadonlySet<string>;
+  /** Answers already found, keyed by name and scope (`name\0<scope id>`, `name\0*` for "one type everywhere"). */
+  resolved?: Map<string, string | null | undefined>;
+}
+
+/** Types of the bindings that start in [start, end); `bindings` are in document order. Stops at two types. */
+function typesIn(bindings: Array<[number, string | null]>, start: number, end: number): Set<string | null> {
+  let low = 0;
+  let high = bindings.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (bindings[middle][0] < start) low = middle + 1;
+    else high = middle;
+  }
+  const types = new Set<string | null>();
+  for (let index = low; index < bindings.length && bindings[index][0] < end && types.size < 2; index++) types.add(bindings[index][1]);
+  return types;
+}
 
 function bindingsOf(root: TreeNode, wanted?: ReadonlySet<string>): Map<string, Array<[number, string | null]>> {
   const byName = new Map<string, Array<[number, string | null]>>();
@@ -184,20 +203,45 @@ function bindingsOf(root: TreeNode, wanted?: ReadonlySet<string>): Map<string, A
  */
 export function variableType(receiver: TreeNode, scopes: ScopeTypes): string | null {
   scopes.byName ??= bindingsOf(receiver.tree.rootNode, scopes.wanted);
-  const bindings = scopes.byName.get(receiver.text);
-  if (!bindings) return receiver.text; // a global or a type: no scope walk
+  const name = receiver.text;
+  const bindings = scopes.byName.get(name);
+  if (!bindings) return name; // a global or a type: no scope walk
+  // Every answer is kept per name and scope, so many receivers of one name cost one walk, not one per receiver.
+  const resolved = (scopes.resolved ??= new Map());
   // One type everywhere in the file: every scope gives it, no walk.
-  if (bindings.every(([, type]) => type === bindings[0][1])) return bindings[0][1];
-  // Enclosing functions, innermost first, then the file.
+  const uniformKey = `${name}\0*`;
+  if (!resolved.has(uniformKey)) resolved.set(uniformKey, bindings.every(([, type]) => type === bindings[0][1]) ? bindings[0][1] : undefined);
+  const uniform = resolved.get(uniformKey);
+  return uniform === undefined ? scopeWalkType(receiver, name, bindings, resolved) : uniform;
+}
+
+/** Type a name gets in the enclosing functions of `receiver`, innermost first, then the file; each scope's answer is kept. */
+function scopeWalkType(receiver: TreeNode, name: string, bindings: Array<[number, string | null]>, resolved: Map<string, string | null | undefined>): string | null {
+  const walked: string[] = [];
   let fn = nearestScope(receiver, FUNCTION_KIND);
+  let type: string | null;
   for (;;) {
+    const key = `${name}\0${fn ? fn.id : "file"}`;
+    const known = resolved.get(key);
+    if (known !== undefined) {
+      type = known;
+      break;
+    }
+    walked.push(key);
     const { startIndex, endIndex } = fn ?? receiver.tree.rootNode;
-    const types = new Set(bindings.filter(([index]) => startIndex <= index && index < endIndex).map(([, type]) => type));
-    if (types.size > 0) return types.size === 1 ? [...types][0] : null;
-    if (!fn) break;
+    const types = typesIn(bindings, startIndex, endIndex);
+    if (types.size > 0) {
+      type = types.size === 1 ? [...types][0] : null;
+      break;
+    }
+    if (!fn) {
+      type = name;
+      break;
+    }
     fn = nearestScope(fn, FUNCTION_KIND);
   }
-  return receiver.text;
+  for (const key of walked) resolved.set(key, type);
+  return type;
 }
 
 /**
