@@ -12,6 +12,7 @@ paths:
 
 - `esbuild.js` builds extension, CLI, MCP, workers, and two webviews; verify every target after build changes.
 - WASM and Tree-sitter query files are copied assets, not normal bundled JavaScript. Keep required files in `dist/wasm/` and `dist/queries/`.
+- The VSIX may contain only the top-level entries listed in `PACKAGED_ROOTS` (`scripts/verify-package.mjs`); `package:verify` fails on any other. A change that adds a runtime file or folder at the repository root adds it to `PACKAGED_ROOTS` in the same change; a local tool folder goes in `.vscodeignore` instead.
 - Production VSIX must contain zero `.map` files. Keep `**/*.map` excluded and avoid broad `node_modules` re-inclusions.
 - After build config or dependency changes run production build, `npm run package`, and `npm run package:verify`.
 - Inspect package contents: zero `.map`; required `.wasm`/`.scm` assets present; package remains below 20 MB.
