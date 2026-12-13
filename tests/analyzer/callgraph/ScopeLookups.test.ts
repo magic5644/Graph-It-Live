@@ -122,6 +122,22 @@ describe("scope lookups of a call do not climb the tree", () => {
     expect(large / small).toBeLessThan(60);
   }, 120_000);
 
+  it("python: many distinct names called deep in nested scopes cost one lookup per call, not one step per scope", async () => {
+    // 5,000 distinct names, bound nowhere, called in the innermost of `depth` nested lambdas.
+    const source = (depth: number) => `${"lambda: ".repeat(depth)}(${Array.from({ length: 5000 }, (_, i) => `g${i}()`).join(", ")})\n`;
+    const time = async (depth: number) => {
+      const start = performance.now();
+      await harness.extractor.extractSource(path.join(harness.root, `d${depth}.py`), "python", source(depth));
+      return performance.now() - start;
+    };
+    await time(50); // warm the parser
+    const shallow = await time(50);
+    const deep = await time(900);
+    // 18 times the nesting: parsing a deeper tree costs about 6 times more; a step per enclosing scope and name
+    // on top of it about 20 times.
+    expect(deep / shallow).toBeLessThan(12);
+  }, 120_000);
+
   it("rust: the declarations of a function are read once, not once per call", async () => {
     const source = `struct B;\nimpl B {\n fn m(&self) {}\n}\nfn run(x: B) {\n${"x.m();\n".repeat(500)}}\n`;
     const descendants = vi.spyOn(Node.prototype, "descendantsOfType");
