@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
+import { extractionFailure, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
 import { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { LanguageUnavailableError, MAX_AST_DEPTH, MAX_EXTRACT_CAPTURES, MAX_EXTRACT_SOURCE_BYTES, treeDepth } from "@/analyzer/callgraph/extractLimits";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
@@ -213,6 +213,10 @@ describe("extractor bounds", () => {
       expect(extractionFailure(limit)).toBe("limit exceeded");
       expect(extractionFailure(Object.assign(new Error("x"), { code: "ENOENT" }))).toBe("read failed");
       expect(extractionFailure(new Error("boom"))).toBe("extraction failed");
+    });
+
+    it.each(["typescript", "javascript", "python", "rust", "csharp", "go", "java", "graphql"] as const)("records the failures of %s", (lang) => {
+      expect(recordsIndexFailures(lang)).toBe(true);
     });
 
     it("lists a refused .cs file with its reason in the index", async () => {
