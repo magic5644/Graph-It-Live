@@ -464,6 +464,17 @@ export const TraceFunctionExecutionParamsSchema = z.object({
     .describe(
       "Maximum depth to trace the call chain (default: 10, min: 1, max: 100)",
     ),
+  symbolId: SymbolNameSchema.optional().describe(
+    "C# files only: exact node id taken from a previous result or candidate (valid for the current index only, since ids embed the line). Narrows symbolName to that node; on any other file the call is an error.",
+  ),
+  startLine: z
+    .number()
+    .int()
+    .min(1, "startLine is 1-based (the editor line): the first line is 1")
+    .optional()
+    .describe(
+      "C# files only: declaration line of the symbol, 1-based (the editor line). Selects one of several same-name symbols such as the overloads of a method; on any other file the call is an error.",
+    ),
 }).strict();
 export type TraceFunctionExecutionParams = z.infer<
   typeof TraceFunctionExecutionParamsSchema
@@ -507,6 +518,17 @@ export const GetImpactAnalysisParamsSchema = z.object({
     .optional()
     .describe(
       "Maximum depth for transitive analysis (default: 3, min: 1, max: 20)",
+    ),
+  symbolId: SymbolNameSchema.optional().describe(
+    "C# files only: exact node id taken from a previous result or candidate (valid for the current index only, since ids embed the line). Narrows symbolName to that node; on any other file the call is an error.",
+  ),
+  startLine: z
+    .number()
+    .int()
+    .min(1, "startLine is 1-based (the editor line): the first line is 1")
+    .optional()
+    .describe(
+      "C# files only: declaration line of the symbol, 1-based (the editor line). Selects one of several same-name symbols such as the overloads of a method; on any other file the call is an error.",
     ),
 }).strict();
 export type GetImpactAnalysisParams = z.infer<
@@ -1395,6 +1417,25 @@ export interface VerifyDependencyUsageResult {
   isUsed: boolean;
   /** Number of used symbols (if isUsed is true) */
   usedSymbolCount?: number;
+  /** C# only: the symbols of the target the source uses (workspace-relative ids), at most 20 */
+  usedSymbols?: string[];
+  /** C# only: used symbols past the 20 listed */
+  usedSymbolsOmitted?: number;
+}
+
+/** Where a C# answer comes from: the call graph (members) or the symbol graph (users of a type). */
+export type CsharpDataSource = "call-graph" | "symbol-graph";
+
+/** Fields of a C# trace or impact answer that is cut at the relation cap: where it ends and the command that reads the next page. */
+export interface CsharpPaging {
+  /** C# only */
+  dataSource?: CsharpDataSource;
+  /** More relations exist than are listed */
+  truncated?: true;
+  /** `--offset` of query_call_graph for the next relations */
+  nextOffset?: number;
+  /** `graph-it tool query_call_graph ...` for the next page, quoted for a POSIX shell, run from the workspace root */
+  nextPageCommand?: string;
 }
 
 /**
@@ -1502,6 +1543,8 @@ export interface GetIndexStatusResult extends OutOfRootReport {
     relations: number;
     /** Auto-imports (Nuxt, unplugin) the call graph binds; absent when no project declares or lacks any */
     autoImports?: CallGraphAutoImports;
+    /** Files the call graph could not index (over a size or nesting bound, unreadable), with a fixed reason; absent when none. `files` stops at 50. */
+    notIndexed?: { count: number; files: Array<{ file: string; reason: string }> };
   };
   /**
    * On-disk size of the shared `.graph-it/cache/` payloads, 0 for one not written
@@ -1669,7 +1712,7 @@ export interface CallChainEntry {
 /**
  * Result of trace_function_execution tool
  */
-export interface TraceFunctionExecutionResult {
+export interface TraceFunctionExecutionResult extends CsharpPaging {
   /** The root symbol being traced */
   rootSymbol: {
     id: string;
@@ -1788,7 +1831,7 @@ export interface ImpactedItem {
 /**
  * Result of get_impact_analysis tool
  */
-export interface GetImpactAnalysisResult {
+export interface GetImpactAnalysisResult extends CsharpPaging {
   /** The target symbol being analyzed */
   targetSymbol: {
     id: string;

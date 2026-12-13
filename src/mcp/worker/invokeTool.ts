@@ -200,7 +200,7 @@ export async function invokeTool(
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     // As in the CLI: these messages name workspace files, whose names may hold "outside workspace".
     const namesWorkspaceFile = error instanceof SpiderError
-      && (error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED || error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE);
+      && (error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED || error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE || error.code === SpiderErrorCode.SYMBOL_UNRESOLVED);
     let errorCode = "EXECUTION_ERROR";
     if (error instanceof Error && error.name === "AbortError") {
       errorCode = "CANCELLED";

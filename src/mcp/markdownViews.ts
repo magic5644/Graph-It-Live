@@ -249,6 +249,27 @@ function list(heading: string, items: unknown): string[] {
   return [`## ${heading} (${values.length})`, "", ...values.map((value) => `- ${markdownText(text(value))}`), ""];
 }
 
+/** The files the call graph could not index, as one bullet value: `file (reason)`, five named. */
+function callGraphNotIndexed(callGraph: Data | undefined): string | undefined {
+  const notIndexed = callGraph?.notIndexed as { count: number; files: Array<{ file: string; reason: string }> } | undefined;
+  if (!notIndexed) return undefined;
+  const named = notIndexed.files.slice(0, 5).map(({ file, reason }) => `${file} (${reason})`).join(", ");
+  return markdownCell(`${notIndexed.count}: ${named}${notIndexed.count > 5 ? ", and more" : ""}`);
+}
+
+/** A command as a code span no backtick inside it can end: the delimiter is one backtick longer than the longest run. */
+function commandSpan(command: string): string {
+  const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${command} ${fence}`;
+}
+
+/** What a cut C# answer says: where it ends and the command of the next page. */
+function nextPageLines(d: Data): string[] {
+  if (d.truncated !== true || typeof d.nextPageCommand !== "string") return [];
+  return [`Relations past the first ${text(d.nextOffset)} are not shown. Next page (POSIX shell, from the workspace root): ${commandSpan(d.nextPageCommand.replaceAll(/[\r\n]/g, " "))}`, ""];
+}
+
 function bullets(entries: Array<[string, unknown]>): string[] {
   const shown = entries.filter(([, value]) => value !== undefined && value !== null && value !== "");
   return shown.length === 0 ? [] : [...shown.map(([label, value]) => `- ${label}: ${markdownText(text(value))}`), ""];
@@ -372,6 +393,8 @@ const VIEWS: Record<string, View> = {
       ? "Yes: it uses at least one symbol the target exports."
       : "No: it imports the target but uses none of its symbols.",
     "",
+    ...bullets([["Used symbols", d.usedSymbolCount], ["Not listed", d.usedSymbolsOmitted]]),
+    ...list("Used symbols", d.usedSymbols),
   ],
   resolve_module_path: (d) => [
     `# Resolve ${code(d.moduleSpecifier)} from ${code(d.fromFile)}`,
@@ -392,6 +415,7 @@ const VIEWS: Record<string, View> = {
         ["Import references", stats.totalReferences],
         ["Imports leaving the workspace", d.outOfRootImports],
         ["Skipped files", markdownCell(text((d.skippedFiles as Data | undefined)?.warning))],
+        ["Call graph, files not indexed", callGraphNotIndexed(d.callGraph as Data | undefined)],
       ]),
       ...unresolvedImports(d.unresolvedImports),
       ...filesOutsideProjectsLines(d.filesOutsideProjects),
@@ -431,8 +455,9 @@ const VIEWS: Record<string, View> = {
   trace_function_execution: (d) => [
     `# Execution trace from ${code((d.rootSymbol as Data | undefined)?.symbolName)}`,
     "",
-    ...bullets([["Calls", d.callCount], ["Distinct symbols", d.uniqueSymbolCount], ["Depth limit reached", d.maxDepthReached]]),
+    ...bullets([["Calls", d.callCount], ["Distinct symbols", d.uniqueSymbolCount], ["Depth limit reached", d.maxDepthReached], ["Data source", d.dataSource]]),
     ...table("Calls", d.callChain, ["depth", "callerSymbolId", "calledSymbolId", "resolvedRelativePath", "line"]),
+    ...nextPageLines(d),
   ],
   analyze_breaking_changes: (d) => [
     `# Signature changes in ${code(d.filePath)}`,
@@ -459,8 +484,10 @@ const VIEWS: Record<string, View> = {
       ["Impacted", d.totalImpactCount],
       ["Direct", d.directImpactCount],
       ["Transitive", d.transitiveImpactCount],
+      ["Data source", d.dataSource],
     ]),
     ...table("Impacted symbols", d.impactedItems, ["symbolId", "filePath", "line", "usageType", "depth"]),
+    ...nextPageLines(d),
     ...list("Affected files", d.affectedFiles),
   ],
   generate_codemap: (d) => [

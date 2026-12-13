@@ -6,7 +6,7 @@ import { closestPathsHint } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { reportOutOfRootImports } from "../../analyzer/utils/workspaceBoundary";
 import { filesOutsideProjectsField } from "../../analyzer/utils/filesOutsideProjects";
-import { skippedFilesField } from "../../analyzer/utils/skippedFiles";
+import { MAX_REPORTED_FILES, skippedFilesField, visibleText } from "../../analyzer/utils/skippedFiles";
 import { unresolvedImportsField } from "../../analyzer/utils/unresolvedImports";
 import { workerState } from "../shared/state";
 import type {
@@ -54,10 +54,15 @@ export async function executeGetIndexStatus(): Promise<GetIndexStatusResult> {
     callGraph: workerState.callGraphIndexer
       ? (() => {
           const counts = workerState.callGraphIndexer.getCounts();
+          const notIndexed = workerState.callGraphIndexer.getNotIndexedFiles();
           return {
             indexedFiles: counts.files,
             symbols: counts.symbols,
             relations: counts.relations,
+            ...(notIndexed.length > 0 ? { notIndexed: {
+              count: notIndexed.length,
+              files: notIndexed.slice(0, MAX_REPORTED_FILES).map(({ path: file, reason }) => ({ file: visibleText(normalizePath(path.relative(workerState.getConfig().rootDir, file))), reason })),
+            } } : {}),
             ...(workerState.callGraphAutoImports ? { autoImports: workerState.callGraphAutoImports } : {}),
           };
         })()

@@ -1,4 +1,3 @@
-import { unsupportedSymbolSurface } from "../../analyzer/Spider";
 import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
@@ -8,6 +7,16 @@ import type {
     TraceFunctionExecutionParams,
     TraceFunctionExecutionResult,
 } from "../types";
+import { ensureCallGraphReady } from "./callgraph";
+import { assertSelectorLanguage, CSHARP_FILE, traceCsharpMember } from "./csharpCallGraph";
+
+/** A C# symbol traces through the call graph: the symbol graph has no member-to-member edge. */
+async function traceCsharp(params: TraceFunctionExecutionParams): Promise<TraceFunctionExecutionResult> {
+  await ensureCallGraphReady();
+  const indexer = workerState.callGraphIndexer;
+  if (!indexer) throw new Error("Call graph indexer not initialized");
+  return traceCsharpMember(indexer.getDb(), workerState.getConfig().rootDir, params, params.maxDepth ?? 10);
+}
 
 /**
  * Trace the full execution chain from a root symbol
@@ -19,8 +28,8 @@ export async function executeTraceFunctionExecution(
   const spider = workerState.getSpider();
   const config = workerState.getConfig();
   await validateFileExists(filePath);
-  const unsupported = unsupportedSymbolSurface(filePath, "trace");
-  if (unsupported) throw new Error(unsupported);
+  assertSelectorLanguage(params, config.rootDir);
+  if (CSHARP_FILE.test(filePath)) return traceCsharp(params);
 
   // An unknown symbol traces to an empty chain: tell it apart from a function that calls nothing.
   const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
@@ -65,4 +74,3 @@ export async function executeTraceFunctionExecution(
     visitedSymbols: result.visitedSymbols,
   };
 }
-
