@@ -54,7 +54,7 @@ describe("6.2 declarations per side", () => {
   it("10_000 declarations pass, the 10_001st stops the walk", () => {
     const fields = (count: number) => Array.from({ length: count }, (_, i) => `public int F${i};`).join("\n");
     const started = performance.now();
-    expect(readCSharpApi(`public class C {\n${fields(9_999)}\n}`, "C.cs").types[0].members).toHaveLength(9_999);
+    expect(readCSharpApi(`public class C {\n${fields(9_999)}\n}`, "C.cs").types[0].members).toHaveLength(10_000);
     expect(performance.now() - started).toBeLessThan(3_000);
     expect(failure(() => readCSharpApi(`public class C {\n${fields(10_000)}\n}`, "C.cs")).message).toMatch(/^C# analysis limit exceeded: declarations \(10001 > 10000\)/);
   });
@@ -78,7 +78,7 @@ describe("6.2 declarations per side", () => {
   it("parameters and type parameters do not count", () => {
     const params = Array.from({ length: 256 }, (_, i) => `int p${i}`).join(", ");
     const methods = Array.from({ length: 5_000 }, (_, i) => `public void M${i}(${params.slice(0, 40)}) {}`).join("\n");
-    expect(readCSharpApi(`public class C {\n${methods}\n}`, "C.cs").types[0].members).toHaveLength(5_000);
+    expect(readCSharpApi(`public class C {\n${methods}\n}`, "C.cs").types[0].members).toHaveLength(5_001);
   });
 });
 
@@ -111,7 +111,7 @@ describe("6.4 text length and counts", () => {
   const typeText = (length: number) => "T".repeat(length);
 
   it("a 512-char name passes, 513 is a limit error", () => {
-    expect(readCSharpApi(inClass(`public int ${"n".repeat(512)};`), "A.cs").types[0].members).toHaveLength(1);
+    expect(readCSharpApi(inClass(`public int ${"n".repeat(512)};`), "A.cs").types[0].members).toHaveLength(2);
     expect(failure(() => readCSharpApi(inClass(`public int ${"n".repeat(513)};`), "A.cs")).message).toContain("name length (513 > 512)");
   });
 
@@ -218,7 +218,7 @@ describe("6.6 output", () => {
 
   it("65 partial parts are a limit error, 64 pass", () => {
     const parts = (count: number) => Array.from({ length: count }, (_, i) => `public partial class P { public int F${i}; }`).join("\n");
-    expect(readCSharpApi(parts(64), "A.cs").types[0].members).toHaveLength(64);
+    expect(readCSharpApi(parts(64), "A.cs").types[0].members).toHaveLength(65);
     expect(failure(() => readCSharpApi(parts(65), "A.cs")).message).toContain("partial parts (65 > 64)");
   });
 

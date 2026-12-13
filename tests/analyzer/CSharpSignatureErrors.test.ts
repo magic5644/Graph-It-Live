@@ -74,9 +74,9 @@ describe("scoped refusal of syntax errors (5.2)", () => {
     expect(infos(wrap(`public void M(int a) { ${secret} y z; ) ( }`), GOOD).join()).not.toContain(secret);
   });
 
-  it("a conditional-compilation split of a public header is a refusal that says where", () => {
-    const split = "namespace N;\npublic class C\n#if X\n  , IFoo\n#endif\n{ public void M() {} }\n";
-    expect(() => compare(split, split)).toThrow(/at line \d+: public declaration header/);
+  it("a conditional-compilation split that blanking does not repair is a refusal that says where", () => {
+    const split = "namespace N;\npublic class C\n#if !X\n  , IFoo\n#endif\n{ public void M() {} }\n";
+    expect(() => compare(split, split)).toThrow(/at line 4: public declaration header/);
   });
 
   it("a deep run of `{` is refused without a stack overflow", () => {
