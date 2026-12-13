@@ -192,12 +192,11 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
         poisoned.indexFile([target, back], [{ sourceId: back.id, targetId: run.id, typeRelation: "CALLS", sourceLine: 5 }], odd, "csharp", 1, NO_DECORATORS);
         workerState.callGraphIndexer = poisoned;
         await fs.writeFile(file("P.cs"), "class P { void Run() { } }\n");
-        await fs.writeFile(odd, "class Odd { void Target() { }\n\n\n\n\n void Back() { } }\n");
+        await fs.writeFile(process.platform === "win32" ? file("Odd.cs") : odd, "class Odd { void Target() { }\n\n\n\n\n void Back() { } }\n");
         const traced = await executeTraceFunctionExecution({ filePath: file("P.cs"), symbolName: "Run" });
         const impact = await executeGetImpactAnalysis({ filePath: file("P.cs"), symbolName: "Run" });
         const shown = [traced.callChain[0].calledFilePath, traced.callChain[0].resolvedFilePath, impact.impactedItems[0].filePath];
         expect(shown).toHaveLength(3);
-        process.stdout.write("SHOWN " + JSON.stringify(shown) + "\n");
         for (const text of shown) {
           expect(text).not.toContain("\u0007");
           expect(text).toContain(String.raw`Odd\u{7}.cs`);
