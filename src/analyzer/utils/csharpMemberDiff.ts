@@ -58,8 +58,9 @@ function pairLeftovers(old: readonly CSharpMember[], now: readonly CSharpMember[
     groups.set(key, created);
     return created;
   };
-  for (const member of old) groupOf(member).old.push(member);
-  for (const member of now) groupOf(member).now.push(member);
+  // An implicit constructor is added or removed with the explicit ones, never "changed into" one.
+  for (const member of old) if (!member.isImplicit) groupOf(member).old.push(member);
+  for (const member of now) if (!member.isImplicit) groupOf(member).now.push(member);
   return [...groups.values()].filter((group) => group.old.length === 1 && group.now.length === 1).map((group): [CSharpMember, CSharpMember] => [group.old[0], group.now[0]]);
 }
 

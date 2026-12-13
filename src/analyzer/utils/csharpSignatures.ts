@@ -1,15 +1,16 @@
 import path from "node:path";
-import type { Node } from "web-tree-sitter";
+import type { Node, Tree } from "web-tree-sitter";
 import { SpiderError, SpiderErrorCode } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "../languages/csharpDeclarations";
 import {
   limitError, MAX_CSHARP_ID_CHARS, MAX_CSHARP_SIGNATURE_SOURCE_CHARS, MAX_PARTS_PER_TYPE, OutputBudget,
 } from "../languages/csharpLimits";
-import { parseCSharp } from "../languages/csharpSignatureParser";
+import { blankConditionals } from "../languages/csharpConditional";
+import { parseCSharp, type ParseSource } from "../languages/csharpSignatureParser";
 import { assertNesting, inactiveRanges, inactiveTest, MAX_NESTING, modifiersOf, namespaceName } from "../languages/csharpSyntax";
 import { ACCESS, accessName, isOnSurface, maskOfModifiers, type CSharpApi, type CSharpMember, type CSharpType } from "./csharpApiModel";
-import { hasNoDerived, MEMBER_DECLARATIONS, scanErrors } from "./csharpErrorScope";
-import { delegateInvoke, membersOf, primaryMembers, pushScope, readConstraints, typeParameterList, type Declaring } from "./csharpMembers";
+import { hasNoDerived, MEMBER_DECLARATIONS, scanErrors, type ErrorScan } from "./csharpErrorScope";
+import { delegateInvoke, implicitConstructor, membersOf, primaryMembers, pushScope, readConstraints, typeParameterList, type Declaring } from "./csharpMembers";
 import type { SignatureComparisonResult } from "./signatureTypes";
 import { visibleText } from "./skippedFiles";
 import { limit, nameOf, tick, type ReadContext } from "./csharpTypeText";
@@ -57,6 +58,8 @@ class Walk {
   private readonly parts = new Map<string, number>();
   readonly partials: string[] = [];
   private readonly synthetic = new Set<CSharpMember>();
+  /** First declaration of each key: where its implicit constructor is read from. */
+  private readonly sites = new Map<string, { frame: Frame; node: Node }>();
 
   constructor(private readonly ctx: ReadContext, private readonly isInactive: (index: number) => boolean) {}
 
@@ -118,6 +121,7 @@ class Walk {
       fallback: kind === "interface" || kind === "enum" ? ACCESS.public : ACCESS.private,
       isInterface: kind === "interface", typeParamCount: (outer?.typeParamCount ?? 0) + names.length,
     };
+    if (!this.sites.has(key)) this.sites.set(key, { frame, node });
     this.addPrimary(frame, node);
     const body = node.childForFieldName("body");
     if (body) this.pushAll(body.namedChildren, ns, frame, stack);
@@ -158,13 +162,52 @@ class Walk {
     return existing;
   }
 
+  /**
+   * A class without an instance constructor, and a struct without a parameterless one, get a public one (protected when
+   * abstract). Static classes, records and primary-constructor types have none. A partial type is read as the file shows it (its note says parts may be elsewhere).
+   */
+  private addImplicitConstructor(type: CSharpType): void {
+    const site = this.sites.get(type.key);
+    if (!site || type.isStatic || (type.kind !== "class" && type.kind !== "struct")) return;
+    const parameterless = type.kind === "struct";
+    if (type.members.some((member) => member.kind === "constructor" && (!parameterless || member.params.length === 0))) return;
+    type.members.push(implicitConstructor(this.ctx, site.frame, site.node, type.isAbstract));
+  }
+
   /** A record's positional property is not declared twice: an explicit one in the body wins. */
   private finish(): CSharpType[] {
     for (const type of this.byKey.values()) {
+      this.addImplicitConstructor(type);
       const declared = new Set(type.members.filter((member) => !this.synthetic.has(member)).map((member) => member.name));
       type.members = type.members.filter((member) => !this.synthetic.has(member) || !declared.has(member.name));
     }
     return [...this.byKey.values()];
+  }
+}
+
+/**
+ * Parses and scans `text`. A refusal in a file with `#if` lines is tried once more with those lines and the branches that
+ * are inactive (no symbol defined) blanked, since a directive between a type header and its body is an error of the
+ * grammar and the tree then holds no directive node to ask. The caller deletes the returned tree.
+ */
+function parseScanned(text: string, source: ParseSource): { tree: Tree; scan: ErrorScan | null; inactive?: number } {
+  const first = parseCSharp(text, source);
+  let blanked: ReturnType<typeof blankConditionals>;
+  try {
+    const scan = first.rootNode.hasError ? scanErrors(first.rootNode) : null;
+    blanked = scan?.refusal ? blankConditionals(text) : null;
+    if (!blanked) return { tree: first, scan };
+  } catch (error) {
+    first.delete();
+    throw error;
+  }
+  first.delete();
+  const second = parseCSharp(blanked.text, source);
+  try {
+    return { tree: second, scan: scanErrors(second.rootNode), inactive: blanked.inactive };
+  } catch (error) {
+    second.delete();
+    throw error;
   }
 }
 
@@ -180,19 +223,19 @@ export function readCSharpApi(content: string, filePath: string, rootDir?: strin
   const shown = visibleText(path.basename(filePath)).slice(0, 512);
   if (content.includes("\0")) throw new SpiderError(`${shown} is binary (NUL bytes), not C# source`, SpiderErrorCode.PARSE_ERROR, { filePath });
   if (content.trim() === "") return { types: [], notes: [] };
-  const tree = parseCSharp(content.startsWith("﻿") ? content.slice(1) : content, { side, filePath, rootDir });
+  const { tree, scan, inactive } = parseScanned(content.startsWith("﻿") ? content.slice(1) : content, { side, filePath, rootDir });
   try {
     const root = tree.rootNode;
     const notes: string[] = [];
-    if (root.hasError) {
-      const { refusal, noted } = scanErrors(root);
+    if (scan) {
+      const { refusal, noted } = scan;
       if (refusal) throw new SpiderError(`C# syntax error in ${side} content of ${shown} at line ${refusal.line}: ${refusal.where}`, SpiderErrorCode.PARSE_ERROR, { filePath });
       if (noted.count > 0) notes.push(budget.charge(`Not compared: ${noted.count} syntax error(s) in code outside the public surface (method bodies, initializers, non-public declarations) (first at line ${noted.firstLine} in ${side} content); only declarations were compared`));
     }
     assertNesting(root, (depth) => limitError("nesting", depth, MAX_NESTING, filePath, rootDir));
     const walk = new Walk(ctx, inactiveTest(root));
     const types = walk.run(root);
-    notes.push(...noteTexts(ctx, inactiveRanges(root).length, walk.partials));
+    notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root).length, walk.partials));
     return { types, notes };
   } finally {
     tree.delete();

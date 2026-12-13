@@ -27,6 +27,8 @@ export interface CSharpMember {
   /** Accessor masks (effective); `init` is a mask too, so narrowing it is seen. */
   accessors?: { get?: number; set?: number; init?: number };
   hasBody: boolean;
+  /** The compiler's own parameterless constructor: never a renamed explicit one. */
+  isImplicit?: boolean;
   enumValue?: string;
   line: number;
   identity: string;

@@ -258,3 +258,11 @@ export function primaryMembers(ctx: ReadContext, declaring: Declaring, owner: No
 export function delegateInvoke(ctx: ReadContext, declaring: Declaring, node: Node): CSharpMember {
   return build(ctx, declaring, { node, kind: "method", name: "Invoke", mods: ["public"], params: readParams(ctx, node.childForFieldName("parameters")), returnType: typeOf(ctx, node), hasBody: true });
 }
+
+/** The parameterless constructor a class or struct gets from the compiler: `protected` on an abstract class. */
+export function implicitConstructor(ctx: ReadContext, declaring: Declaring, node: Node, isAbstract: boolean): CSharpMember {
+  ctx.declared--; // not a declaration of the file: `build` counts it, the declaration cap (6.2) must not
+  const member = build(ctx, declaring, { node, kind: "constructor", name: ".ctor", mods: [isAbstract ? "protected" : "public"], hasBody: true });
+  member.isImplicit = true;
+  return member;
+}
