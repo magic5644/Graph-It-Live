@@ -129,7 +129,7 @@ export function csharpTypeKey(symbols: SymbolInfo[], nodes: CallGraphNode[], sel
   const symbol = declared ?? (named.length === 1 ? named[0] : undefined);
   if (!symbol) {
     const close = closestNames([...new Set(types.map((type) => type.name))], selector.symbolName).map((name) => shownText(name));
-    throw new Error(symbolNotFoundMessage(shownText(selector.symbolName), fileLabel, close).replace(/^Symbol/, "Type"));
+    throw new Error(symbolNotFoundMessage(shownText(selector.symbolName), fileLabel, close, "Type"));
   }
   return symbol.id.slice(symbol.id.lastIndexOf(":") + 1);
 }

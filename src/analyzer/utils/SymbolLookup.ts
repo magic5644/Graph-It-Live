@@ -36,11 +36,11 @@ export async function checkSymbolInFile(
 }
 
 /** Error message for a missing symbol, listing close matches when there are any. */
-export function symbolNotFoundMessage(symbolName: string, fileLabel: string, suggestions: string[]): string {
+export function symbolNotFoundMessage(symbolName: string, fileLabel: string, suggestions: string[], kind: "Symbol" | "Type" = "Symbol"): string {
   const hint = suggestions.length > 0
     ? ` Did you mean: ${suggestions.join(", ")}?`
     : " No symbol with a similar name is declared in this file.";
-  return `Symbol '${symbolName}' not found in ${fileLabel}.${hint}`;
+  return `${kind} '${symbolName}' not found in ${fileLabel}.${hint}`;
 }
 
 /** Up to `limit` names within a small edit distance of `target`, closest first (case-insensitive). */

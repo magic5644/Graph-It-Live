@@ -205,7 +205,7 @@ export async function invokeTool(
     if (error instanceof Error && error.name === "AbortError") {
       errorCode = "CANCELLED";
     } else if (
-      !namesWorkspaceFile && (errorMessage.includes("Path traversal") || errorMessage.includes("outside workspace"))
+      !namesWorkspaceFile && (errorMessage.includes("Path traversal") || errorMessage.includes("outside workspace") || errorMessage.includes("outside the workspace"))
     ) {
       errorCode = "SECURITY_ERROR";
     }
