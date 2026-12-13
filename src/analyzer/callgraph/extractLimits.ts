@@ -44,8 +44,12 @@ export function treeDepth(tree: Tree, cap: number = MAX_AST_DEPTH): number {
   }
 }
 
+/** Depth of each tree that went through `assertTreeDepth`, read by `nearestScope` to pick its lookup. */
+export const checkedTreeDepths = new WeakMap<Tree, number>();
+
 export function assertTreeDepth(tree: Tree, filePath: string, rootDir: string): void {
   const depth = treeDepth(tree);
+  checkedTreeDepths.set(tree, depth);
   if (depth > MAX_AST_DEPTH) throw extractLimitError("file nesting depth", depth, MAX_AST_DEPTH, "", filePath, rootDir);
 }
 
