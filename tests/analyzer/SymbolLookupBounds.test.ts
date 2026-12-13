@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { closestNames } from "@/analyzer/utils/SymbolLookup";
 
+
+/** Best of three runs, in ms: a ratio of two of these compares work, not machine speed (testing.md). */
+const bestOf3 = (run: () => unknown): number => {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+};
+
 describe("closestNames bounds (#919 12.4)", () => {
   it("ranks as before for a normal list", () => {
     expect(closestNames(["render", "reader", "write"], "rendr")).toEqual(["render", "reader"]);
@@ -17,11 +29,12 @@ describe("closestNames bounds (#919 12.4)", () => {
     expect(closestNames(["abc"], "a".repeat(257))).toEqual([]);
   });
 
-  it("10_000 names of 600 characters against a 500-character target finish in under a second", () => {
+  it("10_000 names of 600 characters against a 500-character target are not ranked", () => {
     const names = Array.from({ length: 10_000 }, (_, i) => `${"x".repeat(600)}${i}`);
-    const started = performance.now();
     expect(closestNames(names, "y".repeat(500))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // A list within the bounds (1_000 names of 250 characters) is ranked; the out-of-bounds list must cost less.
+    const ranked = Array.from({ length: 1_000 }, (_, i) => `${"x".repeat(246)}${i}`);
+    expect(bestOf3(() => closestNames(names, "y".repeat(500)))).toBeLessThan(bestOf3(() => closestNames(ranked, "y".repeat(250))));
   });
 
   it("names whose length differs by more than the threshold are not measured", () => {
