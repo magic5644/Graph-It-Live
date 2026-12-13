@@ -482,10 +482,11 @@ export class LspCallHierarchyAnalyzer {
     }
 
     // Check different callback patterns in order
+    // Timers before event handlers: "requestAnimationFrame" holds "on" + letters, which the event pattern would take.
     return this.getArrayMethodCallbackName(container) ||
+           this.getTimerCallbackName(container) ||
            this.getEventHandlerName(container) ||
            this.getPromiseCallbackName(container) ||
-           this.getTimerCallbackName(container) ||
            this.getGenericCallbackName(container);
   }
 }

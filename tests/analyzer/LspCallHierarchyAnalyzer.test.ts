@@ -168,6 +168,57 @@ describe('LspCallHierarchyAnalyzer', () => {
             expect(graph.cycleNodes).toContain('/project/src/recursive.ts:factorial');
         });
 
+        it('builds incoming call edges from callers of the same file only, when asked', () => {
+            const filePath = '/project/src/in.ts';
+            const item = (name: string, uri = filePath) => ({ name, kind: 12, uri, range: { start: 1, end: 2 } });
+            const lspData: LspAnalysisResult = {
+                symbols: [item('target'), item('caller')],
+                callHierarchyItems: new Map(),
+                outgoingCalls: new Map(),
+                incomingCalls: new Map([
+                    [`${filePath}:target`, [
+                        { from: item('caller'), fromRanges: [{ start: 7, end: 7 }] },
+                        { from: item('ghost'), fromRanges: [] },
+                        { from: item('remote', '/project/src/other.ts'), fromRanges: [{ start: 3, end: 3 }] },
+                    ]],
+                ]),
+            };
+
+            expect(analyzer.buildIntraFileGraph(filePath, lspData).incomingEdges).toBeUndefined();
+            const graph = analyzer.buildIntraFileGraph(filePath, lspData, true);
+            expect(graph.incomingEdges).toEqual([
+                { source: `${filePath}:caller`, target: `${filePath}:target`, relation: 'calls', direction: 'incoming', line: 7 },
+            ]);
+        });
+
+        it.each([
+            ['map', 'map callback'], ['filter', 'filter predicate'], ['reduce', 'reduce callback'], ['forEach', 'forEach callback'],
+            ['find', 'find predicate'], ['some', 'predicate callback'], ['sort', 'sort comparator'],
+            ['onClick', 'onClick handler'], ['onSubmit', 'onSubmit handler'], ['onChange', 'onChange handler'], ['onLoad', 'onLoad handler'],
+            ['onHover', 'onhover handler'], ['then', 'then callback'], ['catch', 'catch handler'], ['finally', 'finally callback'],
+            ['setTimeout', 'setTimeout callback'], ['setInterval', 'setInterval callback'], ['requestAnimationFrame', 'animation frame callback'],
+            ['doCallback', 'callback function'], ['Handler', 'handler function'],
+        ])('names an anonymous function inside %s as %s', (container, expected) => {
+            const filePath = '/project/src/anon.ts';
+            const graph = analyzer.buildIntraFileGraph(filePath, {
+                symbols: [{ name: '(anonymous)', kind: 12, uri: filePath, range: { start: 1, end: 2 }, containerName: container }],
+                callHierarchyItems: new Map(),
+                outgoingCalls: new Map(),
+            });
+            expect(graph.nodes[0].name).toBe(expected);
+            expect(graph.nodes[0].originalName).toBe('(anonymous)');
+        });
+
+        it('keeps the name of an anonymous function whose container matches no pattern', () => {
+            const filePath = '/project/src/anon.ts';
+            const graph = analyzer.buildIntraFileGraph(filePath, {
+                symbols: [{ name: '<function>', kind: 12, uri: filePath, range: { start: 1, end: 2 }, containerName: 'compute' }],
+                callHierarchyItems: new Map(),
+                outgoingCalls: new Map(),
+            });
+            expect(graph.nodes[0].name).toBe('<function>');
+        });
+
         it('walks a call chain of 20,000 functions without a stack overflow, and finds the cycle that closes it', () => {
             const filePath = '/project/src/chain.ts';
             const count = 20_000;
