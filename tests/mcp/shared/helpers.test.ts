@@ -5,7 +5,13 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+// Reads go through the real fs, except the one a test makes return more text than its file holds.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, default: actual, readFile: vi.fn(actual.readFile) };
+});
+
 import { estimateTokens } from "../../../src/shared/toon";
 import {
   buildEdgeCounts,
@@ -727,6 +733,22 @@ describe("readBounded", () => {
     await expect(readBounded(file, "src/big.ts")).rejects.toThrow(
       "Codemap of src/big.ts could not be read: too large (5242881 > 5242880 bytes)",
     );
+  });
+
+  it("refuses read text longer than the limit when the file grew after its stat, naming it relative", async () => {
+    const file = path.join(dir, "grew.ts");
+    await fs.writeFile(file, "small");
+    vi.mocked(fs.readFile).mockResolvedValueOnce("x".repeat(5 * 1024 * 1024 + 1));
+    await expect(readBounded(file, "src/gr\u0007ew.ts")).rejects.toThrow(
+      String.raw`Codemap of src/gr\u{7}ew.ts could not be read: too large (over 5242880 bytes)`,
+    );
+  });
+
+  it("returns read text of exactly the limit", async () => {
+    const file = path.join(dir, "edge.ts");
+    await fs.writeFile(file, "small");
+    vi.mocked(fs.readFile).mockResolvedValueOnce("x".repeat(5 * 1024 * 1024));
+    expect(await readBounded(file, "edge.ts")).toHaveLength(5 * 1024 * 1024);
   });
 
   it("refuses a path that is not a regular file", async () => {

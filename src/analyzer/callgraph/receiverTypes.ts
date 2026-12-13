@@ -6,6 +6,7 @@
  */
 
 import type { Node as TreeNode } from "web-tree-sitter";
+import { nearestScope, type ScopeKind } from "./scopeIndex";
 
 /** Declarations whose name owns the methods they hold and that `this`/`self`/`Self` stand for, per grammar. */
 export const TYPE_SCOPES = new Set([
@@ -19,6 +20,11 @@ const FUNCTION_SCOPES = new Set([
   "method_definition", "function_definition", "lambda", "method_declaration", "constructor_declaration",
   "local_function_statement", "function_item", "closure_expression", "func_literal",
 ]);
+
+const TYPE_KIND: ScopeKind = { types: TYPE_SCOPES };
+const FUNCTION_KIND: ScopeKind = { types: FUNCTION_SCOPES };
+/** Where a type or a function ends the search for the owner of a method: the first of them found. */
+const OWNER_KIND: ScopeKind = { types: new Set([...TYPE_SCOPES, ...FUNCTION_SCOPES]) };
 
 /** Nodes that give a variable or parameter its type, through a type, an initial value or both. */
 const VARIABLE_DECLARATIONS = [
@@ -51,6 +57,12 @@ const UNTYPED_PARAMETERS = new Set(["parameters", "lambda_parameters", "inferred
 
 /** Where `this` stops naming the enclosing class: a TS/JS `function` (an arrow keeps it); see also object methods. */
 const THIS_BOUNDARIES = new Set(["function_expression", "function_declaration", "generator_function_declaration"]);
+
+/** A type, or what `this` stops at: a method of an object literal binds `this` to the object; a property value does not. */
+const THIS_KIND: ScopeKind = {
+  types: new Set([...TYPE_SCOPES, ...THIS_BOUNDARIES, "method_definition"]),
+  keep: node => node.type !== "method_definition" || node.parent?.type === "object",
+};
 
 /** Nodes holding a type or a value whose type is the one inside: `: B`, `*B`, `&B`, `B<T>`, `B?`, `(new B())`, `= new B()`. */
 const WRAPPERS = new Set([
@@ -90,12 +102,13 @@ function scopeName(scope: TreeNode): string | null {
 
 /** Type that `this`/`self`/`Self` names at `node`: its nearest enclosing type declaration. */
 export function enclosingType(node: TreeNode): string | null {
-  for (let up = node.parent; up; up = up.parent) {
-    if (TYPE_SCOPES.has(up.type)) return scopeName(up);
-    // A method of an object literal binds `this` to the object; a property value (`{ k: this.m() }`) does not.
-    if (THIS_BOUNDARIES.has(up.type) || (up.type === "method_definition" && up.parent?.type === "object")) return null;
-  }
-  return null;
+  const scope = nearestScope(node, THIS_KIND);
+  return scope && TYPE_SCOPES.has(scope.type) ? scopeName(scope) : null;
+}
+
+/** The nearest type declaration around `node`, or null. */
+export function enclosingTypeNode(node: TreeNode): TreeNode | null {
+  return nearestScope(node, TYPE_KIND);
 }
 
 /** Type a definition (its name node) is a method of: its class, impl or Go receiver; null for a function. */
@@ -103,11 +116,8 @@ export function methodOwner(name: TreeNode): string | null {
   const declaration = name.parent;
   const receiver = declaration?.childForFieldName("receiver"); // Go: func (b *B) m()
   if (receiver) return typeNameOf(receiver.namedChildren[0]?.childForFieldName("type"));
-  for (let up = declaration?.parent; up; up = up.parent) {
-    if (TYPE_SCOPES.has(up.type)) return scopeName(up);
-    if (FUNCTION_SCOPES.has(up.type)) return null;
-  }
-  return null;
+  const scope = declaration ? nearestScope(declaration, OWNER_KIND) : null;
+  return scope && TYPE_SCOPES.has(scope.type) ? scopeName(scope) : null;
 }
 
 /** Items of a Go `a, b := x, y` list; the node itself elsewhere. */
@@ -178,11 +188,14 @@ export function variableType(receiver: TreeNode, scopes: ScopeTypes): string | n
   if (!bindings) return receiver.text; // a global or a type: no scope walk
   // One type everywhere in the file: every scope gives it, no walk.
   if (bindings.every(([, type]) => type === bindings[0][1])) return bindings[0][1];
-  for (let scope = receiver.parent; scope; scope = scope.parent) {
-    if (scope.parent && !FUNCTION_SCOPES.has(scope.type)) continue;
-    const { startIndex, endIndex } = scope;
+  // Enclosing functions, innermost first, then the file.
+  let fn = nearestScope(receiver, FUNCTION_KIND);
+  for (;;) {
+    const { startIndex, endIndex } = fn ?? receiver.tree.rootNode;
     const types = new Set(bindings.filter(([index]) => startIndex <= index && index < endIndex).map(([, type]) => type));
     if (types.size > 0) return types.size === 1 ? [...types][0] : null;
+    if (!fn) break;
+    fn = nearestScope(fn, FUNCTION_KIND);
   }
   return receiver.text;
 }

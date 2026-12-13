@@ -47,7 +47,7 @@ import { LOCAL_ONLY, resolvePythonImportCalls } from "./pythonImportBindings";
 import { fileReturns, type FileReturns } from "./returnedTypes";
 import { extractGraphQL } from "./graphqlExtractor";
 import { definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFolder } from "./qualifiedCalls";
-import { enclosingType, methodOwner, objectType, TYPE_SCOPES, type ScopeTypes } from "./receiverTypes";
+import { enclosingType, enclosingTypeNode, methodOwner, objectType, type ScopeTypes } from "./receiverTypes";
 import { EnclosingDefinitions } from "./enclosingDefinitions";
 import { parentOf } from "./parentOf";
 import { assertCaptureCount, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError, LanguageUnavailableError } from "./extractLimits";
@@ -246,8 +246,7 @@ function memberObject(node: TreeNode): TreeNode | null | undefined {
  */
 function ownMembers(node: TreeNode, candidates: string[] | undefined): string[] | undefined {
   if (!candidates || candidates.length < 2 || !isSelfObject(parentOf(node)?.type, memberObject(node))) return candidates;
-  let owner = parentOf(node);
-  while (owner && !TYPE_SCOPES.has(owner.type)) owner = owner.parent;
+  const owner = enclosingTypeNode(node);
   if (!owner) return candidates;
   const [start, end] = [owner.startPosition.row, owner.endPosition.row];
   // Node ids end with their 0-based start line.

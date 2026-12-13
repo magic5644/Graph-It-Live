@@ -10,6 +10,7 @@ import { mapWithConcurrency } from "@/shared/concurrency";
 import { normalizePath } from "@/shared/path";
 import type { Node as TreeNode } from "web-tree-sitter";
 import { objectType } from "./receiverTypes";
+import { nearestScope, type ScopeKind } from "./scopeIndex";
 import { chainNames, importedNames, returnedReceiverStub, resolveName, type ChainContext, type ChainMemo } from "./returnedTypes";
 
 const NAMESPACE_CALL_CONCURRENCY = 8;
@@ -55,13 +56,11 @@ function bindingNames(node: TreeNode | null, depth = 0, onCap?: () => void): Tre
   }
 }
 
+const FUNCTION_KIND: ScopeKind = { types: FUNCTION_SCOPES };
+const BLOCK_KIND: ScopeKind = { types: new Set([...FUNCTION_SCOPES, ...BLOCK_SCOPES]) };
+
 function enclosingScope(node: TreeNode, functionOnly: boolean): TreeNode {
-  let scope = node.parent ?? node;
-  while (scope.parent && !FUNCTION_SCOPES.has(scope.type) &&
-    (functionOnly || !BLOCK_SCOPES.has(scope.type))) {
-    scope = scope.parent;
-  }
-  return scope;
+  return nearestScope(node, functionOnly ? FUNCTION_KIND : BLOCK_KIND) ?? node.tree.rootNode;
 }
 
 /** Where `name` imported from `modulePath` is declared (the barrel's real declaration); null when nothing is exported under it. */

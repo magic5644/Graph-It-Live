@@ -1,9 +1,10 @@
 import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Node as TreeNode } from "web-tree-sitter";
+import type { Node as TreeNode, Tree } from "web-tree-sitter";
 import { parentOf } from "./parentOf";
 import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
+import { nearestScope, type ScopeKind } from "./scopeIndex";
 
 /**
  * Call target for a qualified call (`pkg.F()`, `Type::f()`, `Util.f()`) whose qualifier is a
@@ -80,6 +81,10 @@ const TYPE_NAME = /^[A-Z]/;
 const CSHARP_NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespace_declaration"]);
 const CSHARP_CONTAINERS = new Set([...CSHARP_NAMESPACES, "class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration", "interface_declaration"]);
 
+const CSHARP_CONTAINER_KIND: ScopeKind = { types: CSHARP_CONTAINERS };
+const RUST_FUNCTION: ScopeKind = { types: new Set(["function_item"]) };
+const RUST_USE_LIST: ScopeKind = { types: new Set(["scoped_use_list"]) };
+
 /**
  * Dotted namespaces and types enclosing a C# declaration: `D` in `namespace A.B { class C { class D {} } }` -> `A.B.C`.
  * A file-scoped `namespace A;` encloses its whole file, whether the grammar nests the declarations in it or not.
@@ -87,14 +92,21 @@ const CSHARP_CONTAINERS = new Set([...CSHARP_NAMESPACES, "class_declaration", "s
 export function csharpContainer(declaration: TreeNode): string {
   const names: string[] = [];
   let fileScoped = false;
-  for (let up = declaration.parent; up; up = up.parent) {
-    let container: TreeNode | undefined = CSHARP_CONTAINERS.has(up.type) ? up : undefined;
-    if (!up.parent && !fileScoped) container = up.namedChildren.find(child => child.type === "file_scoped_namespace_declaration");
+  const add = (container: TreeNode | undefined) => {
     fileScoped ||= container?.type === "file_scoped_namespace_declaration";
     const name = container?.childForFieldName("name")?.text.replaceAll(/\s/g, "");
     if (name) names.unshift(name);
-  }
+  };
+  for (let up = nearestScope(declaration, CSHARP_CONTAINER_KIND); up; up = nearestScope(up, CSHARP_CONTAINER_KIND)) add(up);
+  if (!fileScoped) add(fileScopedNamespace(declaration.tree));
   return names.join(".");
+}
+
+/** The file-scoped namespace at the top of a file, read once per tree (each read lists the file's top-level nodes). */
+const fileScopedNamespaces = new WeakMap<Tree, TreeNode | undefined>();
+function fileScopedNamespace(tree: Tree): TreeNode | undefined {
+  if (!fileScopedNamespaces.has(tree)) fileScopedNamespaces.set(tree, tree.rootNode.namedChildren.find(child => child.type === "file_scoped_namespace_declaration"));
+  return fileScopedNamespaces.get(tree);
 }
 
 /** What a C# `using` alias binds: the type name and the containers that may declare it. */
@@ -254,9 +266,7 @@ function rustUseAliases(root: TreeNode): Map<string, UseAlias> {
     const alias = clause.childForFieldName("alias");
     if (!original || !alias) continue;
     let scope = path?.type === "scoped_identifier" ? path.childForFieldName("path") : null;
-    for (let up = clause.parent; !scope && up; up = up.parent) {
-      if (up.type === "scoped_use_list") scope = up.childForFieldName("path");
-    }
+    for (let up = nearestScope(clause, RUST_USE_LIST); !scope && up; up = nearestScope(up, RUST_USE_LIST)) scope = up.childForFieldName("path");
     aliases.set(alias.text, { name: original.text, module: lastSegment(scope, "scoped_identifier", "name")?.text ?? null });
   }
   return aliases;
@@ -268,16 +278,25 @@ function rustUseAliases(root: TreeNode): Map<string, UseAlias> {
  * shortcut: no inference (`let c = Calc::new()`, closures, fields, `self`) and a name declared with
  * two types in one function is skipped; upgrade with return-type inference.
  */
-function rustReceiverType(receiver: TreeNode | null, call: TreeNode): string | null {
+function rustReceiverType(receiver: TreeNode | null, call: TreeNode, declared: Map<number, Map<string, Set<string | null>>>): string | null {
   if (receiver?.type !== "identifier") return null;
-  let fn: TreeNode | null = call;
-  while (fn && fn.type !== "function_item") fn = fn.parent;
-  const types = new Set<string | null>();
-  for (const decl of fn?.descendantsOfType(["parameter", "let_declaration"]) ?? []) {
-    if (decl.childForFieldName("pattern")?.text.replace(/^mut\s+/, "") === receiver.text) types.add(rustTypeName(decl.childForFieldName("type")));
+  const fn = nearestScope(call, RUST_FUNCTION);
+  let types = new Map<string, Set<string | null>>();
+  if (fn) {
+    // The declarations of a function are read once, not once per call.
+    const known = declared.get(fn.id);
+    if (known) types = known;
+    else {
+      for (const decl of fn.descendantsOfType(["parameter", "let_declaration"])) {
+        const name = decl.childForFieldName("pattern")?.text.replace(/^mut\s+/, "");
+        if (name !== undefined) types.set(name, (types.get(name) ?? new Set()).add(rustTypeName(decl.childForFieldName("type"))));
+      }
+      declared.set(fn.id, types);
+    }
   }
-  if (types.size === 0) return TYPE_NAME.test(receiver.text) ? receiver.text : null;
-  return types.size === 1 ? [...types][0] : null;
+  const own = types.get(receiver.text);
+  if (!own) return TYPE_NAME.test(receiver.text) ? receiver.text : null;
+  return own.size === 1 ? [...own][0] : null;
 }
 
 /**
@@ -294,6 +313,7 @@ function rustTargets(root: TreeNode, calls: TreeNode[]): Map<number, string | nu
   // A module declared in this very file keeps the in-file name match.
   const inline = new Set(root.descendantsOfType("mod_item").filter(mod => mod.childForFieldName("body")).map(mod => mod.childForFieldName("name")?.text ?? ""));
   const targets = new Map<number, string | null>();
+  const declaredTypes = new Map<number, Map<string, Set<string | null>>>();
   for (const call of calls) {
     if (isPassedVariable(call, declared)) {
       targets.set(call.id, null); // a passed `let` or parameter, not a function
@@ -305,7 +325,7 @@ function rustTargets(root: TreeNode, calls: TreeNode[]): Map<number, string | nu
       continue;
     }
     const scoped = lastSegment(receiverOf(call, "scoped_identifier", "name", "path"), "scoped_identifier", "name")?.text;
-    const key = scoped ?? rustReceiverType(receiverOf(call, "field_expression", "field", "value"), call);
+    const key = scoped ?? rustReceiverType(receiverOf(call, "field_expression", "field", "value"), call, declaredTypes);
     if (!key || RUST_SELF_PATHS.has(key) || (scoped && inline.has(key))) continue;
     targets.set(call.id, stub("module", aliases.get(key)?.name ?? key, call.text));
   }

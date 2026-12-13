@@ -179,6 +179,33 @@ describe("C# trace, impact, verify and codemap (#913)", () => {
         poisoned.dispose();
       }
     });
+
+    it("shows a stored path with a control character as visible text, in trace and in impact", async () => {
+      const poisoned = await harness.newIndexer();
+      try {
+        const node = (id: string, filePath: string, name: string): CallGraphNode => ({ id, name, type: "function", lang: "csharp", path: filePath, folder: path.dirname(filePath), startLine: 0, endLine: 1, startCol: 0, isExported: false });
+        const odd = file("Odd\u0007.cs");
+        const run = node(`${file("P.cs")}:Run:0`, file("P.cs"), "Run");
+        const target = node(`${odd}:Target:0`, odd, "Target");
+        const back = node(`${odd}:Back:5`, odd, "Back");
+        poisoned.indexFile([run], [{ sourceId: run.id, targetId: target.id, typeRelation: "CALLS", sourceLine: 0 }], file("P.cs"), "csharp", 1, NO_DECORATORS);
+        poisoned.indexFile([target, back], [{ sourceId: back.id, targetId: run.id, typeRelation: "CALLS", sourceLine: 5 }], odd, "csharp", 1, NO_DECORATORS);
+        workerState.callGraphIndexer = poisoned;
+        await fs.writeFile(file("P.cs"), "class P { void Run() { } }\n");
+        await fs.writeFile(odd, "class Odd { void Target() { }\n\n\n\n\n void Back() { } }\n");
+        const traced = await executeTraceFunctionExecution({ filePath: file("P.cs"), symbolName: "Run" });
+        const impact = await executeGetImpactAnalysis({ filePath: file("P.cs"), symbolName: "Run" });
+        const shown = [traced.callChain[0].calledFilePath, traced.callChain[0].resolvedFilePath, impact.impactedItems[0].filePath];
+        expect(shown).toHaveLength(3);
+        process.stdout.write("SHOWN " + JSON.stringify(shown) + "\n");
+        for (const text of shown) {
+          expect(text).not.toContain("\u0007");
+          expect(text).toContain(String.raw`Odd\u{7}.cs`);
+        }
+      } finally {
+        poisoned.dispose();
+      }
+    });
   });
 
   describe("get_impact_analysis", () => {
