@@ -525,10 +525,14 @@ function build(root: string): Model {
   finishEvalRun(run);
   const read = [...new Set([...found.projects, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
-  const files = [...read, ...new Set(read.flatMap((file) => ancestorsOf(dirOf(file))))];
+  const folders = new Set(read.flatMap((file) => ancestorsOf(dirOf(file))));
+  // A folder's mtime does not reliably move when a file is created in it (Windows): stamp the props names themselves, "" while absent.
+  const candidates = [...folders].flatMap((folder) => PROPS_NAMES.map((name) => (folder === "" ? name : `${folder}/${name}`)));
+  const files = [...new Set([...read, ...folders, ...candidates])];
   return { graph: { projects, refs, warnings: cleaned(warnings), found: true, hasBuildProps, facts, readProps: readPropsOf(run) }, files };
 }
 
+const PROPS_NAMES = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
 const MAX_PATTERN = 1024;
 const PROPERTY = /\$\(|@\(|%\(/;
 const WILDCARD = /[*?]/;
