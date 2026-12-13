@@ -11,7 +11,7 @@
 import type { IndexCache } from "@/analyzer/cache/IndexCache";
 import { bfsRelations, countIndexedFiles, shownRelation, shownSymbol, toIndexedSymbolId, type CallGraphRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import { AutoImports, type AutoImportProject } from "@/analyzer/callgraph/autoImports";
-import { CallGraphIndexer, extractionFailure, recordsIndexFailures, type IndexErrorReason } from "@/analyzer/callgraph/CallGraphIndexer";
+import { CallGraphIndexer, extractionFailure, type IndexErrorReason } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import type { ExtractorConfig } from "@/analyzer/callgraph/GraphExtractor";
 import {
@@ -498,7 +498,6 @@ function indexCallGraphJob(
       failure = "write failed";
     }
   }
-  if (!recordsIndexFailures(job.lang)) return;
   const root = workerState.config?.rootDir;
   // Debug level only (LOG_LEVEL=debug): the reason and the workspace-relative path, never the error message.
   log.debug(`call graph: ${failure}: ${root ? normalizePath(path.relative(root, job.filePath)) : path.basename(job.filePath)}`);

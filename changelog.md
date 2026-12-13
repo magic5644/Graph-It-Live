@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Call-flow failure is an error for every language** (#913). `generate_codemap` no longer returns an empty `callFlow` when the file's call flow cannot be read; it names the file and the reason.
+- **Call-flow failure is an error for every language** (#913). `generate_codemap` no longer returns an empty `callFlow` when the file's call flow cannot be read; it names the file and the reason. A source file over 5 MiB is refused with its size, and a deep call chain no longer exhausts the stack.
 - **`get_symbol_dependents` takes `symbolId` and `startLine`** (#913), like the other symbol tools, to choose one of several same-name symbols.
 - **`get_index_status` lists call-graph files not indexed** (#913) under `callGraph.notIndexed` (`count`, up to 50 `files` with `file` and `reason`).
 - **C# file edges come from the types a file uses** (#886). A workspace declaration index resolves each type name in Roslyn order; the edge `module` is the full type name and there is one edge per declaring file (all `partial` parts). A `using` with no used type gives no edge. The `isFrameworkNamespace` prefix list is gone: your own `Serilog.*` namespaces now link. Editing, renaming or deleting a declaring file re-resolves its users in VS Code, the MCP watcher and the warm CLI.

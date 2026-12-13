@@ -168,6 +168,28 @@ describe('LspCallHierarchyAnalyzer', () => {
             expect(graph.cycleNodes).toContain('/project/src/recursive.ts:factorial');
         });
 
+        it('walks a call chain of 20,000 functions without a stack overflow, and finds the cycle that closes it', () => {
+            const filePath = '/project/src/chain.ts';
+            const count = 20_000;
+            const item = (i: number) => ({ name: `f${i}`, kind: 12, uri: filePath, range: { start: i, end: i } });
+            const chain = (closeAt?: number): LspAnalysisResult => ({
+                symbols: Array.from({ length: count }, (_, i) => item(i)),
+                callHierarchyItems: new Map(Array.from({ length: count }, (_, i) => [`f${i}`, item(i)] as const)),
+                outgoingCalls: new Map(Array.from({ length: count }, (_, i) => {
+                    const target = i + 1 < count ? i + 1 : closeAt;
+                    return [`${filePath}:f${i}`, target === undefined ? [] : [{ to: item(target), fromRanges: [{ start: i, end: i }] }]] as const;
+                })),
+            });
+
+            const open = analyzer.buildIntraFileGraph(filePath, chain());
+            expect(open.edges).toHaveLength(count - 1);
+            expect(open.hasCycle).toBe(false);
+
+            const closed = analyzer.buildIntraFileGraph(filePath, chain(count - 3));
+            expect(closed.hasCycle).toBe(true);
+            expect(closed.cycleNodes).toEqual(expect.arrayContaining([`${filePath}:f${count - 3}`, `${filePath}:f${count - 1}`]));
+        });
+
         it('should normalize paths for cross-platform compatibility', () => {
             // Test Windows path with backslashes and drive letter
             const windowsPath = String.raw`C:\Users\test\project\src\utils.ts`;
