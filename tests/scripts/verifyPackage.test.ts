@@ -1,13 +1,13 @@
 /**
  * Package verification tests
  *
- * scripts/verify-package.mjs checks the `vsce ls` listing: no source maps,
+ * scripts/verify-package.mjs checks the `vsce ls` listing: only known top-level entries, no source maps,
  * the extension icon still packaged although media/ is excluded, and the
  * runtime WASM and query assets.
  */
 
 import { describe, expect, it } from 'vitest';
-import { packageErrors, REQUIRED_WASM, requiredAssets } from '../../scripts/verify-package.mjs';
+import { packageErrors, PACKAGED_ROOTS, REQUIRED_WASM, requiredAssets } from '../../scripts/verify-package.mjs';
 
 const ICON = 'media/Graph-It-Live-Logo-256.png';
 const ASSETS = ['dist/wasm/tree-sitter-tsx.wasm', 'dist/queries/tsx.scm'];
@@ -19,6 +19,17 @@ describe('packageErrors', () => {
 
   it('accepts Windows separators and line endings', () => {
     expect(packageErrors(['dist\\extension.js', String.raw`media\Graph-It-Live-Logo-256.png`, String.raw`dist\wasm\tree-sitter-tsx.wasm`, String.raw`dist\queries\tsx.scm`].join('\r\n'), ASSETS)).toEqual([]);
+  });
+
+  it('accepts a file under every allowed top-level entry', () => {
+    expect(packageErrors([ICON, ...ASSETS, ...PACKAGED_ROOTS.map((root) => `${root}/x`)].join('\n'), ASSETS)).toEqual([]);
+  });
+
+  it('reports every top-level entry outside the allowed list once, and says where to add or exclude it', () => {
+    const errors = packageErrors(['dist/extension.js', ICON, ...ASSETS, '.archify/run/index.html', '.archify/run/a.svg', 'site/index.html'].join('\n'), ASSETS);
+    expect(errors).toEqual([
+      'unexpected top-level entries in package: .archify, site. Exclude each in .vscodeignore, or, if the runtime needs it, add it to PACKAGED_ROOTS in scripts/verify-package.mjs',
+    ]);
   });
 
   it('reports a missing icon, every source map and every missing asset', () => {
