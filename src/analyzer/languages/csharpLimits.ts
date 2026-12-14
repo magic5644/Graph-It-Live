@@ -21,6 +21,10 @@ export const MAX_CSHARP_PARAMS_PER_MEMBER = 256;
 export const MAX_CSHARP_TYPE_PARAMS = 64;
 /** Base class and interfaces a type lists. */
 export const MAX_CSHARP_BASES_PER_TYPE = 64;
+/** `using N;` directives of one side: each one is a namespace a simple base name may come from. */
+export const MAX_CSHARP_IMPORTS = 2000;
+/** Removed x added base pairs a comparison matches by import (per file); past it the bases are not paired. */
+export const MAX_CSHARP_BASE_PAIRS = 500_000;
 /** Breaking lines, non-breaking lines and notes of one comparison together. */
 export const MAX_CSHARP_CHANGES_PER_FILE = 10_000;
 export const MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM = 64;

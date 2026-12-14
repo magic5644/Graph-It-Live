@@ -119,8 +119,19 @@ describe("abstract members added to an extensible class", () => {
     expect(breaking(abstractClass(""), abstractClass("public virtual void Z() {}\npublic void Y() {}"))).toEqual([]);
   });
 
-  it("an abstract member that is not on the surface is not", () => {
-    expect(breaking(abstractClass(""), abstractClass("internal abstract void Z();"))).toEqual([]);
+  it.each(["internal abstract void Z();", "private protected abstract void Z();"])("%s cannot be implemented outside the assembly: an error", (member) => {
+    const change = find(breaking(abstractClass(""), abstractClass(member)), { type: "member-added", severity: "error", symbol: "N.C.Z" });
+    expect(change?.description).toContain("abstract member not accessible outside the assembly: derived types cannot implement it");
+  });
+
+  it("protected internal stays the plain abstract addition", () => {
+    const change = find(breaking(abstractClass(""), abstractClass("protected internal abstract void Z();")), { type: "member-added", severity: "error", symbol: "N.C.Z" });
+    expect(change?.description).toContain("derived types stop compiling");
+  });
+
+  it("an internal abstract member of a class nobody can derive from is silent", () => {
+    const sealedByCtor = (body: string) => inClass(`internal C() {}\n${body}`, "public abstract class C");
+    expect(breaking(sealedByCtor(""), sealedByCtor("internal abstract void Z();"))).toEqual([]);
   });
 });
 

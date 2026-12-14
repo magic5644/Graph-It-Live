@@ -110,6 +110,27 @@ export function integerValue(text: string | undefined): bigint | undefined {
   return match[1] ? -value : value;
 }
 
+const REAL_SHAPE = /^([+-]?)([\d_.]+(?:[eE][+-]?\d+)?)([fFdD]?)$/;
+const REAL_NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** `r:f:1` for `1f` and `1.0F`, `r:d:1` for `1d` and `1.0`: the type by suffix and the value as a number; undefined for an integer, `decimal`, or a value that is not finite. */
+function realKey(text: string): string | undefined {
+  const match = REAL_SHAPE.exec(text);
+  if (!match || /(^|[^\d])_|_([^\d]|$)/.test(match[2])) return undefined;
+  const [, sign, body, suffix] = match;
+  const digits = body.replaceAll("_", "");
+  // An integer without a suffix is not a real literal; `1d` and `1e1` are.
+  if (!REAL_NUMBER.test(digits) || (suffix === "" && /^\d+$/.test(digits))) return undefined;
+  const value = Number(`${sign}${digits}`);
+  return Number.isFinite(value) ? `r:${suffix.toLowerCase() || "d"}:${value}` : undefined;
+}
+
+/** The code unit of a character literal (`'a'`, `'\x61'` and `'\u0061'` are one value). */
+function charKey(literal: string): string {
+  const inner = literal.slice(1, -1);
+  return String((inner.startsWith("\\") ? decodeEscape(inner) : inner).codePointAt(0));
+}
+
 const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", "0": "\0", a: "\u0007", b: "\b", f: "\f", v: "\v", "\\": "\\", '"': '"', "'": "'" };
 
 /** The character an escape sequence of a string literal stands for; the sequence itself when it is not one we know. */
@@ -147,9 +168,15 @@ export function valueTexts(ctx: ReadContext, node: Node): { text: string; key: s
     return { text: digest, key: digest };
   }
   const tokens = leafTokens(node).map((token) => token.text);
-  const text = ctx.budget.charge(visibleText(tokens.join(" ")));
-  const number = span <= 40 ? integerValue(tokens.join("")) : undefined;
+  const compact = tokens.join("");
+  // `-1` is one literal for the reader, though the tokens are two.
+  const signed = tokens.length === 2 && (tokens[0] === "-" || tokens[0] === "+");
+  const text = ctx.budget.charge(visibleText(signed ? compact : tokens.join(" ")));
+  const number = span <= 40 ? integerValue(compact) : undefined;
   if (number !== undefined) return { text, key: ctx.budget.charge(`i:${number}`) };
+  const real = span <= 40 ? realKey(compact) : undefined;
+  if (real !== undefined) return { text, key: ctx.budget.charge(real) };
+  if (node.type === "character_literal") return { text: ctx.budget.charge(visibleText(node.text)), key: ctx.budget.charge(`c:${charKey(node.text)}`) };
   const value = stringValue(node);
   if (value === undefined) return { text, key: text };
   // A string literal is shown as written, not as its tokens joined by spaces.

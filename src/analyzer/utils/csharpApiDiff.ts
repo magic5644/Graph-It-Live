@@ -1,27 +1,54 @@
 import path from "node:path";
 import { OutputBudget } from "../languages/csharpLimits";
-import { isNarrowed, isOnSurface, type CSharpApi, type CSharpType } from "./csharpApiModel";
+import { isNarrowed, isOnSurface, scopeParamNames, type CSharpApi, type CSharpType } from "./csharpApiModel";
 import { Changes, type TypeFacts } from "./csharpChanges";
 import { compareConstraints, compareMembers } from "./csharpMemberDiff";
-import { assertSourceSize, readCSharpApi } from "./csharpSignatures";
+import { assertSourceSize, partialNote, readCSharpApi } from "./csharpSignatures";
 import type { SignatureComparisonResult } from "./signatureTypes";
 import { visibleText } from "./skippedFiles";
 
 /** `X` for `N.X<T>`: the name a type is written by without its namespace and type arguments. */
 const simpleName = (text: string): string => text.split("<")[0].split(".").at(-1) as string;
 
-/** `ns.text` for each namespace the file imports, and the text itself: the names a base written as `text` may stand for. */
-const formsOf = (text: string, imports: readonly string[]): Set<string> => new Set([text, ...imports.map((ns) => `${ns}.${text}`)]);
+/** Number of type arguments a type text writes at its top level (`Dictionary<K, List<V>>` is 2). */
+function arityOfText(text: string): number {
+  const open = text.indexOf("<");
+  if (open < 0) return 0;
+  let depth = 0;
+  let arity = 1;
+  for (const char of text.slice(open)) {
+    if (char === "<") depth++;
+    else if (char === ">") depth--;
+    else if (char === "," && depth === 1) arity++;
+  }
+  return arity;
+}
+
+/** `X/0` for `X`, `X/1` for `X<T>`: a type is told from its namesakes of another arity (a `X<T>` of the file does not shadow `X`). */
+const declaredKey = (text: string): string => `${simpleName(text)}/${arityOfText(text)}`;
+
+/** The same for a type key (`N.Outer`1.Inner`2` is `Inner/2`). */
+function declaredKeyOf(key: string): string {
+  const match = /^(.*)`(\d+)$/.exec(key.split(".").at(-1) as string);
+  return match ? `${match[1]}/${match[2]}` : `${key.split(".").at(-1)}/0`;
+}
 
 /** `simple` names `qualified` through an import, unless a type of the file has that simple name (it would shadow the import). */
-const fits = (simple: string, qualified: string, imports: readonly string[], declared: ReadonlySet<string>): boolean =>
-  !declared.has(simpleName(simple)) && formsOf(simple, imports).has(qualified);
+function fits(simple: string, qualified: string, imports: ReadonlySet<string>, declared: ReadonlySet<string>): boolean {
+  if (declared.has(declaredKey(simple))) return false;
+  if (qualified === simple) return true;
+  const cut = qualified.length - simple.length - 1;
+  return cut > 0 && qualified.endsWith(`.${simple}`) && imports.has(qualified.slice(0, cut));
+}
 
 /**
  * A base written simply on one side (`List<int>` with `using System.Collections.Generic;`) and qualified on the other is
  * the same base, when exactly one base of the other side fits. Anything else stays a removal and an addition: no false negative.
+ * Each pair costs one set lookup; the pairs of a file are budgeted, and past it nothing is paired.
  */
-function pairBases(removed: string[], added: string[], { imports, declared }: TypeFacts): { removed: string[]; added: string[] } {
+function pairBases(removed: string[], added: string[], out: Changes): { removed: string[]; added: string[] } {
+  if (!out.spendPairs(removed.length * added.length)) return { removed, added };
+  const { imports, declared } = out.facts;
   const matched = new Set<string>();
   const kept = removed.filter((listed) => {
     const hits = added.filter((other) => !matched.has(other) && (fits(listed, other, imports.old, declared) || fits(other, listed, imports.now, declared)));
@@ -38,7 +65,7 @@ const shown = (text: string, names: readonly string[]): string => text.replaceAl
 /** A base class or interface the type no longer lists breaks its users (conversions, members it brought); a new one does not. */
 function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
   const { display, line } = now;
-  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out.facts);
+  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out);
   if (old.kind === "enum" && now.kind === "enum" && removed.length > 0) {
     const [before, after] = [removed[0], added[0] ?? "(none)"];
     out.add("member-removed", display, line, `Enum ${display}: underlying type changed ${before} -> ${after}`, { oldValue: before, newValue: after });
@@ -48,10 +75,10 @@ function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
     const uncertain = out.facts.uncertain.has(listed);
     // A partial new type may list the base in another part: the removal is then a warning.
     const partial = now.isPartial;
-    const text = `Type ${display} no longer derives from or implements ${shown(listed, old.paramNames)}`;
-    out.add("member-removed", display, line, partial ? `${text} (partial type: it may be listed by another part)` : text, { severity: uncertain || partial ? "warning" : "error", oldValue: shown(listed, old.paramNames) });
+    const text = `Type ${display} no longer derives from or implements ${shown(listed, scopeParamNames(old))}`;
+    out.add("member-removed", display, line, partial ? `${text} (partial type: it may be listed by another part)` : text, { severity: uncertain || partial ? "warning" : "error", oldValue: shown(listed, scopeParamNames(old)) });
   }
-  for (const listed of added) out.info(display, line, `Type ${display} now derives from or implements ${shown(listed, now.paramNames)}`);
+  for (const listed of added) out.info(display, line, `Type ${display} now derives from or implements ${shown(listed, scopeParamNames(now))}`);
 }
 
 /** T2, T4, T8, T9: what changed on a type that stays on the surface. */
@@ -111,12 +138,12 @@ function typeFacts(old: CSharpApi, now: CSharpApi): TypeFacts {
   const valueTypes = new Set<string>();
   const declared = new Set<string>();
   for (const type of [...old.types, ...now.types]) {
-    declared.add(simpleName(type.display));
+    declared.add(declaredKeyOf(type.key));
     if (type.kind !== "struct" && type.kind !== "enum" && type.kind !== "record struct") continue;
     valueTypes.add(type.display);
     valueTypes.add(type.display.slice(type.display.lastIndexOf(".") + 1));
   }
-  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: old.imports, now: now.imports }, declared };
+  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: new Set(old.imports), now: new Set(now.imports) }, declared };
 }
 
 /** C# modules are compared on their declared surface (3.6); the two APIs come back so a symbol filter reuses them. */
@@ -129,6 +156,10 @@ export function compareCSharpModules(filePath: string, oldContent: string, newCo
   const now = readCSharpApi(newContent, filePath, rootDir, "new", budget);
   const out = new Changes(budget, filePath, rootDir, typeFacts(old, now));
   compareCSharpApis(old, now, out);
-  const notes = [...new Set([...old.notes, ...now.notes])];
+  const nowByKey = new Map(now.types.map((type) => [type.key, type]));
+  const partials = new Map<string, string>();
+  for (const type of old.types) if (type.isPartial && (nowByKey.get(type.key)?.isPartial ?? true)) partials.set(type.key, type.display);
+  for (const type of now.types) if (type.isPartial) partials.set(type.key, type.display);
+  const notes = [...new Set([...old.notes, ...now.notes, ...partialNote([...partials.values()]).map((note) => budget.charge(note))])];
   return { results: out.results(notes, visibleText(path.basename(filePath)).slice(0, 512)), old, now };
 }

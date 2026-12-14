@@ -54,12 +54,21 @@ export interface CSharpType {
   constraints: string[][];
   /** Canonical texts of the base class and interfaces (the underlying type of an enum). */
   bases: string[];
-  /** Names of the type parameters in scope (declaring types first): the canonical `!i` of a base is shown by name. */
+  /** Names of the type parameters this type declares; the ones of its declaring types are reached through `outerType`. */
   paramNames: string[];
+  /** The declaring type, for the type parameters in scope. */
+  outerType?: CSharpType;
   /** Declared `partial`: parts may sit in other files, so a removal may be a move. */
   isPartial: boolean;
   members: CSharpMember[];
   line: number;
+}
+
+/** Names of the type parameters in scope (declaring types first): the canonical `!i` of a base is shown by name. */
+export function scopeParamNames(type: CSharpType): string[] {
+  const names: string[] = [];
+  for (let at: CSharpType | undefined = type; at; at = at.outerType) names.unshift(...at.paramNames);
+  return names;
 }
 
 export interface CSharpApi {

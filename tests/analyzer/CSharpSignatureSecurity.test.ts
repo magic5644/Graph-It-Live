@@ -57,7 +57,7 @@ describe("control and format characters never reach an output text raw (12.7)", 
   it("in the name of a partial type and in the note that names it", () => {
     const api = readCSharpApi("public partial class P\u200DQ {}", "A.cs");
     expect(api.types[0].key).toBe(`P${ZWJ}Q`);
-    expect(api.notes).toEqual([`Not compared: partial type P${ZWJ}Q may have parts in other files`]);
+    expect(compare("public partial class P\u200DQ {}", "public partial class P\u200DQ {}")[0].nonBreakingChanges).toEqual([`Not compared: partial type P${ZWJ}Q may have parts in other files`]);
   });
 
   it("in an enum initializer", () => {
@@ -116,11 +116,11 @@ describe("notes and the retry of a refused file draw on the output budget", () =
     return { budget, charged };
   }
 
-  it("the notes of #if regions, partial types and syntax errors are charged", () => {
+  it("the notes of #if regions and syntax errors are charged", () => {
     const { budget, charged } = spied();
     const source = "namespace N;\n#if A\npublic class X {}\n#endif\npublic partial class P { void M() { int x = ; } }";
     const { notes } = readCSharpApi(source, "A.cs", undefined, "new", budget);
-    expect(notes).toHaveLength(3);
+    expect(notes).toHaveLength(2);
     for (const note of notes) expect(charged).toContain(note);
   });
 
