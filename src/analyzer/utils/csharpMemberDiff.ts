@@ -173,11 +173,17 @@ function comparePair(out: Changes, parent: CSharpType, old: CSharpMember, now: C
   if (old.kind === "enum-member") compareEnumValue(out, { symbol, line: now.line, signature: sig }, old, now);
 }
 
-/** Outside code can derive from the type: it is open to derived types and so is a constructor (the implicit one is protected). */
-function isDerivable(type: CSharpType): boolean {
+/** The type and a constructor are open to derived types outside the assembly (the implicit constructor is protected). */
+function opensToDerived(type: CSharpType): boolean {
   const constructors = type.members.filter((member) => member.kind === "constructor");
   return isDerivableOutside(type.mask) && (constructors.length === 0 || constructors.some((member) => isDerivableOutside(member.mask)));
 }
+
+/** An `internal abstract` or `private protected abstract` member: no derived type outside the assembly can implement it (CS0534). */
+const hasInaccessibleAbstract = (type: CSharpType): boolean => type.members.some((member) => member.isAbstract && !isOnSurface(member.mask));
+
+/** Outside code can derive from the type: it is open to derived types, and no member it declares blocks them. */
+const isDerivable = (type: CSharpType): boolean => opensToDerived(type) && !hasInaccessibleAbstract(type);
 
 const isAbstractClass = (type: CSharpType): boolean => (type.kind === "class" || type.kind === "record") && type.isAbstract;
 
@@ -206,8 +212,8 @@ export function compareMembers(out: Changes, old: CSharpType, now: CSharpType): 
   }
   for (const member of added) {
     if (isOnSurface(member.mask)) reportAdded(out, now, member);
-    else if (member.isAbstract && isAbstractClass(now) && isDerivable(now)) {
-      // `internal abstract` or `private protected abstract`: no derived type outside the assembly can implement it (CS0534).
+    else if (member.isAbstract && isAbstractClass(now) && opensToDerived(now) && !hasInaccessibleAbstract(old)) {
+      // Derived types outside the assembly could implement the old members: the new one blocks them (CS0534).
       out.add("member-added", `${now.display}.${member.name}`, member.line, `Member ${signatureOf(member)} added: abstract member not accessible outside the assembly: derived types cannot implement it`, { newValue: signatureOf(member) });
     }
   }

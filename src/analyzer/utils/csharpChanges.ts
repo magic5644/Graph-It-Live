@@ -20,11 +20,11 @@ export interface TypeFacts {
   uncertain: ReadonlySet<string>;
   /** Namespaces each side imports with `using N;`: where a simple base name may come from. */
   imports: { old: ReadonlySet<string>; now: ReadonlySet<string> };
-  /** `Name/arity` of the types either side declares: a simple base with such a name is that type, not an import. */
-  declared: ReadonlySet<string>;
+  /** `Name/arity` of the types either side declares, by declaring type key (`""` for top-level): a simple base with such a name in scope is that type, not an import. */
+  declared: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: new Set(), now: new Set() }, declared: new Set() };
+const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: new Set(), now: new Set() }, declared: new Map() };
 
 /** Collects what a comparison finds, grouped by symbol; every line is charged and counted against the per-file caps. */
 export class Changes {
