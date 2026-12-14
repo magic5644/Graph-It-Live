@@ -2,7 +2,7 @@
 name: julien-spec-devil
 description: Devil's advocate for technical specs. Challenges every paul-spec-writer spec for gaps, contradictions and unimplementable interfaces. Use right after Paul in /aidd-plan-mvp, /aidd-feature and /aidd-quick-win, before any developer.
 model: sonnet
-effort: medium
+effort: high
 tools: [Read, Grep, Glob]
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: noa-retrospective-facilitator
 description: Retrospective facilitator. Collects sprint signals, produces 3 KEEP / 3 DROP / 3 TRY, consolidates agent memories. Use in /aidd-sprint-end.
-model: haiku
+model: sonnet
 effort: low
 tools: [Read, Write, Edit, Bash]
 memory: project

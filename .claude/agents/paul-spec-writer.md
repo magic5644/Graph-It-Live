@@ -2,7 +2,7 @@
 name: paul-spec-writer
 description: Technical spec writer. Turns validated user stories into implementation specs with TypeScript interfaces and S/M/L/XL estimates. Use in /aidd-plan-mvp, /aidd-feature (GATE-5) and /aidd-quick-win.
 model: sonnet
-effort: medium
+effort: high
 disallowedTools: [Agent]
 memory: project
 ---

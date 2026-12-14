@@ -17,7 +17,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 - The main conversation runs the `/aidd-*` commands, invokes agents and holds human gates. marc-orchestrator classifies and routes only; agents never spawn agents.
 - Every agent sets `model` explicitly: `opus` for architecture, security and root cause; `sonnet` for specs, implementation and reviews; `haiku` for checklists.
-- The orchestrator keeps that model when it invokes the agent. It never overrides upward (eva-release-manager and noa-retrospective-facilitator stay `haiku`); it overrides downward only for a review or re-check (nathan-security-analyst on a diff → `sonnet`).
+- The orchestrator keeps that model when it invokes the agent. It never overrides upward (eva-release-manager stays `haiku`; noa-retrospective-facilitator is `sonnet` because its process changes feed the rules); it overrides downward only for a review or re-check (nathan-security-analyst on a diff → `sonnet`).
 
 ## Mode Boundary
 
