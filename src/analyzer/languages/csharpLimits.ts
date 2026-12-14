@@ -19,6 +19,26 @@ export const MAX_PARTS_PER_TYPE = 64;
 export const MAX_CSHARP_SIGNATURE_SOURCE_CHARS = 1_048_576;
 export const MAX_CSHARP_PARAMS_PER_MEMBER = 256;
 export const MAX_CSHARP_TYPE_PARAMS = 64;
+/** Bounds of the C# attribute inventory (#924). */
+/** `using` directives and aliases of one file, all namespace blocks and `global using` included. */
+export const MAX_CSHARP_USINGS_PER_FILE = 256;
+export const MAX_CSHARP_NAMESPACE_BLOCKS = 64;
+/** Distinct `global using` facts of the workspace (not `MAX_CSHARP_IMPORTS`: that is the signature path's per-file count). */
+export const MAX_CSHARP_GLOBAL_USINGS = 2000;
+/** Argument JSON of one file. */
+export const MAX_CSHARP_ATTRIBUTE_ARG_BYTES = 262_144;
+/** One `using` text. */
+export const MAX_CSHARP_USING_CHARS = 256;
+/** A `using` node span, checked before any `.text` read. */
+export const MAX_CSHARP_USING_SPAN = 1024;
+/** An attribute name node span, checked before any `.text` read. */
+export const MAX_CSHARP_NAME_SPAN = 4096;
+export const MAX_CSHARP_NAME_SEGMENTS = 32;
+/** Namespaces and types enclosing an attribute site: chars and segments; never truncated. */
+export const MAX_CSHARP_CONTAINER_CHARS = 1024;
+export const MAX_CSHARP_CONTAINER_SEGMENTS = 64;
+/** Stored `csharp_directives` / `csharp_global` JSON, checked in SQL before it is read. */
+export const MAX_CSHARP_DIRECTIVES_BYTES = 163_840;
 /** Base class and interfaces a type lists. */
 export const MAX_CSHARP_BASES_PER_TYPE = 64;
 /** `using N;` directives of one side: each one is a namespace a simple base name may come from. */

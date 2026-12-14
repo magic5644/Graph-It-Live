@@ -37,7 +37,7 @@ import {
   type StoredMember,
   type StoredRow,
 } from "./decoratorQuery";
-import { DECORATOR_FILE } from "./decoratorTypes";
+import { CSHARP_ATTRIBUTE_FILE, DECORATOR_FILE } from "./decoratorTypes";
 
 export interface CheckedDeclaration {
   file: string;
@@ -375,7 +375,13 @@ export function checkDecoratorsInDb(db: Database, workspaceRoot: string, query: 
   const root = normalizePath(workspaceRoot);
   const target = query.target as "class" | "method";
   const { scope, data } = loadScope(db, root, query.scope, style, true);
-  const workspace: Workspace = { db, root, style, rows: readScope(db, compileFileScope(root, "**"), style).rows };
+  // The check reads TS/JS only (#925 reads C#): never a pass that skipped C# classes.
+  const csharpFiles = data.files.filter((file) => CSHARP_ATTRIBUTE_FILE.test(file.path)).length;
+  if (csharpFiles > 0) {
+    throw new Error(`The decorator check does not read C# files yet (${csharpFiles} in ${scope.label}); narrow ${style.option("scope")} to TS/JS files, or list C# attributes without ${style.option("require")}.`);
+  }
+  const workspaceRows = readScope(db, compileFileScope(root, "**"), style).rows.filter((row) => DECORATOR_FILE.test(row.path));
+  const workspace: Workspace = { db, root, style, rows: workspaceRows };
   const { requireModule, classModule } = validateNames(workspace, data.rows, query);
 
   const incompleteFiles = uncheckableFiles(data.files);

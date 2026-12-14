@@ -23,6 +23,8 @@ import { MAX_CALLGRAPH_BYTES, readCacheFile, refusalMessage, refusalOf } from ".
 import { getLogger } from "../../shared/logger";
 import { SpiderError, SpiderErrorCode } from "../types";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
+import { resolveCsharpAttributeIdentitiesInDb, type ResolveStats } from "./csharpAttributeResolve";
+import { markAllDirty, markFileDirty } from "./csharpResolveState";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
 
@@ -127,8 +129,10 @@ CREATE TABLE IF NOT EXISTS file_index (
     lang          TEXT     NOT NULL,
     last_modified INTEGER  NOT NULL,
     indexed_at    INTEGER  NOT NULL,
-    parse_error   TEXT,               -- TS/JS: why decorators are incomplete (incompleteFiles)
+    parse_error   TEXT,               -- TS/JS and C#: why decorators are incomplete (incompleteFiles)
     index_error   TEXT,               -- marker row: why the file is not indexed (notIndexedFiles)
+    csharp_directives TEXT,           -- C#: using directives per namespace level (JSON blocks); NULL for other languages and C# files with no attribute
+    csharp_global     TEXT,           -- C#: global using facts and the notRead marker (JSON); NULL when the file has neither
     PRIMARY KEY (path)
 );
 
@@ -156,6 +160,8 @@ CREATE TABLE IF NOT EXISTS nodes (
 CREATE INDEX IF NOT EXISTS idx_nodes_path   ON nodes(path);
 CREATE INDEX IF NOT EXISTS idx_nodes_folder ON nodes(folder);
 CREATE INDEX IF NOT EXISTS idx_nodes_type   ON nodes(type);
+-- Partial: the candidate classes of a C# attribute name (sql.js runs no ANALYZE, the query names it with INDEXED BY).
+CREATE INDEX IF NOT EXISTS idx_nodes_csharp_class ON nodes(name) WHERE lang = 'csharp' AND type = 'class';
 
 CREATE TABLE IF NOT EXISTS edges (
     source_id     TEXT     NOT NULL,
@@ -184,7 +190,8 @@ CREATE TABLE IF NOT EXISTS decorator_applications (
     path              TEXT    NOT NULL,
     ordinal           INTEGER NOT NULL,
     target            TEXT    NOT NULL
-                      CHECK (target IN ('class','method','property','accessor','parameter','other')),
+                      CHECK (target IN ('class','method','property','accessor','parameter','other',
+                                        'field','event','return','assembly','module')),
     declaration       TEXT,
     class_name        TEXT,
     is_static         INTEGER NOT NULL DEFAULT 0,
@@ -199,6 +206,9 @@ CREATE TABLE IF NOT EXISTS decorator_applications (
     specifier         TEXT,
     via               TEXT,
     identity_reason   TEXT,
+    resolved_type     TEXT,              -- C#: full type name when proved
+    lookup_block      INTEGER,           -- C#: index into file_index.csharp_directives blocks
+    lookup_container  TEXT,              -- C#: namespaces and types enclosing the attribute site
     arguments         TEXT    NOT NULL DEFAULT '[]',
     argument_count    INTEGER,           -- real count when the arguments list was cut
     capped            INTEGER NOT NULL DEFAULT 0,
@@ -258,8 +268,9 @@ CREATE TABLE IF NOT EXISTS metadata (
  *      but to a same-file declaration; a bare name never resolves to a Vue SFC component node.
  * v22: TS/JS decorator applications and parse/index errors are stored per file (#414).
  * v23: TS/JS class and method declarations are stored per file for the decorator check (#868).
+ * v24: C# attribute applications are stored per file with their using directives; identities are resolved after each pass (#924).
  */
-const CURRENT_SCHEMA_VERSION = 23;
+const CURRENT_SCHEMA_VERSION = 24;
 
 /**
  * Optional FTS5 schema for fast symbol name search.
@@ -448,6 +459,8 @@ export class CallGraphIndexer {
     if (oldRows[0]) {
       for (const r of oldRows[0].values) oldNodeIds.add(r[0] as string);
     }
+    // C#: what the identity pass depends on, read before the rows are replaced (#924).
+    const before = lang === "csharp" ? this.csharpFileState(filePath) : null;
 
     // Delete only OUTGOING edges (source is in this file).
     // Incoming edges (from other files targeting nodes in this file) are preserved
@@ -462,10 +475,11 @@ export class CallGraphIndexer {
 
     // Upsert file_index record.
     // INSERT OR REPLACE triggers FK CASCADE which deletes all nodes and decorator rows for this file.
+    const { directives, globalFacts } = csharpFactsJson(decorators);
     db.run(
-      `INSERT OR REPLACE INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error)
-       VALUES (?, ?, ?, ?, ?, NULL)`,
-      [filePath, lang, mtime, now, decorators?.parseError ?? null],
+      `INSERT OR REPLACE INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error, csharp_directives, csharp_global)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+      [filePath, lang, mtime, now, decorators?.parseError ?? null, directives, globalFacts],
     );
 
     // Insert all nodes (old nodes were cascade-deleted by file_index upsert)
@@ -521,6 +535,32 @@ export class CallGraphIndexer {
       this.writeDecorators(filePath, decorators.applications);
       this.writeMembers(filePath, decorators.members);
     }
+    if (before) this.markCsharpFileChange(filePath, before, nodes, globalFacts, decorators?.applications.some((row) => row.lookup !== undefined) === true);
+  }
+
+  /** What a C# file contributes to other files' identities: its marker, its class set and its `global using` facts. */
+  private csharpFileState(filePath: string): { marker: string | null; classes: string; global: string | null } {
+    const db = this.getDb();
+    const file = db.exec("SELECT index_error, csharp_global FROM file_index WHERE path = ?", [filePath])[0]?.values[0];
+    const rows = db.exec("SELECT name, owner FROM nodes WHERE path = ? AND type = 'class'", [filePath])[0]?.values ?? [];
+    return { marker: (file?.[0] as string | null | undefined) ?? null, classes: classSetOf(rows.map(([name, owner]) => `${String(name)}|${String(owner)}`)), global: (file?.[1] as string | null | undefined) ?? null };
+  }
+
+  /**
+   * Tells the identity pass what changed: every C# row when the file's class set, `global using` facts or marker
+   * state changed (a class appeared, a directive moved), else only this file's rows. A file that fails the same way on
+   * every pass changes nothing.
+   */
+  private markCsharpFileChange(
+    filePath: string,
+    before: { marker: string | null; classes: string; global: string | null },
+    nodes: readonly CallGraphNode[],
+    globalFacts: string | null,
+    hasRows: boolean,
+  ): void {
+    const classes = classSetOf(nodes.filter((node) => node.type === "class").map((node) => `${node.name}|${node.owner ?? ""}`));
+    if (before.marker !== null || before.classes !== classes || before.global !== globalFacts) markAllDirty(this.getDb());
+    else if (hasRows) markFileDirty(this.getDb(), filePath);
   }
 
   private writeMembers(filePath: string, members: readonly ClassMemberRow[]): void {
@@ -544,8 +584,9 @@ export class CallGraphIndexer {
       `INSERT INTO decorator_applications
          (path, ordinal, target, declaration, class_name, is_static, visibility, spelled, is_call,
           identity_kind, identity_name, identity_module, module_is_package, imported_from, specifier, via,
-          identity_reason, arguments, argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          identity_reason, arguments, argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col,
+          resolved_type, lookup_block, lookup_container)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     try {
       for (const row of applications) {
@@ -556,6 +597,7 @@ export class CallGraphIndexer {
           identity.importedFrom, identity.specifier, identity.via.length > 0 ? JSON.stringify(identity.via) : null,
           identity.reason, JSON.stringify(row.arguments), row.argumentsTruncated ? row.argumentCount ?? null : null,
           Number(row.capped === true), row.decoratorLine, row.decoratorCol, row.declarationLine, row.declarationCol,
+          identity.resolvedType ?? null, row.lookup?.block ?? null, row.lookup?.container ?? null,
         ]);
       }
     } finally {
@@ -569,7 +611,9 @@ export class CallGraphIndexer {
    */
   markNotIndexed(filePath: string, lang: SupportedLang, reason: IndexErrorReason): void {
     this.inFileSavepoint(() => {
-      this.invalidateFile(filePath);
+      // A C# file that fails the same way on every pass changes nothing; any other marker change shifts the unread count.
+      if (lang === "csharp" && this.csharpFileState(filePath).marker !== reason) markAllDirty(this.getDb());
+      this.removeFile(filePath);
       this.getDb().run(
         `INSERT INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error)
          VALUES (?, ?, -1, ?, NULL, ?)`,
@@ -602,7 +646,7 @@ export class CallGraphIndexer {
       const chunk = changed.slice(start, start + DEPENDENT_CHUNK);
       const marks = chunk.map(() => "?").join(",");
       add(db.exec(
-        `SELECT DISTINCT path FROM decorator_applications WHERE imported_from IN (${marks}) OR identity_module IN (${marks})`,
+        `SELECT DISTINCT path FROM decorator_applications WHERE (imported_from IN (${marks}) OR identity_module IN (${marks})) AND path NOT LIKE '%.cs'`,
         [...chunk, ...chunk],
       )[0]?.values ?? []);
     }
@@ -614,7 +658,7 @@ export class CallGraphIndexer {
   }
 
   private rowsReadingBarrels(changed: ReadonlySet<string>): SqlValue[][] {
-    const rows = this.getDb().exec("SELECT DISTINCT path, via FROM decorator_applications WHERE via IS NOT NULL")[0]?.values ?? [];
+    const rows = this.getDb().exec("SELECT DISTINCT path, via FROM decorator_applications WHERE via IS NOT NULL AND path NOT LIKE '%.cs'")[0]?.values ?? [];
     return rows.filter(([, via]) => {
       try {
         const barrels: unknown = JSON.parse(String(via));
@@ -631,7 +675,7 @@ export class CallGraphIndexer {
       return stem === "index" ? [stem, path.posix.basename(path.posix.dirname(file))] : [stem];
     }));
     const rows = this.getDb().exec(
-      "SELECT DISTINCT path, specifier FROM decorator_applications WHERE identity_kind = 'unresolved' AND specifier IS NOT NULL",
+      "SELECT DISTINCT path, specifier FROM decorator_applications WHERE identity_kind = 'unresolved' AND specifier IS NOT NULL AND path NOT LIKE '%.cs'",
     )[0]?.values ?? [];
     return rows.filter(([, specifier]) => {
       const last = String(specifier).split("/").pop() ?? "";
@@ -657,6 +701,14 @@ export class CallGraphIndexer {
    * @param filePath - Normalized absolute file path
    */
   invalidateFile(filePath: string): void {
+    const db = this.getDb();
+    const state = db.exec("SELECT lang FROM file_index WHERE path = ?", [filePath])[0]?.values[0]?.[0] === "csharp" ? this.csharpFileState(filePath) : null;
+    if (state && (state.marker !== null || state.classes !== "" || state.global !== null)) markAllDirty(db);
+    this.removeFile(filePath);
+  }
+
+  /** Removes the file's nodes, edges and `file_index` row; the identity pass is told by the callers. */
+  private removeFile(filePath: string): void {
     const db = this.getDb();
     // Manually remove edges before nodes (no FK CASCADE on edges table)
     db.run(
@@ -716,6 +768,8 @@ export class CallGraphIndexer {
    */
   resolveExternalEdges(): { before: number; resolved: number; deleted: number } {
     const db = this.getDb();
+    // First, before the `before === 0` return below: edges and cycles are resolved whatever the identity pass does (#924).
+    this.resolveCsharpAttributeIdentities();
     const first = this.resolveImportedEdges();
     const second = this.resolveQualifiedEdges();
     const imports = { before: first.before + second.before, resolved: first.resolved + second.resolved, deleted: first.deleted + second.deleted };
@@ -794,6 +848,24 @@ export class CallGraphIndexer {
     this.recomputeCycles();
     const deleted = before - resolved;
     return { before: before + imports.before, resolved: resolved + imports.resolved, deleted: deleted + imports.deleted };
+  }
+
+  /**
+   * Resolves the identities of C# attribute rows the dirty state names (a clean pass reads one key). It never throws:
+   * on a failure the state stays `all`, a fixed word is logged, and the call edges and cycles still resolve.
+   */
+  resolveCsharpAttributeIdentities(): ResolveStats | null {
+    try {
+      return resolveCsharpAttributeIdentitiesInDb(this.getDb());
+    } catch {
+      log.warn("C# attribute identities could not be resolved; the next pass retries");
+      try {
+        this.getDb().run("INSERT OR REPLACE INTO metadata (key, value) VALUES ('csharp_resolve', ?)", [JSON.stringify({ all: true, pending: [] })]);
+      } catch {
+        // The database itself is unusable: the caller's next statement reports it.
+      }
+      return null;
+    }
   }
 
   private resolveImportedEdges(): { before: number; resolved: number; deleted: number } {
@@ -1150,6 +1222,20 @@ interface SchemaReference {
 }
 
 let schemaReference: SchemaReference | null = null;
+
+/** The C# directive facts of a file as the JSON its `file_index` columns hold; NULL when it has none. */
+function csharpFactsJson(decorators: FileDecorators | null): { directives: string | null; globalFacts: string | null } {
+  const csharp = decorators?.csharp;
+  return {
+    directives: csharp && csharp.blocks.length > 0 ? JSON.stringify({ blocks: csharp.blocks }) : null,
+    globalFacts: csharp?.global ? JSON.stringify(csharp.global) : null,
+  };
+}
+
+/** The class set of a file as one comparable string: sorted `name|owner` lines. */
+function classSetOf(entries: readonly string[]): string {
+  return entries.toSorted((a, b) => a.localeCompare(b)).join("\n");
+}
 
 /** Paths per `IN (…)` list of getDecoratorDependentFiles: two lists per query stay under 999 variables. */
 const DEPENDENT_CHUNK = 400;

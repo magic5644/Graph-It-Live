@@ -2,6 +2,7 @@ import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Node as TreeNode, Tree } from "web-tree-sitter";
+import { namespaceName } from "../languages/csharpSyntax";
 import { parentOf } from "./parentOf";
 import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
@@ -81,7 +82,8 @@ const TYPE_NAME = /^[A-Z]/;
 const CSHARP_NAMESPACES = new Set(["namespace_declaration", "file_scoped_namespace_declaration"]);
 const CSHARP_CONTAINERS = new Set([...CSHARP_NAMESPACES, "class_declaration", "struct_declaration", "record_declaration", "record_struct_declaration", "interface_declaration"]);
 
-const CSHARP_CONTAINER_KIND: ScopeKind = { types: CSHARP_CONTAINERS };
+/** Namespaces and types that enclose a declaration; the site container of a C# attribute (#924) is read through the same kind. */
+export const CSHARP_CONTAINER_KIND: ScopeKind = { types: CSHARP_CONTAINERS };
 const RUST_FUNCTION: ScopeKind = { types: new Set(["function_item"]) };
 const RUST_USE_LIST: ScopeKind = { types: new Set(["scoped_use_list"]) };
 
@@ -94,7 +96,7 @@ export function csharpContainer(declaration: TreeNode): string {
   let fileScoped = false;
   const add = (container: TreeNode | undefined) => {
     fileScoped ||= container?.type === "file_scoped_namespace_declaration";
-    const name = container?.childForFieldName("name")?.text.replaceAll(/\s/g, "");
+    const name = container ? containerName(container) : "";
     if (name) names.unshift(name);
   };
   for (let up = nearestScope(declaration, CSHARP_CONTAINER_KIND); up; up = nearestScope(up, CSHARP_CONTAINER_KIND)) add(up);
@@ -102,11 +104,28 @@ export function csharpContainer(declaration: TreeNode): string {
   return names.join(".");
 }
 
+/** The name a container declares, from its identifier leaves: a comment or whitespace written inside a dotted namespace name never reaches `nodes.owner`. */
+function containerName(container: TreeNode): string {
+  if (CSHARP_NAMESPACES.has(container.type)) return namespaceName(container);
+  return container.childForFieldName("name")?.text ?? "";
+}
+
 /** The file-scoped namespace at the top of a file, read once per tree (each read lists the file's top-level nodes). */
 const fileScopedNamespaces = new WeakMap<Tree, TreeNode | undefined>();
 function fileScopedNamespace(tree: Tree): TreeNode | undefined {
   if (!fileScopedNamespaces.has(tree)) fileScopedNamespaces.set(tree, tree.rootNode.namedChildren.find(child => child.type === "file_scoped_namespace_declaration"));
   return fileScopedNamespaces.get(tree);
+}
+
+/** The `using` directives of a C# tree, listed once per tree: the alias reader and the attribute fact builder share one walk (#924). */
+const usingNodes = new WeakMap<Tree, TreeNode[]>();
+export function csharpUsingNodes(root: TreeNode): readonly TreeNode[] {
+  let nodes = usingNodes.get(root.tree);
+  if (!nodes) {
+    nodes = root.descendantsOfType("using_directive");
+    usingNodes.set(root.tree, nodes);
+  }
+  return nodes;
 }
 
 /** What a C# `using` alias binds: the type name and the containers that may declare it. */
@@ -118,7 +137,7 @@ interface CsharpAlias { name: string; owners: string[] }
  */
 function csharpUsingAliases(root: TreeNode): Map<string, CsharpAlias> {
   const aliases = new Map<string, CsharpAlias>();
-  for (const using of root.descendantsOfType("using_directive")) {
+  for (const using of csharpUsingNodes(root)) {
     const alias = using.childForFieldName("name");
     const type = using.namedChildren.findLast(child => child.id !== alias?.id);
     const original = type?.type === "qualified_name" || type?.type === "alias_qualified_name" ? type.lastNamedChild : type;

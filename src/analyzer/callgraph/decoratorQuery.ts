@@ -8,9 +8,12 @@ import path from "node:path";
 import type { Database, SqlValue } from "sql.js";
 import { compileFileScope, type CompiledFileScope } from "@/analyzer/graph-context/FileScopeMatcher";
 import { closestNames } from "@/analyzer/utils/SymbolLookup";
+import { MAX_CSHARP_CONTAINER_CHARS } from "@/analyzer/languages/csharpLimits";
+import { csharpAttributeLastSegment, csharpAttributeName, csharpAttributeQualifier } from "@/analyzer/languages/csharpSyntax";
 import { normalizePath } from "@/shared/path";
 import { toWorkspaceRelativePath, validateWorkspacePath } from "@/shared/pathSecurity";
 import {
+  CSHARP_ATTRIBUTE_FILE,
   DECORATOR_FILE,
   DECORATOR_TARGETS,
   IDENTITY_KINDS,
@@ -60,7 +63,7 @@ export interface DecoratorApplicationView {
   className: string | null;
   static: boolean;
   visibility: string | null;
-  identity: Omit<DecoratorIdentity, "moduleIsPackage"> & { spelledAs: string; module: string | null };
+  identity: Omit<DecoratorIdentity, "moduleIsPackage" | "resolvedType"> & { spelledAs: string; module: string | null; resolvedType?: string };
   arguments: DecoratorArgument[];
   argumentsTruncated?: true;
   argumentCount?: number;
@@ -103,6 +106,8 @@ export function escapeInvisible(value: string): string {
 // ---------------------------------------------------------------------------
 
 export interface StoredRow {
+  /** Rows of one page read their `arguments` by this id (the light read leaves the column out). */
+  rowid: number;
   path: string;
   target: DecoratorTarget;
   declaration: string | null;
@@ -119,6 +124,11 @@ export interface StoredRow {
   specifier: string | null;
   via: string | null;
   reason: string | null;
+  /** C#: the full type name the workspace proves. */
+  resolvedType: string | null;
+  /** C# row whose stored lookup columns are not what this schema writes (a foreign cache): shown `unresolved`. */
+  unreadable: boolean;
+  /** Empty until `loadArguments` reads the page's rows. */
   arguments: string;
   argumentCount: number | null;
   capped: boolean;
@@ -128,32 +138,61 @@ export interface StoredRow {
   declarationCol: number | null;
 }
 
-const ROW_COLUMNS = `path, target, declaration, class_name, is_static, visibility, spelled, is_call, identity_kind,
-  identity_name, identity_module, module_is_package, imported_from, specifier, via, identity_reason, arguments,
-  argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col`;
+/** `arguments` is left out: it is the one large column, read for the rows of a page only (`loadArguments`). */
+const ROW_COLUMNS = `rowid, path, target, declaration, class_name, is_static, visibility, spelled, is_call, identity_kind,
+  identity_name, identity_module, module_is_package, imported_from, specifier, via, identity_reason,
+  argument_count, capped, decorator_line, decorator_col, declaration_line, declaration_col,
+  resolved_type, lookup_block, lookup_container`;
+export const UNREADABLE_LOOKUP = "using directives unreadable; rebuild the index";
 
 const text = (value: SqlValue): string | null => (typeof value === "string" ? value : null);
 const integer = (value: SqlValue): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
 
+/** C# lookup columns this schema writes: a string type or none, an integer block, a container within its cap. */
+function lookupReadable(resolvedType: SqlValue, block: SqlValue, container: SqlValue): boolean {
+  if (resolvedType !== null && typeof resolvedType !== "string") return false;
+  if (block !== null && integer(block) === null) return false;
+  return container === null || (typeof container === "string" && container.length <= MAX_CSHARP_CONTAINER_CHARS);
+}
+
 /** A stored row, or null when it does not hold what this schema writes (rows from a foreign cache). */
 function toStoredRow(values: SqlValue[]): StoredRow | null {
-  const [filePath, target, declaration, className, isStatic, visibility, spelled, isCall, kind] = values;
-  const [name, module, moduleIsPackage, importedFrom, specifier, via, reason, args, argumentCount, capped] = values.slice(9);
-  const [decoratorLine, decoratorCol, declarationLine, declarationCol] = values.slice(19);
-  if (typeof filePath !== "string" || typeof spelled !== "string") return null;
+  const [rowid, filePath, target, declaration, className, isStatic, visibility, spelled, isCall, kind] = values;
+  const [name, module, moduleIsPackage, importedFrom, specifier, via, reason, argumentCount, capped] = values.slice(10);
+  const [decoratorLine, decoratorCol, declarationLine, declarationCol, resolvedType, lookupBlock, lookupContainer] = values.slice(19);
+  if (typeof filePath !== "string" || typeof spelled !== "string" || typeof rowid !== "number") return null;
   if (!DECORATOR_TARGETS.includes(target as DecoratorTarget) || !IDENTITY_KINDS.includes(kind as IdentityKind)) return null;
   const line = integer(decoratorLine);
   const column = integer(decoratorCol);
   if (line === null || column === null) return null;
+  const readable = lookupReadable(resolvedType, lookupBlock, lookupContainer);
   return {
-    path: filePath, target: target as DecoratorTarget, declaration: text(declaration), className: text(className),
-    isStatic: isStatic === 1, visibility: text(visibility), spelled, isCall: isCall === 1, kind: kind as IdentityKind,
+    rowid, path: filePath, target: target as DecoratorTarget, declaration: text(declaration), className: text(className),
+    isStatic: isStatic === 1, visibility: text(visibility), spelled, isCall: isCall === 1, kind: readable ? kind as IdentityKind : "unresolved",
     name: text(name), module: text(module), moduleIsPackage: moduleIsPackage === 1, importedFrom: text(importedFrom),
-    specifier: text(specifier), via: text(via), reason: text(reason), arguments: text(args) ?? "[]",
+    specifier: text(specifier), via: text(via), reason: readable ? text(reason) : UNREADABLE_LOOKUP,
+    resolvedType: readable ? text(resolvedType) : null, unreadable: !readable, arguments: "",
     argumentCount: integer(argumentCount), capped: capped === 1, decoratorLine: line, decoratorCol: column,
     declarationLine: integer(declarationLine), declarationCol: integer(declarationCol),
   };
 }
+
+/** Reads the `arguments` column of `rows` (the rows of one page), in chunks, by rowid. */
+export function loadArguments(db: Database, rows: readonly StoredRow[]): void {
+  const byRowid = new Map(rows.map((row) => [row.rowid, row]));
+  const ids = [...byRowid.keys()];
+  for (let start = 0; start < ids.length; start += ARGUMENT_CHUNK) {
+    const chunk = ids.slice(start, start + ARGUMENT_CHUNK);
+    const values = db.exec(`SELECT rowid, arguments FROM decorator_applications WHERE rowid IN (${chunk.map(() => "?").join(",")})`, chunk)[0]?.values ?? [];
+    for (const [rowid, stored] of values) {
+      const row = byRowid.get(rowid as number);
+      if (row) row.arguments = text(stored) ?? "[]";
+    }
+  }
+}
+
+/** Row ids per `IN (...)` list of `loadArguments`. */
+const ARGUMENT_CHUNK = 400;
 
 export interface IndexedFile {
   path: string;
@@ -351,7 +390,32 @@ export function shownModule(value: string | null, isPackage: boolean, workspaceR
   return toWorkspaceRelativePath(value, workspaceRoot);
 }
 
+export function isCsharpRow(row: Pick<StoredRow, "path">): boolean {
+  return CSHARP_ATTRIBUTE_FILE.test(row.path);
+}
+
+/**
+ * C# rows: the row's name, the input's last segment as written (`@FooAttribute` rows are found by `FooAttribute`), or the
+ * alias a row is spelled with all match; a qualified input also needs the proved type to sit under that qualifier.
+ */
+function matchesCsharpName(row: StoredRow, decorator: string): boolean {
+  const { name } = csharpAttributeName(decorator);
+  const matched = row.name === name || row.name === csharpAttributeLastSegment(decorator) || csharpAttributeName(row.spelled).name === name;
+  return matched && qualifierHolds(row, decorator);
+}
+
+/** `Ns.Foo` does not list `Other.Foo`: the qualifier ends the type's namespace on a `.` boundary (`global::` pins it); unproved rows stay. */
+function qualifierHolds(row: StoredRow, decorator: string): boolean {
+  const input = csharpAttributeQualifier(decorator);
+  if (input === null || row.resolvedType === null) return true;
+  // An alias-qualified query (`M.Foo` for `[M.Foo]`) names the row's own qualifier: nothing to compare with the type.
+  if (csharpAttributeQualifier(row.spelled)?.qualifier === input.qualifier) return true;
+  const typeQualifier = row.resolvedType.slice(0, Math.max(0, row.resolvedType.lastIndexOf(".")));
+  return input.rooted ? typeQualifier === input.qualifier : typeQualifier === input.qualifier || typeQualifier.endsWith(`.${input.qualifier}`);
+}
+
 function matchesName(row: StoredRow, decorator: string): boolean {
+  if (isCsharpRow(row)) return matchesCsharpName(row, decorator);
   if (row.name === decorator) return true;
   return (row.kind === "global" || row.kind === "unresolved") && row.spelled === decorator;
 }
@@ -367,8 +431,9 @@ interface Filters {
   target?: "class" | "method";
 }
 
-function isListed(row: StoredRow): boolean {
-  return row.target === "class" || row.target === "method";
+/** TS/JS: class and method decorators; C#: every attribute (the stories ask properties, fields, parameters, returns, assemblies). */
+export function isListed(row: StoredRow): boolean {
+  return isCsharpRow(row) || row.target === "class" || row.target === "method";
 }
 
 function applyFilters(rows: StoredRow[], filters: Filters, workspaceRoot: string): StoredRow[] {
@@ -410,10 +475,15 @@ export function fileList(entries: { path: string; reason: string }[], workspaceR
   return { count: shown.length, first: shown.slice(0, LISTED_FILES) };
 }
 
+/** Files whose decorators or attributes are listed. */
+export function isSourceFile(filePath: string): boolean {
+  return DECORATOR_FILE.test(filePath) || CSHARP_ATTRIBUTE_FILE.test(filePath);
+}
+
 export function skippedFiles(files: IndexedFile[]): FindDecoratorsResult["skippedFiles"] {
   const byExtension = new Map<string, number>();
   for (const { path: filePath } of files) {
-    if (DECORATOR_FILE.test(filePath)) continue;
+    if (isSourceFile(filePath)) continue;
     const extension = path.posix.extname(filePath).toLowerCase() || "(none)";
     byExtension.set(extension, (byExtension.get(extension) ?? 0) + 1);
   }
@@ -455,13 +525,19 @@ function escapeValue(stored: unknown, depth = 0): DecoratorValue {
   if (typeof inner.identifier === "string" && Object.keys(inner).length === 1) {
     return { status: "resolved", value: { identifier: escapeInvisible(inner.identifier) } };
   }
+  if (typeof inner.type === "string" && Object.keys(inner).length === 1) {
+    return { status: "resolved", value: { type: escapeInvisible(inner.type) } };
+  }
   const entries = Object.entries(inner).map(([key, item]) => [escapeInvisible(key), escapeValue(item, depth + 1)] as const);
   return { status, value: Object.fromEntries(entries) };
 }
 
 function escapeArgument(stored: unknown): DecoratorArgument {
   if (!isRecord(stored) || typeof stored.text !== "string") throw new UnreadableValue();
-  const textFields = { text: escapeInvisible(stored.text), ...(stored.textTruncated === true ? { textTruncated: true as const } : {}) };
+  const named = typeof stored.name === "string" && (stored.nameKind === "property" || stored.nameKind === "parameter")
+    ? { name: escapeInvisible(stored.name), nameKind: stored.nameKind as "property" | "parameter" }
+    : {};
+  const textFields = { text: escapeInvisible(stored.text), ...(stored.textTruncated === true ? { textTruncated: true as const } : {}), ...named };
   if (stored.valueTruncated === true) return { status: "partial", valueTruncated: true, ...textFields };
   // A top-level unresolved argument's text is the argument text itself.
   return { ...escapeValue(stored), ...textFields };
@@ -490,6 +566,26 @@ function parseVia(stored: string | null, workspaceRoot: string): string[] {
   }
 }
 
+/**
+ * The reason as shown. A C# row that came through another file's `global using` names that file, workspace-relative
+ * (`[external:<basename>]` outside the root): the database holds no composed text and no absolute path in a message.
+ */
+function shownReason(row: StoredRow, workspaceRoot: string): string | null {
+  if (row.reason === null || !isCsharpRow(row) || !row.reason.startsWith("found through")) return escapeOptional(row.reason);
+  const stored = row.via === null ? null : firstStoredVia(row.via);
+  return escapeInvisible(stored === null ? row.reason : `${row.reason}; global using in "${toWorkspaceRelativePath(stored, workspaceRoot)}"`);
+}
+
+function firstStoredVia(stored: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    const first = Array.isArray(parsed) ? parsed[0] : undefined;
+    return typeof first === "string" ? first : null;
+  } catch {
+    return null;
+  }
+}
+
 function toView(row: StoredRow, workspaceRoot: string): DecoratorApplicationView {
   return {
     file: escapeInvisible(toWorkspaceRelativePath(row.path, workspaceRoot)),
@@ -508,7 +604,8 @@ function toView(row: StoredRow, workspaceRoot: string): DecoratorApplicationView
       importedFrom: escapeOptional(shownModule(row.importedFrom, row.moduleIsPackage, workspaceRoot)),
       specifier: escapeOptional(row.specifier),
       via: parseVia(row.via, workspaceRoot),
-      reason: escapeOptional(row.reason),
+      reason: shownReason(row, workspaceRoot),
+      ...(row.resolvedType === null ? {} : { resolvedType: escapeInvisible(row.resolvedType) }),
     },
     arguments: parseArguments(row.arguments),
     ...(row.argumentCount === null ? {} : { argumentsTruncated: true as const, argumentCount: row.argumentCount }),
@@ -559,8 +656,17 @@ export function closestDecorators(rows: StoredRow[], decorator: string): string 
   return ` Closest names found: ${listed.join(", ")}.`;
 }
 
+/** `(searched "Authorize")`: what a C# name was normalized to, when that differs from what was typed and the scope holds C#. */
+function searchedNote(data: ScopeData, decorator: string): string {
+  if (!data.files.some((file) => CSHARP_ATTRIBUTE_FILE.test(file.path))) return "";
+  const normalized = csharpAttributeName(decorator).name;
+  return normalized === decorator ? "" : ` (searched "${escapeInvisible(normalized)}")`;
+}
+
 function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: ResolvedScope, style: QueryStyle, workspaceRoot: string): Error {
-  const indexed = data.files.filter((file) => file.indexError === null && DECORATOR_FILE.test(file.path)).length;
+  const indexed = data.files.filter((file) => file.indexError === null && isSourceFile(file.path)).length;
+  const incompleteCount = data.files.filter((file) => file.parseError !== null && isSourceFile(file.path)).length;
+  const incomplete = incompleteCount > 0 ? `, ${plural(incompleteCount, "file")} incomplete (see incompleteFiles)` : "";
   const inScope = `in ${scope.label}`;
   if (query.decorator === undefined) {
     const withoutTarget = query.target === undefined ? 0 : applyFilters(data.rows, {}, workspaceRoot).filter(isListed).length;
@@ -568,7 +674,7 @@ function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: Resolve
     const targetNote = withoutTarget > 0 ? ` ${plural(withoutTarget, "application")} without ${style.option("target")}.` : "";
     return new Error(`No decorator application found ${inScope} (${plural(indexed, "file")} indexed, ${parseErrors} with parse errors).${targetNote}${unsupportedNote(unsupportedCounts(data.rows))}`);
   }
-  const decorator = escapeInvisible(query.decorator);
+  const decorator = `"${escapeInvisible(query.decorator)}"${searchedNote(data, query.decorator)}`;
   const byName = applyFilters(data.rows, { decorator: query.decorator }, workspaceRoot).filter(isListed);
   if (byName.length > 0) {
     const filters = [
@@ -579,12 +685,12 @@ function emptyResultError(data: ScopeData, query: DecoratorQuery, scope: Resolve
       query.module === undefined ? null : [applyFilters(data.rows, { ...query, module: undefined }, workspaceRoot).filter(isListed).length, "module"] as const,
       query.target === undefined ? null : [applyFilters(data.rows, { ...query, target: undefined }, workspaceRoot).filter(isListed).length, "target"] as const,
     ].flatMap((entry) => (entry ? [`${plural(entry[0], "application")} without ${style.option(entry[1])}`] : []));
-    return new Error(`No application of decorator "${decorator}"${filters} ${inScope}; ${without.join(", ")}.`);
+    return new Error(`No application of decorator ${decorator}${filters} ${inScope}; ${without.join(", ")}${incomplete}.`);
   }
   const unsupported = unsupportedNote(unsupportedCounts(applyFilters(data.rows, { decorator: query.decorator }, workspaceRoot)));
   const closest = closestDecorators(data.rows.filter(isListed), query.decorator);
   const next = style.next(`without ${style.option("decorator")}`);
-  return new Error(`No application of decorator "${decorator}" ${inScope} (${plural(indexed, "file")} indexed).${unsupported}${closest} Next: run ${next} to list all.`);
+  return new Error(`No application of decorator ${decorator} ${inScope} (${plural(indexed, "file")} indexed${incomplete}).${unsupported}${closest} Next: run ${next} to list all.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -619,7 +725,10 @@ export function findDecoratorsInDb(db: Database, workspaceRoot: string, query: D
   if (offset >= listed.length) {
     throw new Error(`Offset ${offset} is beyond the ${plural(listed.length, "application")}; use ${style.option("offset")} 0 to ${listed.length - 1}.`);
   }
-  const applications = pageOf(listed, offset, query.limit ?? DEFAULT_DECORATOR_LIMIT, root);
+  const limit = query.limit ?? DEFAULT_DECORATOR_LIMIT;
+  // The one large column is read for the page's rows only, in this call, before the byte budget cuts the page.
+  loadArguments(db, listed.slice(offset, offset + limit));
+  const applications = pageOf(listed, offset, limit, root);
   const end = offset + applications.length;
   return {
     applications,

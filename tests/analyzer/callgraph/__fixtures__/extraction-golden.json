@@ -1729,6 +1729,14 @@
     "sourceLine": 14
    }
   ],
-  "decorators": null
+  "decorators": {
+   "applications": [],
+   "members": [],
+   "parseError": null,
+   "csharp": {
+    "blocks": [],
+    "global": null
+   }
+  }
  }
 }
