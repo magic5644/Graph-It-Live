@@ -25,6 +25,7 @@ import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import { ARCHITECTURE_BASELINE_FILE, ARCHITECTURE_CONFIG_FILE } from "../architecture/architectureRules";
 import type { ReviewGateOptions, ReviewGateResult } from "../ReviewGateAnalyzer";
+import { CSHARP_DEADLINE_LIMITATION, CSHARP_INIT_LIMITATION } from "../utils/csharpReview";
 import { createExclusionMatcher, isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { analyzerBuild, IndexCache, LOCK_STALE_MS, REVIEW_CACHE_DIR, writeFileAtomic } from "./IndexCache";
@@ -102,6 +103,14 @@ function fileSha256(file: string): Promise<string> {
   });
 }
 
+/**
+ * A review that says the C# grammar could not be loaded, or that the compare deadline cut files, describes this run (a missing
+ * asset, a slow machine), not its inputs: kept, the next run would be served the shortfall from the cache.
+ */
+function describesThisRun(result: ReviewGateResult): boolean {
+  return result.limitations.some((limitation) => limitation.startsWith(CSHARP_INIT_LIMITATION) || limitation.startsWith(CSHARP_DEADLINE_LIMITATION));
+}
+
 function isReviewResult(value: unknown): value is ReviewGateResult {
   const result = value as Partial<ReviewGateResult> | null;
   return typeof result === "object" && result !== null &&
@@ -155,7 +164,7 @@ export class ReviewCache {
     const hit = inputs === null ? null : this.read(inputs.key);
     if (hit) return { ...hit, fromCache: true };
     const review = await compute();
-    if (inputs !== null && inputs.key === (await this.key(options)) && (await this.indexCaughtUp(index, [...review.result.changedFiles, ...inputs.untracked]))) {
+    if (inputs !== null && !describesThisRun(review.result) && inputs.key === (await this.key(options)) && (await this.indexCaughtUp(index, [...review.result.changedFiles, ...inputs.untracked]))) {
       this.write(inputs.key, review);
     }
     return { ...review, fromCache: false };

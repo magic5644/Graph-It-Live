@@ -506,13 +506,14 @@ describe("ReviewGateAnalyzer", { timeout: GIT_TEST_TIMEOUT }, () => {
     expect(result.limitations).toContain("Signature and symbol evidence unavailable for unsupported file type: src/tool.go.");
   });
 
-  it("never asks for symbol dependents of a changed .cs file: it is listed as unsupported, not dropped (#912)", async () => {
+  it("reports a changed .cs file as not compared, with no symbol and no dependents lookup, when the host gave no extension path (#920)", async () => {
     const workspace = await createGitWorkspaceWithDiff("public class A { }\n", "public class A { public int X; }\n", "src/A.cs");
     const getSymbolDependents = vi.fn(async () => []);
     const result = await new ReviewGateAnalyzer(workspace, { getSymbolDependents } as unknown as SymbolDependentsProvider).analyze({ baseRef: "main" });
     expect(getSymbolDependents).not.toHaveBeenCalled();
+    expect(result.symbols).toEqual([]);
     expect(result.isPartial).toBe(true);
-    expect(result.limitations).toContain("Signature and symbol evidence unavailable for unsupported file type: src/A.cs.");
+    expect(result.limitations.some((limitation) => limitation.startsWith("C# signature comparison unavailable:"))).toBe(true);
   });
 
   it("continues with an explicit limitation when signature analysis fails for one file", async () => {
@@ -1821,7 +1822,7 @@ describe("ReviewGateAnalyzer - unproven moves stay removals", { timeout: GIT_TES
     const result = await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" });
 
     expect(shapeChanges(result)).toEqual(["member-removed"]);
-    expect(result.limitations.some((limitation) => limitation.includes("(reference index failed: boom)"))).toBe(true);
+    expect(result.limitations.some((limitation) => limitation.includes("(reference index failed)"))).toBe(true);
   });
 });
 
@@ -2308,7 +2309,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
     const result = await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" });
 
     expect(symbolNamed(result, "fn")?.breakingChanges.map((change) => change.type)).toEqual(["member-removed"]);
-    expect(result.limitations).toContain("src/lib.ts: files importing 'fn' could not all be listed (reference index failed: index down); its consumers may be incomplete.");
+    expect(result.limitations).toContain("src/lib.ts: files importing 'fn' could not all be listed (reference index failed); its consumers may be incomplete.");
   });
 
   const PY_BASE = {

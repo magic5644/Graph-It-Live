@@ -128,7 +128,7 @@ class Walk {
     const mask = maskOfModifiers(mods, outer ? outer.fallback : ACCESS.internal) & (outer ? outer.base : ACCESS.public);
     const kind = kindOf(node);
     const type = this.merge({
-      key, display: key.replaceAll(/`\d+/g, ""), kind, accessibility: mods.includes("file") ? "file" : accessName(mask), mask, outer: outer?.type.key,
+      key, display: key.replaceAll(/`\d+/g, ""), namespace: outer?.type.namespace ?? ns, kind, accessibility: mods.includes("file") ? "file" : accessName(mask), mask, outer: outer?.type.key,
       isStatic: mods.includes("static"), isAbstract: mods.includes("abstract"), isSealed: mods.includes("sealed"),
       isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), paramNames: names, outerType: outer?.type,
       isPartial: mods.includes("partial"), members: [], line: node.startPosition.row + 1,
@@ -319,4 +319,45 @@ export function withFileNotes(all: readonly SignatureComparisonResult[], filtere
   if (filtered.length === 0) return [{ symbolName: visibleText(path.basename(filePath)).slice(0, 512), hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges: missing }];
   const [first, ...rest] = filtered;
   return [{ ...first, nonBreakingChanges: [...first.nonBreakingChanges, ...missing] }, ...rest];
+}
+
+const displayIndexes = new WeakMap<CSharpApi, Map<string, CSharpType>>();
+
+/**
+ * `Ns.Type[.Member]` -> the symbol-graph name `Type[.Member]` (the graph names a symbol without its namespace, a nested type
+ * `Outer.Inner`, a generic one without its parameters); a constructor (`Ns.Type..ctor`) maps to the type. Undefined when the
+ * type is not in `api`. One map per api, then one lookup per cut of the name at a `.`, from the right.
+ */
+export function csharpGraphName(api: CSharpApi, symbolName: string): string | undefined {
+  return csharpGraphParts(api, symbolName)?.name;
+}
+
+/** `csharpGraphName` and the graph name of the declaring type, which a member's consumers are walked from. */
+export function csharpGraphParts(api: CSharpApi, symbolName: string): { name: string; type: string; display: string; isType: boolean } | undefined {
+  let index = displayIndexes.get(api);
+  if (!index) {
+    index = new Map(api.types.map((type) => [type.display, type]));
+    displayIndexes.set(api, index);
+  }
+  const ctor = symbolName.endsWith("..ctor");
+  const whole = ctor ? symbolName.slice(0, -".ctor".length - 1) : symbolName;
+  for (let cut = whole.length; cut > 0; cut = whole.lastIndexOf(".", cut - 1)) {
+    const type = index.get(whole.slice(0, cut));
+    if (!type) continue;
+    const prefix = type.namespace ? `${type.namespace}.` : "";
+    const typeName = type.display.startsWith(prefix) ? type.display.slice(prefix.length) : type.display;
+    const member = whole.slice(cut + 1);
+    return { name: member === "" || ctor ? typeName : `${typeName}.${member}`, type: typeName, display: type.display, isType: member === "" && !ctor };
+  }
+  return undefined;
+}
+
+/** The three notes that say a whole file was only partly compared (not the per-member enum note), by kind; undefined for any other line. */
+export function fileNoteKind(line: string): "partial types" | "conditional compilation" | "syntax errors" | undefined {
+  if (!line.startsWith(NOTE_PREFIX)) return undefined;
+  const text = line.slice(NOTE_PREFIX.length);
+  if (/^(?:partial type |\d+ partial types )/.test(text)) return "partial types";
+  if (/^\d+ conditional-compilation /.test(text)) return "conditional compilation";
+  if (/^\d+ syntax error\(s\) /.test(text)) return "syntax errors";
+  return undefined;
 }

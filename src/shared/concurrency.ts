@@ -54,3 +54,23 @@ export async function firstNonNullConcurrent<T, R>(
   const results = await Promise.all(items.map(fn));
   return results.find((result) => result !== null) ?? null;
 }
+
+/**
+ * A gate that lets at most `limit` calls of `fn` run at once, whoever starts them: a call over the limit waits for its turn,
+ * in order. A finished call hands its slot to the next waiter directly, so the limit never overshoots.
+ */
+export function createLimiter(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      return await fn();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}

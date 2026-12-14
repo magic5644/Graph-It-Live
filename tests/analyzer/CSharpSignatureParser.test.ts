@@ -26,11 +26,11 @@ describe("before initialisation (isolated module instance)", () => {
     expect(() => analyzer.analyzeBreakingChanges("A.cs", "class A {}", "class A {}")).toThrow(/^C# signature analysis parser is not ready:/);
   });
 
-  it("extractTopLevelFunctions of the review gate rethrows for a .cs file", async () => {
+  it("extractTopLevelFunctions of the review gate returns no factory for a .cs file, parsed or not (#920)", async () => {
     vi.resetModules();
     const { ReviewGateAnalyzer } = await import("@/analyzer/ReviewGateAnalyzer");
     const gate = new ReviewGateAnalyzer(process.cwd(), { getDependents: async () => [] } as never) as unknown as { extractTopLevelFunctions(file: string, content: string): unknown[] };
-    expect(() => gate.extractTopLevelFunctions("/x/A.cs", "class A { }")).toThrow(/^C# files are compared by analyzeBreakingChanges only: extractSignatures does not support \.cs$/);
+    expect(gate.extractTopLevelFunctions("/x/A.cs", "class A { }")).toEqual([]);
     expect(gate.extractTopLevelFunctions("/x/a.ts", "export const a = 1;")).toEqual([]);
   });
 });

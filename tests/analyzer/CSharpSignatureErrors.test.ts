@@ -51,6 +51,8 @@ describe("scoped refusal of syntax errors (5.2)", () => {
     ["an error in a field initializer", wrap("public int F = ;\npublic void M(int a) {}\npublic void K() {}")],
     ["an error in the header of a private method", wrap("private void P(int a, ) {}\npublic void M(int a) {}\npublic void K() {}")],
     ["an error in an expression body", wrap("public int P => x y z ) (;\npublic void M(int a) {}\npublic void K() {}")],
+    // tree-sitter recovers `n +;` with a hidden MISSING token the cursor never visits (#920 E2E found it silent).
+    ["a hidden missing token in a public method body", wrap("public void M(int a) { return a +; }\npublic void K() {}")],
   ];
 
   it.each(compared)("%s: compared, with a note naming the count, the side and the first line", (_name, source) => {

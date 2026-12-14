@@ -116,3 +116,43 @@ describe('firstNonNullConcurrent', () => {
     })).rejects.toThrow('boom');
   });
 });
+
+describe('createLimiter', () => {
+  it('never runs more than the limit at once, whoever starts the calls, and runs them in order', async () => {
+    const { createLimiter } = await import('@/shared/concurrency');
+    const limit = createLimiter(3);
+    let running = 0;
+    let peak = 0;
+    const started: number[] = [];
+    await Promise.all(Array.from({ length: 20 }, (_unused, index) => limit(async () => {
+      started.push(index);
+      running++;
+      peak = Math.max(peak, running);
+      await tick();
+      running--;
+    })));
+    expect(peak).toBe(3);
+    expect(started).toEqual(Array.from({ length: 20 }, (_unused, index) => index));
+  });
+
+  it('frees its slot when a call fails, and passes the failure on', async () => {
+    const { createLimiter } = await import('@/shared/concurrency');
+    const limit = createLimiter(1);
+    await expect(limit(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    await expect(limit(async () => 'next')).resolves.toBe('next');
+  });
+
+  it('keeps the limit when a finished call hands its slot to a waiter while a new call arrives', async () => {
+    const { createLimiter } = await import('@/shared/concurrency');
+    const limit = createLimiter(1);
+    let running = 0;
+    let peak = 0;
+    const work = async () => { running++; peak = Math.max(peak, running); await tick(); running--; };
+    const first = limit(work);
+    const second = limit(work);
+    await first;
+    const third = limit(work);
+    await Promise.all([second, third]);
+    expect(peak).toBe(1);
+  });
+});

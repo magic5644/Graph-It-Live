@@ -103,6 +103,43 @@ suite('Branch Watch review in a Git workspace (#546)', function () {
     }
   });
 
+  // #920: C# signatures reach the review: a renamed public method lists its symbol and its consumer.
+  test('shows a C# symbol and its consumer after a public method rename, without the unavailable limitation (#920)', async () => {
+    const source = path.join(root(), 'Services', 'Api.cs');
+    const content = await fs.readFile(source, 'utf8');
+    try {
+      await fs.writeFile(source, content.replace('Value(', 'Compute('));
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+      const symbols = await waitForReview(labels => labels.some(label => label.includes('Value')));
+      assert.ok(symbols.some(label => /Api\.Value/.test(label)), `C# symbol missing: ${JSON.stringify(symbols)}`);
+      const whole = JSON.stringify(await snapshotOf());
+      assert.ok(whole.includes('Consumers/Consumer.cs'), `C# consumer missing: ${whole}`);
+      assert.ok(!whole.includes('signature comparison unavailable'), `Unavailable limitation still shown: ${whole}`);
+    } finally {
+      await fs.writeFile(source, content);
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+    }
+  });
+
+  test('shows a limitation, not a crash, for a C# file with a syntax error (#920)', async () => {
+    const source = path.join(root(), 'Services', 'Api.cs');
+    const content = await fs.readFile(source, 'utf8');
+    try {
+      await fs.writeFile(source, content.replace('return n;', 'return n +;'));
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+      await waitUntil(async () => {
+        const snapshot = await snapshotOf();
+        return snapshot.state.phase === 'ready' && /Not compared|syntax error/i.test(JSON.stringify(snapshot));
+      }, 'the C# syntax-error limitation to show', 90_000);
+      const snapshot = await snapshotOf();
+      assert.notStrictEqual(snapshot.state.phase, 'unavailable');
+      assert.ok(!JSON.stringify(snapshot).includes('signature comparison unavailable'), 'The init-failure limitation must not appear');
+    } finally {
+      await fs.writeFile(source, content);
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+    }
+  });
+
   // #770: picking a branch reset the file limit to 200; an item command without its item flipped the view to unavailable.
   test('keeps the file limit after Select Base Branch, and reports an item command run without its item', async () => {
     const folder = vscode.workspace.workspaceFolders?.[0];
