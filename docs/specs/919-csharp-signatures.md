@@ -166,7 +166,7 @@ Every breaking row fills `oldValue`/`newValue` and `line` (the new declaration l
 
 Parameter lists are compared by position (M6-M8): a parameter inserted in the middle of a list shifts every later position and reports one change per shifted parameter (a cascade). This is expected, not a bug; one test pins it (8.1).
 
-Not detected (no AC, stated in 7.1 so the tool never claims completeness), each with its reason: parameter renames (break named arguments only) and default value changes (value, not shape); attributes; nullable annotations on reference types (warning only when `?` differs); base-type lists, including a removed interface or a changed base class (needs type resolution); `new` (hiding, no consumer impact); `const` -> `static readonly` and back (needs constant-expression use, not syntax); `unsafe`/`extern`/`volatile` (no source-level contract change); an instance field added to a struct (layout only, source-compatible); records' synthesized members (`Equals`, `Deconstruct`, `Clone`, `PrintMembers`, copy constructor: not modelled); implicit enum ordinal shifts; members under `#if`; `partial` parts in other files.
+Not detected (no AC, stated in 7.1 so the tool never claims completeness), each with its reason: parameter renames (break named arguments only) and default value changes (value, not shape); attributes; nullable annotations on reference types (warning only when `?` differs); a base that resolves only through type resolution (a simple name is matched through the file's `using N;` only when exactly one candidate fits, see 13); `new` (hiding, no consumer impact); `const` -> `static readonly` and back (needs constant-expression use, not syntax); `unsafe`/`extern`/`volatile` (no source-level contract change); an instance field added to a struct (layout only, source-compatible); records' synthesized members (`Equals`, `Deconstruct`, `Clone`, `PrintMembers`, copy constructor: not modelled); implicit enum ordinal shifts; members under `#if`; `partial` parts in other files.
 
 ### 3.6 Results
 
@@ -236,7 +236,7 @@ Single tree lifetime: the old side is read to a `CSharpApi` and its tree deleted
 
 ## 7. Documentation and tool text
 
-7.1 `toolDescriptions.ts`: C# DETECTS line, and `LIMITS` line: "C# types are compared as written, not resolved; renamed parameters, default values, attributes, base-type lists, records' synthesized members, `#if` branches and partial parts in other files are not compared; a rename is reported as a removal"; plus the unknown-`type`-values sentence (4.2).
+7.1 `toolDescriptions.ts`: C# DETECTS line, and `LIMITS` line: "C# types are compared as written, not resolved; renamed parameters, default values, attributes, bases that need type resolution, records' synthesized members, `#if` branches and partial parts in other files are not compared; a rename is reported as a removal"; plus the unknown-`type`-values sentence (4.2).
 7.2 CHANGELOG is written at release only; no entry now.
 
 ## 8. Tests and hand-back checks
@@ -318,3 +318,11 @@ Total: L (marc-orchestrator estimate confirmed). Critical path: lucas -> marco/k
 5. Walk: reuse `traverse` (`csharpSyntax.ts:212`, cursor, enter/leave) and prune subtrees whose `hasError` is false during the error scan; outer type parameters of nested generic types resolved by push/pop on one shared `Map` (never a copy per type). Check `namedChildCount` of parameter and type-parameter lists before materialising them.
 6. Tree lifetime test: spy that `delete` is called exactly once per tree, including a throw during the walk of the same side.
 7. Sanitisation tests: control and bidi/format characters in a member name, namespace, type text, enum initializer, partial type name and note; the basename is capped AFTER `visibleText` so a 5.5 message stays < 1 KiB.
+
+## 13. Round-4 decisions (human override, all fixed in this PR)
+1. An abstract member added to an abstract class is an error only when outside code can derive from the class: the type is open to derived types (`public`, `protected`, `protected internal`) and it has no declared constructor (the implicit one is protected) or at least one constructor that is `public`, `protected` or `protected internal`. The interface rule is unchanged.
+2. `const` values compare by key: integer literals by value (`1` = `0x1` = `1L` = `1_0`... as the enum path), plain and verbatim string literals by decoded value (`"a"` = `@"a"`, escapes decoded); anything else by its tokens. The text shown is the literal as written. Above 4096 characters the digest path stays.
+3. A removed member or base of a `partial` type (the type the partial note names, on either side) is a warning whose description says it may sit in another part. Additions are unchanged.
+4. Bases: a base written simply on one side and qualified on the other (`List<int>` with `using System.Collections.Generic;`) is the same base when exactly one base of the other side fits the file's plain `using N;` namespaces (aliases and `using static` left out). Otherwise the comparison is unchanged: a removal is reported (no false negative). A base shows the type parameter names of the type that lists it (`B<T>`, never `B<!0>`).
+5. An enum underlying type change reports `underlying type changed byte -> int` (error), not a lost base.
+6. The workspace root reaches `compareCSharpModules` on every production path (`SignatureAnalyzer(rootDir)`: AST worker `workerData.rootDir`, `ReviewGateAnalyzer`, `LmToolsService`), so limit and refusal messages name the workspace-relative path (5.5), never an absolute one.
