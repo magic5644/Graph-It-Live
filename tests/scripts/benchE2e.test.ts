@@ -127,6 +127,15 @@ describe('generateCsharpCorpus', () => {
     expect(read(root, 'src/d0/Shared0.B.cs')).toContain('partial class Shared0');
   });
 
+  it('gives every class ten attributes and the workspace one attribute type (#924)', () => {
+    const root = tempDir();
+    generateCsharpCorpus(root, 150);
+    const source = read(root, 'src/d1/C101.cs');
+    expect(source.match(/\[[A-Za-z]/g)?.length).toBe(10);
+    expect(source.match(/\[Tag\(/g)?.length).toBe(4);
+    expect(read(root, 'src/Core/Hub.cs')).toContain('class TagAttribute : System.Attribute');
+  });
+
   it('produces the same files for the same count', () => {
     const [a, b] = [tempDir(), tempDir()];
     generateCsharpCorpus(a, 120);

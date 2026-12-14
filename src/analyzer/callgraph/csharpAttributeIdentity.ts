@@ -34,6 +34,8 @@ export interface ClassIndex {
 export interface GlobalFacts {
   usings: ReadonlyArray<{ ns: string; path: string }>;
   aliases: ReadonlyArray<{ alias: string; target: string; path: string }>;
+  /** `global using static T` targets, each with the first file (binary order) that holds it. */
+  statics?: ReadonlyArray<{ type: string; path: string }>;
   /** Files whose directives were not read (a `notRead` marker, unreadable facts) and files that failed to index. */
   unreadFiles: number;
   overCap: boolean;
@@ -111,8 +113,10 @@ const quote = (name: string): string => `"${name.length > MAX_NAME_CHARS ? name.
 export class AttributeLookup {
   memoHits = 0;
   private readonly memo = new Map<string, Resolution>();
+  private unreadStaticFiles: number | null = null;
 
-  constructor(private readonly classes: ClassIndex, private readonly globals: GlobalFacts) {}
+  /** `otherType` tells whether a workspace interface, enum or delegate has this owner and name (classes come from `classes`). */
+  constructor(private readonly classes: ClassIndex, private readonly globals: GlobalFacts, private readonly otherType: (owner: string, name: string) => boolean = () => false) {}
 
   resolve(site: AttributeSite): Resolution {
     if (!site.blocks?.[site.block]) return unresolved(DIRECTIVES_UNREADABLE);
@@ -182,8 +186,23 @@ export class AttributeLookup {
     return chain;
   }
 
+  /** A `using static` target no workspace class matches (external or unknown type): its nested classes cannot be read. */
+  private staticUnread(type: string): boolean {
+    const dot = type.lastIndexOf(".");
+    const owner = dot < 0 ? "" : type.slice(0, dot);
+    const name = type.slice(dot + 1);
+    return !this.classes.named(name).some((ref) => ref.owner === owner) && !this.otherType(owner, name);
+  }
+
   private unreadNotice(): string | null {
-    return this.globals.unreadFiles > 0 ? `global usings of ${this.globals.unreadFiles} C# files not read` : null;
+    this.unreadStaticFiles ??= new Set((this.globals.statics ?? []).filter((entry) => this.staticUnread(entry.type)).map((entry) => entry.path)).size;
+    const files = this.globals.unreadFiles + this.unreadStaticFiles;
+    return files > 0 ? `global usings of ${files} C# files not read` : null;
+  }
+
+  /** The `using static` targets of a block, read like `using` namespaces: their nested classes sit under the target's full name. */
+  private staticUsings(statics: readonly string[] | undefined, via: string | null = null): UsingFact[] {
+    return (statics ?? []).map((type) => ({ ns: type, via }));
   }
 
   // -- a bare name ------------------------------------------------------------
@@ -204,7 +223,7 @@ export class AttributeLookup {
     if (types.length > 0) return this.fromMatches(site, types, null);
     for (const block of chain.filter((candidate) => candidate.ns === level)) {
       const aliases = block.aliases.map(([alias, target]) => ({ alias, target, via: null }));
-      const hit = this.blockHit(site, names, aliases, block.usings.map((ns) => ({ ns, via: null })), level, null);
+      const hit = this.blockHit(site, names, aliases, [...block.usings.map((ns) => ({ ns, via: null })), ...this.staticUsings(block.statics)], level, null);
       if (hit) return hit;
     }
     return null;
@@ -238,10 +257,15 @@ export class AttributeLookup {
     const usings: UsingFact[] = [
       ...(root?.usings ?? []).map((ns) => ({ ns, via: null })),
       ...this.globals.usings.map((entry) => ({ ns: entry.ns, via: entry.path })),
+      ...(root?.statics ?? []).map((type) => ({ ns: type, via: null })),
+      ...(this.globals.statics ?? []).map((entry) => ({ ns: entry.type, via: entry.path })),
     ];
     const hit = this.blockHit(site, names, aliases, usings, "", notice);
     if (hit) return hit;
-    const unread = chain.flatMap((block) => UNREAD_REASONS[block.unread ?? ""] ?? []);
+    const unread = chain.flatMap((block) => [
+      ...(UNREAD_REASONS[block.unread ?? ""] ?? []),
+      ...((block.statics ?? []).some((type) => this.staticUnread(type)) ? [USING_STATIC_NOT_READ] : []),
+    ]);
     return result({ kind: "global", reason: joinReasons(...new Set(unread), notice) });
   }
 

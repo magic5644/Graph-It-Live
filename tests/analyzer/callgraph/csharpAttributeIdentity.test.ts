@@ -122,6 +122,32 @@ describe("C# attribute identity (ADR-414 addendum C3)", () => {
     expect(rows("b.cs")[0].reason).toBe("global usings of 1 C# files not read");
   });
 
+  it("R2-14: a global using static of an enum adds no not-read reason anywhere", async () => {
+    const { rows } = await run({
+      "gs.cs": "global using static Ns.Level;\n",
+      "lvl.cs": ns("public enum Level { A }"),
+      "a.cs": "[Zzz] class A {}\n",
+    });
+    expect(ref(rows("a.cs")[0])).toEqual(["global", null, null, null, null]);
+  });
+
+  it("R2-14: using static of a workspace type reads its nested classes, in the file and as a global", async () => {
+    const holder = ns("public static class Holder { public class FooAttribute : System.Attribute {} }");
+    const { rows } = await run({
+      "a.cs": "using static Ns.Holder;\n[Foo] class A {}\n",
+      "b.cs": "[Foo] class B {}\n",
+      "gs.cs": "global using static Ns.Holder;\n",
+      "holder.cs": holder,
+    });
+    expect(ref(rows("a.cs")[0])).toEqual(["imported", "holder.cs", "Ns.Holder", "Ns.Holder.FooAttribute", SCOPE]);
+    expect(ref(rows("b.cs")[0])).toEqual(["imported", "holder.cs", "Ns.Holder", "Ns.Holder.FooAttribute", `found through "global using Ns.Holder"; ${SCOPE}`]);
+  });
+
+  it("R2-14: using static of an external type keeps the not-read reason", async () => {
+    const { rows } = await run({ "a.cs": "using static External.Type;\n[Foo] class A {}\n" });
+    expect(ref(rows("a.cs")[0])).toEqual(["global", null, null, null, "using static not read"]);
+  });
+
   it("IF28: a class declared in an inactive #if branch still counts as declared", async () => {
     const { rows } = await run({ "a.cs": "using Ns;\n[Foo] class A {}\n", "foo.cs": "namespace Ns {\n#if NEVER\n public class FooAttribute {}\n#endif\n}\n" });
     expect(rows("a.cs")[0].resolvedType).toBe("Ns.FooAttribute");

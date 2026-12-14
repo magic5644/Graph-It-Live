@@ -188,4 +188,41 @@ describe("CallGraphViewService applies file events after its workspace pass (#59
       indexer.dispose();
     }
   });
+
+  describe("resolves external edges once per apply (R2-9)", () => {
+    const apply = async (events: Array<[string, "create" | "change" | "delete"]>, write?: [string, string]) => {
+      const { service, internals, indexer } = await indexedService();
+      const resolve = vi.spyOn(indexer, "resolveExternalEdges");
+      try {
+        if (write) await fs.writeFile(write[0], write[1]);
+        for (const [file, type] of events) service.markFileChanged(file, type);
+        await internals.indexWorkspace(normalizePath(harness.root), indexer, internals.ensureExtractor(harness.root));
+        return resolve.mock.calls.length;
+      } finally {
+        if (write) await fs.rm(write[0], { force: true });
+        indexer.dispose();
+      }
+    };
+
+    it("resolves after a changed .cs file (IF34) and after a deleted supported file", async () => {
+      const cs = path.join(harness.root, "src/Svc.cs");
+      expect(await apply([[cs, "create"]], [cs, "class Svc {}\n"])).toBe(1);
+      expect(await apply([[card(), "delete"]])).toBe(1);
+    });
+
+    it("does not resolve when the only event is the skipped path, or a file no pass indexes", async () => {
+      const { service, internals, indexer } = await indexedService();
+      const resolve = vi.spyOn(indexer, "resolveExternalEdges");
+      try {
+        await fs.writeFile(card(), CARD);
+        service.markFileChanged(card(), "change");
+        service.markFileChanged(path.join(harness.root, "src/notes.md"), "delete");
+        await internals.indexWorkspace(normalizePath(harness.root), indexer, internals.ensureExtractor(harness.root), card());
+        expect(resolve).not.toHaveBeenCalled();
+      } finally {
+        await fs.rm(card(), { force: true });
+        indexer.dispose();
+      }
+    });
+  });
 });

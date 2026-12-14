@@ -16,6 +16,7 @@
 import { before } from 'mocha';
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
+import { ATTRIBUTES_UNIT, DECLARATION, USE, declarationSource, useSource } from '../fixtures/csharpAttributes.fixture';
 import { getIndexStatus, getProjectFile, settleFileEvents, sleep } from './_helpers';
 
 // Minimum set of expected tool names.
@@ -278,6 +279,52 @@ suite('LM Tools Registration Test Suite', () => {
       assert.strictEqual(usage.error, 'Check mode needs scope and target with require; missing: target. Example: graph-it-live_find_decorators require Injectable scope src/** target class.', JSON.stringify(usage));
     } finally {
       await settleFileEvents([file], () => vscode.workspace.fs.delete(file).then(undefined, () => undefined));
+    }
+  });
+
+  // #924: C# attributes: listed on every target, resolved once the declaring file exists, check refused on .cs.
+  test('find_decorators lists C# attributes, resolves one after an edit, and refuses the check on a .cs scope', async function () {
+    this.timeout(180000);
+    if (typeof vscode.lm.invokeTool !== 'function') {
+      this.skip();
+    }
+    const root = vscode.workspace.workspaceFolders![0].uri;
+    const folder = vscode.Uri.joinPath(root, ATTRIBUTES_UNIT);
+    const use = vscode.Uri.joinPath(root, USE);
+    const declaration = vscode.Uri.joinPath(root, DECLARATION);
+    const find = async (input: object): Promise<Record<string, unknown>> => {
+      const result = await vscode.lm.invokeTool('graph-it-live_find_decorators', {
+        input: { response_format: 'json', scope: `${ATTRIBUTES_UNIT}/**`, ...input },
+        toolInvocationToken: undefined,
+      });
+      return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Record<string, unknown>;
+    };
+    type Application = { decorator: string; target: string; identity: { kind: string; resolvedType?: string }; arguments: Array<{ name?: string; nameKind?: string }> };
+    try {
+      await settleFileEvents([folder], () => vscode.workspace.fs.createDirectory(folder));
+      await settleFileEvents([use], () => vscode.workspace.fs.writeFile(use, Buffer.from(useSource)), 60000);
+
+      const listed = await find({});
+      assert.strictEqual(listed.error, undefined, JSON.stringify(listed));
+      const applications = listed.applications as Application[];
+      assert.deepStrictEqual(applications.map((a) => `${a.decorator}:${a.target}`).sort(), ['Authorize:class', 'Mine:assembly', 'Mine:return'], JSON.stringify(listed));
+      const authorize = applications.find((a) => a.decorator === 'Authorize')!;
+      assert.deepStrictEqual(authorize.arguments[0].name, 'Roles', JSON.stringify(authorize));
+      assert.strictEqual(authorize.arguments[0].nameKind, 'property', JSON.stringify(authorize));
+      assert.ok(applications.filter((a) => a.decorator === 'Mine').every((a) => a.identity.resolvedType === undefined), JSON.stringify(applications));
+
+      // IF34: a declaring file written after the index resolves the attribute on the next question.
+      await settleFileEvents([declaration], () => vscode.workspace.fs.writeFile(declaration, Buffer.from(declarationSource)), 60000);
+      const resolved = await find({ decorator: 'Mine' });
+      assert.strictEqual(resolved.error, undefined, JSON.stringify(resolved));
+      assert.deepStrictEqual((resolved.applications as Application[]).map((a) => a.identity.resolvedType), ['Zz.Attrs.MineAttribute', 'Zz.Attrs.MineAttribute'], JSON.stringify(resolved));
+
+      const refused = await find({ require: 'Mine', target: 'class' });
+      assert.match(String(refused.error), /^The decorator check does not read C# files yet \(\d+ in /, JSON.stringify(refused));
+      const unknown = await find({ decorator: 'Mien' });
+      assert.match(String(unknown.error), /Closest names found: .*Mine/, JSON.stringify(unknown));
+    } finally {
+      await settleFileEvents([folder], () => vscode.workspace.fs.delete(folder, { recursive: true, useTrash: false }).then(undefined, () => undefined), 60000);
     }
   });
 

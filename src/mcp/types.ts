@@ -840,12 +840,12 @@ export type CheckArchitectureParams = z.infer<typeof CheckArchitectureParamsSche
 
 export const FindDecoratorsParamsSchema = z.object({
   decorator: SymbolNameSchema.min(1).optional()
-    .describe("Decorator name, as declared (an alias import matches by the imported name), e.g. Injectable"),
+    .describe("Decorator (TS/JS) or attribute (C#) name, as declared (an alias import matches by the imported name), e.g. Injectable; C#: Authorize and AuthorizeAttribute match the same attributes"),
   module: FilePathSchema.min(1).optional()
-    .describe("Module of the decorator, with decorator: a workspace-relative path (src/auth.ts) or a package specifier (@nestjs/common)"),
+    .describe("Module of the decorator, with decorator: a workspace-relative path (src/auth.ts) or a package specifier (@nestjs/common); C#: a workspace-relative .cs path or a full namespace such as Microsoft.AspNetCore.Authorization"),
   scope: z.string().min(1).max(256).refine((value) => !value.includes("\0"), "Scope contains null bytes").optional()
-    .describe("Workspace-relative file, directory or glob (src/**/*.controller.ts); default: the whole workspace"),
-  target: z.enum(["class", "method"]).optional().describe("List only class or only method decorators"),
+    .describe("Workspace-relative file, directory or glob (src/**/*.controller.ts, src/Api/**/*.cs); default: the whole workspace"),
+  target: z.enum(["class", "method"]).optional().describe("List only class or only method decorators (C#: attributes on types or on methods; other C# targets are listed without a filter)"),
   limit: z.number().int().min(1).max(1000).optional().describe("Applications per page, 1 to 1000 (default: 100)"),
   offset: z.number().int().min(0).max(1_000_000).optional()
     .describe("Applications (check: listed declarations) to skip, usually the nextOffset of the previous response (default: 0)"),

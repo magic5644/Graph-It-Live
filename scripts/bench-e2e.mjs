@@ -18,7 +18,8 @@ import { closeSession, startMcpSession, stopSession } from './mcpSession.mts';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ENTRY = path.join(REPO_ROOT, 'dist', 'graph-it.js');
+// BENCH_ENTRY points the run at another build (an A/B against main); it is never set in CI.
+const ENTRY = process.env.BENCH_ENTRY ? path.resolve(process.env.BENCH_ENTRY) : path.join(REPO_ROOT, 'dist', 'graph-it.js');
 const VSCODE_BENCH = path.join(REPO_ROOT, 'tests', 'vscode-e2e', 'bench', 'index.js');
 export const SELF_REF = 'v1.18.0';
 const MCP_QUERIES_PER_RUN = 5;
@@ -182,7 +183,7 @@ export function generateCsharpCorpus(root, files, { projects = 1, legacy = false
   if (projects === 1) write('Corpus.csproj', '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
   const hubBase = projects > 1 ? 'src/p0' : 'src';
   write(projects > 1 ? 'src/p0/GlobalUsings.cs' : 'GlobalUsings.cs', 'global using Corpus.Core;\n');
-  write(`${hubBase}/Core/Hub.cs`, 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n');
+  write(`${hubBase}/Core/Hub.cs`, 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n\npublic class TagAttribute : System.Attribute\n{\n    public TagAttribute(int n) { }\n}\n');
   for (let folder = 0; folder * 100 < files; folder++) {
     write(`${base(folder)}/d${folder}/Shared${folder}.A.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int A() => 1;\n}\n`);
     write(`${base(folder)}/d${folder}/Shared${folder}.B.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int B() => 2;\n}\n`);
@@ -208,9 +209,15 @@ function corpusClass(i, files) {
   if (i % 100 > 0) uses.push(`new ${type(i - 1)}().Run()`);
   if (i % 100 === 2) uses.push(`new Shared${folder}().A() + new Shared${folder}().B()`);
   const className = i % 7 === 0 ? `C${i}<T>` : `C${i}`;
-  lines.push(`public class ${className}`, '{');
-  if (i % 5 === 0) lines.push('    public class Inner { }');
-  lines.push(`    public int Run() => ${uses.join(' + ')};`, '}', '');
+  // #924: ten attributes per class (4 on the class, 3 on the method, 1 on a property, 2 on a field), a third of them workspace types.
+  lines.push(
+    '[Serializable]', `[Tag(${i})]`, '[Obsolete("legacy class")]', `[System.Diagnostics.DebuggerDisplay("C${i}")]`,
+    `public class ${className}`, '{',
+    ...(i % 5 === 0 ? ['    public class Inner { }'] : []),
+    '    [Tag(2)] public int P { get; set; }', '    [Tag(3)] [Obsolete] public int Q;',
+    '    [Tag(1)]', '    [MethodImpl(MethodImplOptions.AggressiveInlining)]', '    [Obsolete]',
+    `    public int Run() => ${uses.join(' + ')};`, '}', '',
+  );
   return lines.join('\n');
 }
 
@@ -271,6 +278,16 @@ function edit(filePath, run) {
   utimesSync(filePath, changedAt, changedAt);
 }
 
+/** A metric of a command the benchmarked build may refuse (no decorator found): absent from the report, not a failed run. */
+async function optionalMetric(name, runs, measure) {
+  try {
+    await measure();
+  } catch {
+    return {};
+  }
+  return { [name]: await sample(runs, measure) };
+}
+
 async function measureCli(workspace, target, runs, scratch) {
   const cli = (...args) => () => runCli([...args, '--workspace', workspace, '--format', 'json'], scratch);
   const scan = cli('scan');
@@ -280,6 +297,8 @@ async function measureCli(workspace, target, runs, scratch) {
   // #912: the symbol graph of the corpus file (a `.cs` file for the C# corpora), and the workspace-wide unused-export check.
   const symbolGraph = cli('tool', 'get_symbol_graph', '--filePath', target.file);
   const check = cli('check');
+  // #924: every decorator or attribute row of the scope, one page of the largest size (warm; skipped where the build lists none, as main does on C#).
+  const decorators = cli('decorators', '--limit', '1000');
   // #913: the symbol-level tools on the same file (codemap) and on one member (trace, impact).
   const member = target.memberSymbol ?? target.symbol;
   const codemap = cli('tool', 'generate_codemap', '--filePath', target.file);
@@ -300,6 +319,7 @@ async function measureCli(workspace, target, runs, scratch) {
     'symbolGraph.warm': await sample(runs, symbolGraph),
     'check.cold': await sample(runs, check, dropSymbols),
     'check.warm': await sample(runs, check),
+    ...(await optionalMetric('find_decorators.warm', runs, decorators)),
     'codemap.cold': await sample(runs, codemap, dropSymbols),
     'codemap.warm': await sample(runs, codemap),
     'trace.warm': await sample(runs, trace),

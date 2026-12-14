@@ -396,3 +396,41 @@ describe.skipIf(!distExists)("MCP units contract (#776, E2E)", { timeout: TIMEOU
   });
 });
 
+
+// #924: a C# workspace over stdio answers attribute rows, never "0 files indexed"; the check refuses it in one line.
+describe.skipIf(!distExists)("MCP C# attributes contract (#924, E2E)", { timeout: TIMEOUT_MS }, () => {
+  let session: Awaited<ReturnType<typeof startMcpSession>>;
+  let csRoot = "";
+
+  beforeAll(async () => {
+    csRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-mcp-cs-attr-")));
+    fs.writeFileSync(path.join(csRoot, "App.csproj"), '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
+    fs.mkdirSync(path.join(csRoot, "src"));
+    fs.writeFileSync(path.join(csRoot, "src/Foo.cs"), "namespace Ns { public class FooAttribute : System.Attribute { } }\n");
+    fs.writeFileSync(path.join(csRoot, "src/Api.cs"), 'using Ns;\n[Foo(Roles = "a")] public class Api { [Foo] public void Run() {} }\n');
+    session = await startMcpSession(DIST_ENTRY, csRoot, csRoot);
+  }, TIMEOUT_MS);
+
+  afterAll(async () => {
+    if (session) await closeSession(session.child);
+    fs.rmSync(csRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  it("lists the attributes with resolvedType and the named argument", async () => {
+    const result = await session.callTool("graphitlive_find_decorators", { decorator: "Foo", response_format: "json" });
+    const data = JSON.parse(result.content[0].text).data;
+
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    expect(data.total).toBe(2);
+    expect(data.applications[0].identity.resolvedType).toBe("Ns.FooAttribute");
+    expect(data.applications[0].arguments[0]).toMatchObject({ name: "Roles", nameKind: "property" });
+  });
+
+  it("refuses the check over C# files in one readable line", async () => {
+    const result = await session.callTool("graphitlive_find_decorators", { require: "Foo", scope: "src/**", target: "class" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("The decorator check does not read C# files yet");
+    expect(result.content[0].text).not.toContain(csRoot);
+  });
+});

@@ -232,7 +232,7 @@ Examples:
   graph-it check-architecture --update-baseline
   graph-it check-architecture --config config/architecture.json --format json
 `,
-  decorators: `graph-it decorators — List TS/JS decorator applications, or check that a decorator is present
+  decorators: `graph-it decorators — List TS/JS decorators and C# attributes, or check that a decorator is present
 
 Usage: graph-it decorators [options]
        graph-it decorators --require NAME --scope PATH --target class|method [check options]
@@ -245,6 +245,14 @@ class expressions are counted, not listed. Locations are 1-based: the decorator 
 the line and column of the @, the declaration location those of the declaration name.
 A filter or scope matching nothing exits 1 naming the closest names or paths.
 
+C# (.cs files): every attribute is listed, on any target (class, method, property, field,
+event, parameter, return, assembly, module), with its arguments (named ones as name = value)
+and resolvedType, the full type name when the workspace proves it. Authorize and
+AuthorizeAttribute are one name. Identity is the workspace's, not a project's: a type found
+only through a global using is "global", and the reason says project scope not checked.
+Check mode does not read C# yet: --require on a scope holding .cs files exits 1; narrow
+--scope to TS/JS files.
+
 Check mode (--require): every eligible class or method in --scope must carry the decorator.
 Each one is satisfied, satisfied by class, missing (proven absent) or incomplete (identity
 not proven); files that failed to index or parse are listed, never read as checked.
@@ -256,7 +264,8 @@ Options:
   --module MODULE    With --decorator: workspace-relative path (src/auth.ts) or package
                      specifier (@nestjs/common); a relative specifier (./auth) is refused
   --scope PATH       Workspace-relative file, directory or glob (default: the workspace)
-  --target KIND      class or method (counts of other targets are not filtered)
+  --target KIND      class or method (TS/JS counts of other targets, and C# attributes on
+                     other targets, are not filtered)
   --limit N          Applications per page, 1 to 1000 (default: 100)
   --offset N         Applications to skip, e.g. the nextOffset of the previous page
 

@@ -24,7 +24,7 @@ import { getLogger } from "../../shared/logger";
 import { SpiderError, SpiderErrorCode } from "../types";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import { resolveCsharpAttributeIdentitiesInDb, type ResolveStats } from "./csharpAttributeResolve";
-import { markAllDirty, markFileDirty } from "./csharpResolveState";
+import { markAllDirty, markFileDirty, markNamesDirty, readResolveState } from "./csharpResolveState";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
 
@@ -481,6 +481,8 @@ export class CallGraphIndexer {
        VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
       [filePath, lang, mtime, now, decorators?.parseError ?? null, directives, globalFacts],
     );
+    // One key read tells a later type-set change whether any `using static` exists (see markTypeSetChange); never cleared before a rebuild.
+    if (directives?.includes(STATICS_MARK) || globalFacts?.includes(STATICS_MARK)) db.run("INSERT OR REPLACE INTO metadata (key, value) VALUES ('csharp_static', '1')");
 
     // Insert all nodes (old nodes were cascade-deleted by file_index upsert)
     const nodeStmt = db.prepare(
@@ -538,11 +540,11 @@ export class CallGraphIndexer {
     if (before) this.markCsharpFileChange(filePath, before, nodes, globalFacts, decorators?.applications.some((row) => row.lookup !== undefined) === true);
   }
 
-  /** What a C# file contributes to other files' identities: its marker, its class set and its `global using` facts. */
+  /** What a C# file contributes to other files' identities: its marker, its type set (a `using static` target may be any type) and its `global using` facts. */
   private csharpFileState(filePath: string): { marker: string | null; classes: string; global: string | null } {
     const db = this.getDb();
     const file = db.exec("SELECT index_error, csharp_global FROM file_index WHERE path = ?", [filePath])[0]?.values[0];
-    const rows = db.exec("SELECT name, owner FROM nodes WHERE path = ? AND type = 'class'", [filePath])[0]?.values ?? [];
+    const rows = db.exec("SELECT name, owner FROM nodes WHERE path = ? AND type IN ('class', 'interface', 'type')", [filePath])[0]?.values ?? [];
     return { marker: (file?.[0] as string | null | undefined) ?? null, classes: classSetOf(rows.map(([name, owner]) => `${String(name)}|${String(owner)}`)), global: (file?.[1] as string | null | undefined) ?? null };
   }
 
@@ -558,9 +560,28 @@ export class CallGraphIndexer {
     globalFacts: string | null,
     hasRows: boolean,
   ): void {
-    const classes = classSetOf(nodes.filter((node) => node.type === "class").map((node) => `${node.name}|${node.owner ?? ""}`));
-    if (before.marker !== null || before.classes !== classes || before.global !== globalFacts) markAllDirty(this.getDb());
+    const classes = classSetOf(nodes.filter((node) => node.type === "class" || node.type === "interface" || node.type === "type").map((node) => `${node.name}|${node.owner ?? ""}`));
+    if (before.marker !== null || before.global !== globalFacts) markAllDirty(this.getDb());
+    else if (before.classes !== classes) this.markTypeSetChange(filePath, before.classes, classes, hasRows);
     else if (hasRows) markFileDirty(this.getDb(), filePath);
+  }
+
+  /**
+   * The type set of a file changed: only the rows that write an added or removed name can resolve differently (R2-11),
+   * unless a `using static` exists anywhere (its target may be one of the names, and it changes a notice of every row).
+   */
+  private markTypeSetChange(filePath: string, before: string, after: string, hasRows: boolean): void {
+    const db = this.getDb();
+    if (readResolveState(db).all) return;
+    const lines = (set: string): string[] => (set === "" ? [] : set.split("\n"));
+    const [oldLines, newLines] = [new Set(lines(before)), new Set(lines(after))];
+    const names = [...new Set([...oldLines].filter((line) => !newLines.has(line)).concat([...newLines].filter((line) => !oldLines.has(line))).map((line) => line.slice(0, line.lastIndexOf("|"))))];
+    if (db.exec("SELECT 1 FROM metadata WHERE key = 'csharp_static'")[0] !== undefined) {
+      markAllDirty(db);
+      return;
+    }
+    markNamesDirty(db, names);
+    if (hasRows) markFileDirty(db, filePath);
   }
 
   private writeMembers(filePath: string, members: readonly ClassMemberRow[]): void {
@@ -1231,6 +1252,8 @@ function csharpFactsJson(decorators: FileDecorators | null): { directives: strin
     globalFacts: csharp?.global ? JSON.stringify(csharp.global) : null,
   };
 }
+
+const STATICS_MARK = '"statics"';
 
 /** The class set of a file as one comparable string: sorted `name|owner` lines. */
 function classSetOf(entries: readonly string[]): string {
