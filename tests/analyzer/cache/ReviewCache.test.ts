@@ -221,6 +221,7 @@ describe("ReviewCache", () => {
   it.each([
     ["the C# grammar could not load", "C# signature comparison unavailable: Failed to initialize C# WASM parser: language files could not be loaded"],
     ["the C# compare deadline cut files", "C# comparison deadline reached (30 s): 2 file(s) not compared: a.cs, b.cs"],
+    ["a C# file hit the parse-time limit", "Signature evidence unavailable for a.cs: C# analysis limit exceeded: parse time (1503 > 1500) in a.cs"],
   ])("does not keep a review that says %s: it describes this run, not its inputs (#920)", async (_name, limitation) => {
     const compute = vi.fn(async () => review(5, [limitation]));
     const first = await cache().getOrCompute(OPTIONS, compute);

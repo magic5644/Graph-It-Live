@@ -25,7 +25,7 @@ import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import { ARCHITECTURE_BASELINE_FILE, ARCHITECTURE_CONFIG_FILE } from "../architecture/architectureRules";
 import type { ReviewGateOptions, ReviewGateResult } from "../ReviewGateAnalyzer";
-import { CSHARP_DEADLINE_LIMITATION, CSHARP_INIT_LIMITATION } from "../utils/csharpReview";
+import { CSHARP_DEADLINE_LIMITATION, CSHARP_INIT_LIMITATION, CSHARP_PARSE_TIME_REFUSAL } from "../utils/csharpReview";
 import { createExclusionMatcher, isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { analyzerBuild, IndexCache, LOCK_STALE_MS, REVIEW_CACHE_DIR, writeFileAtomic } from "./IndexCache";
@@ -108,7 +108,8 @@ function fileSha256(file: string): Promise<string> {
  * asset, a slow machine), not its inputs: kept, the next run would be served the shortfall from the cache.
  */
 function describesThisRun(result: ReviewGateResult): boolean {
-  return result.limitations.some((limitation) => limitation.startsWith(CSHARP_INIT_LIMITATION) || limitation.startsWith(CSHARP_DEADLINE_LIMITATION));
+  return result.limitations.some((limitation) => limitation.startsWith(CSHARP_INIT_LIMITATION) || limitation.startsWith(CSHARP_DEADLINE_LIMITATION) ||
+    limitation.includes(CSHARP_PARSE_TIME_REFUSAL));
 }
 
 function isReviewResult(value: unknown): value is ReviewGateResult {

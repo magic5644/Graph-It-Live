@@ -581,11 +581,11 @@ export class ReviewGateAnalyzer {
     }
     for (const [key, types] of failed) {
       const [file, reason] = key.split("\0");
-      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers removed ${quotedNames(types)} could not all be listed (${reason})`);
+      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers of removed ${quotedNames(types)} could not all be listed (${reason})`);
     }
     for (const [file, types] of clean) {
       const escapes = String.raw`\uXXXX`;
-      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers removed ${quotedNames(types)} found by text search; global using aliases, ${escapes} escapes and UTF-16 files not followed`);
+      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers of removed ${quotedNames(types)} found by text search; global using aliases, ${escapes} escapes and UTF-16 files not followed`);
     }
   }
 
