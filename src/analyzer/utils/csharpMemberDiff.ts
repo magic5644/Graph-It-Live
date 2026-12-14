@@ -198,8 +198,8 @@ export function compareMembers(out: Changes, old: CSharpType, now: CSharpType): 
   for (const member of removed) {
     if (!isOnSurface(member.mask)) continue;
     const symbol = `${old.display}.${member.name}`;
-    // A partial type may have moved the member to another part (the file's note says parts may be elsewhere).
-    const partial = old.isPartial || now.isPartial;
+    // A partial new type may declare the member in another part; a type no longer partial has no other part.
+    const partial = now.isPartial;
     out.add("member-removed", symbol, member.line, `Member ${signatureOf(member)} removed (or renamed)${partial ? " (partial type: it may be declared by another part)" : ""}`, { oldValue: signatureOf(member), severity: partial ? "warning" : "error" });
   }
   for (const member of added) {

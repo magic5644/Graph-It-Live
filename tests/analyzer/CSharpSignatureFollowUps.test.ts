@@ -95,6 +95,12 @@ describe("partial types: a removal may be a move", () => {
     expect(find(breaking(ns("public class P { public void M() {} }"), part("{ }")), { type: "member-removed", symbol: "N.P.M" })?.severity).toBe("warning");
   });
 
+  it("a type no longer partial has no other part: its removals stay errors", () => {
+    const old = part("{ public void A() {} public void B() {} }");
+    expect(find(breaking(old, ns("public class P { public void A() {} }")), { type: "member-removed", symbol: "N.P.B" })?.severity).toBe("error");
+    expect(find(breaking(part(": I {}"), ns("public class P {}")), { type: "member-removed", symbol: "N.P" })?.severity).toBe("error");
+  });
+
   it("an added member stays what it was, and a non-partial removal stays an error", () => {
     expect(infos(part("{ }"), part("{ public void M() {} }")).join("\n")).toContain("Member");
     expect(find(breaking(ns("public class P { public void M() {} }"), ns("public class P { }")), { type: "member-removed", symbol: "N.P.M" })?.severity).toBe("error");
@@ -123,6 +129,14 @@ describe("a base written simply on one side and qualified on the other", () => {
 
   it("is still a removal when the namespace is not imported", () => {
     expect(find(breaking(derived("List<int>"), derived(`${LIST}.List<int>`)), { type: "member-removed", severity: "error" })).toBeDefined();
+  });
+
+  it("is still a removal when a type of the file shadows the imported name", () => {
+    const local = (base: string, usings = ""): string => ns(`public class X {}\npublic class C : ${base} {}`, usings);
+    expect(find(breaking(local("X", "using A;\n"), local("A.X")), { type: "member-removed", symbol: "N.C", severity: "error" })).toBeDefined();
+    expect(find(breaking(local("A.X"), local("X", "using A;\n")), { type: "member-removed", symbol: "N.C", severity: "error" })).toBeDefined();
+    const generic = (base: string, usings = ""): string => ns(`public class List<T> {}\npublic class D : ${base} {}`, usings);
+    expect(find(breaking(generic("List<int>", using), generic(`${LIST}.List<int>`)), { type: "member-removed", severity: "error" })).toBeDefined();
   });
 
   it("ignores an alias and a static using", () => {
