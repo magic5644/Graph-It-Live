@@ -3,7 +3,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import { SpiderError, SpiderErrorCode } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "../languages/csharpDeclarations";
 import {
-  limitError, MAX_CSHARP_ID_CHARS, MAX_CSHARP_SIGNATURE_SOURCE_CHARS, MAX_PARTS_PER_TYPE, OutputBudget,
+  limitError, MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_ID_CHARS, MAX_CSHARP_IMPORTS, MAX_CSHARP_SIGNATURE_SOURCE_CHARS, MAX_PARTS_PER_TYPE, OutputBudget,
 } from "../languages/csharpLimits";
 import { blankConditionals } from "../languages/csharpConditional";
 import { parseCSharp, type ParseSource } from "../languages/csharpSignatureParser";
@@ -51,18 +51,21 @@ function basesOf(ctx: ReadContext, node: Node, kind: Kind): string[] {
 }
 
 /** What the file leaves out, so a clean result is never read as "everything compared". */
-function noteTexts(ctx: ReadContext, inactive: number, partials: readonly string[]): string[] {
-  const notes: string[] = [];
-  if (inactive > 0) notes.push(`Not compared: ${inactive} conditional-compilation (#if) region(s); only code that is active when no symbols are defined was compared`);
-  if (partials.length === 1) notes.push(`Not compared: partial type ${partials[0]} may have parts in other files`);
-  else if (partials.length > 1) notes.push(`Not compared: ${partials.length} partial types may have parts in other files (first: ${partials.slice(0, 3).join(", ")})`);
-  return notes.map((note) => ctx.budget.charge(note));
+function noteTexts(ctx: ReadContext, inactive: number): string[] {
+  if (inactive === 0) return [];
+  return [ctx.budget.charge(`Not compared: ${inactive} conditional-compilation (#if) region(s); only code that is active when no symbols are defined was compared`)];
+}
+
+/** The note for the partial types of a comparison (those still partial in the new content, or gone from it): parts may sit in other files. */
+export function partialNote(displays: readonly string[]): string[] {
+  if (displays.length === 1) return [`Not compared: partial type ${displays[0]} may have parts in other files`];
+  if (displays.length > 1) return [`Not compared: ${displays.length} partial types may have parts in other files (first: ${displays.slice(0, 3).join(", ")})`];
+  return [];
 }
 
 class Walk {
   private readonly byKey = new Map<string, CSharpType>();
   private readonly parts = new Map<string, number>();
-  readonly partials: string[] = [];
   private readonly synthetic = new Set<CSharpMember>();
   /** First declaration of each key: where its implicit constructor is read from. */
   private readonly sites = new Map<string, { frame: Frame; node: Node }>();
@@ -127,9 +130,9 @@ class Walk {
     const type = this.merge({
       key, display: key.replaceAll(/`\d+/g, ""), kind, accessibility: mods.includes("file") ? "file" : accessName(mask), mask, outer: outer?.type.key,
       isStatic: mods.includes("static"), isAbstract: mods.includes("abstract"), isSealed: mods.includes("sealed"),
-      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), paramNames: [...(outer?.type.paramNames ?? []), ...names],
+      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), paramNames: names, outerType: outer?.type,
       isPartial: mods.includes("partial"), members: [], line: node.startPosition.row + 1,
-    }, mods.includes("partial"));
+    });
     const frame: Frame = {
       type, base: mask, noDerived: hasNoDerived(node, mods),
       fallback: kind === "interface" || kind === "enum" ? ACCESS.public : ACCESS.private,
@@ -155,11 +158,10 @@ class Walk {
   }
 
   /** Partial parts of one key are one type (modifiers unioned, members appended, never `concat`). */
-  private merge(type: CSharpType, partial: boolean): CSharpType {
+  private merge(type: CSharpType): CSharpType {
     const existing = this.byKey.get(type.key);
     if (!existing) {
       this.byKey.set(type.key, type);
-      if (partial) this.partials.push(type.display);
       this.parts.set(type.key, 1);
       return type;
     }
@@ -174,6 +176,7 @@ class Walk {
     existing.isReadonly ||= type.isReadonly;
     existing.isPartial ||= type.isPartial;
     existing.bases = [...new Set([...existing.bases, ...type.bases])];
+    if (existing.bases.length > MAX_CSHARP_BASES_PER_TYPE) throw limit(this.ctx, "bases per type", existing.bases.length, MAX_CSHARP_BASES_PER_TYPE);
     for (const [index, list] of type.constraints.entries()) existing.constraints[index] = [...new Set([...(existing.constraints[index] ?? []), ...list])];
     return existing;
   }
@@ -251,7 +254,9 @@ function readImports(ctx: ReadContext, root: Node, isInactive: (index: number) =
   for (const directive of root.descendantsOfType("using_directive")) {
     if (isInactive(directive.startIndex) || directive.children.some((child) => child.type === "=" || child.type === "static")) continue;
     const name = directive.namedChildren.find((child) => child.type === "identifier" || child.type === "qualified_name");
-    if (name) imports.add(canonicalText(ctx, name));
+    if (!name) continue;
+    imports.add(canonicalText(ctx, name));
+    if (imports.size > MAX_CSHARP_IMPORTS) throw limit(ctx, "using directives", imports.size, MAX_CSHARP_IMPORTS);
   }
   return [...imports];
 }
@@ -284,7 +289,7 @@ export function readCSharpApi(content: string, filePath: string, rootDir?: strin
     const imports = readImports(ctx, root, isInactive);
     const walk = new Walk(ctx, isInactive);
     const types = walk.run(root);
-    notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root, tooDeep).length, walk.partials));
+    notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root, tooDeep).length));
     return { types, notes, uncertain: ctx.uncertain, imports };
   } finally {
     tree.delete();

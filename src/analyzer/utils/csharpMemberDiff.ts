@@ -179,12 +179,14 @@ function isDerivable(type: CSharpType): boolean {
   return isDerivableOutside(type.mask) && (constructors.length === 0 || constructors.some((member) => isDerivableOutside(member.mask)));
 }
 
+const isAbstractClass = (type: CSharpType): boolean => (type.kind === "class" || type.kind === "record") && type.isAbstract;
+
 /** A member in the new type with no old counterpart: an interface member without a body breaks implementers. */
 function reportAdded(out: Changes, parent: CSharpType, member: CSharpMember): void {
   const symbol = `${parent.display}.${member.name}`;
   const text = `Member ${signatureOf(member)} added`;
   if (member.kind === "enum-member") out.add("member-added", symbol, member.line, `Enum member ${member.name} added: exhaustive switches may stop covering every value`, { severity: "warning", newValue: member.name });
-  else if ((parent.kind === "class" || parent.kind === "record") && parent.isAbstract && member.isAbstract && isDerivable(parent)) {
+  else if (isAbstractClass(parent) && member.isAbstract && isDerivable(parent)) {
     out.add("member-added", symbol, member.line, `Abstract member ${signatureOf(member)} added: derived types stop compiling`, { newValue: signatureOf(member) });
   } else if (parent.kind === "interface" && !member.hasBody && member.kind !== "field" && (!member.isStatic || member.isAbstract)) {
     out.add("member-added", symbol, member.line, `Interface member ${signatureOf(member)} added without a default implementation: implementers stop compiling`, { newValue: signatureOf(member) });
@@ -204,5 +206,9 @@ export function compareMembers(out: Changes, old: CSharpType, now: CSharpType): 
   }
   for (const member of added) {
     if (isOnSurface(member.mask)) reportAdded(out, now, member);
+    else if (member.isAbstract && isAbstractClass(now) && isDerivable(now)) {
+      // `internal abstract` or `private protected abstract`: no derived type outside the assembly can implement it (CS0534).
+      out.add("member-added", `${now.display}.${member.name}`, member.line, `Member ${signatureOf(member)} added: abstract member not accessible outside the assembly: derived types cannot implement it`, { newValue: signatureOf(member) });
+    }
   }
 }

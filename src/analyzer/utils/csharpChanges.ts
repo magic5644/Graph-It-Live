@@ -1,4 +1,4 @@
-import { limitError, MAX_CSHARP_CHANGES_PER_FILE, type OutputBudget } from "../languages/csharpLimits";
+import { limitError, MAX_CSHARP_BASE_PAIRS, MAX_CSHARP_CHANGES_PER_FILE, type OutputBudget } from "../languages/csharpLimits";
 import type { BreakingChange, BreakingChangeType, SignatureComparisonResult } from "./signatureTypes";
 
 interface Group {
@@ -19,19 +19,26 @@ export interface TypeFacts {
   valueTypes: ReadonlySet<string>;
   uncertain: ReadonlySet<string>;
   /** Namespaces each side imports with `using N;`: where a simple base name may come from. */
-  imports: { old: readonly string[]; now: readonly string[] };
-  /** Simple names of the types either side declares: a simple base with such a name is that type, not an import. */
+  imports: { old: ReadonlySet<string>; now: ReadonlySet<string> };
+  /** `Name/arity` of the types either side declares: a simple base with such a name is that type, not an import. */
   declared: ReadonlySet<string>;
 }
 
-const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: [], now: [] }, declared: new Set() };
+const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: new Set(), now: new Set() }, declared: new Set() };
 
 /** Collects what a comparison finds, grouped by symbol; every line is charged and counted against the per-file caps. */
 export class Changes {
   private readonly groups = new Map<string, Group>();
   private lines = 0;
+  private pairs = 0;
 
   constructor(private readonly budget: OutputBudget, private readonly filePath: string, private readonly rootDir: string | undefined, readonly facts: TypeFacts = NO_FACTS) {}
+
+  /** Charges `count` base pairs against the file's budget; false once it is spent (the caller then pairs nothing). */
+  spendPairs(count: number): boolean {
+    this.pairs += count;
+    return this.pairs <= MAX_CSHARP_BASE_PAIRS;
+  }
 
   private group(symbol: string, line: number): Group {
     let group = this.groups.get(symbol);
