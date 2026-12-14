@@ -133,7 +133,7 @@ interface Shape {
   params?: CSharpParam[];
   returnType?: string;
   constraints?: string[][];
-  accessors?: CSharpMember["accessors"];
+  accessors?: NonNullable<CSharpMember["accessors"]>;
   hasBody?: boolean;
   enumValue?: string;
   constValue?: string;
