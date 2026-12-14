@@ -125,10 +125,13 @@ function realParts(text: string): { value: number; suffix: string } | undefined 
   return Number.isFinite(value) ? { value, suffix: suffix.toLowerCase() } : undefined;
 }
 
+/** The number as text, keeping the sign of zero (`-0.0` and `0.0` store different values: `1 / x` tells them apart). */
+const numberText = (value: number): string => (Object.is(value, -0) ? "-0" : String(value));
+
 /** `r:f:1` for `1f` and `1.0F`, `r:d:1` for `1d` and `1.0`: the type by suffix and the value as a number. */
 function realKey(text: string): string | undefined {
   const real = realParts(text);
-  return real ? `r:${real.suffix || "d"}:${real.value}` : undefined;
+  return real ? `r:${real.suffix || "d"}:${numberText(real.value)}` : undefined;
 }
 
 /** The value a `float` or `double` constant stores for a numeric literal (`1`, `0x10`, `1e2`, `1f`): `n:` and the number, `float` rounded to single precision; undefined for any other text. */
@@ -139,7 +142,7 @@ function storedKey(text: string, declared: string): string | undefined {
   let value = integer === undefined ? real?.value : Number(integer);
   if (value === undefined) return undefined;
   if (declared === "float" || real?.suffix === "f") value = Math.fround(value);
-  return Number.isFinite(value) ? `n:${value}` : undefined;
+  return Number.isFinite(value) ? `n:${numberText(value)}` : undefined;
 }
 
 /** `(-1)` and `(1)` are `-1` and `1`: parentheses around a numeric literal or a signed one change nothing. Any other expression keeps its tokens. */

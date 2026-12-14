@@ -1,7 +1,7 @@
 import { Node } from "web-tree-sitter";
 import { describe, expect, it, vi } from "vitest";
 import { readCSharpApi } from "@/analyzer/utils/csharpSignatures";
-import { breaking, compare, inClass, useCSharpGrammar } from "./csharpSignatureHarness";
+import { bestOf3, breaking, compare, inClass, useCSharpGrammar } from "./csharpSignatureHarness";
 
 useCSharpGrammar();
 
@@ -14,16 +14,6 @@ const failure = (run: () => unknown): Error => {
     return error as Error;
   }
   throw new Error("expected a failure");
-};
-/** Best of three runs, in ms: a ratio of two of these compares work, not machine speed (testing.md). */
-const bestOf3 = (run: () => unknown): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 3; i++) {
-    const started = performance.now();
-    run();
-    best = Math.min(best, performance.now() - started);
-  }
-  return best;
 };
 const padTo = (source: string, size: number): string => source + "//".padEnd(Math.max(0, size - source.length - 1), "x") + (source.length < size ? "\n" : "");
 
