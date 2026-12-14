@@ -234,7 +234,7 @@ function fieldsOf(ctx: ReadContext, declaring: Declaring, node: Node, kind: "fie
   const isConst = kind === "field" && mods.includes("const");
   return declarators.map((declarator) => {
     const value = isConst ? initializerOf(declarator) : undefined;
-    const { text, key } = value ? valueTexts(ctx, value) : { text: undefined, key: undefined };
+    const { text, key } = value ? valueTexts(ctx, value, returnType) : { text: undefined, key: undefined };
     return build(ctx, declaring, { node: declarator, kind, name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType, constValue: text, constKey: key });
   });
 }

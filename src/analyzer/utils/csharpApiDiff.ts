@@ -33,6 +33,15 @@ function declaredKeyOf(key: string): string {
   return match ? `${match[1]}/${match[2]}` : `${key.split(".").at(-1)}/0`;
 }
 
+/** The types a deriving type can write by simple name: the top-level ones and the nested ones of its enclosing types (itself included); the nested types of any other type are not in scope. */
+function visibleDeclared(byOuter: ReadonlyMap<string, ReadonlySet<string>>, scopes: readonly CSharpType[]): Set<string> {
+  const visible = new Set(byOuter.get("") ?? []);
+  for (const scope of scopes) {
+    for (let type: CSharpType | undefined = scope; type; type = type.outerType) for (const name of byOuter.get(type.key) ?? []) visible.add(name);
+  }
+  return visible;
+}
+
 /** `simple` names `qualified` through an import, unless a type of the file has that simple name (it would shadow the import). */
 function fits(simple: string, qualified: string, imports: ReadonlySet<string>, declared: ReadonlySet<string>): boolean {
   if (declared.has(declaredKey(simple))) return false;
@@ -46,9 +55,10 @@ function fits(simple: string, qualified: string, imports: ReadonlySet<string>, d
  * the same base, when exactly one base of the other side fits. Anything else stays a removal and an addition: no false negative.
  * Each pair costs one set lookup; the pairs of a file are budgeted, and past it nothing is paired.
  */
-function pairBases(removed: string[], added: string[], out: Changes): { removed: string[]; added: string[] } {
+function pairBases(removed: string[], added: string[], out: Changes, scopes: readonly CSharpType[]): { removed: string[]; added: string[] } {
   if (!out.spendPairs(removed.length * added.length)) return { removed, added };
-  const { imports, declared } = out.facts;
+  const { imports } = out.facts;
+  const declared = visibleDeclared(out.facts.declared, scopes);
   const matched = new Set<string>();
   const kept = removed.filter((listed) => {
     const hits = added.filter((other) => !matched.has(other) && (fits(listed, other, imports.old, declared) || fits(other, listed, imports.now, declared)));
@@ -65,7 +75,7 @@ const shown = (text: string, names: readonly string[]): string => text.replaceAl
 /** A base class or interface the type no longer lists breaks its users (conversions, members it brought); a new one does not. */
 function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
   const { display, line } = now;
-  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out);
+  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out, [old, now]);
   if (old.kind === "enum" && now.kind === "enum" && removed.length > 0) {
     const [before, after] = [removed[0], added[0] ?? "(none)"];
     out.add("member-removed", display, line, `Enum ${display}: underlying type changed ${before} -> ${after}`, { oldValue: before, newValue: after });
@@ -136,9 +146,10 @@ export function compareCSharpApis(oldApi: CSharpApi, newApi: CSharpApi, out: Cha
 /** Names of the structs and enums of both sides (full and simple), and the texts that name an ambiguous alias. */
 function typeFacts(old: CSharpApi, now: CSharpApi): TypeFacts {
   const valueTypes = new Set<string>();
-  const declared = new Set<string>();
+  const declared = new Map<string, Set<string>>();
   for (const type of [...old.types, ...now.types]) {
-    declared.add(declaredKeyOf(type.key));
+    const scope = declared.get(type.outer ?? "") ?? new Set<string>();
+    declared.set(type.outer ?? "", scope.add(declaredKeyOf(type.key)));
     if (type.kind !== "struct" && type.kind !== "enum" && type.kind !== "record struct") continue;
     valueTypes.add(type.display);
     valueTypes.add(type.display.slice(type.display.lastIndexOf(".") + 1));

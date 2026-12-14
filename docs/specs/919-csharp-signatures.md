@@ -334,3 +334,9 @@ Total: L (marc-orchestrator estimate confirmed). Critical path: lucas -> marco/k
 4. A type the file declares shadows an imported base by simple name and type argument count (`X` does not hide `X<T>`).
 5. The "partial type may have parts in other files" note covers the types still partial in the new content, plus the partial types of the old content that are gone from the new one. A type no longer partial gets no note.
 6. `const` keys: a character literal by its value (`'a'` = `'\x61'` = `'a'`); a real literal by suffix class and numeric value (`1f` = `1.0F`, `1d` = `1.0` = `1e0`); `decimal` and every other text unchanged. The text shown for a signed literal has no inner space (`-1`).
+
+## 15. Round-7 decisions (human override, last round)
+1. A `const` of declared type `float` or `double` compares by the value it stores: any numeric literal (integer, hex, binary, real, `f`/`d` suffix, digit separators) is read as a number, `float` rounded to single precision (`Math.fround`). `double A = 1` = `1.0` = `1d` = `0x1`, `float 0.1f` = `0.10000000149011612f`, `16777216f` = `16777217f`. Other types are unchanged; `decimal` stays text (`1m` differs from `1.0m`, scale).
+2. Redundant parentheses around a numeric literal or a signed one are dropped for comparison and display (`(-1)` = `-1`, `((1))` = `1`). Any other parenthesised expression keeps its text comparison.
+3. A class that already declared (old content) an abstract member outside code cannot implement (`internal`, `private protected`) was not derivable outside the assembly: adding another abstract member is no error. The plain-abstract rule agrees (`isDerivable` is false for such a type).
+4. A declared type shadows an imported base only when it is visible by simple name from the deriving type: a top-level type, or a nested type of the deriving type or of one of its enclosing types. A nested type of an unrelated type does not.

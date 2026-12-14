@@ -143,7 +143,7 @@ describe("const values", () => {
     same("1e1", "10.0");
   });
   it("different types or values stay different", () => {
-    expect(breaking(field("1f"), field("1d"))).toHaveLength(1);
+    expect(breaking(field("1.1f"), field("1.1d"))).toHaveLength(1);
     expect(breaking(field("1.5f"), field("1.25f"))).toHaveLength(1);
     expect(breaking(field("1m"), field("1.0m"))).toHaveLength(1);
   });

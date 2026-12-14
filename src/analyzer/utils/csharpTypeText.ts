@@ -113,8 +113,8 @@ export function integerValue(text: string | undefined): bigint | undefined {
 const REAL_SHAPE = /^([+-]?)([\d_.]+(?:[eE][+-]?\d+)?)([fFdD]?)$/;
 const REAL_NUMBER = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-/** `r:f:1` for `1f` and `1.0F`, `r:d:1` for `1d` and `1.0`: the type by suffix and the value as a number; undefined for an integer, `decimal`, or a value that is not finite. */
-function realKey(text: string): string | undefined {
+/** The value and the lower-case suffix (`f`, `d` or none) of a real literal; undefined for an integer, `decimal`, or a value that is not finite. */
+function realParts(text: string): { value: number; suffix: string } | undefined {
   const match = REAL_SHAPE.exec(text);
   if (!match || /(^|[^\d])_|_([^\d]|$)/.test(match[2])) return undefined;
   const [, sign, body, suffix] = match;
@@ -122,7 +122,38 @@ function realKey(text: string): string | undefined {
   // An integer without a suffix is not a real literal; `1d` and `1e1` are.
   if (!REAL_NUMBER.test(digits) || (suffix === "" && /^\d+$/.test(digits))) return undefined;
   const value = Number(`${sign}${digits}`);
-  return Number.isFinite(value) ? `r:${suffix.toLowerCase() || "d"}:${value}` : undefined;
+  return Number.isFinite(value) ? { value, suffix: suffix.toLowerCase() } : undefined;
+}
+
+/** `r:f:1` for `1f` and `1.0F`, `r:d:1` for `1d` and `1.0`: the type by suffix and the value as a number. */
+function realKey(text: string): string | undefined {
+  const real = realParts(text);
+  return real ? `r:${real.suffix || "d"}:${real.value}` : undefined;
+}
+
+/** The value a `float` or `double` constant stores for a numeric literal (`1`, `0x10`, `1e2`, `1f`): `n:` and the number, `float` rounded to single precision; undefined for any other text. */
+function storedKey(text: string, declared: string): string | undefined {
+  const compact = text.replace(/^\+/, "");
+  const integer = integerValue(compact);
+  const real = integer === undefined ? realParts(compact) : undefined;
+  let value = integer === undefined ? real?.value : Number(integer);
+  if (value === undefined) return undefined;
+  if (declared === "float" || real?.suffix === "f") value = Math.fround(value);
+  return Number.isFinite(value) ? `n:${value}` : undefined;
+}
+
+/** `(-1)` and `(1)` are `-1` and `1`: parentheses around a numeric literal or a signed one change nothing. Any other expression keeps its tokens. */
+function unwrapNumber(tokens: string[]): string[] {
+  let from = 0;
+  let to = tokens.length;
+  while (to - from >= 3 && tokens[from] === "(" && tokens[to - 1] === ")") {
+    from++;
+    to--;
+  }
+  const inner = tokens.slice(from, to);
+  const signed = inner.length === 2 && (inner[0] === "-" || inner[0] === "+");
+  const literal = (inner.length === 1 || signed) && /^[\d.]/.test(inner.at(-1) as string);
+  return from > 0 && literal ? inner : tokens;
 }
 
 /** The code unit of a character literal (`'a'`, `'\x61'` and `'\u0061'` are one value). */
@@ -161,17 +192,19 @@ function stringValue(node: Node): string | undefined {
  * string literals by their decoded value (`"a"` = `@"a"`), anything else by its leaf tokens joined by one space (comments
  * and layout left out). A long one (a text constant can be a whole script) is compared by digest, so a legal file is never refused for it.
  */
-export function valueTexts(ctx: ReadContext, node: Node): { text: string; key: string } {
+export function valueTexts(ctx: ReadContext, node: Node, declared = ""): { text: string; key: string } {
   const span = node.endIndex - node.startIndex;
   if (span > MAX_CSHARP_ID_CHARS) {
     const digest = ctx.budget.charge(`#${createHash("sha256").update(node.text).digest("hex").slice(0, 16)} (${span} chars)`);
     return { text: digest, key: digest };
   }
-  const tokens = leafTokens(node).map((token) => token.text);
+  const tokens = unwrapNumber(leafTokens(node).map((token) => token.text));
   const compact = tokens.join("");
   // `-1` is one literal for the reader, though the tokens are two.
   const signed = tokens.length === 2 && (tokens[0] === "-" || tokens[0] === "+");
   const text = ctx.budget.charge(visibleText(signed ? compact : tokens.join(" ")));
+  const stored = span <= 40 && (declared === "float" || declared === "double") ? storedKey(compact, declared) : undefined;
+  if (stored !== undefined) return { text, key: ctx.budget.charge(stored) };
   const number = span <= 40 ? integerValue(compact) : undefined;
   if (number !== undefined) return { text, key: ctx.budget.charge(`i:${number}`) };
   const real = span <= 40 ? realKey(compact) : undefined;
