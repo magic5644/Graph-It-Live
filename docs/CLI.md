@@ -1894,7 +1894,18 @@ graph-it review-pr --base origin/main [--head <ref>] [--depth 3] [--maxFiles 200
 
 `--deltaSvg <file.svg>` writes the [architecture delta](#architecture-delta) of the review's own comparison (no second read of the trees), only when the architecture changed; stdout still holds the review in any `--format`. A value that is missing, `-` or not a `.svg` exits 1, a path outside the workspace exits 5; with nothing to draw, no file is written, and an empty or missing comparison is said on stderr.
 
-The command first ensures that the workspace index is available. It then lists changed files with `git diff` and compares exported TypeScript, JavaScript and Vue signatures, and the top-level functions, classes and variables of Python modules, between the base and head. For Python, adding or dropping a type annotation is not breaking, and switching between `def` and `async def` is; methods and definitions nested in `if`/`try` blocks are not compared. Without `--head`, the head is the current working tree (`HEAD` plus staged and unstaged file contents). With `--head <ref>`, both sides come from Git refs and the changed-file list uses the three-dot comparison.
+The command first ensures that the workspace index is available. It then lists changed files with `git diff` and compares exported TypeScript, JavaScript and Vue signatures, the top-level functions, classes and variables of Python modules, and C# types and members (see **C# review** below), between the base and head. For Python, adding or dropping a type annotation is not breaking, and switching between `def` and `async def` is; methods and definitions nested in `if`/`try` blocks are not compared. Without `--head`, the head is the current working tree (`HEAD` plus staged and unstaged file contents). With `--head <ref>`, both sides come from Git refs and the changed-file list uses the three-dot comparison.
+
+**C# review.**
+
+`.cs` files are reviewed with the same C# public API comparison as `analyze_breaking_changes`: removed or renamed types and members, signature, modifier, accessibility, constraint, base list, enum and `const` changes. Review Gate, MCP `review_pr`, the VS Code `review_pr` tool and Branch Watch share it.
+
+- Consumers of a member are the files that use its type, listed by type use and not narrowed by member name or call site. For a removed type they come from a text search and are worded "may reference".
+- The review is partial (`isPartial`, a limitation), and a partial review can keep the risk `low`: read `isPartial` in a gate. Partial types, `#if` regions and syntax errors are reported once per kind, aggregated. A constructor or static member no file reaches is partial; an instance member no file reaches is a confirmed zero.
+- The text search does not see global using aliases, `\uXXXX` escapes, UTF-16 files, `.razor`, `.cshtml` or `.xaml`; the limitation says so.
+- The C# comparison stops after 30 s (limitation). If the C# analyzer cannot start, the limitation is `C# signature comparison unavailable`, and the other languages are still reviewed.
+- Moves are not detected: a type moved to another file reads as a removal plus a limitation.
+- Test files are recognised by convention, case-sensitive: `*Tests.cs`, `*Test.cs`, and files under `*.Test`, `*.Tests`, `*.UnitTests` or `*.IntegrationTests` folders.
 
 For each changed symbol, the bounded analysis can report:
 
