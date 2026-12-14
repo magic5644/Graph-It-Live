@@ -212,7 +212,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       expect(symbol?.breakingChanges[0].severity).toBe("error");
       expect(symbol?.consumers.unverified).toEqual(["Svc.cs"]);
       expect(symbol?.risk).not.toBe("low");
-      expect(result.limitations).toContain("Models/User.cs: consumers removed 'App.Models.User' found by text search; global using aliases, \\uXXXX escapes and UTF-16 files not followed");
+      expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' found by text search; global using aliases, \\uXXXX escapes and UTF-16 files not followed");
     });
 
     it("reads a clean search as confirmed zero (TypeScript parity), with the same fixed limitation", async () => {
@@ -248,7 +248,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const symbol = symbolNamed(result, "App.Models.User");
       expect(symbol?.breakingChanges[0].severity).toBe("error");
       expect(symbol?.evidence.some((item) => item.kind === "partial")).toBe(true);
-      expect(result.limitations).toContain("Models/User.cs: consumers removed 'App.Models.User' could not all be listed (git grep failed (exit 128))");
+      expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' could not all be listed (git grep failed (exit 128))");
       expect(result.limitations.join("\n")).not.toContain("fatal");
     });
 
@@ -262,7 +262,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
         return original(args, max);
       });
       const result = await analyzer.analyze({ baseRef: "main" });
-      expect(result.limitations).toContain("Models/User.cs: consumers removed 'App.Models.User' could not all be listed (output over 4 MiB)");
+      expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' could not all be listed (output over 4 MiB)");
       expect(symbolNamed(result, "App.Models.User")?.evidence.some((item) => item.kind === "partial")).toBe(true);
     });
 

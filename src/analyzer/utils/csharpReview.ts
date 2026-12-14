@@ -18,6 +18,8 @@ const NAMES_SHOWN = 20;
 /** Limitation prefixes a result carrying them must never be cached: they describe this run, not the inputs. */
 export const CSHARP_INIT_LIMITATION = "C# signature comparison unavailable";
 export const CSHARP_DEADLINE_LIMITATION = "C# comparison deadline reached";
+/** The 919 per-file parse-time refusal (`limitError("parse time", ...)`): it depends on the machine, not on the inputs. */
+export const CSHARP_PARSE_TIME_REFUSAL = "C# analysis limit exceeded: parse time (";
 
 const escaped = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
