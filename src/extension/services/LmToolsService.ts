@@ -1641,7 +1641,7 @@ export class LmToolsService {
               await initCSharpSignatures(this.extensionPath);
             }
             const { SignatureAnalyzer } = await import('../../analyzer/SignatureAnalyzer.js');
-            const analyzer = new SignatureAnalyzer();
+            const analyzer = new SignatureAnalyzer(this.getWorkspaceRoot());
             const results = analyzer.analyzeBreakingChanges(filePath, oldContent, newContent, symbolName);
             const breakingChanges = results.flatMap(r => r.breakingChanges);
             const nonBreakingChanges = results.flatMap(r => r.nonBreakingChanges);

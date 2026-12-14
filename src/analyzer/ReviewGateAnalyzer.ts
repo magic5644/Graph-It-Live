@@ -252,7 +252,7 @@ interface DependentWalkState {
 /** Deterministic, local Git-diff review analysis. */
 export class ReviewGateAnalyzer {
   private readonly normalizedRoot: string;
-  private readonly signatures = new SignatureAnalyzer();
+  private readonly signatures: SignatureAnalyzer;
   private readonly resolver: PathResolver;
 
   /**
@@ -265,6 +265,7 @@ export class ReviewGateAnalyzer {
     private readonly signatureCache?: Map<string, SignatureComparisonResult[]>,
   ) {
     this.normalizedRoot = normalizePath(path.resolve(workspaceRoot));
+    this.signatures = new SignatureAnalyzer(workspaceRoot);
     this.resolver = new PathResolver(undefined, true, workspaceRoot);
   }
 

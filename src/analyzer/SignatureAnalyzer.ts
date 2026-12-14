@@ -139,7 +139,8 @@ export class SignatureAnalyzer {
   private lastCSharp: { oldContent: string; newContent: string; old: CSharpApi; now: CSharpApi } | null = null;
   private typeScope: { old: SourceFile; new: SourceFile } | undefined;
 
-  constructor() {
+  /** `rootDir`: the workspace root, so C# limit messages name a workspace-relative path (never an absolute one). */
+  constructor(private readonly rootDir?: string) {
     this.project = new Project({
       skipAddingFilesFromTsConfig: true,
       useInMemoryFileSystem: true,
@@ -571,7 +572,7 @@ export class SignatureAnalyzer {
   ): SignatureComparisonResult[] {
     const csharp = isCSharpFile(filePath);
     if (csharp && symbolName && symbolName.length > MAX_CSHARP_SYMBOL_FILTER_CHARS) {
-      throw limitError('symbolName length', symbolName.length, MAX_CSHARP_SYMBOL_FILTER_CHARS, filePath, undefined);
+      throw limitError('symbolName length', symbolName.length, MAX_CSHARP_SYMBOL_FILTER_CHARS, filePath, this.rootDir);
     }
     const results = this.analyzeAllBreakingChanges(filePath, oldContent, newContent);
     if (!symbolName) return results;
@@ -643,7 +644,7 @@ export class SignatureAnalyzer {
   /** The two sides are read once: a `symbolName` filter takes its names from the same APIs (no second parse). */
   private compareCSharp(filePath: string, oldContent: string, newContent: string): SignatureComparisonResult[] {
     this.lastCSharp = null;
-    const { results, old, now } = compareCSharpModules(filePath, oldContent, newContent);
+    const { results, old, now } = compareCSharpModules(filePath, oldContent, newContent, this.rootDir);
     this.lastCSharp = { oldContent, newContent, old, now };
     return results;
   }
@@ -652,7 +653,7 @@ export class SignatureAnalyzer {
     const last = this.lastCSharp;
     if (side === 'old' && last?.oldContent === content) return last.old;
     if (side === 'new' && last?.newContent === content) return last.now;
-    return readCSharpApi(content, filePath, undefined, side);
+    return readCSharpApi(content, filePath, this.rootDir, side);
   }
 
   /**

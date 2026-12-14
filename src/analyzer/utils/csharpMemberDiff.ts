@@ -1,4 +1,4 @@
-import { accessName, isNarrowed, isOnSurface, type CSharpMember, type CSharpType } from "./csharpApiModel";
+import { accessName, isDerivableOutside, isNarrowed, isOnSurface, type CSharpMember, type CSharpType } from "./csharpApiModel";
 import type { Changes } from "./csharpChanges";
 import { compareParams, typeChangeSeverity, type ParamSite } from "./csharpParamDiff";
 
@@ -134,7 +134,7 @@ function compareConst(out: Changes, at: Site, old: CSharpMember, now: CSharpMemb
   const { symbol, line, signature } = at;
   if (old.isConst && !now.isConst) out.add("modifier-changed", symbol, line, `${signature}: const removed`, { oldValue: "true", newValue: "false" });
   else if (!old.isConst && now.isConst) out.info(symbol, line, `${signature}: const added`);
-  else if (old.isConst && old.constValue !== now.constValue) {
+  else if (old.isConst && (old.constKey ?? old.constValue) !== (now.constKey ?? now.constValue)) {
     out.add("member-type-changed", symbol, line, `${signature}: const value changed ${old.constValue ?? "(unreadable)"} -> ${now.constValue ?? "(unreadable)"}`, { oldValue: old.constValue ?? "", newValue: now.constValue ?? "" });
   }
 }
@@ -173,12 +173,18 @@ function comparePair(out: Changes, parent: CSharpType, old: CSharpMember, now: C
   if (old.kind === "enum-member") compareEnumValue(out, { symbol, line: now.line, signature: sig }, old, now);
 }
 
+/** Outside code can derive from the type: it is open to derived types and so is a constructor (the implicit one is protected). */
+function isDerivable(type: CSharpType): boolean {
+  const constructors = type.members.filter((member) => member.kind === "constructor");
+  return isDerivableOutside(type.mask) && (constructors.length === 0 || constructors.some((member) => isDerivableOutside(member.mask)));
+}
+
 /** A member in the new type with no old counterpart: an interface member without a body breaks implementers. */
 function reportAdded(out: Changes, parent: CSharpType, member: CSharpMember): void {
   const symbol = `${parent.display}.${member.name}`;
   const text = `Member ${signatureOf(member)} added`;
   if (member.kind === "enum-member") out.add("member-added", symbol, member.line, `Enum member ${member.name} added: exhaustive switches may stop covering every value`, { severity: "warning", newValue: member.name });
-  else if ((parent.kind === "class" || parent.kind === "record") && parent.isAbstract && member.isAbstract) {
+  else if ((parent.kind === "class" || parent.kind === "record") && parent.isAbstract && member.isAbstract && isDerivable(parent)) {
     out.add("member-added", symbol, member.line, `Abstract member ${signatureOf(member)} added: derived types stop compiling`, { newValue: signatureOf(member) });
   } else if (parent.kind === "interface" && !member.hasBody && member.kind !== "field" && (!member.isStatic || member.isAbstract)) {
     out.add("member-added", symbol, member.line, `Interface member ${signatureOf(member)} added without a default implementation: implementers stop compiling`, { newValue: signatureOf(member) });
@@ -192,7 +198,9 @@ export function compareMembers(out: Changes, old: CSharpType, now: CSharpType): 
   for (const member of removed) {
     if (!isOnSurface(member.mask)) continue;
     const symbol = `${old.display}.${member.name}`;
-    out.add("member-removed", symbol, member.line, `Member ${signatureOf(member)} removed (or renamed)`, { oldValue: signatureOf(member) });
+    // A partial type may have moved the member to another part (the file's note says parts may be elsewhere).
+    const partial = old.isPartial || now.isPartial;
+    out.add("member-removed", symbol, member.line, `Member ${signatureOf(member)} removed (or renamed)${partial ? " (partial type: it may be declared by another part)" : ""}`, { oldValue: signatureOf(member), severity: partial ? "warning" : "error" });
   }
   for (const member of added) {
     if (isOnSurface(member.mask)) reportAdded(out, now, member);

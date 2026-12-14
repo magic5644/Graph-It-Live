@@ -24,9 +24,10 @@ const executeGraphContextWithIndexes = vi.hoisted(() => vi.fn());
 const exportArchitectureDiagram = vi.hoisted(() => vi.fn());
 const queryCallGraphInDb = vi.hoisted(() => vi.fn());
 const crawlDependencyGraph = vi.hoisted(() => vi.fn());
-const { reviewAnalyze, reviewGateCtor, queryEngineQuery, queryEngineCtor } = vi.hoisted(() => ({
+const { signatureCtor, reviewAnalyze, reviewGateCtor, queryEngineQuery, queryEngineCtor } = vi.hoisted(() => ({
   reviewAnalyze: vi.fn(),
   reviewGateCtor: vi.fn(),
+  signatureCtor: vi.fn(),
   queryEngineQuery: vi.fn(),
   queryEngineCtor: vi.fn(),
 }));
@@ -65,6 +66,9 @@ vi.mock('vscode', () => {
 
 vi.mock('@/analyzer/SignatureAnalyzer', () => ({
   SignatureAnalyzer: class {
+    constructor(rootDir?: string) {
+      signatureCtor(rootDir);
+    }
     analyzeBreakingChanges(_file: string, _old: string, _new: string, symbolName?: string) {
       if (symbolName && symbolName !== 'myFn') {
         throw new Error(`Symbol '${symbolName}' not found in oldContent or newContent.`);
@@ -874,6 +878,13 @@ describe('LmToolsService', () => {
 
       expect(initCSharpSignatures).toHaveBeenCalledTimes(1);
       expect(result.hasBreakingChanges).toBe(true);
+    });
+
+    it('builds the analyzer with the workspace root, so a C# limit message names a workspace-relative path (5.5)', async () => {
+      signatureCtor.mockClear();
+      initCSharpSignatures.mockResolvedValueOnce(undefined);
+      await invokeTool(TOOL, { filePath: '/workspace/Models/User.cs', oldContent: 'class A {}', newContent: 'class A {}' });
+      expect(signatureCtor).toHaveBeenCalledWith('/workspace');
     });
 
     it('fails closed with the fixed init error for a .cs file when the extension path is unknown', async () => {
