@@ -16,7 +16,7 @@ import { initCSharpSignatures, INIT_FAILED } from "./languages/csharpSignaturePa
 import { csharpDeclaredNames, csharpGraphParts, fileNoteKind, type CSharpApi } from "./utils/csharpSignatures";
 import {
   CSharpReviewState, CSHARP_GREP_MAX_BUFFER, CSHARP_INIT_LIMITATION, CSHARP_REVIEW_COMPARE_DEADLINE_MS, csharpTestCandidates, gitFailureReason, grepArgs,
-  isAbort, isCSharpTestPath, MAX_CSHARP_GREP_FILES, MAX_CSHARP_REMOVED_TYPES, MAX_REVIEW_GIT_PROCESSES, MAX_REVIEW_RETAINED_CHARS, searchName, shown, typeWord,
+  isAbort, isCSharpTestPath, MAX_CSHARP_GREP_FILES, MAX_CSHARP_REMOVED_TYPES, MAX_REVIEW_GIT_PROCESSES, MAX_REVIEW_RETAINED_CHARS, searchName, searchTerms, shown, typeWord,
 } from "./utils/csharpReview";
 import { compareVueContracts, readVueContract } from "./sfc/vueContract";
 import { PathResolver } from "./utils/PathResolver";
@@ -216,6 +216,12 @@ interface ReviewComparison {
   partialImpact?: boolean;
 }
 
+/** The declaring type of a C# symbol, and whether the symbol is one of its members (a constructor is). */
+interface CSharpOwner {
+  type: string;
+  member: boolean;
+}
+
 /** One review's pointer into its shared state: the head ref and the caches every file of the review shares. */
 interface ReviewRef {
   headRef: string;
@@ -226,6 +232,8 @@ interface ReviewRef {
 interface CSharpPrepared {
   comparisons: ReviewComparison[];
   limitations: string[];
+  /** Types the head file declares, until the review knows which removed types to look for among them. */
+  declared?: string[];
 }
 
 /** A removed C# type whose consumers a text search must find. */
@@ -261,6 +269,9 @@ interface MoveIndex {
   cycleFiles: Promise<ReadonlySet<string>>;
   /** Dependent walks, per file, symbol and depth: the members of one type share the walk of the type. */
   walks: Map<string, Promise<SymbolImpact>>;
+  /** Exhaustive consumers per type and consumer set, and each consumer's masked code. */
+  exhaustive: Map<string, Promise<string[]>>;
+  code: Map<string, Promise<string | null>>;
   /** What the review learned about its C# files; reported once at the end. */
   csharp: CSharpReviewState;
   /** The C# comparison of each changed `.cs` file, made before the per-file analysis. */
@@ -344,7 +355,7 @@ export class ReviewGateAnalyzer {
     let targets: ReturnType<MoveIndex["targets"]> | undefined;
     const moves: MoveIndex = {
       sources, targets: () => (targets ??= this.collectMoveTargets(sources)), stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
-      walks: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
+      walks: new Map(), exhaustive: new Map(), code: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
     };
     await this.prepareCSharp(changedFiles, moves, headRef, limitations);
     // Each file gets its own limitations, merged in file order, so the report matches a sequential run.
@@ -508,19 +519,44 @@ export class ReviewGateAnalyzer {
       limitations.push(unavailable);
       return;
     }
-    const sources = [...moves.sources.values()].filter((source) => isCSharpFile(source.relativePath) && source.unreadable === undefined && source.oldContent !== null);
+    const csharp = [...moves.sources.values()].filter((source) => isCSharpFile(source.relativePath) && source.unreadable === undefined);
     const removed: RemovedType[] = [];
     const started = Date.now();
+    await this.beforeDeadline(csharp.filter((source) => source.oldContent !== null), started, moves, (source) => {
+      moves.csharpPrepared.set(source.relativePath, this.compareCSharpFile(source, moves.csharp, removed));
+    });
+    const declared = new Map<string, string[]>();
+    const removedNames = new Set(removed.map((entry) => entry.display));
+    const note = (file: string, names: readonly string[]) => {
+      for (const name of names.filter((candidate) => removedNames.has(candidate))) declared.set(name, [...declared.get(name) ?? [], file]);
+    };
+    for (const [file, prepared] of moves.csharpPrepared) {
+      note(file, prepared.declared ?? []);
+      delete prepared.declared;
+    }
+    if (removed.length === 0) return;
+    // An added file has no comparison: read its declarations here, within the same deadline.
+    await this.beforeDeadline(csharp.filter((source) => source.oldContent === null && source.newContent !== null), started, moves, (source) => {
+      try {
+        note(source.relativePath, csharpDeclaredNames(this.signatures.csharpApi(source.absolutePath, "new", source.newContent!), true));
+      } catch {
+        // Its own review reports why it cannot be read.
+      }
+    });
+    await this.findRemovedConsumers(removed, declared, moves, headRef, limitations);
+  }
+
+  /** Visits the files in order, one event-loop turn between two; the files left when the review-wide deadline passes are listed as not compared. */
+  private async beforeDeadline(sources: ChangedSource[], started: number, moves: MoveIndex, visit: (source: ChangedSource) => void): Promise<void> {
     for (const [index, source] of sources.entries()) {
       if (Date.now() - started > CSHARP_REVIEW_COMPARE_DEADLINE_MS) {
         moves.csharp.notCompared.push(...sources.slice(index).map((late) => late.relativePath));
-        break;
+        return;
       }
-      moves.csharpPrepared.set(source.relativePath, this.compareCSharpFile(source, moves.csharp, removed));
+      visit(source);
       // eslint-disable-next-line no-await-in-loop -- parsing is synchronous: give the event loop a turn between files, as the extension host runs this
       await new Promise<void>((resolve) => setTimeout(resolve, 0)); // NOSONAR: sequential on purpose
     }
-    if (removed.length > 0) await this.findRemovedConsumers(removed, moves, headRef, limitations);
   }
 
   /** Loads the C# grammar once per process; the reason it is unavailable otherwise (fixed text, no path). */
@@ -552,7 +588,7 @@ export class ReviewGateAnalyzer {
       if (results.length === 0) return { comparisons: [], limitations };
       const apis = { old: this.signatures.csharpApi(absolutePath, "old", oldContent), now: this.signatures.csharpApi(absolutePath, "new", newContent) };
       const comparisons = nameCSharpSymbols(results, apis, relativePath, removed, limitations);
-      return { comparisons, limitations };
+      return { comparisons, limitations, declared: csharpDeclaredNames(apis.now, true) };
     } catch (error) {
       limitations.push(`Signature evidence unavailable for ${relativePath}: ${error instanceof Error ? error.message : "unknown parser error"}.`);
       return { comparisons: [], limitations };
@@ -564,8 +600,8 @@ export class ReviewGateAnalyzer {
    * for all of them, each hit checked for the name as a word. They are "may reference", never proof. A removal also declared by
    * another changed file may be a move: it stays an error (D5) with a limitation saying so.
    */
-  private async findRemovedConsumers(removed: RemovedType[], moves: MoveIndex, headRef: string, limitations: string[]): Promise<void> {
-    this.noteDeclaredElsewhere(removed, moves);
+  private async findRemovedConsumers(removed: RemovedType[], declared: ReadonlyMap<string, string[]>, moves: MoveIndex, headRef: string, limitations: string[]): Promise<void> {
+    this.noteDeclaredElsewhere(removed, declared, moves);
     const found = await this.searchRemovedTypes([...new Set(removed.map((entry) => entry.search.name))].sort((left, right) => left.localeCompare(right)), { headRef, moves }, limitations);
     const failed = new Map<string, string[]>();
     const clean = new Map<string, string[]>();
@@ -585,21 +621,12 @@ export class ReviewGateAnalyzer {
     }
     for (const [file, types] of clean) {
       const escapes = String.raw`\uXXXX`;
-      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers of removed ${quotedNames(types)} found by text search; global using aliases, ${escapes} escapes and UTF-16 files not followed`);
+      moves.csharpPrepared.get(file)?.limitations.push(`${file}: consumers of removed ${quotedNames(types)} found by text search; global using aliases, ${escapes} escapes, UTF-16 files and .razor/.cshtml/.xaml files not followed`);
     }
   }
 
   /** Limitation for a removed type that another changed file declares under the same full name. */
-  private noteDeclaredElsewhere(removed: RemovedType[], moves: MoveIndex): void {
-    const declared = new Map<string, string[]>();
-    for (const { relativePath, absolutePath, newContent } of moves.sources.values()) {
-      if (newContent === null || !isCSharpFile(relativePath)) continue;
-      try {
-        for (const display of csharpDeclaredNames(this.signatures.csharpApi(absolutePath, "new", newContent), true)) declared.set(display, [...declared.get(display) ?? [], relativePath]);
-      } catch {
-        continue; // Its own comparison reports why it cannot be read.
-      }
-    }
+  private noteDeclaredElsewhere(removed: RemovedType[], declared: ReadonlyMap<string, string[]>, moves: MoveIndex): void {
     for (const entry of removed) {
       const others = (declared.get(entry.display) ?? []).filter((file) => file !== entry.relativePath);
       if (others.length > 0) {
@@ -617,7 +644,7 @@ export class ReviewGateAnalyzer {
     if (searched.length === 0) return found;
     let hits: string[];
     try {
-      hits = await this.grepCSharp(searched, ref.headRef);
+      hits = await this.grepCSharp([...new Set(searched.flatMap((name) => searchTerms(name)))], ref.headRef);
     } catch (error) {
       for (const name of searched) found.set(name, { files: [], partial: gitFailureReason(error) });
       return found;
@@ -627,9 +654,9 @@ export class ReviewGateAnalyzer {
     if (tooMany) limitations.push(`consumers of removed C# types: ${read.length} of ${hits.length} files read`);
     const contents = await mapWithConcurrency(read, 8, (file) => this.readConsumerContent(file, ref));
     for (const name of searched) {
-      const word = typeWord(name);
+      const words = searchTerms(name).map(typeWord);
       // An unreadable consumer (or one over the text budget) is kept: unknown is not unaffected.
-      const files = read.filter((_file, index) => contents[index] === null || word.test(contents[index]!));
+      const files = read.filter((_file, index) => contents[index] === null || words.some((word) => word.test(contents[index]!)));
       found.set(name, { files, ...(tooMany ? { partial: `more than ${MAX_CSHARP_GREP_FILES} files` } : {}) });
     }
     return found;
@@ -1020,7 +1047,7 @@ export class ReviewGateAnalyzer {
   /** The head index's consumers of a C# symbol; a hub or a failing lookup is a partial impact with its fixed reason, never an aborted review. */
   private async walkCSharp(comparison: ReviewComparison, absolutePath: string, maxDepth: number, fileEvidence: FileEvidence, ref: ReviewRef): Promise<SymbolImpact> {
     try {
-      return await this.getImpact(absolutePath, comparison.graphName!, maxDepth, ref, comparison.graphType);
+      return await this.getImpact(absolutePath, comparison.graphName!, maxDepth, ref, comparison.graphType === undefined ? undefined : { type: comparison.graphType, member: comparison.graphName !== comparison.graphType || comparison.symbolName.endsWith("..ctor") });
     } catch (error) {
       if (isAbort(error)) throw error;
       const reason = error instanceof SpiderError ? error.code : "dependents lookup failed";
@@ -1053,19 +1080,38 @@ export class ReviewGateAnalyzer {
    * file naming T. Textual, on code with comments and strings masked: a hint to re-check, not a proof.
    * A file that cannot be read is not flagged: the consumer list already asks to re-check it.
    */
-  private async findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef): Promise<string[]> {
+  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef): Promise<string[]> {
+    const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
+    // The values one enum gains all ask for the same consumers: one scan per type and consumer set.
+    const key = `${symbolName}\0${files.join("\0")}`;
+    let found = ref.moves.exhaustive.get(key);
+    if (!found) {
+      found = this.scanExhaustiveConsumers(files, symbolName, ref);
+      ref.moves.exhaustive.set(key, found);
+    }
+    return found;
+  }
+
+  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef): Promise<string[]> {
     // `t.Lang` too: a namespace import names the type through its namespace.
     const name = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
     const total = new RegExp(String.raw`\bRecord\s*<\s*${name}\b|\bin\s+${name}(?:\s*\]|\s+as\b)`);
     const named = new RegExp(String.raw`(?:^|[^\w$])${escapeRegExp(symbolName)}(?:$|[^\w$])`);
-    const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
-    const contents = await mapWithConcurrency(files, 8, (file) => this.readConsumerContent(file, ref));
+    const codes = await mapWithConcurrency(files, 8, (file) => this.consumerCode(file, ref));
     return files.filter((_file, index) => {
-      const content = contents[index];
-      if (content === null) return false;
-      const code = maskNonCode(content);
-      return total.test(code) || (/\bswitch\s*[({]/.test(code) && named.test(code));
+      const code = codes[index];
+      return code !== null && (total.test(code) || (/\bswitch\s*[({]/.test(code) && named.test(code)));
     });
+  }
+
+  /** A consumer's code with comments and strings masked, once per review; a `.cs` file as it is (the scanner is JavaScript's: `@"C:\temp\"` would hide the code after it). */
+  private consumerCode(file: string, ref: ReviewRef): Promise<string | null> {
+    let code = ref.moves.code.get(file);
+    if (!code) {
+      code = this.readConsumerContent(file, ref).then((content) => (content === null || isCSharpFile(file) ? content : maskNonCode(content)));
+      ref.moves.code.set(file, code);
+    }
+    return code;
   }
 
   /**
@@ -1391,9 +1437,13 @@ export class ReviewGateAnalyzer {
     return throughFactories.reduce((merged, next) => mergeImpacts(merged, next), impact);
   }
 
-  /** `csharpType`: for a C# symbol, the graph name of its declaring type (its container; the dots of a namespace or a nested type say nothing). */
-  private async getImpact(filePath: string, symbolName: string, maxDepth: number, ref: ReviewRef, csharpType?: string): Promise<SymbolImpact> {
+  /** `csharp`: for a C# symbol, the graph name of its declaring type (the dots of a namespace or a nested type say nothing) and whether it is a member of it. */
+  private async getImpact(filePath: string, symbolName: string, maxDepth: number, ref: ReviewRef, csharp?: CSharpOwner): Promise<SymbolImpact> {
     if (!this.dependents) return EMPTY_IMPACT;
+
+    // A C# member (constructor included) is consumed through its type, which the index may not see at all (extension methods,
+    // `using static`): its walk is the type's, always partial, never a confirmed zero.
+    if (csharp?.member) return { ...await this.walkDependents(filePath, csharp.type, maxDepth, ref), partial: true, containerScoped: true };
 
     const direct = await this.walkDependents(filePath, symbolName, maxDepth, ref);
     if (direct.count > 0) return direct;
@@ -1405,14 +1455,11 @@ export class ReviewGateAnalyzer {
     // of them touch this member. Without this, every method signature change
     // reads as "confirmed zero impact" and is scored ten times too low.
     const separator = symbolName.indexOf(".");
-    let container = symbolName.slice(0, Math.max(separator, 0));
-    if (csharpType !== undefined) container = csharpType === symbolName ? "" : csharpType;
+    const container = symbolName.slice(0, Math.max(separator, 0));
     if (container === "") return direct;
 
     const viaContainer = await this.walkDependents(filePath, container, maxDepth, ref);
     if (viaContainer.count === 0) return direct;
-    // Members of a C# type bind without their name (foreach, await, using, operators, indexers, constructors, records): not narrowed.
-    if (csharpType !== undefined) return { ...viaContainer, partial: true, containerScoped: true };
     const member = await this.keepFilesNamingMember(viaContainer, symbolName, ref);
     // No consumer of the class even names the member, so none of them can call it.
     if (member.consumerFiles.length === 0 && member.testDependents.length === 0) return direct;

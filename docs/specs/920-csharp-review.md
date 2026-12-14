@@ -169,5 +169,5 @@ Anchors are by symbol name in `src/analyzer/ReviewGateAnalyzer.ts` (line numbers
 
 ## 14. GATE-5 decisions (human, 2026-12-14)
 
-- R6: a clean empty word-bounded grep on an unnormalised name is confirmed zero (TS parity), plus one fixed limitation `<rel>: consumers of removed '<Type>' found by text search; global using aliases, \uXXXX escapes and UTF-16 files are not followed`. Every other grep outcome is partial (§13 S5).
+- R6: a clean empty word-bounded grep on an unnormalised name is confirmed zero (TS parity), plus one fixed limitation `<rel>: consumers of removed '<Type>' found by text search; global using aliases, \uXXXX escapes, UTF-16 files and .razor/.cshtml/.xaml files are not followed`. Every other grep outcome is partial (§13 S5).
 - Q1 accepted (D5: move = removal error + limitation). Q2 accepted (text search, entries "may reference"). Q3 accepted (convention, R13 rules, no setting).
