@@ -104,9 +104,9 @@ describe("error text and escaping", () => {
   });
 
   it("analyzer output escapes bidi and ZWJ in alias targets and arguments", async () => {
-    const { find } = await run({ "a.cs": "using X = Ns.F‍oo;\n[X] [Y(\"a‮b\")] class A {}\n" });
+    const { find } = await run({ "a.cs": "using X = Ns.F\u200doo;\n[X] [Y(\"a\u202eb\")] class A {}\n" });
     const text = JSON.stringify(find({}));
-    expect(text).not.toMatch(/[‍‮]/);
+    expect(text).not.toMatch(/[\u200d\u202e]/);
   });
 });
 

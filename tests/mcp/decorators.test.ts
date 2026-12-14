@@ -177,3 +177,94 @@ describe.runIf(HAS_WASM)("graphitlive_find_decorators on a workspace", () => {
     await expect(executeFindDecorators({ decorator: "Gte" })).rejects.toThrow("Next: run graphitlive_find_decorators without decorator to list all.");
   });
 });
+
+describe.runIf(HAS_WASM)("graphitlive_find_decorators on a C# workspace (#924)", () => {
+  let root: string;
+  const write = (relPath: string, content: string): void => {
+    fs.mkdirSync(path.dirname(path.join(root, relPath)), { recursive: true });
+    fs.writeFileSync(path.join(root, relPath), content);
+  };
+  const respond = async (params: FindDecoratorsParams, format: "json" | "toon" | "markdown") => {
+    const data = await executeFindDecorators(params);
+    return formatToolResponse({ success: true, data, metadata: { executionTimeMs: 1, toolVersion: "test", workspaceRoot: root } }, format, "graphitlive_find_decorators").content[0].text;
+  };
+
+  beforeAll(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-mcp-cs-deco-")));
+    write("App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+    write("src/Foo.cs", "namespace Ns { public class FooAttribute : System.Attribute { public FooAttribute(string a) {} } }\n");
+    write("src/Api.cs", [
+      "using Ns;",
+      "using X = Ns.Fo\u200Do;",
+      "namespace App {",
+      "  [X] public class Aliased {}",
+      '  [Foo("x", Roles = "a\u200D|b\u202E`c", Kind = typeof(Api))]',
+      "  public class Api {",
+      "    [Foo(scope: 1)] public void Run() {}",
+      "  }",
+      "}",
+    ].join("\n"));
+    write("src/Broken.cs", "class B { void M() { var x = ; } }\n");
+    write("src/legacy.ts", "export const x = 1;\n");
+    workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 50, extensionPath: EXTENSION_PATH };
+    workerState.indexCache = null;
+  });
+
+  afterAll(() => {
+    workerState.reset();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("lists C# attributes with resolvedType, named arguments and {type} values", async () => {
+    const json = JSON.parse(await respond({ decorator: "Foo" }, "json")).data;
+
+    const [classRow, methodRow] = json.applications;
+    expect(classRow.file).toBe("src/Api.cs");
+    expect(classRow.target).toBe("class");
+    expect(classRow.identity).toMatchObject({ kind: "imported", resolvedType: "Ns.FooAttribute", reason: "project scope not checked" });
+    expect(classRow.arguments.map((a: { name?: string; nameKind?: string }) => [a.name, a.nameKind])).toEqual([[undefined, undefined], ["Roles", "property"], ["Kind", "property"]]);
+    expect(classRow.arguments[2]).toMatchObject({ status: "resolved", value: { type: "Api" } });
+    expect(methodRow.arguments[0]).toMatchObject({ name: "scope", nameKind: "parameter" });
+    expect(json.total).toBe(2);
+  });
+
+  it("renders name = value in markdown and keeps every row on one line", async () => {
+    const markdown = await respond({ decorator: "Foo" }, "markdown");
+
+    expect(markdown).toContain("Roles =");
+    expect(markdown).toContain("scope: 1");
+    expect(markdown).toContain("Ns.FooAttribute");
+    expect(markdown).not.toMatch(/[\u200D\u202E]/);
+  });
+
+  it("escapes ZWJ and RLO from arguments, spelledAs and resolvedType in JSON and TOON", async () => {
+    for (const format of ["json", "toon"] as const) {
+      const output = await respond({}, format);
+      expect(output, format).not.toMatch(/[\u200D\u202E]/);
+    }
+    const alias = JSON.parse(await respond({ decorator: "X" }, "json")).data.applications[0];
+    expect(alias.identity.resolvedType).toBe(String.raw`Ns.Fo\u{200D}o`);
+    // TOON and markdown may double the backslash of the escape; the raw U+200D never appears.
+    expect(await respond({ decorator: "X" }, "toon")).toMatch(/Ns\.Fo\\+u\{200D\}o/);
+    expect(await respond({ decorator: "X" }, "markdown")).toMatch(/Ns\.Fo\\+u\{200D\}o/);
+  });
+
+  it("E2: a name matching nothing names the incomplete file", async () => {
+    await expect(executeFindDecorators({ decorator: "Nope" })).rejects.toThrow(/1 file incomplete \(see incompleteFiles\)/);
+  });
+
+  it("reports the syntax-error file in incompleteFiles", async () => {
+    const json = JSON.parse(await respond({}, "json")).data;
+
+    expect(json.incompleteFiles.first.map((file: { path: string }) => file.path)).toContain("src/Broken.cs");
+  });
+
+  it("E7: the check refuses a scope holding C# files in one readable line", async () => {
+    await expect(executeFindDecorators({ require: "Foo", scope: "src/**", target: "class" }))
+      .rejects.toThrow(/The decorator check does not read C# files yet \(\d+ in "src\/\*\*"\); narrow scope to TS\/JS files, or list C# attributes without require\./);
+  });
+
+  it("keeps the check working on a TS-only scope", async () => {
+    await expect(executeFindDecorators({ require: "Foo", scope: "src/legacy.ts", target: "class" })).rejects.not.toThrow(/C# files/);
+  });
+});

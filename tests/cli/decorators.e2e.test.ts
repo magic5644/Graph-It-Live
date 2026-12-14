@@ -59,7 +59,7 @@ describe.skipIf(!distExists)("graph-it decorators (E2E)", { timeout: 120_000 }, 
 
     expect(status, stderr).toBe(0);
     expect(stdout.split("\n").slice(0, 2)).toEqual([
-      "7 decorator applications on classes and methods (7 rows below).",
+      "7 decorator applications (7 rows below): TS/JS on classes and methods, C# attributes on every target.",
       "Not listed: 1 decorator on other targets (property 1, accessor 0, parameter 0, other 0).",
     ]);
     expect(stdout).toContain("`src/users.ts`\n  3:1      `@Injectable()`  -> class `Users` from `@nestjs/common`");

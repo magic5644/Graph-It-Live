@@ -64,6 +64,16 @@ describe.runIf(HAS_WASM)("call graph pass: failures recorded and decorator depen
     expect(identityOf(indexer, "src/late.ts")).toEqual([["unresolved", null, 'module "./late-deco" not found']]);
   });
 
+  it("stores C# attribute rows on the first pass and keeps them on a warm run (#924)", async () => {
+    write("cs/Foo.cs", "namespace Ns { public class FooAttribute : System.Attribute {} }\n");
+    write("cs/Api.cs", "using Ns;\n[Foo] public class Api {}\n");
+    const rows = (indexer: CallGraphIndexer) => indexer.getDb().exec(
+      "SELECT identity_kind, resolved_type, identity_reason FROM decorator_applications WHERE path = ?", [abs("cs/Api.cs")])[0]?.values ?? [];
+
+    expect(rows(await indexOnce())).toEqual([["imported", "Ns.FooAttribute", "project scope not checked"]]);
+    expect(rows(await indexOnce())).toEqual([["imported", "Ns.FooAttribute", "project scope not checked"]]);
+  });
+
   it("reads and parses no source file on a warm run with nothing changed (A9.5, A9.6, A9.7)", async () => {
     await indexOnce();
     const extractFile = vi.spyOn(GraphExtractor.prototype, "extractFile");

@@ -853,12 +853,15 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       changed.filter(([, eventType]) => eventType === "create").map(([filePath]) => filePath),
     );
     const jobs: Array<{ filePath: string; lang: SupportedLang; mtime: number }> = [];
+    let deletedSupported = false;
     for (const [filePath, eventType] of changed) {
       const lang = langFromPath(filePath);
       // show() has just extracted the active file.
       if (!lang || filePath === skipPath) continue;
-      if (eventType === "delete") indexer.invalidateFile(filePath);
-      else jobs.push({ filePath, lang, mtime });
+      if (eventType === "delete") {
+        indexer.invalidateFile(filePath);
+        deletedSupported = true;
+      } else jobs.push({ filePath, lang, mtime });
     }
     await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
     // A dependent deleted in this batch would get a marker for a missing file: it is left out.
@@ -868,6 +871,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     // shared by two files is extracted twice; each indexFile replaces the file atomically, so the last one wins.
     // A deleted file needs no importer pass: invalidateFile already dropped the edges to it.
     await Promise.all(jobs.map((job) => this.reindexImporters(job.filePath, indexer, extractor)));
+    // C# attribute identities depend on other files' declarations (R2-9); a skipped event runs no resolve.
+    if (jobs.length > 0 || deletedSupported) indexer.resolveExternalEdges();
   }
 
   /** Extract the workspace files the edges' `@@import:` stubs target when they are missing from the index or stale. */

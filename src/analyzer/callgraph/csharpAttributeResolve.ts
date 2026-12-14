@@ -31,7 +31,7 @@ export interface ResolveStats {
 // ---------------------------------------------------------------------------
 
 // INDEXED BY with the literal terms: sql.js runs no ANALYZE, and without the hint `name = ?` picks idx_nodes_type.
-const CLASS_SELECT = "SELECT name, owner, path FROM nodes INDEXED BY idx_nodes_csharp_class WHERE lang = 'csharp' AND type = 'class'";
+export const CLASS_SELECT = "SELECT name, owner, path FROM nodes INDEXED BY idx_nodes_csharp_class WHERE lang = 'csharp' AND type = 'class'";
 
 function bulkClasses(db: Database): ClassIndex {
   const byName = new Map<string, ClassRef[]>();
@@ -48,6 +48,20 @@ function bulkClasses(db: Database): ClassIndex {
     stmt.free();
   }
   return { named: (name) => byName.get(name) ?? [] };
+}
+
+/** Whether a workspace interface, enum or delegate (`nodes` of type `interface` or `type`) has this owner and name; one statement per pass. */
+function otherTypes(db: Database): { has(owner: string, name: string): boolean; free(): void } {
+  const stmt = db.prepare("SELECT 1 FROM nodes WHERE lang = 'csharp' AND type IN ('interface', 'type') AND name = ? AND owner = ? LIMIT 1");
+  return {
+    has(owner, name) {
+      stmt.bind([name, owner]);
+      const found = stmt.step();
+      stmt.reset();
+      return found;
+    },
+    free: () => stmt.free(),
+  };
 }
 
 function lazyClasses(db: Database): { index: ClassIndex; free(): void } {
@@ -77,7 +91,8 @@ function lazyClasses(db: Database): { index: ClassIndex; free(): void } {
 // ---------------------------------------------------------------------------
 
 /** The first file to declare a global using or alias wins: files are read in path order. */
-function addGlobalFacts(usings: Map<string, string>, aliases: Map<string, { alias: string; target: string; path: string }>, path: string, facts: CsharpGlobalFacts): void {
+function addGlobalFacts(usings: Map<string, string>, aliases: Map<string, { alias: string; target: string; path: string }>, statics: Map<string, string>, path: string, facts: CsharpGlobalFacts): void {
+  for (const type of facts.statics ?? []) if (!statics.has(type)) statics.set(type, path);
   for (const ns of facts.usings) if (!usings.has(ns)) usings.set(ns, path);
   for (const [alias, target] of facts.aliases) {
     const key = `${alias}\0${target}`;
@@ -88,6 +103,7 @@ function addGlobalFacts(usings: Map<string, string>, aliases: Map<string, { alia
 function readGlobals(db: Database): GlobalFacts {
   const usings = new Map<string, string>();
   const aliases = new Map<string, { alias: string; target: string; path: string }>();
+  const statics = new Map<string, string>();
   let unreadFiles = Number(db.exec("SELECT COUNT(*) FROM file_index WHERE lang = 'csharp' AND index_error IS NOT NULL")[0]?.values[0][0] ?? 0);
   const rows = db.exec(
     `SELECT path, length(csharp_global), CASE WHEN length(csharp_global) <= ${MAX_CSHARP_DIRECTIVES_BYTES} THEN csharp_global END
@@ -96,11 +112,12 @@ function readGlobals(db: Database): GlobalFacts {
   for (const [path, length, json] of rows) {
     const facts = typeof path === "string" && typeof json === "string" ? readGlobalFacts(json, Number(length)) : null;
     if (!facts || facts.notRead !== undefined) unreadFiles += 1;
-    if (facts && typeof path === "string") addGlobalFacts(usings, aliases, path, facts);
+    if (facts && typeof path === "string") addGlobalFacts(usings, aliases, statics, path, facts);
   }
   return {
     usings: [...usings].map(([ns, path]) => ({ ns, path })),
     aliases: [...aliases.values()],
+    statics: [...statics].map(([type, path]) => ({ type, path })),
     unreadFiles,
     overCap: usings.size + aliases.size > MAX_CSHARP_GLOBAL_USINGS,
   };
@@ -133,20 +150,40 @@ function toWritten(resolution: Resolution, name: string): Written {
   ];
 }
 
-function* rowsOf(db: Database, paths: readonly string[] | null): Generator<RowInput> {
+/** Names a row's identity can depend on: a changed type name, with and without the `Attribute` suffix. */
+function dirtyNameSet(names: readonly string[]): Set<string> {
+  return new Set(names.flatMap((name) => [name, name.endsWith("Attribute") && name.length > "Attribute".length ? name.slice(0, -"Attribute".length) : name]));
+}
+
+function* rowsOf(db: Database, paths: readonly string[] | null, names: readonly string[] = []): Generator<RowInput> {
+  if (names.length > 0) {
+    // Names changed: the pending files' rows, the rows that write a changed type name, and those resolved through an alias or
+    // a qualifier (their stored name is not what they spell, so `instr` is not 1): decided in SQL, the other rows are never read.
+    const dirty = [...dirtyNameSet(names)];
+    const marks = dirty.map(() => "?").join(",");
+    const pending = paths ?? [];
+    const pendingTerm = pending.length > 0 ? ` OR path IN (${pending.map(() => "?").join(",")})` : "";
+    const where = ` AND (identity_name IN (${marks}) OR spelled IN (${marks}) OR instr(spelled, identity_name) <> 1${pendingTerm})`;
+    yield* rowsFrom(db, where, [...dirty, ...dirty, ...pending]);
+    return;
+  }
   const chunks = paths === null ? [null] : Array.from({ length: Math.ceil(paths.length / CHUNK) }, (_, at) => paths.slice(at * CHUNK, (at + 1) * CHUNK));
   for (const chunk of chunks) {
     const where = chunk === null ? "" : ` AND path IN (${chunk.map(() => "?").join(",")})`;
-    const stmt = db.prepare(`${ROW_SELECT}${where} ORDER BY path, ordinal`, chunk ?? []);
-    try {
-      while (stmt.step()) {
-        const [rowid, path, spelled, block, container, ...old] = stmt.get();
-        if (typeof rowid !== "number" || typeof path !== "string" || typeof spelled !== "string") continue;
-        yield { rowid, path, spelled, block, container, old: JSON.stringify(old) };
-      }
-    } finally {
-      stmt.free();
+    yield* rowsFrom(db, where, chunk ?? []);
+  }
+}
+
+function* rowsFrom(db: Database, where: string, params: SqlValue[]): Generator<RowInput> {
+  const stmt = db.prepare(`${ROW_SELECT}${where} ORDER BY path, ordinal`, params);
+  try {
+    while (stmt.step()) {
+      const [rowid, path, spelled, block, container, ...old] = stmt.get();
+      if (typeof rowid !== "number" || typeof path !== "string" || typeof spelled !== "string") continue;
+      yield { rowid, path, spelled, block, container, old: JSON.stringify(old) };
     }
+  } finally {
+    stmt.free();
   }
 }
 
@@ -235,7 +272,7 @@ function addChange(groups: Map<string, { written: Written; rowids: number[] }>, 
  */
 export function resolveCsharpAttributeIdentitiesInDb(db: Database): ResolveStats {
   const state = readResolveState(db);
-  if (!state.all && state.pending.length === 0) return { mode: "clean", rows: 0, changed: 0, memoHits: 0 };
+  if (!state.all && state.pending.length === 0 && state.names.length === 0) return { mode: "clean", rows: 0, changed: 0, memoHits: 0 };
   // No row to resolve (a workspace with no C# attribute): clean at once, no class is read.
   if (db.exec("SELECT 1 FROM decorator_applications WHERE lookup_block IS NOT NULL LIMIT 1")[0] === undefined) {
     markClean(db);
@@ -243,11 +280,12 @@ export function resolveCsharpAttributeIdentitiesInDb(db: Database): ResolveStats
   }
   const lazy = state.all ? null : lazyClasses(db);
   const directives = new DirectiveReader(db);
+  const others = otherTypes(db);
   try {
-    const lookup = new AttributeLookup(lazy?.index ?? bulkClasses(db), readGlobals(db));
+    const lookup = new AttributeLookup(lazy?.index ?? bulkClasses(db), readGlobals(db), (owner, name) => others.has(owner, name));
     const groups = new Map<string, { written: Written; rowids: number[] }>();
     let rows = 0;
-    for (const row of rowsOf(db, state.all ? null : state.pending)) {
+    for (const row of rowsOf(db, state.all ? null : state.pending, state.all ? [] : state.names)) {
       rows += 1;
       addChange(groups, row, writtenFor(row, directives, lookup));
     }
@@ -257,5 +295,6 @@ export function resolveCsharpAttributeIdentitiesInDb(db: Database): ResolveStats
   } finally {
     lazy?.free();
     directives.free();
+    others.free();
   }
 }

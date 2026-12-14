@@ -174,6 +174,22 @@ describe("find_decorators markdown view", () => {
   });
 });
 
+describe("find_decorators markdown view, C# attributes (#924)", () => {
+  it("shows name = value, name: value, resolvedType and escapes pipes", () => {
+    const markdown = renderToolMarkdown("graphitlive_find_decorators", {
+      total: 1, returned: 1,
+      applications: [{
+        file: "src/Api.cs", decorator: "Authorize", target: "class", declaration: "Api", decoratorLocation: { line: 2 },
+        identity: { kind: "imported", module: "src/Auth.cs", resolvedType: "Ns.AuthorizeAttribute", reason: "project scope not checked" },
+        arguments: [{ text: '"a|b"', name: "Roles", nameKind: "property" }, { text: "typeof(Api)", status: "resolved" }, { text: "1", name: "scope", nameKind: "parameter" }],
+      }],
+    });
+
+    expect(markdown).toContain('imported `src/Auth.cs` `Ns.AuthorizeAttribute`: `project scope not checked`');
+    expect(markdown).toContain('`Roles = "a\\|b", typeof(Api), scope: 1`');
+  });
+});
+
 describe("find_decorators check markdown view (#868)", () => {
   const declaration = { file: "src/a.ts", target: "method", name: "run|x", className: "A`B", line: 3, column: 5 };
   const check = (overrides: Record<string, unknown> = {}) => renderToolMarkdown("graphitlive_find_decorators", {

@@ -204,6 +204,15 @@ describe("B10: the dirty state keeps a pass proportional to what changed", () =>
     expect(stateOf(indexer)).toBe(JSON.stringify({ all: false, pending: [path("b.cs")] }));
     expect(indexer.resolveCsharpAttributeIdentities()).toMatchObject({ mode: "partial", rows: 2, changed: 2 });
     indexer.indexFile([classNode(path("b.cs"), "B"), classNode(path("b.cs"), "B2")], [], path("b.cs"), "csharp", 3, file([rowAt(0, "Z")]));
+    // R2-11: a class appeared, so only the rows that can name it are re-resolved, besides the saved file's own.
+    expect(stateOf(indexer)).toBe(JSON.stringify({ all: false, pending: [path("b.cs")], names: ["B2"] }));
+    expect(indexer.resolveCsharpAttributeIdentities()).toMatchObject({ mode: "partial", rows: 1 });
+    // A class named like the attributes of a.cs re-resolves those rows (3 X) and the saved file's own (1).
+    indexer.indexFile([classNode(path("b.cs"), "B"), classNode(path("b.cs"), "X")], [], path("b.cs"), "csharp", 4, file([rowAt(0, "Z")]));
+    expect(indexer.resolveCsharpAttributeIdentities()).toMatchObject({ mode: "partial", rows: 4, changed: 4 });
+    expect(rowsOf(indexer, root(), "a.cs").map((r) => r.kind)).toEqual(["imported", "imported", "imported"]);
+    // A global using changed: everything.
+    indexer.indexFile([classNode(path("b.cs"), "B")], [], path("b.cs"), "csharp", 5, { ...file([rowAt(0, "Z")]), csharp: { blocks: [{ ns: "", parent: -1, usings: [], aliases: [] }], global: { usings: ["Q"], aliases: [] } } });
     expect(stateOf(indexer)).toBe(JSON.stringify({ all: true, pending: [] }));
     expect(indexer.resolveCsharpAttributeIdentities()).toMatchObject({ mode: "all", rows: 4 });
   });
@@ -213,13 +222,13 @@ describe("B10: the dirty state keeps a pass proportional to what changed", () =>
     open.push(indexer);
     const db = indexer.getDb();
     const set = (value: string) => db.run("INSERT OR REPLACE INTO metadata (key, value) VALUES ('csharp_resolve', ?)", [value]);
-    expect(readResolveState(db)).toEqual({ all: true, pending: [] });
+    expect(readResolveState(db)).toEqual({ all: true, pending: [], names: [] });
     for (const bad of ['{"all":"no","pending":{"length":1e9}}', '{"all":false,"pending":"x"}', "[]", "nonsense", JSON.stringify({ all: false, pending: Array.from({ length: 501 }, () => "p") }), `{"all":false,"pending":["${"p".repeat(10_000_000)}"]}`]) {
       set(bad);
-      expect(readResolveState(db)).toEqual({ all: true, pending: [] });
+      expect(readResolveState(db)).toEqual({ all: true, pending: [], names: [] });
     }
     set('{"all":false,"pending":["/x.cs"]}');
-    expect(readResolveState(db)).toEqual({ all: false, pending: ["/x.cs"] });
+    expect(readResolveState(db)).toEqual({ all: false, pending: ["/x.cs"], names: [] });
     indexer.resolveCsharpAttributeIdentities();
     expect(stateOf(indexer)).toBe('{"all":false,"pending":[]}');
   });

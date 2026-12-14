@@ -115,6 +115,8 @@ export interface CsharpDirectiveBlock {
   parent: number;
   usings: string[];
   aliases: CsharpAliasEntry[];
+  /** `using static T` targets: their nested classes join the lookup when `T` is a workspace type. */
+  statics?: string[];
   unread?: "using static" | "extern alias";
 }
 
@@ -122,6 +124,8 @@ export interface CsharpDirectiveBlock {
 export interface CsharpGlobalFacts {
   usings: string[];
   aliases: CsharpAliasEntry[];
+  /** `global using static T` targets. */
+  statics?: string[];
   notRead?: string;
 }
 

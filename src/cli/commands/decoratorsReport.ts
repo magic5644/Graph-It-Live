@@ -35,17 +35,30 @@ function limitNote(view: DecoratorApplicationView): string {
   return view.capped ? " (values cut at a limit)" : "";
 }
 
+/** C# targets that need a word; the others print as stored (class, method, field, event, assembly, module). */
+const TARGET_WORDS: Readonly<Record<string, string>> = { return: "return value" };
+
+/** A named C# argument reads `name = value` (`name: value` for a constructor parameter, as in MCP); positional and TS arguments are the text alone. */
+function argumentText(argument: DecoratorApplicationView["arguments"][number]): string {
+  if (argument.name === undefined) return argument.text;
+  const sign = argument.nameKind === "parameter" ? ":" : " =";
+  return `${argument.name}${sign} ${argument.text}`;
+}
+
 function applicationLine(view: DecoratorApplicationView): string {
-  const args = view.call ? `(${shortened(view.arguments.map((argument) => argument.text).join(", "))})` : "";
+  const args = view.call ? `(${shortened(view.arguments.map(argumentText).join(", "))})` : "";
   const declaration = view.declaration === null ? "" : ` ${code(view.declaration)}`;
   const { identity } = view;
   const reason = identity.reason === null ? "" : ": " + code(identity.reason);
   let origin = "";
   if (identity.module !== null) origin = ` from ${code(identity.module)}`;
   else if (identity.kind !== "imported") origin = ` (${identity.kind}${reason})`;
+  if (identity.resolvedType !== undefined) origin += ` as ${code(identity.resolvedType)}`;
+  // An imported C# row can carry a caveat ("project scope not checked"): never leave it out of the text.
+  if (identity.kind === "imported" && identity.reason !== null) origin += ` (${code(identity.reason)})`;
   const location = `${view.decoratorLocation.line}:${view.decoratorLocation.column}`;
   const decorator = code("@" + identity.spelledAs + args);
-  return `  ${location.padEnd(8)} ${decorator}${limitNote(view)}  -> ${view.target}${declaration}${origin}`;
+  return `  ${location.padEnd(8)} ${decorator}${limitNote(view)}  -> ${TARGET_WORDS[view.target] ?? view.target}${declaration}${origin}`;
 }
 
 function fileListLine(label: string, list: FileList): string[] {
@@ -60,7 +73,7 @@ function summaryLines(result: FindDecoratorsResult): string[] {
   const unsupportedTotal = unsupported.property + unsupported.accessor + unsupported.parameter + unsupported.other;
   const skipped = skippedFiles.byExtension.map((entry) => `${entry.extension} ${entry.count}`).join(", ");
   return [
-    `${count(result.total, "decorator application")} on classes and methods (${count(result.returned, "row")} below).`,
+    `${count(result.total, "decorator application")} (${count(result.returned, "row")} below): TS/JS on classes and methods, C# attributes on every target.`,
     `Not listed: ${count(unsupportedTotal, "decorator")} on other targets (property ${unsupported.property}, accessor ${unsupported.accessor}, parameter ${unsupported.parameter}, other ${unsupported.other}).`,
     ...fileListLine("Incomplete files", result.incompleteFiles),
     ...fileListLine("Files not indexed", result.notIndexedFiles),

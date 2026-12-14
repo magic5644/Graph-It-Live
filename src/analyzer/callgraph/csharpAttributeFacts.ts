@@ -15,7 +15,7 @@ import type { CsharpAliasEntry, CsharpDirectiveBlock, CsharpDirectives, CsharpGl
 
 export const MORE_THAN_USINGS = `more than ${MAX_CSHARP_USINGS_PER_FILE} using directives`;
 export const MORE_THAN_BLOCKS = `more than ${MAX_CSHARP_NAMESPACE_BLOCKS} namespace blocks`;
-/** The `notRead` word of a file whose `using static` or syntax error hides directives from other files. */
+/** The `notRead` word of a file whose `using static` (read back from an older cache) or syntax error hides directives from other files. */
 export const NOT_READ_USING_STATIC = "using static";
 export const NOT_READ_SYNTAX = "syntax error";
 
@@ -68,7 +68,10 @@ function globalFacts(directives: readonly Directive[]): CsharpGlobalFacts | null
   if (globals.length === 0) return null;
   const facts: CsharpGlobalFacts = { usings: [], aliases: [] };
   for (const directive of globals) {
-    if (directive.isStatic) facts.notRead = NOT_READ_USING_STATIC;
+    if (directive.isStatic) {
+      facts.statics ??= [];
+      facts.statics.push(directive.target);
+    }
     else if (directive.alias === null) facts.usings.push(directive.target);
     else facts.aliases.push([directive.alias, directive.target]);
   }
@@ -156,7 +159,10 @@ export function usingFacts(root: TreeNode, withBlocks: boolean, extern: readonly
   const blocks = [newBlock("", -1), ...ordered.map((owner) => newBlock(fullNamespaceName(owner), blockOf(owner)))];
   for (const directive of directives) {
     const block = blocks[blockOf(directive.node)];
-    if (directive.isStatic) block.unread = NOT_READ_USING_STATIC;
+    if (directive.isStatic) {
+      block.statics ??= [];
+      block.statics.push(directive.target);
+    }
     else if (directive.alias === null) block.usings.push(directive.target);
     else block.aliases.push([directive.alias, directive.target]);
   }
@@ -212,8 +218,9 @@ function readBlock(value: unknown, at: number): CsharpDirectiveBlock | null {
   const usings = readStrings(value.usings);
   const aliases = readAliases(value.aliases);
   const unread = value.unread;
-  if (!parentOk || !usings || !aliases || (unread !== undefined && unread !== NOT_READ_USING_STATIC && unread !== "extern alias")) return null;
-  return { ns: value.ns, parent: parent as number, usings, aliases, ...(unread === undefined ? {} : { unread }) };
+  const statics = value.statics === undefined ? [] : readStrings(value.statics);
+  if (!parentOk || !usings || !aliases || !statics || (unread !== undefined && unread !== NOT_READ_USING_STATIC && unread !== "extern alias")) return null;
+  return { ns: value.ns, parent: parent as number, usings, aliases, ...(statics.length > 0 ? { statics } : {}), ...(unread === undefined ? {} : { unread }) };
 }
 
 /** `csharp_directives` read back: null for anything this writer never wrote (E8). `lengthChars` is the SQL `length()`, so a huge value is never parsed. */
@@ -225,7 +232,7 @@ export function readDirectives(json: string, lengthChars: number): CsharpDirecti
   for (const [at, value] of parsed.blocks.entries()) {
     const block = readBlock(value, at);
     if (!block) return null;
-    entries += block.usings.length + block.aliases.length;
+    entries += block.usings.length + block.aliases.length + (block.statics?.length ?? 0);
     blocks.push(block);
   }
   return entries > MAX_CSHARP_USINGS_PER_FILE ? null : { blocks, global: null };
@@ -238,7 +245,8 @@ export function readGlobalFacts(json: string, lengthChars = json.length): Csharp
   const usings = readStrings(parsed.usings);
   const aliases = readAliases(parsed.aliases);
   const notRead = parsed.notRead;
-  if (!usings || !aliases || (notRead !== undefined && !isShortString(notRead, MAX_NOT_READ_CHARS))) return null;
-  if (usings.length + aliases.length > MAX_CSHARP_USINGS_PER_FILE) return null;
-  return { usings, aliases, ...(notRead === undefined ? {} : { notRead }) };
+  const statics = parsed.statics === undefined ? [] : readStrings(parsed.statics);
+  if (!usings || !aliases || !statics || (notRead !== undefined && !isShortString(notRead, MAX_NOT_READ_CHARS))) return null;
+  if (usings.length + aliases.length + statics.length > MAX_CSHARP_USINGS_PER_FILE) return null;
+  return { usings, aliases, ...(statics.length > 0 ? { statics } : {}), ...(notRead === undefined ? {} : { notRead }) };
 }

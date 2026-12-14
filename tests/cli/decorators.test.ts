@@ -40,7 +40,7 @@ describe("renderDecoratorsText", () => {
     ]));
 
     expect(text.split("\n")).toEqual([
-      "3 decorator applications on classes and methods (3 rows below).",
+      "3 decorator applications (3 rows below): TS/JS on classes and methods, C# attributes on every target.",
       "Not listed: 0 decorators on other targets (property 0, accessor 0, parameter 0, other 0).",
       "",
       "`src/a.ts`",
@@ -71,12 +71,31 @@ describe("renderDecoratorsText", () => {
       skippedFiles: { count: 3, byExtension: [{ extension: ".py", count: 2 }, { extension: ".vue", count: 1 }] },
     }));
 
-    expect(text).toContain("2,431 decorator applications on classes and methods (1 row below).");
+    expect(text).toContain("2,431 decorator applications (1 row below): TS/JS on classes and methods, C# attributes on every target.");
     expect(text).toContain("Not listed: 6 decorators on other targets (property 3, accessor 1, parameter 2, other 0).");
     expect(text).toContain("Incomplete files: 22: `src/x.ts` (`syntax error at line 2`), and 21 more");
     expect(text).toContain("Files not indexed: 1: `src/y.ts` (`read failed`)");
     expect(text).toContain("Files of other languages, not read for decorators: 3 (.py 2, .vue 1).");
     expect(text.trimEnd().split("\n").at(-1)).toBe("Showing 1 of 2,431 applications. Next: --offset 100 (or --scope / --decorator to narrow).");
+  });
+});
+
+describe("renderDecoratorsText on C# attributes (#924)", () => {
+  const identity = { kind: "imported" as const, name: "Mine", spelledAs: "Mine", module: "src/Sec.cs", importedFrom: "src/Sec.cs", specifier: null, via: [], reason: 'found through "global using Acme.Sec"; project scope not checked; global using in "src/G.cs"', resolvedType: "Acme.Sec.MineAttribute" };
+
+  it("prints the resolved type after the identity, the caveat, named arguments and the target words", () => {
+    const text = renderDecoratorsText(result([
+      view({ file: "src/Use.cs", target: "return", declaration: "M", identity, arguments: [
+        { status: "resolved", value: "a", text: '"a"' },
+        { status: "resolved", value: "x", text: '"x"', name: "Roles", nameKind: "property" },
+        { status: "resolved", value: 1, text: "1", name: "scope", nameKind: "parameter" },
+      ] }),
+      view({ file: "src/Use.cs", target: "assembly", declaration: null, decoratorLocation: { line: 9, column: 12 }, call: false, identity: { ...identity, kind: "global", module: null, reason: null, resolvedType: undefined, spelledAs: "Fo\\u{200D}o" } }),
+    ])).split("\n");
+
+    expect(text[0]).toBe("2 decorator applications (2 rows below): TS/JS on classes and methods, C# attributes on every target.");
+    expect(text).toContain('  1:1      `@Mine("a", Roles = "x", scope: 1)`  -> return value `M` from `src/Sec.cs` as `Acme.Sec.MineAttribute` (`found through "global using Acme.Sec"; project scope not checked; global using in "src/G.cs"`)');
+    expect(text).toContain("  9:12     `@Fo\\u{200D}o`  -> assembly (global)");
   });
 });
 
@@ -177,5 +196,41 @@ describe.runIf(HAS_WASM)("graph-it decorators run()", () => {
     expect(JSON.parse(await run(["--limit", "1", "--offset", "0"], runtime(), "json"))).toMatchObject({ returned: 1 });
     await expect(run(["--limit", "x"], runtime(), "text")).rejects.toThrow('"--limit" must be a number; got "x".');
     await expect(run(["--target", "field"], runtime(), "text")).rejects.toThrow('"--target" must be one of class, method; got "field".');
+  });
+});
+
+describe.skipIf(!HAS_WASM)("run on a C# workspace (#924)", () => {
+  let root: string;
+  const runtime = () => ({ workspaceRoot: root }) as unknown as CliRuntime;
+
+  beforeAll(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cli-cs-")));
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src/G.cs"), "global using Acme.Sec;\n");
+    fs.writeFileSync(path.join(root, "src/Sec.cs"), "namespace Acme.Sec;\npublic class MineAttribute : System.Attribute { public MineAttribute(string s) {} }\n");
+    fs.writeFileSync(path.join(root, "src/Use.cs"), 'namespace App;\n[Mine("a\u202Eb", Roles = "x")]\n[Fo\u200Do]\npublic class C { }\n');
+    workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 50, extensionPath: EXTENSION_PATH };
+    workerState.indexCache = null;
+  });
+
+  afterAll(() => {
+    workerState.reset();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("lists attributes with the resolved type, escapes invisible characters and keeps the reason relative", async () => {
+    const text = await run([], runtime(), "text");
+
+    expect(text).toContain("C# attributes on every target.");
+    expect(text).toContain('`@Mine("a\\u{202E}b", Roles = "x")`  -> class `C` from `src/Sec.cs` as `Acme.Sec.MineAttribute`');
+    expect(text).toContain('global using in "src/G.cs"');
+    expect(text).toContain("`@Fo\\u{200D}o`");
+    expect(text).not.toMatch(/[\u200D\u202E]/);
+    expect(text).not.toContain(root);
+  });
+
+  it("refuses --require on a scope holding .cs files and names the closest name for an unknown one", async () => {
+    await expect(run(["--require", "Mine", "--scope", "src", "--target", "class"], runtime(), "text")).rejects.toThrow("The decorator check does not read C# files yet");
+    await expect(run(["--decorator", "Mien"], runtime(), "text")).rejects.toThrow("Closest names found: Mine");
   });
 });
