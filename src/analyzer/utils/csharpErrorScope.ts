@@ -89,7 +89,7 @@ function refusalAt(node: Node, parent: Frame, own: Frame): ErrorScan["refusal"] 
 interface Verdict {
   frame: Frame;
   descend: boolean;
-  refusal?: ErrorScan["refusal"];
+  refusal?: NonNullable<ErrorScan["refusal"]>;
 }
 
 /** What one node of the walk means: nothing (no error under it), an error to count or refuse on, or a node to go down. */
