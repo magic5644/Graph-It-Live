@@ -759,3 +759,253 @@ Every source-derived string goes through `escapeInvisible` and workspace-relativ
 Section 7 plan on the extraction change alone, before the check: `scripts/bench-e2e.mjs --no-vscode`, main and
 branch interleaved per corpus (hono, react-router, nestjs). Target ≤ 2 % on hono and react-router; the nestjs
 figure is recorded in the PR.
+
+## Addendum #924 (2026-12-14): C# attributes in the inventory, schema 24
+
+Status: proposed (GATE-5, #924 = part 1 of #880; the check is #925). Earlier sections stay; where this addendum names a
+C# rule, TS/JS keeps its own. AST facts below come from a probe of the shipped grammar
+(`node_modules/tree-sitter-c-sharp/tree-sitter-c_sharp.wasm` 0.24, copied to `dist/wasm`): every form listed parsed
+with `hasError = false`, including collection expressions, raw strings and `#if` inside a member's attribute lists.
+
+### C1. Extraction: three captures in the existing C# pass
+
+**Amended (spec docs/specs/924-csharp-attributes.md §2 R-a, R-a2):** decision changes to a post-capture walk. `csharp.scm` gets no new capture, because `MAX_EXTRACT_CAPTURES` (100k) counts captures and refuses the whole file, nodes and edges included. One `descendantsOfType(["attribute_list","global_attribute"])` runs after `captures()`; the `using_directive` list is walked once per tree and cached in a `WeakMap<Tree, TreeNode[]>` shared by `csharpUsingAliases` and the fact builder. Options below are kept as the record.
+
+**Amended, round 1 (spec §2 R-g, §3):** (1) **Name rule.** The attribute name comes from the **last identifier node** of the `name` field (`attributeNameOf(node)`), never from `.text`: `[Ns /*c*/ .Foo]` and `[Foo<int /*c*/>]` read `Foo`. User input goes through the linear scanner `csharpAttributeName(text)` (balanced `<...>` removed first, then last segment of `.`/`::`, then `@`, then suffix). Both end in one `trimAttributeSuffix`. `csharpSymbols.attributeNames` uses `attributeNameOf`. (2) **Verbatim.** `[@Foo]` is the user type `Foo` (name `Foo`, no suffix removal); `[@FooAttribute]` is the type `FooAttribute` (name kept with its suffix). For `COMPILER_ATTRIBUTES` a verbatim name counts only when it carries the suffix (`[@ObsoleteAttribute]` is the compiler attribute, `[@Obsolete]` is a user type). (3) **Alias rule.** When identity resolves through a `using X = Ns.FooAttribute;` alias (file or global), the resolver rewrites `identity_name` to the suffix-trimmed last segment of the alias target (`Foo`); `spelled` stays `X`; `matchesName` also compares the normalized `spelled`, so `--decorator Foo` and `--decorator X` both find it. (4) **Chain and container are leaf-built.** The lookup chain is `flattenChain(nameNode)` (identifier leaves); the site container is built from `nearestScope` + leaf-based `namespaceName` per enclosing declaration, not from `csharpContainer` (which joins `.text` and keeps comments; the call graph keeps it unchanged). A node span is checked before any `.text` read.
+
+**Options.** A. Walk every C# tree in JS: one WASM crossing per node, decorated or not. B. A separate attribute query:
+a second `captures()` pass per file. C. **Patterns appended to `resources/queries/csharp.scm`**: `(attribute_list)
+@attribute.list`, `(global_attribute) @attribute.list`, `(using_directive) @attribute.using`, read in the single
+`captures()` pass; zero extra captures on a file with no attribute and no `using`. **Decision: C.** The names are in
+no capture set of `processCaptures`, so nodes and edges are unchanged (A9.6 suite, plus the C# call graph tests).
+
+- `extractSource`: `listsDecorators` becomes TS/JS as today, or `lang === "csharp"` with `CSHARP_ATTRIBUTE_FILE`
+  (`/\.cs$/i`, new in `decoratorTypes.ts`). Every early-return path gives a `FileDecorators` with the section 1
+  reasons, worded `attributes` for C# (`more than 500 attributes; first 500 listed`). `markNotIndexed` already runs
+  for every language (`recordsIndexFailures` returns `true`), so a failed `.cs` file is a marker row today.
+- New pure module `src/analyzer/callgraph/csharpAttributes.ts` (no I/O, no `vscode`), called inside the
+  `readDecorators` `try/catch` (a throw: `decorators not extracted`, nodes and edges kept). It reuses `flattenChain`,
+  `usingParts`, `namespaceName`, `fileScopedOf`, `inactiveTest` (`languages/csharpSyntax.ts`),
+  `TYPE_DECLARATIONS` (`languages/csharpDeclarations.ts`) and `nearestScope` (the container is leaf-built, see the round 1 note).
+- One row per `attribute` node: `[A, B]` gives two rows, several lists give one row each, in source order.
+  Decorator position = start of the `attribute` node (two attributes of one list have distinct columns).
+- `spelled` = the `name` field text without whitespace (`Authorize`, `Mvc.Produces`, `global::System.Obsolete`,
+  `Generic<int>`, `@Verbatim`). `identity_name` = the **attribute name**: last segment, leading `@` removed, type
+  arguments removed, `Attribute` suffix removed unless the name is verbatim or equals `Attribute`
+  (`[AuthorizeAttribute]` and `[Authorize]` are both `Authorize`). `is_call` = an `attribute_argument_list` is present.
+- An attribute inside a branch `inactiveTest` reports inactive (no symbol defined: `#if DEBUG` off, its `#else` on)
+  is not listed: the rule of the C# dependency graph (ADR-886). When a file with a `#define`/`#undef` skipped an
+  attribute this way, it is flagged in `incompleteFiles` (`attribute in inactive #if branch not listed`; a syntax
+  error reason wins); a file without `#define` is not flagged (Serilog-style libraries stay quiet). A syntax error gives
+  `syntax error at line N`; every attribute the parser still found is kept (an owner inside an error node = `other`).
+- **Compiler-only attributes (#699)** are listed like any other. Nothing of #924 reaches `isDecorated`
+  (`csharpSymbols.ts`), which keeps `COMPILER_ATTRIBUTES`; the regression test asserts an `[Obsolete]` method stays a
+  dead-code candidate. Fix in the same PR: `attributeNames` uses the same node-based name rule, so `[global::Obsolete]`,
+  `[ObsoleteAttribute]` and a generic name such as `[Foo<int>]` are read as `Obsolete` and `Foo` (today the whole text is
+  the name). Verbatim is the reverse of the first guess: `[@Obsolete]` is a user type (stays decorated),
+  `[@ObsoleteAttribute]` is the compiler attribute (candidate).
+
+### C2. Owner and target
+
+`attribute_list.parent`, through `preproc_if_in_attribute_list`/`preproc_*` wrappers, is the owner; an
+`attribute_target_specifier` child (`return:`, `param:`, …) overrides the default target when C# allows it on that
+owner, else the row is `other` (the compiler ignores a misplaced target with warning CS0657).
+
+| Owner node | Default target | Explicit targets honoured | `declaration` |
+|---|---|---|---|
+| `class_`, `struct_`, `record_`, `interface_`, `enum_`, `delegate_declaration` | `class` (any type) | `type:` = class; `return:`/`param:` on a delegate | type name |
+| `method_declaration`, `local_function_statement` | `method` | `method:`, `return:` | method name |
+| `constructor_`, `destructor_`, `operator_`, `conversion_operator_declaration` | `other` (as TS constructors) | `return:` on operators | NULL |
+| `property_declaration`, `indexer_declaration` | `property` | `property:`, `field:` (backing field) | name, `this` for an indexer |
+| `field_declaration` | `field` | `field:` | first declarator (shortcut: `int a, b;` shows `a`) |
+| `event_field_declaration`, `event_declaration` | `event` | `event:`, `field:`, `method:` | event name |
+| `accessor_declaration` | `accessor` | `method:`, `return:`, `param:` | property or event name |
+| `enum_member_declaration` | `field` | `field:` | member name |
+| `parameter` (method, constructor, delegate, lambda, indexer, record primary constructor) | `parameter` | `param:`; on a record primary parameter `property:`, `field:` | parameter name |
+| `global_attribute` (`assembly` / `module` keyword child) | `assembly` / `module` | none | NULL: the owner is the file |
+| `type_parameter`, `lambda_expression`, anything else | `other` | `return:` on a lambda | NULL |
+
+`class_name` = nearest enclosing type of the owner (nested types included); `is_static` = a `static` modifier;
+`visibility` = written accessibility modifiers joined (`protected internal`), else the C# default: top-level type
+`internal`, member or nested type `private`, interface and enum member `public`; NULL for parameters, `assembly`,
+`module`, `other`. `[assembly:]`/`[module:]` rows have NULL declaration and declaration position.
+
+### C3. Identity: per-file facts at extraction, resolved in the database after every pass
+
+**Amended at GATE-5 round 2 (spec §16 R2-1 to R2-6, authoritative where this section differs):** candidate lookup forced onto `idx_nodes_csharp_class` with `INDEXED BY` and literal terms (sql.js runs no `ANALYZE`), one class read per pass in `all` mode; the whole step guarded so call edges and cycles always resolve, `csharp_resolve` shape-checked at read; the resolver reads only the canonical leaf-built `spelled` and recomputes `identity_name` every pass; `csharpContainer` builds owners from identifier leaves; `all` also fires on `.cs` marker-state changes; a syntax error sets `notRead` only in the directive region.
+
+**Options.**
+
+- A. **Reuse the C# binder at index time** (`csharpBinder.ts` through `CSharpParser.symbolUses`): exact lookup order and
+  project scope (#898). Rejected: the call graph pipelines (CLI, MCP worker, extension main thread) hold no
+  `CSharpIndex`; building one is a second declaration scan of every `.cs` file per thread (`LanguageService` keeps one
+  parser per thread and root). Freshness would need `DeclarationIndex.affectedBy`, whose pending diff is consumed by
+  its first reader (`declarationIndex.ts` `PendingDiff`): a second consumer makes the Spider watcher lose
+  re-resolutions. The binder also binds workspace types only, so framework attributes gain nothing.
+- B. Query-time resolution in `decoratorQuery`: fresh, but every query and the #925 check would resolve again.
+- C. **Facts at extraction, identity in the database after every indexing pass**, the mechanism C# call edges already
+  use (`@@qualified:` stubs, `nodes.owner`, `resolveQualifiedEdges`). **Decision: C.**
+
+**Stored facts (round 1).** Per file, two nullable columns of `file_index`, each JSON, each validated at read:
+`csharp_directives` = `{ "blocks": [{ "ns": "A.B", "parent": -1, "usings": [...], "aliases": [["M", "X.Y.Z"]],
+"unread": "using static" }] }` (block 0 is the compilation unit with `parent` -1; every other block's `parent` is a
+smaller index; aliases are entry pairs, never an object: `__proto__` and `constructor` are plain names); and
+`csharp_global` = `{ "usings": [...], "aliases": [[..]], "notRead": "<cap or error>" }`, the file's `global using`
+facts plus the marker of a file whose directives could not be read (cap, extractor throw, syntax error, `global using
+static`). The small column is the only thing a partial pass reads about other files. A file-scoped `namespace A;`
+takes the directives written after it (binder rule). Per row: `lookup_block` and `lookup_container` (leaf-built, see
+C1). Extraction writes C# rows `unresolved` with reason `identity not resolved yet`.
+
+**Resolution (round 1).** `CallGraphIndexer.resolveCsharpAttributeIdentities()` is the **first statement** of
+`resolveExternalEdges()`, before the `before === 0` early return (cycles are still recomputed; no `return` of its own).
+State is `metadata.csharp_resolve` = `{ "all": boolean, "pending": string[] }`; absent or unparsable = `all: true`.
+`indexFile` (same transaction as the file's rows) sets `all` when a C# file's class set (sorted `name|owner` of its
+`type='class'` nodes) or its `csharp_global` JSON differs from what the file had, else adds the path to `pending`
+(over 500 paths: `all`). `invalidateFile` and `markNotIndexed` on a `.cs` that had class nodes or `csharp_global` set
+`all`. A pass with `all` false and `pending` empty reads that one key and returns (TS-only workspaces too, after the
+first pass wrote the clean state). Otherwise it resolves **only** the rows of `pending` paths, or every C# row when
+`all`; candidates come from one indexed read per distinct name (`idx_nodes_csharp_class`, a partial index on
+`nodes(name) WHERE lang='csharp' AND type='class'`), `csharp_global` of the files that have it, and `csharp_directives`
+of the files whose rows are resolved. Updates write changed rows only (prepared statement, chunked `IN`). Every row is
+resolved inside its own try/catch: a throw gives `unresolved` with the fixed reason `identity could not be resolved`,
+never an exception out of `resolveExternalEdges`. A process stopped between `indexFile` and this step keeps the state
+in the database, so the next pass finishes the job.
+
+**Freshness: six paths, not five.** The five call sites already running `resolveExternalEdges` (`callgraph.ts:379`,
+`CallGraphViewService.ts` 431, 526, 1034, 1334) plus the language model tool path: `ensureFreshForQuery` ->
+`indexWorkspace` -> `applyChangedFiles` called no resolve, so an edited `.cs` kept `identity not resolved yet` in
+`find_decorators` (and stale `@@qualified:` stubs for `LmCsharpTools`). `applyChangedFiles` ends with
+`if (changed.length > 0) indexer.resolveExternalEdges()`; the dirty state makes it cheap.
+
+**Dependents.** `getDecoratorDependentFiles` serves TS/JS only: all three queries (`imported_from`/`identity_module`,
+`rowsReadingBarrels`, `rowsNamingCreatedFiles`) add `AND path NOT LIKE '%.cs'`, and C# rows write `specifier` and `via`
+NULL, except `via` = the declaring file of a `global using` (C3 table). A capped C# row (no facts, `lookup_block` NULL)
+names no file, so a path filter and not `lookup_block IS NULL` is the guard.
+
+**Unread facts never change an identity silently.** A file whose facts are not read (cap B5/B6, extractor throw,
+syntax error, `global using static`) writes `csharp_global.notRead`. The resolver counts those files plus the marker
+rows; every result that reaches the global level (no match, global-namespace types, a `global using`, ambiguity)
+carries `global usings of N C# files not read`; a unique match keeps `imported` WITH that reason. `using static` and
+`extern alias` met in the block chain give, on a `global` result, `using static not read` / `extern alias not read`.
+
+**Memo scope.** The global level has two steps: (1) global-namespace types plus every file's `global using` facts,
+memoized by `spelled` only; (2) the compilation-unit usings and aliases of the file, **unioned** with step 1's
+namespaces before the uniqueness test (C# treats compilation-unit and global usings as one set: CS0104). Anything
+that depends on the file is memoized on `(path, block, container, spelled)`. All memos are `Map`s.
+
+**Lookup** for `Foo` (both `FooAttribute` and `Foo`; only `Foo` when verbatim `@Foo`), innermost first, stop at the
+first step with a match: enclosing types of `lookup_container`; then per namespace level of the block chain, types of
+that namespace, then the block's aliases, then the block's `using` namespaces; at the global level, global-namespace
+types, then aliases and `using` namespaces of the compilation unit and every file's `global using`. An alias target is
+resolved from the enclosing namespaces without the block's own usings (binder `skipOwn`). A qualified name tries its
+first segment as an alias, then as a namespace relative to each enclosing level; `global::Q.Foo` reads `Q` from the
+global namespace only.
+
+| Result | `identity_kind` | `identity_module` | `imported_from` | `resolved_type` | `identity_reason` |
+|---|---|---|---|---|---|
+| one workspace type, declared in this file | `local` | this file | its namespace | full name | NULL |
+| one workspace type, other file | `imported` | declaring file | its namespace | full name | `project scope not checked` |
+| same, found only through another file's `global using` | `imported` | declaring file | its namespace | full name | `found through "global using <ns>"; project scope not checked`, `via` = the file holding it (the view adds `; global using in "<relative path>"`, `[external:<basename>]` outside the root) |
+| one full name declared in several files (partial, or a polyfill copied per project) | `imported` | first file, binary order | its namespace | full name | `declared in N files; project scope not checked` |
+| alias or qualified name that no workspace type matches (`using A = Ns.FooAttribute;`, `[Ns.Foo]`) | `imported`, `module_is_package = 1` | `Ns` as written | `Ns` | alias target when it names the class, else NULL (the suffix is not proved) | NULL |
+| two full names at the first matching step, or `Foo` and `FooAttribute` both found (CS0104, CS1614) | `unresolved` | NULL | NULL | NULL | `ambiguous between "<a>" and "<b>"` (first 5 names, each capped at 256 characters) |
+| no match | `global` (no workspace type reachable: a referenced assembly's type) | NULL | NULL | NULL | NULL, or a notice: `using static not read`, `extern alias not read`, `global usings of N C# files not read` (N counts unread-fact files and marker rows) |
+| a cap of C6 hit, or `csharp_directives`/`csharp_global`/`lookup_*` unreadable (E8) | `unresolved` | NULL | NULL | NULL | the cap, `using directives unreadable; rebuild the index`, or `identity could not be resolved` |
+
+A `using` namespace never proves an external type: without assembly metadata its members are unknown, so
+`[Authorize]` under `using Microsoft.AspNetCore.Authorization;` is `global`. Every approximation carries a reason, and
+the #868 check already reads `imported`-with-reason, `global` and `unresolved` as candidates, never as matches.
+**Note for #925:** a workspace `imported` row never proves a match across `.csproj` projects (no project scope, #898): every such row has the reason `project scope not checked`; the check must not accept a row whose reason is NULL and must treat this reason as a candidate.
+
+**Query.** `--decorator` normalizes the input (`AuthorizeAttribute` → `Authorize`) and, for `.cs` rows, matches the row name, the un-trimmed last segment (a verbatim `[@FooAttribute]` row), or the normalized `spelled` (an alias); a qualified input (`Ns.Foo`) also needs `resolvedType`, when proved, to end with that qualifier, so `A.Foo` does not list `B.Foo`;
+`--module` matches the declaring file or the namespace (`imported_from`), as the TS rule. `isListed` lists every
+target of a `.cs` row (the stories ask properties, fields, parameters, return values and assemblies); TS/JS still lists
+`class`/`method` and counts the rest in `unsupported`. `--target` keeps `class | method`. The file counts of the
+empty-result message and `incompleteFiles` include `.cs` (`find_decorators` no longer says `0 files indexed`);
+`skippedFiles` no longer counts `.cs`.
+
+### C4. Argument values
+
+Same `DecoratorArgument` and caps as section 4, built from `attribute_argument` nodes:
+
+- Named: `name` field + `=` token → `name: "Roles", nameKind: "property"`; `name` field + `:` token →
+  `nameKind: "parameter"`; positional arguments have neither. Both fields are additive and absent on TS rows.
+- Resolved leaves: `string_literal` (C# escapes decoded, `\u`/`\U`/`\x` range-checked; an undecoded escape →
+  `unresolved`), `verbatim_string_literal` (`""` → `"`), single-line `raw_string_literal`, `character_literal`,
+  `integer_literal` (`0x`, `0b`, `_`, suffixes `u l ul`; outside safe integers → `unresolved`), `real_literal`
+  (suffixes `f d m`), `boolean_literal`, `null_literal`, `prefix_unary_expression` `-`/`+` on a number,
+  `identifier` and identifier chains → `{ identifier: "Roles.Admin" }`, `typeof(T)` → `{ type: "T" }` (new additive
+  variant, whitespace removed), `nameof(A.B)` → the string `"B"` (a compile-time constant; shortcut: a method named
+  `nameof` in scope reads the same).
+- Arrays: `new[] { … }`, `new T[] { … }` and collection expressions `[1, 2]` → array value, `partial` as in section 4.
+- `unresolved` with text: interpolated and multi-line raw strings, `u8` strings, `default`, casts, `checked`,
+  `sizeof`, binary expressions (`Sizes.Large | Sizes.Small`, `"a" + "b"`): nothing is evaluated. Parentheses are
+  unwrapped.
+
+### C5. Schema 24
+
+```sql
+-- decorator_applications: CHECK widened, three nullable columns (NULL on every TS/JS row)
+    target TEXT NOT NULL CHECK (target IN ('class','method','property','accessor','parameter','other',
+                                           'field','event','return','assembly','module')),
+    resolved_type    TEXT,     -- C#: full type name when proved (C3 table)
+    lookup_block     INTEGER,  -- C#: index into file_index.csharp_directives.blocks
+    lookup_container TEXT,     -- C#: namespaces and types enclosing the attribute site
+-- file_index:
+    csharp_directives TEXT,    -- C#: C3 blocks JSON; NULL for other languages and C# files with no attribute
+    csharp_global     TEXT     -- C#: C3 global using facts + notRead marker; NULL when the file has neither
+-- plus: CREATE INDEX idx_nodes_csharp_class ON nodes(name) WHERE lang = 'csharp' AND type = 'class';
+-- plus (comment fix): file_index.parse_error is "TS/JS and C#" (CallGraphIndexer.ts:130)
+```
+
+`CURRENT_SCHEMA_VERSION` 23 → 24, comment `v24: C# attribute applications are stored per file with their using
+directives; identities are resolved after each pass (#924).` Required for C# alone: existing `.cs` files have a fresh
+`file_index` row and no attribute rows, so nothing would re-extract them. The cache check after load derives from
+`SCHEMA_SQL` unchanged. `class_members` stays TS/JS (#925). Contract types: `DecoratorTarget` +5 values, `visibility`
++`internal`, `protected internal`, `private protected`, `DecoratorIdentity.resolvedType`, `DecoratorArgument.name` /
+`nameKind`, `DecoratorValue` `{ type }`, `FileDecorators.csharp?: CsharpDirectives` (optional, omitted for TS/JS: no literal
+of `FileDecorators` changes, goldens keep their keys), `DecoratorApplicationRow.lookup?`. JSON read from the cache is untrusted (C6, read rules): length checked in SQL before `JSON.parse`,
+shape-checked in `try/catch`, never truncated.
+
+### C6. Bounds per input class
+
+**Amended (spec §2 R-b to R-h, §6; the spec §6 table is authoritative where it differs):** source bound for `.cs` is the extractor 1 MiB (`assertSourceSize` throws first, marker row; the 2 MB row below is unreachable for C#). Usings per file 256, each text <= 256 chars, checked on the node span before any `.text` and stopped at the 257th directive; over either = the file's facts are not read (`notRead`), its rows `unresolved` with the reason, never a silent drop. Argument JSON <= 256 KiB per file, then arguments dropped and `capped`. **A cap never truncates an identity input**: the site container (1,024 chars, 64 segments), namespace names, the attribute name chain (32 segments) and the stored facts are either whole or the row is `unresolved` with a fixed reason; at read time an input over its cap is unreadable (E8), never cut. Only display strings go through `capString`. The unread file also reaches every other file's global level through the `notRead` marker (C3).
+
+| Input | Bound | On hit |
+|---|---|---|
+| Source | 2 MB (section 1) | no rows, `file larger than 2 MB; attributes not extracted` |
+| Attributes per file | 500 | first 500 rows, `more than 500 attributes; first 500 listed` |
+| Arguments | section 4 caps (20 per attribute, 256 nodes, depth 8, 2,000 leaf characters, 500 text characters) | same flags as TS |
+| `using` directives per file (all blocks, aliases included) | 256 | no facts stored; rows `unresolved`, `more than 256 using directives; identity not resolved` |
+| Namespace blocks per file | 64 | same, `more than 64 namespace blocks` |
+| Distinct `global using` facts, whole workspace | 2,000 (new `MAX_CSHARP_GLOBAL_USINGS`; `MAX_CSHARP_IMPORTS` is the signature path's per-file count and is not reused) | rows that reach the global level unresolved: `more than 2000 global usings` |
+| Stored facts read back | `csharp_directives` <= 160 KiB (length checked in SQL first), <= 64 blocks, `parent` < own index (block 0: -1), usings + aliases <= 256, each string <= 256 | file unreadable: its rows `unresolved`, `using directives unreadable; rebuild the index` |
+| Site container, namespace names | 1,024 chars, 64 segments; name node span 4,096 bytes before `.text` | row `unresolved`, `attribute site nested too deep` |
+| Resolution per pass | dirty state (C3): clean pass reads one key; partial pass resolves the pending files' rows; memo per `(path, block, container, spelled)` | writes changed rows only |
+
+### C7. The check stays TS/JS until #925
+
+`checkDecoratorsInDb` keeps `DECORATOR_FILE`. After `loadScope`, a scope holding any `.cs` file fails, exit 1:
+`The decorator check does not read C# files yet (N in <scope>); narrow --scope to TS/JS files, or list C# attributes
+without --require.` Never a pass that skipped C# classes. #868 is unreleased (1.27.0), so no user loses a passing run.
+
+### C8. Layers, surfaces, bench
+
+- Layers: new files in `src/analyzer/callgraph/` import `src/analyzer/languages/` and `shared` (both exist today:
+  `GraphExtractor` → `languages/WasmParserFactory`, `csharpSymbolTools` → `languages/csharpLimits`). No new folder or
+  relationship; `graphit.architecture.json` unchanged; no `vscode` import.
+- Surfaces: no new option or tool. `toolDescriptions.ts` (`mcp` and `lm`, then `npm run sync:tool-descriptions`), CLI
+  help and docs say C# is listed, the attribute-name rule, `resolvedType`, the C3 limits and the C7 error. Renderers
+  show `resolvedType` and `name = value` for named arguments through the existing escapes.
+- Bench (`scripts/bench-e2e.mjs --no-vscode`, main vs branch interleaved): cold index ≤ 3 % on Serilog (this ADR's
+  figure) and ≤ 10 % only on the stress corpus `csharp-generated`, both reported; TS corpora unchanged (one metadata
+  read per pass). **The dirty state of C3 is the design, not a fallback**: `csharp-generated --files 10000` (~100k
+  rows), warm save of one `.cs` <= 50 ms in `resolveCsharpAttributeIdentities`; a save that adds a class or edits a
+  `global using` re-resolves every row and its time is recorded (stop and tell the architect above 2 s).
+- Layers, check after the build: `dist/webview.js` and `dist/callgraph.js` must not contain `decoratorTypes` or
+  `qualifiedCalls` symbols; `graph-it check-architecture` re-run on the branch.
+
+**Limits** (help, docs, description LIMITS): no project scope in identities (global usings of every project apply,
+an unreferenced project's type in the same namespace can be taken; the C# call edges share this); `using static` types
+are not looked up; generic arity is ignored (`Foo` and `Foo<T>` in one namespace are one name); inactive `#if` branches
+are not listed (a file with `#define`/`#undef` that skipped one is flagged; class nodes inside an inactive branch still count as declared); external attributes are proved only by an alias or a qualified name; `using static`, `extern alias` and unread global usings are named in the row's reason; `obj/` and `bin/` are indexed by the collector but skipped by the watcher (counts of a built tree and a fresh clone differ).
