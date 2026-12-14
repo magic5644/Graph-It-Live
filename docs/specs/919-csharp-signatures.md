@@ -340,3 +340,9 @@ Total: L (marc-orchestrator estimate confirmed). Critical path: lucas -> marco/k
 2. Redundant parentheses around a numeric literal or a signed one are dropped for comparison and display (`(-1)` = `-1`, `((1))` = `1`). Any other parenthesised expression keeps its text comparison.
 3. A class that already declared (old content) an abstract member outside code cannot implement (`internal`, `private protected`) was not derivable outside the assembly: adding another abstract member is no error. The plain-abstract rule agrees (`isDerivable` is false for such a type).
 4. A declared type shadows an imported base only when it is visible by simple name from the deriving type: a top-level type, or a nested type of the deriving type or of one of its enclosing types. A nested type of an unrelated type does not.
+
+## 16. Round-8 decisions (human override)
+1. An abstract member added to an abstract class breaks only when the old class was derivable outside the assembly (type and a constructor open to derived types, no `internal` / `private protected` abstract member) and the new one still is. A class that drops its blocking member and adds a public abstract one in the same edit breaks nobody: no outside type could derive from the old one.
+2. The shadow lookup walks the deriving type's enclosing chain (at most the nesting cap) over sets built once per file; nothing is copied per type, so many nested siblings cost linear time.
+3. A nested type of a class some base list of the file names may be inherited, so it shadows an imported base of the same name everywhere in the file (no base resolution: errs toward keeping a removal, never a false negative).
+4. A `float` or `double` zero keeps its sign: `-0.0` and `0.0` store different values (`1 / x` tells them apart). An integer zero has no sign.

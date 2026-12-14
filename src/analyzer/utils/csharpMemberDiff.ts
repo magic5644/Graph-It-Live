@@ -188,11 +188,12 @@ const isDerivable = (type: CSharpType): boolean => opensToDerived(type) && !hasI
 const isAbstractClass = (type: CSharpType): boolean => (type.kind === "class" || type.kind === "record") && type.isAbstract;
 
 /** A member in the new type with no old counterpart: an interface member without a body breaks implementers. */
-function reportAdded(out: Changes, parent: CSharpType, member: CSharpMember): void {
+function reportAdded(out: Changes, old: CSharpType, parent: CSharpType, member: CSharpMember): void {
   const symbol = `${parent.display}.${member.name}`;
   const text = `Member ${signatureOf(member)} added`;
   if (member.kind === "enum-member") out.add("member-added", symbol, member.line, `Enum member ${member.name} added: exhaustive switches may stop covering every value`, { severity: "warning", newValue: member.name });
-  else if (isAbstractClass(parent) && member.isAbstract && isDerivable(parent)) {
+  // Only derived types the old class allowed outside the assembly can break.
+  else if (isAbstractClass(parent) && member.isAbstract && isDerivable(old) && isDerivable(parent)) {
     out.add("member-added", symbol, member.line, `Abstract member ${signatureOf(member)} added: derived types stop compiling`, { newValue: signatureOf(member) });
   } else if (parent.kind === "interface" && !member.hasBody && member.kind !== "field" && (!member.isStatic || member.isAbstract)) {
     out.add("member-added", symbol, member.line, `Interface member ${signatureOf(member)} added without a default implementation: implementers stop compiling`, { newValue: signatureOf(member) });
@@ -211,8 +212,8 @@ export function compareMembers(out: Changes, old: CSharpType, now: CSharpType): 
     out.add("member-removed", symbol, member.line, `Member ${signatureOf(member)} removed (or renamed)${partial ? " (partial type: it may be declared by another part)" : ""}`, { oldValue: signatureOf(member), severity: partial ? "warning" : "error" });
   }
   for (const member of added) {
-    if (isOnSurface(member.mask)) reportAdded(out, now, member);
-    else if (member.isAbstract && isAbstractClass(now) && opensToDerived(now) && !hasInaccessibleAbstract(old)) {
+    if (isOnSurface(member.mask)) reportAdded(out, old, now, member);
+    else if (member.isAbstract && isAbstractClass(now) && opensToDerived(now) && isDerivable(old)) {
       // Derived types outside the assembly could implement the old members: the new one blocks them (CS0534).
       out.add("member-added", `${now.display}.${member.name}`, member.line, `Member ${signatureOf(member)} added: abstract member not accessible outside the assembly: derived types cannot implement it`, { newValue: signatureOf(member) });
     }

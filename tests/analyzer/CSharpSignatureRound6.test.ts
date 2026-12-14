@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_BASE_PAIRS, MAX_CSHARP_IMPORTS } from "@/analyzer/languages/csharpLimits";
 import { readCSharpApi } from "@/analyzer/utils/csharpSignatures";
 import { scopeParamNames } from "@/analyzer/utils/csharpApiModel";
-import { breaking, compare, infos, useCSharpGrammar } from "./csharpSignatureHarness";
+import { bestOf3, breaking, compare, infos, useCSharpGrammar } from "./csharpSignatureHarness";
 
 useCSharpGrammar();
 
@@ -17,16 +17,6 @@ const failure = (run: () => unknown): Error => {
 };
 const range = (count: number, make: (index: number) => string): string[] => Array.from({ length: count }, (_, index) => make(index));
 const usings = (count: number): string => range(count, (i) => `using U${i};`).join("\n");
-/** Best of three, in ms: a ratio of two of these compares work, not machine speed. */
-const bestOf3 = (run: () => unknown): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 3; i++) {
-    const started = performance.now();
-    run();
-    best = Math.min(best, performance.now() - started);
-  }
-  return best;
-};
 
 describe("base pairing is bounded", () => {
   const bases = (count: number, qualify: boolean): string => range(count, (i) => `${qualify ? "S." : ""}B${i}`).join(", ");
@@ -58,9 +48,10 @@ describe("base pairing is bounded", () => {
 
   it("the cost of 64 bases does not grow with the imports", () => {
     const source = (count: number, qualify: boolean): string => `${usings(count)}\nnamespace N;\npublic class C : ${bases(64, qualify)} {}`;
-    const few = bestOf3(() => compare(source(1, false), source(1, true)));
-    const many = bestOf3(() => compare(source(MAX_CSHARP_IMPORTS, false), source(MAX_CSHARP_IMPORTS, true)));
-    expect(many / Math.max(few, 1)).toBeLessThan(25);
+    // Same file size on both runs, so parsing the usings cancels out: only the pairing of 64 x 64 bases against them differs.
+    const unchanged = bestOf3(() => compare(source(2000, false), source(2000, false)));
+    const paired = bestOf3(() => compare(source(2000, false), source(2000, true)));
+    expect(paired / Math.max(unchanged, 1)).toBeLessThan(4);
   });
 
   it("past the file's pair budget nothing is paired: removals and additions stay, none is lost", () => {

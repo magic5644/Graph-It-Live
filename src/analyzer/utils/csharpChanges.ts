@@ -22,9 +22,11 @@ export interface TypeFacts {
   imports: { old: ReadonlySet<string>; now: ReadonlySet<string> };
   /** `Name/arity` of the types either side declares, by declaring type key (`""` for top-level): a simple base with such a name in scope is that type, not an import. */
   declared: ReadonlyMap<string, ReadonlySet<string>>;
+  /** `Name/arity` in scope everywhere: the top-level types, and the nested types of a type some base list names (they may be inherited). */
+  shadowEverywhere: ReadonlySet<string>;
 }
 
-const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: new Set(), now: new Set() }, declared: new Map() };
+const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: new Set(), now: new Set() }, declared: new Map(), shadowEverywhere: new Set() };
 
 /** Collects what a comparison finds, grouped by symbol; every line is charged and counted against the per-file caps. */
 export class Changes {

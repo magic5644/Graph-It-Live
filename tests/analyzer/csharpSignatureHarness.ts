@@ -37,3 +37,14 @@ export function find(changes: BreakingChange[], want: Expected): BreakingChange 
     && (want.oldValue === undefined || c.oldValue === want.oldValue) && (want.newValue === undefined || c.newValue === want.newValue)
     && (want.description === undefined || (typeof want.description === "string" ? c.description.includes(want.description) : want.description.test(c.description))));
 }
+
+/** Best of three runs, in ms: a ratio of two of these compares work, not machine speed (testing.md). */
+export const bestOf3 = (run: () => unknown): number => {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+};

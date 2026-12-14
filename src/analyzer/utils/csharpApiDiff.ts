@@ -33,21 +33,25 @@ function declaredKeyOf(key: string): string {
   return match ? `${match[1]}/${match[2]}` : `${key.split(".").at(-1)}/0`;
 }
 
-/** The types a deriving type can write by simple name: the top-level ones and the nested ones of its enclosing types (itself included); the nested types of any other type are not in scope. */
-function visibleDeclared(byOuter: ReadonlyMap<string, ReadonlySet<string>>, scopes: readonly CSharpType[]): Set<string> {
-  const visible = new Set(byOuter.get("") ?? []);
-  for (const scope of scopes) {
-    for (let type: CSharpType | undefined = scope; type; type = type.outerType) for (const name of byOuter.get(type.key) ?? []) visible.add(name);
-  }
-  return visible;
+/**
+ * A type of the file named `simple` is in scope where the base is written: a top-level type, a nested type of a type some base
+ * list names (it may be inherited), or a nested type of the deriving type or an enclosing one. Walks the enclosing chain
+ * (at most the nesting cap) over sets built once per file: nothing is copied per type.
+ */
+function shadowed(facts: TypeFacts, scopes: readonly CSharpType[], simple: string): boolean {
+  const key = declaredKey(simple);
+  if (facts.shadowEverywhere.has(key)) return true;
+  return scopes.some((scope) => {
+    for (let type: CSharpType | undefined = scope; type; type = type.outerType) if (facts.declared.get(type.key)?.has(key)) return true;
+    return false;
+  });
 }
 
-/** `simple` names `qualified` through an import, unless a type of the file has that simple name (it would shadow the import). */
-function fits(simple: string, qualified: string, imports: ReadonlySet<string>, declared: ReadonlySet<string>): boolean {
-  if (declared.has(declaredKey(simple))) return false;
-  if (qualified === simple) return true;
+/** `simple` names `qualified` through an import, unless a type of the file in scope has that simple name (it would shadow the import). */
+function fits(simple: string, qualified: string, imports: ReadonlySet<string>, isShadowed: (simple: string) => boolean): boolean {
   const cut = qualified.length - simple.length - 1;
-  return cut > 0 && qualified.endsWith(`.${simple}`) && imports.has(qualified.slice(0, cut));
+  const named = qualified === simple || (cut > 0 && qualified.endsWith(`.${simple}`) && imports.has(qualified.slice(0, cut)));
+  return named && !isShadowed(simple);
 }
 
 /**
@@ -58,10 +62,10 @@ function fits(simple: string, qualified: string, imports: ReadonlySet<string>, d
 function pairBases(removed: string[], added: string[], out: Changes, scopes: readonly CSharpType[]): { removed: string[]; added: string[] } {
   if (!out.spendPairs(removed.length * added.length)) return { removed, added };
   const { imports } = out.facts;
-  const declared = visibleDeclared(out.facts.declared, scopes);
+  const isShadowed = (simple: string): boolean => shadowed(out.facts, scopes, simple);
   const matched = new Set<string>();
   const kept = removed.filter((listed) => {
-    const hits = added.filter((other) => !matched.has(other) && (fits(listed, other, imports.old, declared) || fits(other, listed, imports.now, declared)));
+    const hits = added.filter((other) => !matched.has(other) && (fits(listed, other, imports.old, isShadowed) || fits(other, listed, imports.now, isShadowed)));
     if (hits.length !== 1) return true;
     matched.add(hits[0]);
     return false;
@@ -147,14 +151,21 @@ export function compareCSharpApis(oldApi: CSharpApi, newApi: CSharpApi, out: Cha
 function typeFacts(old: CSharpApi, now: CSharpApi): TypeFacts {
   const valueTypes = new Set<string>();
   const declared = new Map<string, Set<string>>();
-  for (const type of [...old.types, ...now.types]) {
+  const types = [...old.types, ...now.types];
+  const baseNames = new Set(types.flatMap((type) => type.bases.map(declaredKey)));
+  for (const type of types) {
     const scope = declared.get(type.outer ?? "") ?? new Set<string>();
     declared.set(type.outer ?? "", scope.add(declaredKeyOf(type.key)));
     if (type.kind !== "struct" && type.kind !== "enum" && type.kind !== "record struct") continue;
     valueTypes.add(type.display);
     valueTypes.add(type.display.slice(type.display.lastIndexOf(".") + 1));
   }
-  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: new Set(old.imports), now: new Set(now.imports) }, declared };
+  // shortcut: nested types of any class a base list names count as inherited everywhere (no base resolution); errs toward keeping a removal.
+  const shadowEverywhere = new Set(declared.get(""));
+  for (const type of types) {
+    if (baseNames.has(declaredKeyOf(type.key))) for (const name of declared.get(type.key) ?? []) shadowEverywhere.add(name);
+  }
+  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: new Set(old.imports), now: new Set(now.imports) }, declared, shadowEverywhere };
 }
 
 /** C# modules are compared on their declared surface (3.6); the two APIs come back so a symbol filter reuses them. */
