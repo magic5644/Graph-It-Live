@@ -7,17 +7,24 @@ import { assertSourceSize, readCSharpApi } from "./csharpSignatures";
 import type { SignatureComparisonResult } from "./signatureTypes";
 import { visibleText } from "./skippedFiles";
 
+/** `X` for `N.X<T>`: the name a type is written by without its namespace and type arguments. */
+const simpleName = (text: string): string => text.split("<")[0].split(".").at(-1) as string;
+
 /** `ns.text` for each namespace the file imports, and the text itself: the names a base written as `text` may stand for. */
 const formsOf = (text: string, imports: readonly string[]): Set<string> => new Set([text, ...imports.map((ns) => `${ns}.${text}`)]);
+
+/** `simple` names `qualified` through an import, unless a type of the file has that simple name (it would shadow the import). */
+const fits = (simple: string, qualified: string, imports: readonly string[], declared: ReadonlySet<string>): boolean =>
+  !declared.has(simpleName(simple)) && formsOf(simple, imports).has(qualified);
 
 /**
  * A base written simply on one side (`List<int>` with `using System.Collections.Generic;`) and qualified on the other is
  * the same base, when exactly one base of the other side fits. Anything else stays a removal and an addition: no false negative.
  */
-function pairBases(removed: string[], added: string[], imports: TypeFacts["imports"]): { removed: string[]; added: string[] } {
+function pairBases(removed: string[], added: string[], { imports, declared }: TypeFacts): { removed: string[]; added: string[] } {
   const matched = new Set<string>();
   const kept = removed.filter((listed) => {
-    const hits = added.filter((other) => !matched.has(other) && (formsOf(listed, imports.old).has(other) || formsOf(other, imports.now).has(listed)));
+    const hits = added.filter((other) => !matched.has(other) && (fits(listed, other, imports.old, declared) || fits(other, listed, imports.now, declared)));
     if (hits.length !== 1) return true;
     matched.add(hits[0]);
     return false;
@@ -31,7 +38,7 @@ const shown = (text: string, names: readonly string[]): string => text.replaceAl
 /** A base class or interface the type no longer lists breaks its users (conversions, members it brought); a new one does not. */
 function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
   const { display, line } = now;
-  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out.facts.imports);
+  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out.facts);
   if (old.kind === "enum" && now.kind === "enum" && removed.length > 0) {
     const [before, after] = [removed[0], added[0] ?? "(none)"];
     out.add("member-removed", display, line, `Enum ${display}: underlying type changed ${before} -> ${after}`, { oldValue: before, newValue: after });
@@ -39,8 +46,8 @@ function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
   }
   for (const listed of removed) {
     const uncertain = out.facts.uncertain.has(listed);
-    // A partial type may list the base in another part: the removal is then a warning.
-    const partial = old.isPartial || now.isPartial;
+    // A partial new type may list the base in another part: the removal is then a warning.
+    const partial = now.isPartial;
     const text = `Type ${display} no longer derives from or implements ${shown(listed, old.paramNames)}`;
     out.add("member-removed", display, line, partial ? `${text} (partial type: it may be listed by another part)` : text, { severity: uncertain || partial ? "warning" : "error", oldValue: shown(listed, old.paramNames) });
   }
@@ -102,12 +109,14 @@ export function compareCSharpApis(oldApi: CSharpApi, newApi: CSharpApi, out: Cha
 /** Names of the structs and enums of both sides (full and simple), and the texts that name an ambiguous alias. */
 function typeFacts(old: CSharpApi, now: CSharpApi): TypeFacts {
   const valueTypes = new Set<string>();
+  const declared = new Set<string>();
   for (const type of [...old.types, ...now.types]) {
+    declared.add(simpleName(type.display));
     if (type.kind !== "struct" && type.kind !== "enum" && type.kind !== "record struct") continue;
     valueTypes.add(type.display);
     valueTypes.add(type.display.slice(type.display.lastIndexOf(".") + 1));
   }
-  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: old.imports, now: now.imports } };
+  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: old.imports, now: now.imports }, declared };
 }
 
 /** C# modules are compared on their declared surface (3.6); the two APIs come back so a symbol filter reuses them. */
