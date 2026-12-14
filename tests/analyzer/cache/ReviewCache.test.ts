@@ -218,6 +218,24 @@ describe("ReviewCache", () => {
     });
   });
 
+  it.each([
+    ["the C# grammar could not load", "C# signature comparison unavailable: Failed to initialize C# WASM parser: language files could not be loaded"],
+    ["the C# compare deadline cut files", "C# comparison deadline reached (30 s): 2 file(s) not compared: a.cs, b.cs"],
+  ])("does not keep a review that says %s: it describes this run, not its inputs (#920)", async (_name, limitation) => {
+    const compute = vi.fn(async () => review(5, [limitation]));
+    const first = await cache().getOrCompute(OPTIONS, compute);
+    expect(first.result.limitations).toEqual([limitation]);
+    expect(entries()).toHaveLength(0);
+    await cache().getOrCompute(OPTIONS, compute);
+    expect(compute).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a review whose other limitations are about its inputs", async () => {
+    const compute = vi.fn(async () => review(5, ["1 file(s): partial types may have parts in other files, not compared (first 3: A.cs)"]));
+    await cache().getOrCompute(OPTIONS, compute);
+    expect((await cache().getOrCompute(OPTIONS, compute)).fromCache).toBe(true);
+  });
+
   it("runs the review uncached when git cannot answer, and lets its error through", async () => {
     const failure = new Error('Unknown Git ref "nope"');
     const compute = vi.fn(async () => { throw failure; });

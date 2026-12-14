@@ -300,7 +300,7 @@ export class BranchWatchAnalyzer {
     // The review reads the diff itself and decides per file, as review-pr does (#546): untracked
     // files are not in `git diff`, so a diff of untracked files only has nothing to review.
     if (snapshot.changes.every(c => c.kind === 'untracked')) return emptyReview;
-    const review = await new ReviewGateAnalyzer(this.root, this.dependents, this.signatureCache).analyze({
+    const review = await new ReviewGateAnalyzer(this.root, this.dependents, this.signatureCache, this.extensionPath).analyze({
       baseRef: snapshot.mergeBaseSha, maxFiles: this.maxFiles, maxDepth: 3,
       headRef: snapshot.headReference, fileCycles: false,
     });

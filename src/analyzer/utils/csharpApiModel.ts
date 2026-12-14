@@ -45,6 +45,8 @@ export interface CSharpMember {
 export interface CSharpType {
   key: string;
   display: string;
+  /** Namespace the outermost declaring type sits in; empty for the global namespace. */
+  namespace?: string;
   kind: 'class' | 'struct' | 'interface' | 'enum' | 'record' | 'record struct' | 'delegate';
   accessibility: CSharpAccessibility;
   mask: number;

@@ -15,7 +15,8 @@ import { toSarif } from "./checkArchitecture";
 
 /** The review analyzer over the indexed workspace (shared with `diagram --delta`). */
 export function createReviewAnalyzer(runtime: CliRuntime): ReviewGateAnalyzer {
-  return new ReviewGateAnalyzer(runtime.workspaceRoot, createSpiderDependentsProvider(workerState.getSpider(), runtime.workspaceRoot, workerState.getConfig().extensionPath));
+  const { extensionPath } = workerState.getConfig();
+  return new ReviewGateAnalyzer(runtime.workspaceRoot, createSpiderDependentsProvider(workerState.getSpider(), runtime.workspaceRoot, extensionPath), undefined, extensionPath);
 }
 
 /** `--deltaSvg <file.svg>`: the workspace file, refused before any work when it is not a .svg inside the workspace. */

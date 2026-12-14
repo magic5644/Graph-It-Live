@@ -75,7 +75,7 @@ describe("6.2 declarations per side", () => {
 
   it("parameters and type parameters do not count", () => {
     const params = Array.from({ length: 256 }, (_, i) => `int p${i}`).join(", ");
-    const methods = Array.from({ length: 5_000 }, (_, i) => `public void M${i}(${params.slice(0, 40)}) {}`).join("\n");
+    const methods = Array.from({ length: 5_000 }, (_, i) => `public void M${i}(${params.split(", ").slice(0, 5).join(", ")}) {}`).join("\n");
     expect(readCSharpApi(`public class C {\n${methods}\n}`, "C.cs").types[0].members).toHaveLength(5_001);
   });
 });

@@ -1919,7 +1919,7 @@ export class LmToolsService {
           try {
             const params = ReviewPrParamsSchema.parse(withoutResponseFormat(options.input));
             const { createSpiderDependentsProvider } = await import('../../mcp/tools/impact.js');
-            const analyzer = new ReviewGateAnalyzer(rootDir, createSpiderDependentsProvider(spider, rootDir, this.extensionPath));
+            const analyzer = new ReviewGateAnalyzer(rootDir, createSpiderDependentsProvider(spider, rootDir, this.extensionPath), undefined, this.extensionPath);
             // Same .graph-it/cache/review/ as the CLI and the MCP server (#840).
             const excludeNodeModules = vscode.workspace.getConfiguration('graph-it-live').get<boolean>('excludeNodeModules', true);
             const { result } = await new ReviewCache(rootDir, { excludeNodeModules }).getOrCompute(params, () => analyzer.analyzeWithDelta(params), spider);

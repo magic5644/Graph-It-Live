@@ -15,7 +15,9 @@ vi.mock("@/analyzer/ReviewGateAnalyzer", async (importOriginal) => ({
 vi.mock("@/mcp/tools/impact", () => ({ createSpiderDependentsProvider: vi.fn(() => ({})) }));
 vi.mock("@/mcp/shared/state", () => ({ workerState: { getSpider: vi.fn(), getConfig: vi.fn(() => ({})) } }));
 
-const { run } = await import("@/cli/commands/reviewPr");
+const { run, createReviewAnalyzer } = await import("@/cli/commands/reviewPr");
+const { ReviewGateAnalyzer } = await import("@/analyzer/ReviewGateAnalyzer");
+const { workerState } = await import("@/mcp/shared/state");
 
 const runtime = { workspaceRoot: "/workspace", progress: new CliProgress(false), init: vi.fn(async () => undefined), assertProjectRoot: vi.fn(), ensureIndexed: vi.fn(async () => undefined) } as unknown as CliRuntime;
 const base: ReviewGateResult = {
@@ -33,6 +35,19 @@ const architecture: NonNullable<ReviewGateResult["architecture"]> = {
 };
 
 type Sarif = { runs: Array<{ tool: { driver: { name: string; rules: Array<{ id: string }> } }; results: Array<{ ruleId: string; level: string; locations: Array<{ physicalLocation: { artifactLocation: { uri: string }; region: { startLine: number } } }> }> }> };
+
+describe("createReviewAnalyzer", () => {
+  it("passes the extension path as the 4th constructor argument", () => {
+    vi.mocked(workerState.getConfig).mockReturnValueOnce({ extensionPath: "/ext" } as never);
+    createReviewAnalyzer(runtime);
+    expect(vi.mocked(ReviewGateAnalyzer).mock.lastCall?.slice(0, 4)).toEqual(["/workspace", {}, undefined, "/ext"]);
+  });
+
+  it("passes undefined when the config holds no extension path", () => {
+    createReviewAnalyzer(runtime);
+    expect(vi.mocked(ReviewGateAnalyzer).mock.lastCall?.[3]).toBeUndefined();
+  });
+});
 
 describe("review-pr command", () => {
   beforeEach(() => analyze.mockReset());

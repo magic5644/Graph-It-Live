@@ -97,11 +97,17 @@ function inspect(node: Node, field: string | null, parent: Frame, isRoot: boolea
   if (!node.hasError && !node.isMissing) return { frame: parent, descend: false };
   const frame = isRoot ? parent : frameOf(node, field, parent);
   if (node.type !== "ERROR" && !node.isMissing) return { frame, descend: true };
-  const refusal = refusalAt(node, parent, frame);
-  if (refusal) return { frame, descend: false, refusal };
+  const refusal = errorAt(node, parent, frame, noted);
+  return refusal ? { frame, descend: false, refusal } : { frame, descend: false };
+}
+
+/** Refuses on an error that breaks the surface, else counts it in `noted`. */
+function errorAt(node: Node, parent: Frame, own: Frame, noted: ErrorScan["noted"]): ErrorScan["refusal"] | null {
+  const refusal = refusalAt(node, parent, own);
+  if (refusal) return refusal;
   noted.count++;
   noted.firstLine ||= node.startPosition.row + 1;
-  return { frame, descend: false };
+  return null;
 }
 
 /**
@@ -120,6 +126,12 @@ export function scanErrors(root: Node): ErrorScan {
       if (descend && cursor.gotoFirstChild()) {
         stack.push(frame);
         continue;
+      }
+      // A node with an error but no child the cursor reaches holds a hidden MISSING token (`n +;` gives
+      // `identifier (MISSING _identifier_token)`): it is the error itself, or the file would read as clean.
+      if (descend) {
+        const leaf = errorAt(cursor.currentNode, stack.at(-1) ?? unit, frame, noted);
+        if (leaf) return { refusal: leaf, noted };
       }
       for (;;) {
         if (cursor.gotoNextSibling()) break;

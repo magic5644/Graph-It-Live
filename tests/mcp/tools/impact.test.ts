@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { treeAnalyzer } from "../../../src/analyzer/architecture/architectureReview";
+import { ReviewGateAnalyzer } from "../../../src/analyzer/ReviewGateAnalyzer";
 import { normalizePath } from "../../../src/shared/path";
 import { workerState } from "../../../src/mcp/shared/state";
 import {
@@ -454,6 +455,34 @@ describe("impact tools", () => {
     expect(spiderMock.getSymbolDependents).toHaveBeenCalledWith(normalizedApiPath, "greet");
     expect(spiderMock.getSymbolGraph).toHaveBeenCalledWith(normalizedApiPath);
     expect(spiderMock.findUnusedSymbols).toHaveBeenCalledWith(normalizedApiPath);
+  });
+});
+
+describe("executeReviewPr extension path", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    workerState.reset();
+  });
+
+  // Without the extension path the review cannot load the C# parser and every .cs file reads "unavailable" (#920).
+  it.each([
+    ["/ext/root", "/ext/root"],
+    [undefined, undefined],
+  ])("hands extensionPath %s to the review analyzer", async (extensionPath, expected) => {
+    let seen: unknown = "not called";
+    vi.spyOn(ReviewGateAnalyzer.prototype, "analyze").mockImplementation(async function (this: ReviewGateAnalyzer) {
+      seen = (this as unknown as { extensionPath?: string }).extensionPath;
+      return {} as Awaited<ReturnType<ReviewGateAnalyzer["analyze"]>>;
+    });
+    workerState.spider = {} as any;
+    workerState.parser = {} as any;
+    workerState.resolver = {} as any;
+    workerState.config = { rootDir: os.tmpdir(), excludeNodeModules: false, maxDepth: 3, extensionPath };
+    workerState.isReady = true;
+
+    await executeReviewPr({ baseRef: "main", maxDepth: 1 });
+
+    expect(seen).toBe(expected);
   });
 });
 

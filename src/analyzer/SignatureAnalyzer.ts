@@ -649,7 +649,8 @@ export class SignatureAnalyzer {
     return results;
   }
 
-  private csharpApi(filePath: string, side: 'old' | 'new', content: string): CSharpApi {
+  /** The surface of one side of a C# file: the one the last comparison read when it is the same content, else read now. */
+  public csharpApi(filePath: string, side: 'old' | 'new', content: string): CSharpApi {
     const last = this.lastCSharp;
     if (side === 'old' && last?.oldContent === content) return last.old;
     if (side === 'new' && last?.newContent === content) return last.now;

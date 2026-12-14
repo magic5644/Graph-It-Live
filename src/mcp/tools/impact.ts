@@ -89,7 +89,9 @@ function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, extension
 export async function executeReviewPr(params: ReviewPrParams): Promise<ReviewPrResult> {
   const config = workerState.getConfig();
   const spider = workerState.getSpider();
-  const analyzer = new ReviewGateAnalyzer(config.rootDir, createSpiderDependentsProvider(spider, config.rootDir, config.extensionPath));
+  const analyzer = new ReviewGateAnalyzer(
+    config.rootDir, createSpiderDependentsProvider(spider, config.rootDir, config.extensionPath), undefined, config.extensionPath,
+  );
   // Same cache as the CLI (#840), off when the process runs without the shared .graph-it/cache/.
   if (!workerState.indexCache) return analyzer.analyze(params);
   const cache = new ReviewCache(config.rootDir, { excludeNodeModules: config.excludeNodeModules });
