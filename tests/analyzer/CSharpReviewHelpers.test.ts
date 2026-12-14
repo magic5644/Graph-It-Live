@@ -92,7 +92,7 @@ describe("display helpers", () => {
 
   it("caps a name at 512 characters and shows it without control characters", () => {
     expect(shown("a".repeat(600))).toHaveLength(512);
-    expect(shown("a‮b")).not.toContain("‮");
+    expect(shown("a\u202Eb")).not.toContain("\u202E");
   });
 
   it("knows an abort", () => {

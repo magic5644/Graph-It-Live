@@ -1,4 +1,4 @@
-import type { Node } from "web-tree-sitter";
+import type { Node, TreeCursor } from "web-tree-sitter";
 import { NAMESPACES, TYPE_DECLARATIONS } from "../languages/csharpDeclarations";
 import { modifiersOf } from "../languages/csharpSyntax";
 import { ACCESS, isOnSurface, maskOfModifiers, withoutDerived } from "./csharpApiModel";
@@ -133,13 +133,18 @@ export function scanErrors(root: Node): ErrorScan {
         const leaf = errorAt(cursor.currentNode, stack.at(-1) ?? unit, frame, noted);
         if (leaf) return { refusal: leaf, noted };
       }
-      for (;;) {
-        if (cursor.gotoNextSibling()) break;
-        if (!cursor.gotoParent()) return { noted };
-        stack.pop();
-      }
+      if (!nextSibling(cursor, stack)) return { noted };
     }
   } finally {
     cursor.delete();
+  }
+}
+
+/** Moves to the next node after the current subtree, climbing as needed; false once the walk is back at the root. */
+function nextSibling(cursor: TreeCursor, stack: Frame[]): boolean {
+  for (;;) {
+    if (cursor.gotoNextSibling()) return true;
+    if (!cursor.gotoParent()) return false;
+    stack.pop();
   }
 }
