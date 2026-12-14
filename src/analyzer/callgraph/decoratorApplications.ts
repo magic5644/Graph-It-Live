@@ -22,11 +22,11 @@ export const MAX_MEMBERS_PER_FILE = 2000;
 export const MAX_DECORATOR_SOURCE_BYTES = 2 * 1024 * 1024;
 /** Stored names and other strings. */
 export const MAX_STORED_STRING = 256;
-const MAX_ARGUMENTS = 20;
-const MAX_ARGUMENT_TEXT = 500;
-const MAX_VALUE_NODES = 256;
-const MAX_VALUE_DEPTH = 8;
-const MAX_LEAF_TEXT = 2000;
+export const MAX_ARGUMENTS = 20;
+export const MAX_ARGUMENT_TEXT = 500;
+export const MAX_VALUE_NODES = 256;
+export const MAX_VALUE_DEPTH = 8;
+export const MAX_LEAF_TEXT = 2000;
 /** Unwraps and identifier chains deeper than this stop and cap the row. */
 const MAX_HELPER_DEPTH = 32;
 /** Sibling steps of the walk to the first syntax error; past it the reason has no line. */
@@ -62,12 +62,12 @@ const SIMPLE_ESCAPES: Record<string, string> = {
 };
 const ESCAPE = /\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g;
 
-function capString(value: string): string {
+export function capString(value: string): string {
   return value.length > MAX_STORED_STRING ? `${value.slice(0, MAX_STORED_STRING - 1)}…` : value;
 }
 
 /** At most `max` characters of the node's source, never the whole text of an unbounded node. */
-function boundedText(source: string, node: TreeNode, max: number): { text: string; truncated: boolean } {
+export function boundedText(source: string, node: TreeNode, max: number): { text: string; truncated: boolean } {
   const raw = source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + max + 1));
   return raw.length > max ? { text: raw.slice(0, max), truncated: true } : { text: raw, truncated: false };
 }
@@ -76,7 +76,7 @@ function storedText(source: string, node: TreeNode): string {
   return capString(source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + MAX_STORED_STRING + 1)));
 }
 
-function namedChildrenOf(node: TreeNode): TreeNode[] {
+export function namedChildrenOf(node: TreeNode): TreeNode[] {
   return node.namedChildren.filter((child): child is TreeNode => child !== null && child.type !== "comment");
 }
 
@@ -88,7 +88,7 @@ function unresolvedIdentity(name: string | null, reason: string | null): Decorat
 // Values (section 4)
 // ---------------------------------------------------------------------------
 
-class ValueBudget {
+export class ValueBudget {
   nodes = 0;
   leafText = 0;
   /** Set by a recursive helper that stopped at its depth guard. */
@@ -314,7 +314,7 @@ interface Declaration {
   declaration: string | null;
   className: string | null;
   isStatic: boolean;
-  visibility: DecoratorApplicationRow["visibility"];
+  visibility: ClassMemberRow["visibility"];
   at: { row: number; column: number } | null;
 }
 
@@ -364,7 +364,7 @@ function methodDeclaration(source: string, method: TreeNode, body: TreeNode): De
   else if (declaration === "constructor") target = "other";
   if (target !== "method") return { ...OTHER, target };
   const modifier = method.children.find((child) => child?.type === "accessibility_modifier")?.text;
-  let visibility: DecoratorApplicationRow["visibility"] = "public";
+  let visibility: ClassMemberRow["visibility"] = "public";
   if (modifier === "private" || modifier === "protected") visibility = modifier;
   else if (name.type === "private_property_identifier") visibility = "#";
   return {
@@ -540,7 +540,7 @@ export function firstSyntaxErrorLine(root: TreeNode): number | null {
   }
 }
 
-function syntaxError(root: TreeNode): string | null {
+export function syntaxError(root: TreeNode): string | null {
   if (!root.hasError) return null;
   const line = firstSyntaxErrorLine(root);
   return line === null ? "syntax error" : `syntax error at line ${line}`;

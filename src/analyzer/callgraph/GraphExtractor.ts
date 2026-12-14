@@ -41,7 +41,8 @@ import type { CallGraphEdge, CallGraphNode } from "./CallGraphIndexer";
 import { AutoImports, type AutoImport } from "./autoImports";
 import { importLocalNames, resolveDecoratorIdentities, resolveImportBindings, resolveNamedImportCalls } from "./importBindings";
 import { extractDecoratorApplications, NOT_EXTRACTED } from "./decoratorApplications";
-import { DECORATOR_FILE, type FileDecorators } from "./decoratorTypes";
+import { CSHARP_ATTRIBUTE_FILE, DECORATOR_FILE, type FileDecorators } from "./decoratorTypes";
+import { extractCsharpAttributes, unreadDirectives } from "./csharpAttributes";
 import { isComponentFactory, type DeclarationReads } from "@/analyzer/utils/declarations";
 import { LOCAL_ONLY, resolvePythonImportCalls } from "./pythonImportBindings";
 import { fileReturns, type FileReturns } from "./returnedTypes";
@@ -453,6 +454,17 @@ function addTemplateGraph(template: TemplateGraph, base: Pick<CallGraphNode, "la
 // GraphExtractor
 // ---------------------------------------------------------------------------
 
+
+
+/** TS/JS files whose decorators are listed. */
+function isDecoratorFile(lang: SupportedLang, filePath: string): boolean {
+  return (lang === "typescript" || lang === "javascript") && DECORATOR_FILE.test(filePath);
+}
+
+/** A listed file that was not read: no rows, the reason as its parse error, and for C# no directive facts either. */
+function emptyDecorators(parseError: string, csharp: boolean): FileDecorators {
+  return { applications: [], members: [], parseError, ...(csharp ? { csharp: unreadDirectives(parseError) } : {}) };
+}
 export class GraphExtractor {
   private readonly config: ExtractorConfig;
   /** shortcut: read once per extractor, so a tsconfig runtime edit applies after the next re-index session. */
@@ -542,8 +554,9 @@ export class GraphExtractor {
     assertSourceSize(source, normalizedPath, this.config.workspaceRoot);
     // No tree-sitter grammar ships for GraphQL: it has its own scanner.
     if (lang === "graphql") return { ...extractGraphQL(source, normalizedPath, this.computeFolder(normalizedPath)), decorators: null };
-    const listsDecorators = (lang === "typescript" || lang === "javascript") && DECORATOR_FILE.test(normalizedPath);
-    const noDecorators = (parseError: string): FileDecorators | null => (listsDecorators ? { applications: [], members: [], parseError } : null);
+    const listsCsharpAttributes = lang === "csharp" && CSHARP_ATTRIBUTE_FILE.test(normalizedPath);
+    const listsDecorators = listsCsharpAttributes || isDecoratorFile(lang, normalizedPath);
+    const noDecorators = (parseError: string): FileDecorators | null => (listsDecorators ? emptyDecorators(parseError, listsCsharpAttributes) : null);
 
     // Resolve WASM paths
     const treeSitterWasmPath = path.join(
@@ -609,9 +622,9 @@ export class GraphExtractor {
       const template = VUE_FILE.test(normalizedPath)
         ? await readTemplateGraph(tree.rootNode, normalizedPath, source, declared, { resolver, reads: passReads, workspaceRoot: this.config.workspaceRoot, autoImports })
         : undefined;
-      const decorators = listsDecorators
-        ? await this.readDecorators(tree.rootNode, script, captures, { filePath: normalizedPath, resolver, reads: passReads, workspaceRoot: normalizePath(this.config.workspaceRoot) })
-        : null;
+      let decorators: FileDecorators | null = null;
+      if (listsCsharpAttributes) decorators = extractCsharpAttributes(tree.rootNode, script).decorators;
+      else if (listsDecorators) decorators = await this.readDecorators(tree.rootNode, script, captures, { filePath: normalizedPath, resolver, reads: passReads, workspaceRoot: normalizePath(this.config.workspaceRoot) });
       return { ...this.processCaptures(captures, normalizedPath, lang, script, importTargets, { jsxImportSource, template }), decorators };
     } finally {
       tree.delete();

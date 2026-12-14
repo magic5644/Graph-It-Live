@@ -4,7 +4,7 @@ import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpDeclarations";
 import {
   MAX_CSHARP_ID_CHARS, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_OUTPUT_BYTES, MAX_CSHARP_SYMBOLS_PER_FILE, limitError,
 } from "./csharpLimits";
-import { MAX_NESTING, assertNesting, declaringNodes, namespaceName, nameParts } from "./csharpSyntax";
+import { MAX_NESTING, assertNesting, attributeNameOf, declaringNodes, namespaceName, nameParts } from "./csharpSyntax";
 import { collectNames, isLastNamed, type NameRole, type NameRules } from "./nameUses";
 
 export { NAMESPACES, TYPE_DECLARATIONS };
@@ -70,12 +70,12 @@ function modifierWords(declaration: Node, children: readonly Node[] = declaratio
   return children.filter((child) => child.type === "modifier").map((child) => child.text);
 }
 
-/** Attribute simple names, `Attribute` suffix dropped: `[Fact]`, `[Xunit.FactAttribute]` are both `Fact`. */
-function attributeNames(declaration: Node, children: readonly Node[] = declaration.namedChildren): string[] {
+/** Attributes written on a declaration, each as its name (suffix trimmed unless verbatim) and whether it was written `@`. */
+function attributeNames(declaration: Node, children: readonly Node[] = declaration.namedChildren): Array<{ name: string; verbatim: boolean }> {
   return children
     .filter((child) => child.type === "attribute_list")
     .flatMap((list) => list.namedChildren.filter((child) => child.type === "attribute"))
-    .map((attribute) => (attribute.childForFieldName("name")?.text.split(".").at(-1) ?? "").replace(/Attribute$/, ""));
+    .map((attribute) => attributeNameOf(attribute));
 }
 
 /** Attributes the compiler, debugger, analyzers or trimmer read: they register nothing a framework could call. */
@@ -87,8 +87,18 @@ const COMPILER_ATTRIBUTES = new Set([
   "CallerMemberName", "CallerFilePath", "CallerLineNumber", "SkipLocalsInit",
 ]);
 
+/**
+ * The compiler attribute a written name stands for, else null: `[Obsolete]`, `[ObsoleteAttribute]`, `[@ObsoleteAttribute]`
+ * (the type `ObsoleteAttribute`) are one; `[@Obsolete]` is a user type named `Obsolete`.
+ */
+export function compilerAttributeName(name: string, verbatim: boolean): string | null {
+  let base: string | null = name;
+  if (verbatim) base = name.endsWith("Attribute") ? name.slice(0, -"Attribute".length) : null;
+  return base !== null && COMPILER_ATTRIBUTES.has(base) ? base : null;
+}
+
 function isFrameworkAttributed(declaration: Node, children: readonly Node[] = declaration.namedChildren): boolean {
-  return attributeNames(declaration, children).some((name) => !COMPILER_ATTRIBUTES.has(name));
+  return attributeNames(declaration, children).some(({ name, verbatim }) => compilerAttributeName(name, verbatim) === null);
 }
 
 /** The simple names a `base_list` writes: `: Base, IThing<int>, A.B.C`. */

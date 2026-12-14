@@ -4,24 +4,30 @@
  * read by `decoratorQuery.ts`.
  */
 
-export type DecoratorTarget = "class" | "method" | "property" | "accessor" | "parameter" | "other";
+export type DecoratorTarget = "class" | "method" | "property" | "accessor" | "parameter" | "other"
+  | "field" | "event" | "return" | "assembly" | "module";
 export type IdentityKind = "local" | "imported" | "global" | "unresolved";
 
-export const DECORATOR_TARGETS: readonly DecoratorTarget[] = ["class", "method", "property", "accessor", "parameter", "other"];
+export const DECORATOR_TARGETS: readonly DecoratorTarget[] = [
+  "class", "method", "property", "accessor", "parameter", "other", "field", "event", "return", "assembly", "module",
+];
 export const IDENTITY_KINDS: readonly IdentityKind[] = ["local", "imported", "global", "unresolved"];
 
 /** Files whose decorators are listed: every TS/JS extension; Vue/Svelte SFC scripts are out of scope. */
 export const DECORATOR_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+/** C# files whose attributes are listed (#924). */
+export const CSHARP_ATTRIBUTE_FILE = /\.cs$/i;
 
 /** Arguments: pure data built from tree nodes, never evaluated (ADR-414 section 4). */
 export type DecoratorValue =
-  | { status: "resolved"; value: string | number | boolean | null | { identifier: string } }
+  | { status: "resolved"; value: string | number | boolean | null | { identifier: string } | { type: string } }
   | { status: "resolved" | "partial"; value: DecoratorValue[] }
   | { status: "resolved" | "partial"; value: Record<string, DecoratorValue> }
   | { status: "unresolved"; text: string; textTruncated?: true };
 
 export type DecoratorArgument =
-  (DecoratorValue | { status: "partial"; valueTruncated: true }) & { text: string; textTruncated?: true };
+  (DecoratorValue | { status: "partial"; valueTruncated: true })
+  & { text: string; textTruncated?: true; name?: string; nameKind?: "property" | "parameter" };
 
 export interface DecoratorIdentity {
   kind: IdentityKind;
@@ -38,6 +44,8 @@ export interface DecoratorIdentity {
   via: string[];
   /** Why approximate (imported) or missing (unresolved). */
   reason: string | null;
+  /** C#: the full type name when the workspace proves it (#924). */
+  resolvedType?: string | null;
 }
 
 /** One row of `decorator_applications`; positions 1-based; strings capped at 256 characters ending with "…". */
@@ -49,8 +57,8 @@ export interface DecoratorApplicationRow {
   declaration: string | null;
   className: string | null;
   isStatic: boolean;
-  visibility: "public" | "private" | "protected" | "#" | null;
-  /** As written: "A", "ns.Auth". */
+  visibility: "public" | "private" | "protected" | "#" | "internal" | "protected internal" | "private protected" | null;
+  /** As written: "A", "ns.Auth". C#: canonical, leaf-built (no whitespace or comment). */
   spelled: string;
   isCall: boolean;
   identity: DecoratorIdentity;
@@ -63,6 +71,8 @@ export interface DecoratorApplicationRow {
   decoratorCol: number;
   declarationLine: number | null;
   declarationCol: number | null;
+  /** C# only: the directive block and the namespaces and types enclosing the site, for identity resolution. */
+  lookup?: { block: number; container: string };
 }
 
 /**
@@ -91,4 +101,31 @@ export interface FileDecorators {
   /** Every class and method declaration (#868). */
   members: ClassMemberRow[];
   parseError: string | null;
+  /** C# only, omitted for TS/JS: directive facts stored per file for identity resolution (#924). */
+  csharp?: CsharpDirectives;
+}
+
+/** `[alias, target]`: an entry pair, never an object key (`__proto__` is a plain name). */
+export type CsharpAliasEntry = readonly [alias: string, target: string];
+
+/** The `using` directives of one namespace level of a C# file (block 0 is the compilation unit). */
+export interface CsharpDirectiveBlock {
+  ns: string;
+  /** -1 for block 0, else the index of a smaller block. */
+  parent: number;
+  usings: string[];
+  aliases: CsharpAliasEntry[];
+  unread?: "using static" | "extern alias";
+}
+
+/** What other files read of this file: its `global using` facts, or why they could not be read. */
+export interface CsharpGlobalFacts {
+  usings: string[];
+  aliases: CsharpAliasEntry[];
+  notRead?: string;
+}
+
+export interface CsharpDirectives {
+  blocks: CsharpDirectiveBlock[];
+  global: CsharpGlobalFacts | null;
 }

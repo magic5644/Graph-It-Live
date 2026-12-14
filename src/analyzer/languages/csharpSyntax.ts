@@ -2,6 +2,7 @@ import type { Node } from "web-tree-sitter";
 import { SpiderError, SpiderErrorCode } from "../types";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpDeclarations";
 import type { DeclarationIndex, WorkspaceFact } from "./declarationIndex";
+import { MAX_CSHARP_NAME_SEGMENTS, MAX_CSHARP_NAME_SPAN } from "./csharpLimits";
 
 export interface CSharpGlobalUsing extends WorkspaceFact {
   kind: "namespace" | "static" | "alias";
@@ -357,11 +358,11 @@ function branchHead(directive: Node): { condition: Node | null; end: number } {
 /** Moves the stack of open `#if` groups past one directive. */
 function stepBranch(stack: BranchState[], directive: Node, condition: Node | null, tooDeep: (depth: number) => Error): void {
   const top = stack.at(-1);
-  if (directive.type === "preproc_if") {
+  if (directive.type === "preproc_if" || directive.type === "preproc_if_in_attribute_list") {
     const parentActive = top?.active ?? true;
     const holds = parentActive && conditionHolds(condition, 0, tooDeep);
     stack.push({ parentActive, taken: holds, active: holds });
-  } else if (top && directive.type === "preproc_elif") {
+  } else if (top && (directive.type === "preproc_elif" || directive.type === "preproc_elif_in_attribute_list")) {
     top.active = top.parentActive && !top.taken && conditionHolds(condition, 0, tooDeep);
     top.taken ||= top.active;
   } else if (top && directive.type === "preproc_else") {
@@ -377,7 +378,7 @@ function stepBranch(stack: BranchState[], directive: Node, condition: Node | nul
  * The grammar keeps the nodes of every branch, so the ranges are what tells an active use from an inactive one.
  */
 export function inactiveRanges(root: Node, tooDeep: (depth: number) => Error = conditionTooDeep): Array<[number, number]> {
-  const directives = root.descendantsOfType(["preproc_if", "preproc_elif", "preproc_else", "#endif"]);
+  const directives = root.descendantsOfType(["preproc_if", "preproc_elif", "preproc_else", "#endif", "preproc_if_in_attribute_list", "preproc_elif_in_attribute_list"]);
   const ranges: Array<[number, number]> = [];
   const stack: BranchState[] = [];
   for (const [i, directive] of directives.entries()) {
@@ -409,4 +410,165 @@ export function inactiveTest(root: Node, tooDeep?: (depth: number) => Error): (i
     }
     return false;
   };
+}
+
+// ---------------------------------------------------------------------------
+// Attribute names (#924): one rule for user input, stored text and tree nodes
+// ---------------------------------------------------------------------------
+
+const ATTRIBUTE_SUFFIX = "Attribute";
+/** An attribute name stored or compared: longer ones are capped (and the row is `unresolved`). */
+export const MAX_ATTRIBUTE_NAME_CHARS = 256;
+
+/** Drops the `Attribute` suffix (`[FooAttribute]` is `Foo`) unless the name is `Attribute` itself. A verbatim name (`[@FooAttribute]`) keeps it: do not call. */
+export function trimAttributeSuffix(id: string): string {
+  return id !== ATTRIBUTE_SUFFIX && id.endsWith(ATTRIBUTE_SUFFIX) ? id.slice(0, -ATTRIBUTE_SUFFIX.length) : id;
+}
+
+/** Index after the comment starting at `at` (`/*` or `//`), or `at` when none starts there. */
+function skipComment(text: string, at: number): number {
+  if (text[at] !== "/") return at;
+  if (text[at + 1] === "*") {
+    const end = text.indexOf("*/", at + 2);
+    return end < 0 ? text.length : end + 2;
+  }
+  if (text[at + 1] !== "/") return at;
+  const end = text.indexOf("\n", at);
+  return end < 0 ? text.length : end;
+}
+
+/** The segments of a written attribute name, read in one linear pass: no whitespace, comment or `<...>` content. */
+function nameSegments(text: string): { qualifier: string | null; segments: string[] } {
+  const segments: string[] = [];
+  let qualifier: string | null = null;
+  let current = "";
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    const afterComment = skipComment(text, i);
+    if (afterComment !== i) {
+      i = afterComment;
+      continue;
+    }
+    i += 1;
+    if (char === "<") {
+      depth += 1;
+    } else if (char === ">") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth > 0 || /\s/.test(char)) {
+      continue;
+    } else if (char === ".") {
+      segments.push(current);
+      current = "";
+    } else if (char === ":" && text[i] === ":") {
+      qualifier = current;
+      current = "";
+      i += 1;
+    } else {
+      current += char;
+    }
+  }
+  segments.push(current);
+  return { qualifier, segments };
+}
+
+/**
+ * What a user types after `--decorator`, or a stored `spelled`, reads as: the last segment, balanced `<...>`
+ * removed first, `@` dropped (verbatim), `Attribute` suffix trimmed. Linear; no regex over the whole text.
+ */
+export function csharpAttributeName(text: string): { name: string; verbatim: boolean } {
+  const last = nameSegments(text).segments.at(-1) ?? "";
+  const verbatim = last.startsWith("@");
+  const id = verbatim ? last.slice(1) : last;
+  return { name: verbatim ? id : trimAttributeSuffix(id), verbatim };
+}
+
+/** The last segment as written, `@` removed and the suffix kept (`@FooAttribute` -> `FooAttribute`). */
+export function csharpAttributeLastSegment(text: string): string {
+  const last = nameSegments(text).segments.at(-1) ?? "";
+  return last.startsWith("@") ? last.slice(1) : last;
+}
+
+/** The name a written text qualifies, without `global::`: `Ns.Foo` -> `Ns`; null when unqualified. */
+export function csharpAttributeQualifier(text: string): { qualifier: string; rooted: boolean } | null {
+  const { qualifier, segments } = nameSegments(text);
+  const parts = segments.slice(0, -1).map((segment) => segment.replace(/^@/, ""));
+  if (qualifier === null && parts.length === 0) return null;
+  const rooted = qualifier === "global";
+  const prefix = rooted || qualifier === null ? [] : [qualifier];
+  return { qualifier: [...prefix, ...parts].join("."), rooted };
+}
+
+/** The chain a canonical `spelled` writes (`global::Ns.Foo<int>` -> qualifier `global`, segments `Ns`, `Foo`); null past 32 segments. */
+export function csharpAttributeChain(spelled: string): Chain | null {
+  const { qualifier, segments } = nameSegments(spelled);
+  if (segments.length > MAX_CSHARP_NAME_SEGMENTS || segments.includes("")) return null;
+  return { qualifier, segs: segments.map((segment): Seg => ({ name: segment.replace(/^@/, ""), arity: 0 })) };
+}
+
+/** The identifier an attribute name ends with: the `name` leaf of a qualified name, the identifier of a generic name. */
+function lastIdentifier(name: Node | null): Node | null {
+  let current = name;
+  for (let guard = 0; current && guard <= MAX_CSHARP_NAME_SPAN; guard += 1) {
+    if (current.type === "identifier") return current;
+    if (current.type === "generic_name") return current.namedChildren.find((child) => child.type === "identifier") ?? null;
+    if (current.type !== "qualified_name" && current.type !== "alias_qualified_name") return null;
+    current = current.namedChild(current.namedChildCount - 1);
+  }
+  return null;
+}
+
+export interface AttributeName {
+  /** Last identifier, `@` removed, suffix trimmed (capped at 256 characters). */
+  name: string;
+  verbatim: boolean;
+  /** The name as a chain of leaves; null above 32 segments or when the node is over its span. */
+  chain: Chain | null;
+  tooLong: boolean;
+}
+
+/**
+ * The name of an `attribute` node read from its identifier leaves, never from `.text` of the whole name:
+ * a comment or whitespace inside it cannot reach the result. `source` bounds the leaf read.
+ */
+export function attributeNameOf(attribute: Node, source?: string): AttributeName {
+  const nameNode = attribute.childForFieldName("name");
+  const leaf = lastIdentifier(nameNode);
+  if (!nameNode || !leaf) return { name: "", verbatim: false, chain: null, tooLong: true };
+  const span = nameNode.endIndex - nameNode.startIndex;
+  const leafLength = leaf.endIndex - leaf.startIndex;
+  const raw = source === undefined ? leaf.text : source.slice(leaf.startIndex, leaf.startIndex + Math.min(leafLength, MAX_ATTRIBUTE_NAME_CHARS + 1));
+  const verbatim = raw.startsWith("@");
+  const id = verbatim ? raw.slice(1) : raw;
+  const chain = span > MAX_CSHARP_NAME_SPAN ? null : flattenChain(nameNode);
+  const tooLong = span > MAX_CSHARP_NAME_SPAN || id.length > MAX_ATTRIBUTE_NAME_CHARS || chain === null || chain.segs.length > MAX_CSHARP_NAME_SEGMENTS;
+  return {
+    name: verbatim ? id.slice(0, MAX_ATTRIBUTE_NAME_CHARS) : trimAttributeSuffix(id.slice(0, MAX_ATTRIBUTE_NAME_CHARS)),
+    verbatim,
+    chain: tooLong ? null : chain,
+    tooLong,
+  };
+}
+
+/**
+ * The leaves of a node as one string, comments and whitespace left out: `List<int>` however it was spaced.
+ * Null once it passes `max` characters. Iterative, so a deep node costs heap, not stack.
+ */
+export function leafText(node: Node, max: number): string | null {
+  const cursor = node.walk();
+  let text = "";
+  try {
+    for (;;) {
+      const current = cursor.currentNode;
+      if (current.childCount === 0 && current.type !== "comment") {
+        text += current.text;
+        if (text.length > max) return null;
+      }
+      if (cursor.gotoFirstChild()) continue;
+      while (!cursor.gotoNextSibling()) if (!cursor.gotoParent()) return text;
+    }
+  } finally {
+    cursor.delete();
+  }
 }

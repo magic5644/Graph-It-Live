@@ -135,7 +135,7 @@ describe("findDecoratorsInDb", () => {
 
   it("names close decorators with counts when a name matches nothing (A5.6)", () => {
     expect(() => find({ decorator: "Auht" })).toThrow(
-      'No application of decorator "Auht" in the workspace (10 files indexed). Closest names found: Auth (3), Authz (2). Next: run graph-it decorators without --decorator to list all.',
+      'No application of decorator "Auht" in the workspace (10 files indexed, 1 file incomplete (see incompleteFiles)). Closest names found: Auth (3), Authz (2). Next: run graph-it decorators without --decorator to list all.',
     );
     expect(() => find({ decorator: "Auht" }, MCP)).toThrow("Next: run graphitlive_find_decorators without decorator to list all.");
     expect(() => find({ decorator: "Zzzzzz" })).toThrow("No close name found.");
@@ -143,14 +143,14 @@ describe("findDecoratorsInDb", () => {
 
   it("names every active filter and the count without it (A5.6)", () => {
     expect(() => find({ decorator: "Auth", module: "src/zzz.ts", target: "method" })).toThrow(
-      'No application of decorator "Auth" from module "src/zzz.ts" with target method in the workspace; 0 applications without --module, 0 applications without --target.',
+      'No application of decorator "Auth" from module "src/zzz.ts" with target method in the workspace; 0 applications without --module, 0 applications without --target, 1 file incomplete (see incompleteFiles).',
     );
-    expect(() => find({ decorator: "Injectable", target: "method" })).toThrow("1 application without --target.");
+    expect(() => find({ decorator: "Injectable", target: "method" })).toThrow("1 application without --target, 1 file incomplete (see incompleteFiles).");
   });
 
   it("explains an empty scope and its unsupported targets (A5.6)", () => {
     expect(() => find({ scope: "src/auth.ts" })).toThrow('No decorator application found in "src/auth.ts" (1 file indexed, 0 with parse errors).');
-    expect(() => find({ decorator: "Input" })).toThrow('No application of decorator "Input" in the workspace (10 files indexed). 1 on properties not listed.');
+    expect(() => find({ decorator: "Input" })).toThrow('No application of decorator "Input" in the workspace (10 files indexed, 1 file incomplete (see incompleteFiles)). 1 on properties not listed.');
   });
 
   it.each([

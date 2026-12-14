@@ -298,3 +298,10 @@ Tests live in `tests/analyzer/callgraph/` unless a path is given; names are the 
 | R2-12 corpus counts | §9.5 adds, per corpus (serilog, CleanArchitecture, private), the syntax-error file count, the `notRead` file count and the rows carrying the not-read reason. Over 50 % of `global` rows on serilog after R2-6 blocks the move to checks. | Corpus report. |
 
 Story rounds used: 2 of 3 (both at GATE-5).
+
+### Implementation decisions (after the first implement hand-back)
+
+| ID | Decision | Test |
+|---|---|---|
+| R2-13 cold threshold | Human decision (2026-12-14): cold C# index on serilog **<= +12 %** replaces +3 % (measured +11 %, 3,040 -> 3,391 ms; warm save and `find_decorators` unchanged). No new capture in `csharp.scm` (R-a stands). | bench-e2e serilog main vs branch, >= 5 interleaved runs. |
+| R2-14 using static | `using static T` / `global using static T`: when `T` resolves to a workspace type, its nested classes (`nodes` with `owner` = full name of `T`) join the lookup at that level, as C# does; an enum or a type with no nested class adds nothing. `notRead` (`using static not read`) stays only when `T` does not resolve in the workspace. Replaces IF25's blanket `notRead`. | `global using static Ns.Level;` (enum): no not-read reason anywhere; `using static Ns.Holder;` with nested `FooAttribute`: `[Foo]` resolves `imported`; `using static External.Type;`: not-read reason kept. serilog: rows carrying the not-read reason <= 50 % of `global` rows (R2-12). |
