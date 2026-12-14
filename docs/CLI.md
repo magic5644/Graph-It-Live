@@ -2650,6 +2650,15 @@ graph-it tool analyze_breaking_changes --filePath=/abs/path/to/api.ts --oldConte
 
 `oldContent` must be the full previous file content. With `symbolName`, the tool fails instead of reporting zero changes when the symbol is declared in neither version (the error lists close name matches) or when a non-empty `oldContent` declares nothing comparable, such as a placeholder. A symbol declared only in the new version is reported as a non-breaking change.
 
+When `newContent` is omitted, the current file is read from disk with a bounded read (robustness), for every language: a file above 1 MiB or one that is not a regular file is refused, never reported as zero changes.
+
+**C# (`.cs`).** Public API of both versions is compared as written (types are not resolved across files).
+
+- Detected: removed or renamed public types and members; signature, return type, parameter, modifier (`static`, `abstract`, `sealed`, `virtual`, `override`, `required`, `ref`/`out`/`in`/`params`) and accessibility changes; removed or changed overloads; type-parameter constraints; base list (a removed base class or interface is an error, an added one a note; a `using N;` resolves a base only when exactly one candidate fits); enum values and underlying type; `const` values (compared by value: `1` = `0x1`, `'a'` = `'\x61'`, `1` = `1.0` for `double`; decimals, strings and expressions by text); interface members and abstract members added to a class that outside code could derive from; nullable annotations (reference type = warning, value type = error); partial types (a removal is a warning while the type stays partial); `#if` regions (noted).
+- Not detected: renamed parameters, tuple element names, default values, attributes, a `using` alias redirected in another file, synthesized `record` members, enum values written as expressions (noted), `#if` branches, partial parts and base classes in other files. A rename is reported as a removal.
+- Refused with exit code 1 and a message, never an empty result: content above 1 MiB (`File too large to compare: <file> is above 1 MiB.`); a declaration that does not parse (`C# syntax error in old content of <file> at line N: <where>`, errors inside method bodies are only noted); a limit hit (`C# analysis limit exceeded: ...`): over 2000 `using` directives, over 64 bases on a partial type, over 10000 changes, output above 8 MiB, nesting above 128 levels.
+- A refused first `#if` parse is retried with the inactive branches blanked, which can double the time spent.
+
 ---
 
 #### `get_impact_analysis`
