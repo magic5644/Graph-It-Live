@@ -3,7 +3,7 @@ import { MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_CONSTRAINTS_PER_TYPE_PARAM, MAX_C
 import { modifiersOf } from "../languages/csharpSyntax";
 import { accessName, maskOfModifiers, withoutDerived, type CSharpMember, type CSharpParam } from "./csharpApiModel";
 import { visibleText } from "./skippedFiles";
-import { assertSpan, canonicalText, limit, nameOf, tick, valueText, type ReadContext } from "./csharpTypeText";
+import { assertSpan, canonicalText, limit, nameOf, integerValue, tick, valueTexts, type ReadContext } from "./csharpTypeText";
 
 /** What a member needs to know of the type that declares it. */
 export interface Declaring {
@@ -137,6 +137,7 @@ interface Shape {
   hasBody?: boolean;
   enumValue?: string;
   constValue?: string;
+  constKey?: string;
 }
 
 /** What the modifiers allow, inside what the declaring types allow. */
@@ -158,7 +159,7 @@ function build(ctx: ReadContext, declaring: Declaring, shape: Shape): CSharpMemb
     isStatic: mods.includes("static") || isConst, isAbstract: mods.includes("abstract") || implicitAbstract, isSealed: mods.includes("sealed"),
     isReadonly: mods.includes("readonly") || isConst, isVirtual: mods.includes("virtual"), isOverride: mods.includes("override"), isRequired: mods.includes("required"),
     constraints: shape.constraints ?? [], accessors: shape.accessors, hasBody, enumValue: shape.enumValue,
-    isConst, constValue: shape.constValue,
+    isConst, constValue: shape.constValue, constKey: shape.constKey,
     line: shape.node.startPosition.row + 1, identity: "",
   };
   member.identity = identityOf(ctx, member);
@@ -233,7 +234,8 @@ function fieldsOf(ctx: ReadContext, declaring: Declaring, node: Node, kind: "fie
   const isConst = kind === "field" && mods.includes("const");
   return declarators.map((declarator) => {
     const value = isConst ? initializerOf(declarator) : undefined;
-    return build(ctx, declaring, { node: declarator, kind, name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType, constValue: value ? valueText(ctx, value) : undefined });
+    const { text, key } = value ? valueTexts(ctx, value) : { text: undefined, key: undefined };
+    return build(ctx, declaring, { node: declarator, kind, name: nameOf(ctx, declarator.childForFieldName("name")), mods, returnType, constValue: text, constKey: key });
   });
 }
 
@@ -299,16 +301,6 @@ export function implicitConstructor(ctx: ReadContext, declaring: Declaring, node
   const member = build(ctx, declaring, { node, kind: "constructor", name: ".ctor", mods: [isAbstract ? "protected" : "public"], hasBody: true });
   member.isImplicit = true;
   return member;
-}
-
-const INTEGER_LITERAL = /^(-?)(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*)[uUlL]{0,2}$/;
-
-/** The value of an integer literal (`-1`, `0x10`, `1_000L`); undefined for any other expression. */
-export function integerValue(text: string | undefined): bigint | undefined {
-  const match = text !== undefined && text.length <= 40 ? INTEGER_LITERAL.exec(text) : null;
-  if (!match) return undefined;
-  const value = BigInt(match[2].replaceAll("_", ""));
-  return match[1] ? -value : value;
 }
 
 /** Sets `enumNumber` on each member of an enum: an integer literal, or the previous value plus one; unknown after any other expression. */

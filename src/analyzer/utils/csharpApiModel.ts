@@ -36,6 +36,8 @@ export interface CSharpMember {
   isConst?: boolean;
   /** Canonical text of a `const` initializer. */
   constValue?: string;
+  /** What two `const` values are compared by (`1` and `0x1` share one; a string by its decoded value). */
+  constKey?: string;
   line: number;
   identity: string;
 }
@@ -52,6 +54,10 @@ export interface CSharpType {
   constraints: string[][];
   /** Canonical texts of the base class and interfaces (the underlying type of an enum). */
   bases: string[];
+  /** Names of the type parameters in scope (declaring types first): the canonical `!i` of a base is shown by name. */
+  paramNames: string[];
+  /** Declared `partial`: parts may sit in other files, so a removal may be a move. */
+  isPartial: boolean;
   members: CSharpMember[];
   line: number;
 }
@@ -61,6 +67,8 @@ export interface CSharpApi {
   notes: string[];
   /** Canonical type texts that name a `using` alias declared with two targets: compared, never an error. */
   uncertain: Set<string>;
+  /** Namespaces the file imports with a plain `using N;` (aliases and `using static` left out). */
+  imports: string[];
 }
 
 /** Who may use a symbol: outside code, outside derived types, same-assembly code, same-assembly derived types. */
@@ -92,6 +100,9 @@ export const isOnSurface = (mask: number): boolean => (mask & (OUTSIDE | OUTSIDE
 
 /** Someone who could use `before` cannot use `after`. */
 export const isNarrowed = (before: number, after: number): boolean => (before & ~after) !== 0;
+
+/** Outside code can derive from the type (or use a constructor of it from a derived type). */
+export const isDerivableOutside = (mask: number): boolean => (mask & OUTSIDE_DERIVED) !== 0;
 
 /** A type nobody derives from: its `protected` members are not reachable by derived types. */
 export const withoutDerived = (own: number): number => (own === ACCESS.public ? own : own & ~OUTSIDE_DERIVED);

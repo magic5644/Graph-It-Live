@@ -127,7 +127,8 @@ class Walk {
     const type = this.merge({
       key, display: key.replaceAll(/`\d+/g, ""), kind, accessibility: mods.includes("file") ? "file" : accessName(mask), mask, outer: outer?.type.key,
       isStatic: mods.includes("static"), isAbstract: mods.includes("abstract"), isSealed: mods.includes("sealed"),
-      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), members: [], line: node.startPosition.row + 1,
+      isReadonly: mods.includes("readonly"), constraints: readConstraints(ctx, node, names), bases: basesOf(ctx, node, kind), paramNames: [...(outer?.type.paramNames ?? []), ...names],
+      isPartial: mods.includes("partial"), members: [], line: node.startPosition.row + 1,
     }, mods.includes("partial"));
     const frame: Frame = {
       type, base: mask, noDerived: hasNoDerived(node, mods),
@@ -171,6 +172,7 @@ class Walk {
     existing.isAbstract ||= type.isAbstract;
     existing.isSealed ||= type.isSealed;
     existing.isReadonly ||= type.isReadonly;
+    existing.isPartial ||= type.isPartial;
     existing.bases = [...new Set([...existing.bases, ...type.bases])];
     for (const [index, list] of type.constraints.entries()) existing.constraints[index] = [...new Set([...(existing.constraints[index] ?? []), ...list])];
     return existing;
@@ -243,6 +245,17 @@ function readAliases(ctx: ReadContext, root: Node, isInactive: (index: number) =
   for (const [alias, text] of found) ctx.aliases.set(alias, text);
 }
 
+/** `using N;` directives (no alias, no `static`) of the file: the namespaces a simple type name may come from. */
+function readImports(ctx: ReadContext, root: Node, isInactive: (index: number) => boolean): string[] {
+  const imports = new Set<string>();
+  for (const directive of root.descendantsOfType("using_directive")) {
+    if (isInactive(directive.startIndex) || directive.children.some((child) => child.type === "=" || child.type === "static")) continue;
+    const name = directive.namedChildren.find((child) => child.type === "identifier" || child.type === "qualified_name");
+    if (name) imports.add(canonicalText(ctx, name));
+  }
+  return [...imports];
+}
+
 /** The size cap of one side (6.1), checked before any other work on it. */
 export function assertSourceSize(content: string, filePath: string, rootDir?: string): void {
   if (content.length > MAX_CSHARP_SIGNATURE_SOURCE_CHARS) throw limitError("source size", content.length, MAX_CSHARP_SIGNATURE_SOURCE_CHARS, filePath, rootDir);
@@ -255,7 +268,7 @@ export function readCSharpApi(content: string, filePath: string, rootDir?: strin
   const shown = visibleText(path.basename(filePath)).slice(0, 512);
   const tooDeep = (depth: number): Error => limitError("directive nesting", depth, MAX_NESTING, filePath, rootDir);
   if (content.includes("\0")) throw new SpiderError(`${shown} is binary (NUL bytes), not C# source`, SpiderErrorCode.PARSE_ERROR, { filePath });
-  if (content.trim() === "") return { types: [], notes: [], uncertain: new Set() };
+  if (content.trim() === "") return { types: [], notes: [], uncertain: new Set(), imports: [] };
   const { tree, scan, inactive } = parseScanned(content.startsWith("\uFEFF") ? content.slice(1) : content, { side, filePath, rootDir }, tooDeep);
   try {
     const root = tree.rootNode;
@@ -268,10 +281,11 @@ export function readCSharpApi(content: string, filePath: string, rootDir?: strin
     assertNesting(root, (depth) => limitError("nesting", depth, MAX_NESTING, filePath, rootDir));
     const isInactive = inactiveTest(root, tooDeep);
     readAliases(ctx, root, isInactive);
+    const imports = readImports(ctx, root, isInactive);
     const walk = new Walk(ctx, isInactive);
     const types = walk.run(root);
     notes.push(...noteTexts(ctx, inactive ?? inactiveRanges(root, tooDeep).length, walk.partials));
-    return { types, notes, uncertain: ctx.uncertain };
+    return { types, notes, uncertain: ctx.uncertain, imports };
   } finally {
     tree.delete();
   }

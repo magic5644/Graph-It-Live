@@ -7,17 +7,44 @@ import { assertSourceSize, readCSharpApi } from "./csharpSignatures";
 import type { SignatureComparisonResult } from "./signatureTypes";
 import { visibleText } from "./skippedFiles";
 
+/** `ns.text` for each namespace the file imports, and the text itself: the names a base written as `text` may stand for. */
+const formsOf = (text: string, imports: readonly string[]): Set<string> => new Set([text, ...imports.map((ns) => `${ns}.${text}`)]);
+
+/**
+ * A base written simply on one side (`List<int>` with `using System.Collections.Generic;`) and qualified on the other is
+ * the same base, when exactly one base of the other side fits. Anything else stays a removal and an addition: no false negative.
+ */
+function pairBases(removed: string[], added: string[], imports: TypeFacts["imports"]): { removed: string[]; added: string[] } {
+  const matched = new Set<string>();
+  const kept = removed.filter((listed) => {
+    const hits = added.filter((other) => !matched.has(other) && (formsOf(listed, imports.old).has(other) || formsOf(other, imports.now).has(listed)));
+    if (hits.length !== 1) return true;
+    matched.add(hits[0]);
+    return false;
+  });
+  return { removed: kept, added: added.filter((other) => !matched.has(other)) };
+}
+
+/** `B<!0>` is how a base is compared; it is shown with the type parameter names of the type that lists it. */
+const shown = (text: string, names: readonly string[]): string => text.replaceAll(/(?<!!)!(\d+)/g, (all, index: string) => names[Number(index)] ?? all);
+
 /** A base class or interface the type no longer lists breaks its users (conversions, members it brought); a new one does not. */
 function compareBases(out: Changes, old: CSharpType, now: CSharpType): void {
-  const before = new Set<string>(old.bases);
-  const after = new Set<string>(now.bases);
   const { display, line } = now;
-  for (const listed of before) {
-    if (after.has(listed)) continue;
-    const severity = out.facts.uncertain.has(listed) ? "warning" : "error";
-    out.add("member-removed", display, line, `Type ${display} no longer derives from or implements ${listed}`, { severity, oldValue: listed });
+  const { removed, added } = pairBases(old.bases.filter((b) => !now.bases.includes(b)), now.bases.filter((b) => !old.bases.includes(b)), out.facts.imports);
+  if (old.kind === "enum" && now.kind === "enum" && removed.length > 0) {
+    const [before, after] = [removed[0], added[0] ?? "(none)"];
+    out.add("member-removed", display, line, `Enum ${display}: underlying type changed ${before} -> ${after}`, { oldValue: before, newValue: after });
+    return;
   }
-  for (const listed of after) if (!before.has(listed)) out.info(display, line, `Type ${display} now derives from or implements ${listed}`);
+  for (const listed of removed) {
+    const uncertain = out.facts.uncertain.has(listed);
+    // A partial type may list the base in another part: the removal is then a warning.
+    const partial = old.isPartial || now.isPartial;
+    const text = `Type ${display} no longer derives from or implements ${shown(listed, old.paramNames)}`;
+    out.add("member-removed", display, line, partial ? `${text} (partial type: it may be listed by another part)` : text, { severity: uncertain || partial ? "warning" : "error", oldValue: shown(listed, old.paramNames) });
+  }
+  for (const listed of added) out.info(display, line, `Type ${display} now derives from or implements ${shown(listed, now.paramNames)}`);
 }
 
 /** T2, T4, T8, T9: what changed on a type that stays on the surface. */
@@ -80,7 +107,7 @@ function typeFacts(old: CSharpApi, now: CSharpApi): TypeFacts {
     valueTypes.add(type.display);
     valueTypes.add(type.display.slice(type.display.lastIndexOf(".") + 1));
   }
-  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]) };
+  return { valueTypes, uncertain: new Set([...old.uncertain, ...now.uncertain]), imports: { old: old.imports, now: now.imports } };
 }
 
 /** C# modules are compared on their declared surface (3.6); the two APIs come back so a symbol filter reuses them. */

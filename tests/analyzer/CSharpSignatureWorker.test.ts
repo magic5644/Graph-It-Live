@@ -13,8 +13,8 @@ afterEach(async () => {
   host = undefined;
 });
 
-async function start(extensionPath?: string): Promise<AstWorkerHost> {
-  host = new AstWorkerHost(WORKER, extensionPath);
+async function start(extensionPath?: string, rootDir?: string): Promise<AstWorkerHost> {
+  host = new AstWorkerHost(WORKER, extensionPath, rootDir);
   await host.start();
   return host;
 }
@@ -51,5 +51,12 @@ describe("the AST worker initialises the C# grammar for a .cs comparison", () =>
     const error = await worker.analyzeBreakingChanges("/w/A.cs", "x".repeat(1_048_577), NEW).catch((e: Error) => e);
     expect((error as Error).message).toMatch(/^C# analysis limit exceeded: source size/);
     expect((error as Error).message.length).toBeLessThan(1024);
+  });
+
+  it("the workspace root given to the host reaches the limit message as a workspace-relative path (5.5)", async () => {
+    const root = path.resolve("/ws-root");
+    const worker = await start(process.cwd(), root);
+    const error = await worker.analyzeBreakingChanges(path.join(root, "src", "A.cs"), "x".repeat(1_048_577), NEW).catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/^C# analysis limit exceeded: source size \(1048577 > \d+\) in src\/A\.cs$/);
   });
 });

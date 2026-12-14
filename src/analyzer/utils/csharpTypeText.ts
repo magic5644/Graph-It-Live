@@ -100,12 +100,58 @@ export function canonicalText(ctx: ReadContext, node: Node): string {
   return ctx.budget.charge(folded);
 }
 
+const INTEGER_LITERAL = /^(-?)(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*)[uUlL]{0,2}$/;
+
+/** The value of an integer literal (`-1`, `0x10`, `1_000L`); undefined for any other expression. */
+export function integerValue(text: string | undefined): bigint | undefined {
+  const match = text !== undefined && text.length <= 40 ? INTEGER_LITERAL.exec(text) : null;
+  if (!match) return undefined;
+  const value = BigInt(match[2].replaceAll("_", ""));
+  return match[1] ? -value : value;
+}
+
+const ESCAPES: Readonly<Record<string, string>> = { n: "\n", t: "\t", r: "\r", "0": "\0", a: "\u0007", b: "\b", f: "\f", v: "\v", "\\": "\\", '"': '"', "'": "'" };
+
+/** The character an escape sequence of a string literal stands for; the sequence itself when it is not one we know. */
+function decodeEscape(text: string): string {
+  const kind = text[1];
+  if (kind === "u" || kind === "U" || kind === "x") {
+    const code = Number.parseInt(text.slice(2), 16);
+    return Number.isNaN(code) || code > 0x10_ff_ff ? text : String.fromCodePoint(code);
+  }
+  return ESCAPES[kind] ?? text;
+}
+
+/** One child of a plain string literal: its decoded value (the quotes are no part of it). */
+function literalPart(child: Node): string {
+  if (child.type === "escape_sequence") return decodeEscape(child.text);
+  return child.type === "string_literal_content" ? child.text : "";
+}
+
+/** The value of a plain or verbatim string literal (`"a"` and `@"a"` are the same string); undefined for any other node. */
+function stringValue(node: Node): string | undefined {
+  if (node.type === "verbatim_string_literal") return node.text.slice(2, -1).replaceAll('""', '"');
+  if (node.type !== "string_literal") return undefined;
+  return node.children.map(literalPart).join("");
+}
+
 /**
- * The comparable text of a `const` initializer: leaf tokens joined by one space (comments and layout left out). A long one
- * (a text constant can be a whole script) is compared by digest, so a legal file is never refused for it.
+ * A `const` initializer as the text shown and the key compared. Integer literals compare by value (`1` = `0x1` = `1L`),
+ * string literals by their decoded value (`"a"` = `@"a"`), anything else by its leaf tokens joined by one space (comments
+ * and layout left out). A long one (a text constant can be a whole script) is compared by digest, so a legal file is never refused for it.
  */
-export function valueText(ctx: ReadContext, node: Node): string {
+export function valueTexts(ctx: ReadContext, node: Node): { text: string; key: string } {
   const span = node.endIndex - node.startIndex;
-  if (span > MAX_CSHARP_ID_CHARS) return ctx.budget.charge(`#${createHash("sha256").update(node.text).digest("hex").slice(0, 16)} (${span} chars)`);
-  return ctx.budget.charge(visibleText(leafTokens(node).map((token) => token.text).join(" ")));
+  if (span > MAX_CSHARP_ID_CHARS) {
+    const digest = ctx.budget.charge(`#${createHash("sha256").update(node.text).digest("hex").slice(0, 16)} (${span} chars)`);
+    return { text: digest, key: digest };
+  }
+  const tokens = leafTokens(node).map((token) => token.text);
+  const text = ctx.budget.charge(visibleText(tokens.join(" ")));
+  const number = span <= 40 ? integerValue(tokens.join("")) : undefined;
+  if (number !== undefined) return { text, key: ctx.budget.charge(`i:${number}`) };
+  const value = stringValue(node);
+  if (value === undefined) return { text, key: text };
+  // A string literal is shown as written, not as its tokens joined by spaces.
+  return { text: ctx.budget.charge(visibleText(node.text)), key: ctx.budget.charge(`s:${JSON.stringify(value)}`) };
 }

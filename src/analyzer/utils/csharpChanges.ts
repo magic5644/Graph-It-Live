@@ -18,9 +18,11 @@ export interface ChangeOptions {
 export interface TypeFacts {
   valueTypes: ReadonlySet<string>;
   uncertain: ReadonlySet<string>;
+  /** Namespaces each side imports with `using N;`: where a simple base name may come from. */
+  imports: { old: readonly string[]; now: readonly string[] };
 }
 
-const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set() };
+const NO_FACTS: TypeFacts = { valueTypes: new Set(), uncertain: new Set(), imports: { old: [], now: [] } };
 
 /** Collects what a comparison finds, grouped by symbol; every line is charged and counted against the per-file caps. */
 export class Changes {

@@ -93,7 +93,7 @@ function nameUseAnalyzer(language: NameUseLanguage): NameUseSymbolAnalyzer {
   }
   return analyzer;
 }
-const signatureAnalyzer = new SignatureAnalyzer();
+const signatureAnalyzer = new SignatureAnalyzer(data.rootDir);
 
 /**
  * Detect language based on file extension
