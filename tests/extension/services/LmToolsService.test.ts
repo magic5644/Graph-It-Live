@@ -521,7 +521,7 @@ describe('LmToolsService', () => {
       expect(reviewGateCtor).toHaveBeenCalledWith('/workspace', expect.objectContaining({
         getSymbolDependents: expect.any(Function),
         findFileCycles: expect.any(Function),
-      }));
+      }), undefined, undefined);
       expect(reviewAnalyze).toHaveBeenCalledWith({ baseRef: 'main', maxFiles: 10 });
       expect(result).toEqual({ baseRef: 'main', risk: 'low', score: 0, changedFiles: ['src/a.ts'] });
     });
