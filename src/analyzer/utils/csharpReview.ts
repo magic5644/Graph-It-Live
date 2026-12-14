@@ -39,6 +39,11 @@ export function searchName(display: string): { name: string; changed: boolean } 
   return { name, changed: name !== last };
 }
 
+/** What a removed type is searched as: an `XAttribute` class is also written `[X]`, so its stem is searched and word-checked too. */
+export function searchTerms(name: string): string[] {
+  return name.endsWith("Attribute") && name.length > "Attribute".length ? [name, name.slice(0, -"Attribute".length)] : [name];
+}
+
 /** `git grep` argv: one `-e` per name, `-I -F -w`, only `.cs`; at "HEAD" the working tree and untracked files. */
 export function grepArgs(names: readonly string[], headRef: string): string[] {
   const atHead = headRef === "HEAD";

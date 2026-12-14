@@ -91,9 +91,9 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const result = await review(root, dependents);
       const symbol = symbolNamed(result, "App.Services.UserService.AddUser");
       expect(symbol?.breakingChanges[0]).toMatchObject({ type: "member-removed", severity: "error" });
-      // The graph names the member `UserService.AddUser`, its container `UserService`: no namespace.
-      expect(dependents.lookups).toContain("UserService.AddUser");
+      // The graph names the container `UserService`: no namespace. A member is walked through its type, never by itself.
       expect(dependents.lookups).toContain("UserService");
+      expect(dependents.lookups).not.toContain("UserService.AddUser");
       // Many C# members bind without their name: the consumers of the type are kept, not narrowed by text.
       expect(symbol?.consumers.unverified).toEqual(["Other.cs", "Use.cs"]);
       expect(["high", "critical"]).toContain(symbol?.risk);
@@ -130,12 +130,38 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       expect(symbol?.risk).not.toBe("low");
     });
 
-    it("keeps no consumer and reads confirmed zero when the type has none", async () => {
+    it("keeps no consumer but never reads confirmed zero when the type's walk is empty: the index may not see the member's users", async () => {
       const root = repo(files, { "A.cs": RENAMED });
       const result = await review(root, provider(root, {}));
       const symbol = symbolNamed(result, "App.Services.UserService.AddUser");
       expect(symbol?.consumers).toEqual({ updated: [], covered: [], unverified: [] });
-      expect(symbol?.risk).toBe("low");
+      expect(symbol?.risk).not.toBe("low");
+      expect(symbol?.evidence.some((item) => item.kind === "partial")).toBe(true);
+    });
+
+    it("walks the type once for a member, whether or not a provider also returns consumers of the member itself", async () => {
+      const root = repo(files, { "A.cs": RENAMED });
+      const dependents = provider(root, { "UserService.AddUser": ["Other.cs"], UserService: ["Use.cs"] });
+      const symbol = symbolNamed(await review(root, dependents), "App.Services.UserService.AddUser");
+      expect(dependents.lookups).toContain("UserService");
+      expect(dependents.lookups).not.toContain("UserService.AddUser");
+      expect(symbol?.consumers.unverified).toEqual(["Use.cs"]);
+    });
+
+    describe.each([
+      ["an extension method removed", "public static class Ext { public static int Twice(this int x) => x * 2; }", "public static class Ext { }", "Ext.Twice"],
+      ["an extension method gaining a parameter", "public static class Ext { public static int Twice(this int x) => x * 2; }", "public static class Ext { public static int Twice(this int x, int by) => x * by; }", "Ext.Twice"],
+      ["a member used through `using static`", "public static class Maths { public static int Sq(int x) => x * x; }", "public static class Maths { public static int Sq(int x, int by) => x * by; }", "Maths.Sq"],
+      ["a constructor", "public class Box { public Box() { } }", "public class Box { public Box(int size) { } }", "Box..ctor"],
+    ])("%s, the index not seeing its consumers", (_name, before, after, member) => {
+      it("is partial and not low, never an unflagged zero", async () => {
+        const root = repo({ "E.cs": `namespace App;\n${before}\n` }, { "E.cs": `namespace App;\n${after}\n` });
+        const result = await review(root, provider(root));
+        const symbol = symbolNamed(result, `App.${member}`);
+        expect(symbol?.breakingChanges.some((change) => change.severity === "error")).toBe(true);
+        expect(symbol?.risk).not.toBe("low");
+        expect(symbol?.evidence.some((item) => item.kind === "partial")).toBe(true);
+      });
     });
   });
 
@@ -212,7 +238,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       expect(symbol?.breakingChanges[0].severity).toBe("error");
       expect(symbol?.consumers.unverified).toEqual(["Svc.cs"]);
       expect(symbol?.risk).not.toBe("low");
-      expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' found by text search; global using aliases, \\uXXXX escapes and UTF-16 files not followed");
+      expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' found by text search; global using aliases, \\uXXXX escapes, UTF-16 files and .razor/.cshtml/.xaml files not followed");
     });
 
     it("reads a clean search as confirmed zero (TypeScript parity), with the same fixed limitation", async () => {
@@ -385,8 +411,8 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const root = repo({ "O.cs": "namespace App;\npublic class Outer { public class Inner { public void Go() { } } }\n" }, { "O.cs": "namespace App;\npublic class Outer { public class Inner { } }\n" });
       const dependents = provider(root, { "Outer.Inner": ["X.cs"] });
       const result = await review(root, dependents);
-      expect(dependents.lookups).toContain("Outer.Inner.Go");
       expect(dependents.lookups).toContain("Outer.Inner");
+      expect(dependents.lookups).not.toContain("Outer.Inner.Go");
       expect(symbolNamed(result, "App.Outer.Inner.Go")?.consumers.unverified).toEqual(["X.cs"]);
     });
   });
