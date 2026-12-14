@@ -85,7 +85,7 @@ Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd
 | sophie-code-reviewer | Code review gate | sonnet | read-only |
 | alex-devops-engineer | Build, package, CI | sonnet | yes |
 | eva-release-manager | Demo, release notes, release | haiku | yes |
-| noa-retrospective-facilitator | Retro, memory consolidation | haiku | yes |
+| noa-retrospective-facilitator | Retro, memory consolidation | sonnet | yes |
 | romain-requirements-devil | Challenges Julie | sonnet | read-only |
 | julien-spec-devil | Challenges Paul | sonnet | read-only |
 | marine-architecture-devil | Challenges Antoine, Clara | opus | read-only |
