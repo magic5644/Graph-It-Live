@@ -130,13 +130,24 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       expect(symbol?.risk).not.toBe("low");
     });
 
-    it("keeps no consumer but never reads confirmed zero when the type's walk is empty: the index may not see the member's users", async () => {
+    // GATE-6 decision (option B): an instance member is reached through its type, so no user of the type means no caller (TS parity).
+    it("reads confirmed zero for an instance member when no file uses its type", async () => {
       const root = repo(files, { "A.cs": RENAMED });
       const result = await review(root, provider(root, {}));
       const symbol = symbolNamed(result, "App.Services.UserService.AddUser");
       expect(symbol?.consumers).toEqual({ updated: [], covered: [], unverified: [] });
+      expect(symbol?.risk).toBe("low");
+      expect(symbol?.evidence.some((item) => item.kind === "partial")).toBe(false);
+    });
+
+    it("stays partial for a static member of a non-static type, which `using static` calls without naming the type", async () => {
+      const root = repo(
+        { "U.cs": "namespace App;\npublic class Util { public static int F(int a) => a; public int G() => 1; }\n" },
+        { "U.cs": "namespace App;\npublic class Util { public static int F(int a, int b) => a; public int G() => 1; }\n" },
+      );
+      const symbol = symbolNamed(await review(root, provider(root, {})), "App.Util.F");
       expect(symbol?.risk).not.toBe("low");
-      expect(symbol?.evidence.some((item) => item.kind === "partial")).toBe(true);
+      expect(symbol?.evidence.find((item) => item.kind === "partial")?.detail).toMatch(/^No indexed file uses the containing type/);
     });
 
     it("walks the type once for a member, whether or not a provider also returns consumers of the member itself", async () => {

@@ -333,7 +333,11 @@ export function csharpGraphName(api: CSharpApi, symbolName: string): string | un
 }
 
 /** `csharpGraphName` and the graph name of the declaring type, which a member's consumers are walked from. */
-export function csharpGraphParts(api: CSharpApi, symbolName: string): { name: string; type: string; display: string; isType: boolean } | undefined {
+/**
+ * `unseen`: a constructor, or a static member (extension methods and `using static` members included), can be called without
+ * naming its type, so an empty walk of the type does not prove it has no caller.
+ */
+export function csharpGraphParts(api: CSharpApi, symbolName: string): { name: string; type: string; display: string; isType: boolean; unseen: boolean } | undefined {
   let index = displayIndexes.get(api);
   if (!index) {
     index = new Map(api.types.map((type) => [type.display, type]));
@@ -347,7 +351,8 @@ export function csharpGraphParts(api: CSharpApi, symbolName: string): { name: st
     const prefix = type.namespace ? `${type.namespace}.` : "";
     const typeName = type.display.startsWith(prefix) ? type.display.slice(prefix.length) : type.display;
     const member = whole.slice(cut + 1);
-    return { name: member === "" || ctor ? typeName : `${typeName}.${member}`, type: typeName, display: type.display, isType: member === "" && !ctor };
+    const unseen = ctor || type.isStatic || type.members.some((candidate) => candidate.name === member && candidate.isStatic);
+    return { name: member === "" || ctor ? typeName : `${typeName}.${member}`, type: typeName, display: type.display, isType: member === "" && !ctor, unseen };
   }
   return undefined;
 }
