@@ -210,16 +210,19 @@ interface ReviewComparison {
   graphName?: string;
   /** C#: the graph name of the declaring type, where a member's consumers are walked from. */
   graphType?: string;
+  /** C#: a constructor or static member, which callers can reach without naming its type (see `csharpGraphParts`). */
+  graphUnseen?: boolean;
   /** C#: the consumers come from a text search (a removed type), not from the head index. */
   textSearch?: boolean;
   /** C#: the consumers are known to be incomplete. */
   partialImpact?: boolean;
 }
 
-/** The declaring type of a C# symbol, and whether the symbol is one of its members (a constructor is). */
+/** The declaring type of a C# symbol, whether the symbol is one of its members (a constructor is), and whether callers can skip naming the type. */
 interface CSharpOwner {
   type: string;
   member: boolean;
+  unseen: boolean;
 }
 
 /** One review's pointer into its shared state: the head ref and the caches every file of the review shares. */
@@ -1047,7 +1050,7 @@ export class ReviewGateAnalyzer {
   /** The head index's consumers of a C# symbol; a hub or a failing lookup is a partial impact with its fixed reason, never an aborted review. */
   private async walkCSharp(comparison: ReviewComparison, absolutePath: string, maxDepth: number, fileEvidence: FileEvidence, ref: ReviewRef): Promise<SymbolImpact> {
     try {
-      return await this.getImpact(absolutePath, comparison.graphName!, maxDepth, ref, comparison.graphType === undefined ? undefined : { type: comparison.graphType, member: comparison.graphName !== comparison.graphType || comparison.symbolName.endsWith("..ctor") });
+      return await this.getImpact(absolutePath, comparison.graphName!, maxDepth, ref, comparison.graphType === undefined ? undefined : { type: comparison.graphType, member: comparison.graphName !== comparison.graphType || comparison.symbolName.endsWith("..ctor"), unseen: comparison.graphUnseen === true });
     } catch (error) {
       if (isAbort(error)) throw error;
       const reason = error instanceof SpiderError ? error.code : "dependents lookup failed";
@@ -1302,7 +1305,9 @@ export class ReviewGateAnalyzer {
     } else if (input.impact.containerScoped) {
       evidence.push({
         kind: "partial",
-        detail: "Dependents are tracked per exported symbol, not per member: the count covers consumers of the containing symbol, only some of which touch this member.",
+        detail: input.impact.count === 0
+          ? "No indexed file uses the containing type, but a constructor or static member (extension method, using static) can be called without naming it: callers may be missing."
+          : "Dependents are tracked per exported symbol, not per member: the count covers consumers of the containing symbol, only some of which touch this member.",
       });
     } else if (input.impact.partial) {
       evidence.push({ kind: "partial", detail: "Impact traversal reached its configured depth limit." });
@@ -1441,9 +1446,13 @@ export class ReviewGateAnalyzer {
   private async getImpact(filePath: string, symbolName: string, maxDepth: number, ref: ReviewRef, csharp?: CSharpOwner): Promise<SymbolImpact> {
     if (!this.dependents) return EMPTY_IMPACT;
 
-    // A C# member (constructor included) is consumed through its type, which the index may not see at all (extension methods,
-    // `using static`): its walk is the type's, always partial, never a confirmed zero.
-    if (csharp?.member) return { ...await this.walkDependents(filePath, csharp.type, maxDepth, ref), partial: true, containerScoped: true };
+    // A C# member (constructor included) is consumed through its type. An instance member of a type no file uses has no caller;
+    // a constructor or static member (extension methods, `using static`) can be called without naming the type, so its empty
+    // walk is partial, never a confirmed zero.
+    if (csharp?.member) {
+      const walk = await this.walkDependents(filePath, csharp.type, maxDepth, ref);
+      return walk.count > 0 || csharp.unseen ? { ...walk, partial: true, containerScoped: true } : walk;
+    }
 
     const direct = await this.walkDependents(filePath, symbolName, maxDepth, ref);
     if (direct.count > 0) return direct;
@@ -1980,12 +1989,13 @@ function nameCSharpSymbols(
     const old = csharpGraphParts(apis.old, result.symbolName);
     // `Ns.Outer.Inner` reads as a member of a surviving `Ns.Outer` too: a type the base declared under exactly that name is the removed one.
     const goneType = old?.isType === true && now?.isType !== true;
-    if (now && !goneType) return { ...result, graphName: now.name, graphType: now.type };
+    const unseen = now?.unseen === true || old?.unseen === true;
+    if (now && !goneType) return { ...result, graphName: now.name, graphType: now.type, graphUnseen: unseen };
     if (!old) {
       unmapped.push(result.symbolName);
       return { ...result, partialImpact: true };
     }
-    const comparison: ReviewComparison = { ...result, graphName: old.name, graphType: old.type, textSearch: true };
+    const comparison: ReviewComparison = { ...result, graphName: old.name, graphType: old.type, graphUnseen: unseen, textSearch: true };
     removed.push({ relativePath, comparison, display: old.display, search: searchName(old.type) });
     return comparison;
   });
