@@ -111,7 +111,7 @@ Same messages on CLI, MCP, LM tool (only option names differ via `QueryStyle`). 
 | # | Situation | Result |
 |---|---|---|
 | E1 | C# workspace, no attribute | `No decorator application found in the workspace (N files indexed, M with parse errors).` N includes `.cs`. Tool error / exit 1 / LM error. |
-| E2 | `--decorator Name` no match | existing "No application of decorator ... Closest names found: ... Next: ..." plus `(searched as "Authorize")` when normalization changed the input, plus `, M files incomplete (see incompleteFiles)` when M > 0 in scope (all variants). |
+| E2 | `--decorator Name` no match | existing "No application of decorator ... Closest names found: ... Next: ..." plus `(searched "Authorize")` when normalization changed the input, plus `, M files incomplete (see incompleteFiles)` when M > 0 in scope (all variants). |
 | E3 | `--decorator X --target property` / `--target bogus` | schema error listing `class, method` (unchanged, Q3). |
 | E4 | `.cs` with a cap or syntax error | rows kept as far as read; file in `incompleteFiles` with reason (`syntax error at line N`, `more than 500 attributes; first 500 listed`, `argument values over 256 KB; later arguments not listed`, `decorators not extracted`, `attribute in inactive #if branch not listed`); never counted complete. |
 | E5 | `.cs` over 1 MiB, nesting > 1000, captures > 100k, unreadable | marker row: `notIndexedFiles` with the existing fixed reason (R-c). |
@@ -159,7 +159,7 @@ Fixture `tests/fixtures/csharp-attributes/` (+ `.csproj`), unit test on the extr
 | IF9 | `[@Foo]`, `[@FooAttribute]` | `[@Foo]` name `Foo` (type `Foo` only); `[@FooAttribute]` name `FooAttribute`; `--decorator FooAttribute` finds the second and every `Foo` row; `--decorator @FooAttribute` only the second |
 | IF10 | file-scoped `namespace A;` with usings after it; usings before it | usings after in the file-scoped block; usings before in block 0 |
 | IF11 | `namespace A { using B; namespace C { } }` | innermost block lookup |
-| IF12 | `[A, \n#if X\n B, \n#endif\n C]`, `#elif` chain, `#if !DEBUG`, `#else` | inactive attribute not listed, others kept, active `#else` listed |
+| IF12 | `[A, \n#if X\n B, \n#endif\n C]`, `#elif` chain, `#if !DEBUG`, `#else` | whole-line `#if`/`#else` around attribute lines: inactive attribute not listed, others kept, active `#else` listed. A directive inside one attribute list (`[A,` / `#if X` / `B,` / `#endif` / `C]`) is a tree-sitter-c-sharp syntax error: only the first attribute is listed and the file is in `incompleteFiles` (`syntax error at line N`); known parser limit, pinned by a test (QA 2026-12-15) |
 | IF13 | owners: record primary parameter, lambda, local function, accessor, enum member, type parameter, delegate, indexer, operator, event, interface member | ADR C2 target and declaration per owner |
 | IF14 | `[A()]` vs `[A]` | `call` true vs false |
 | IF15 | named `Roles = "x"`, `scope: 1`, `typeof(X)`, `nameof(A.B)`, `new[]{..}`, `[1, 2]` | ADR C4 values |
