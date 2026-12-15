@@ -229,55 +229,77 @@ describe('loop bounds', () => {
 });
 
 describe('delta re-review (round --by)', () => {
-  const blockReview = (...by: string[]) => {
-    cli('start', 'f', 'feature');
-    advanceTo('f', 'review');
-    return cli('round', 'f', 'review', '--reason', 'output wrong', ...by);
+  const BASE = HEAD;
+  const NOW = 'c'.repeat(40);
+  const files: Record<string, string> = {
+    'sophie.txt': 'src/a.ts:10: BLOCK: wrong edge. Fix: x\nsrc/b.ts:3: PASS: ok',
+    'nathan.txt': 'src/mcp/t.ts:7: BLOCK: no bound. Fix: y',
+    'pass.txt': 'src/a.ts:1: PASS: ok',
+    'sophie-ok.txt': `DIFF: ${BASE.slice(0, 12)}..${NOW.slice(0, 7)}\nsrc/a.ts:10: PASS: fixed`,
+    'nathan-ok.txt': `DIFF: ${BASE}..${NOW}\nsrc/mcp/t.ts:7: PASS: bounded`,
+    'stale.txt': `DIFF: ${BASE.slice(0, 12)}..${BASE.slice(0, 12)}\nsrc/a.ts:10: PASS: fixed`,
+    'nodiff.txt': 'src/a.ts:10: PASS: fixed',
+    'skipped.txt': `DIFF: ${BASE.slice(0, 12)}..${NOW.slice(0, 12)}\nsrc/b.ts:3: PASS: ok`,
+    'still.txt': `DIFF: ${BASE.slice(0, 12)}..${NOW.slice(0, 12)}\nsrc/a.ts:10: PASS: fixed\nsrc/c.ts:2: BLOCK: new. Fix: z`,
   };
+  const head = { value: BASE };
+  const rcli = (...args: string[]) => run(args, (file) => files[file] ?? readText(file), { ...repo, head: () => head.value });
+  const blockReview = () => {
+    head.value = BASE;
+    rcli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    const result = rcli('round', 'f', 'review', '--reason', 'output wrong', '--by', 'sophie,nathan', '--blocks', 'sophie=sophie.txt', '--blocks', 'nathan=nathan.txt');
+    advanceTo('f', 'review');
+    head.value = NOW;
+    return result;
+  };
+  const doneWith = (...reports: string[]) => rcli('done', 'f', 'review', ...reports.flatMap((r) => ['--artifact', r]));
+  const message = (...reports: string[]) => errorOf(() => doneWith(...reports)).message;
 
-  it('records the blockers and the reviewed HEAD, and shows them in status and the brief line', () => {
-    const result = blockReview('--by', 'sophie,nathan-security-analyst');
-    expect(result.rerun).toEqual({ step: 'review', agents: ['sophie', 'nathan-security-analyst'], reviewBase: HEAD });
-    expect(briefLine('round', result)).toContain(`review rerun: sophie, nathan-security-analyst on git diff ${HEAD.slice(0, 12)}..HEAD`);
-    expect(load('f').history.at(-1)).toMatchObject({ event: 'round', by: ['sophie', 'nathan-security-analyst'] });
+  it('records the blockers, their BLOCK lines and the reviewed HEAD', () => {
+    const result = blockReview();
+    expect(result.rerun).toEqual({ step: 'review', agents: ['sophie', 'nathan'], reviewBase: BASE });
+    expect(load('f').rerun.blocks).toEqual({ sophie: ['src/a.ts:10'], nathan: ['src/mcp/t.ts:7'] });
+    expect(briefLine('round', result)).toContain(`review rerun: sophie, nathan on git diff ${BASE.slice(0, 12)}..HEAD`);
+    expect(load('f').history.find((entry: { event: string }) => entry.event === 'round')).toMatchObject({ by: ['sophie', 'nathan'] });
   });
 
-  it('refuses done review until every blocker has begun its re-review, then clears the rerun', () => {
-    blockReview('--by', 'sophie,nathan');
-    advanceTo('f', 'review');
-    cli('begin', 'f', 'review', 'sophie-code-reviewer');
-    const waiting = errorOf(() => cli('done', 'f', 'review'));
-    expect(waiting.message).toContain('re-review of nathan');
-    expect(waiting.message).toContain(`git diff ${HEAD.slice(0, 12)}..HEAD`);
-    expect(cli('status', 'f').rerun.agents).toEqual(['nathan']);
-    cli('begin', 'f', 'review', 'nathan-security-analyst');
-    const done = cli('done', 'f', 'review');
+  it('completes review once every blocker answers each BLOCK with PASS on the delta, then clears the rerun', () => {
+    blockReview();
+    const done = doneWith('rereview-sophie=sophie-ok.txt', 'rereview-nathan=nathan-ok.txt');
     expect(done.rerun).toBeNull();
     expect(done.done).toContain('review');
   });
 
-  it('does not let a non-blocker or another step satisfy the rerun', () => {
-    blockReview('--by', 'nathan');
-    advanceTo('f', 'review');
-    cli('begin', 'f', 'review', 'nathanael-reviewer');
-    expect(errorOf(() => cli('done', 'f', 'review')).message).toContain('re-review of nathan');
+  it('refuses a missing, stale, unanchored, incomplete or still-blocking re-review', () => {
+    blockReview();
+    expect(message('rereview-sophie=sophie-ok.txt')).toContain('needs the re-review of nathan');
+    expect(message('rereview-sophie=stale.txt', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
+    expect(message('rereview-sophie=nodiff.txt', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
+    expect(message('rereview-sophie=skipped.txt', 'rereview-nathan=nathan-ok.txt')).toContain('does not answer the BLOCK at src/a.ts:10');
+    expect(message('rereview-sophie=still.txt', 'rereview-nathan=nathan-ok.txt')).toContain('still blocks at src/c.ts:2');
+    expect(message('rereview-sophie=missing.json', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
+    expect(rcli('status', 'f').done).not.toContain('review');
   });
 
   it('a round without --by on the same step drops the rerun; a round on another step keeps it', () => {
-    blockReview('--by', 'sophie');
-    advanceTo('f', 'qa');
-    expect(cli('round', 'f', 'qa').rerun.agents).toEqual(['sophie']);
+    blockReview();
+    rcli('undo', 'f', 'qa');
+    expect(rcli('round', 'f', 'qa').rerun.agents).toEqual(['sophie', 'nathan']);
     advanceTo('f', 'review');
     cli('override', 'f');
-    expect(cli('round', 'f', 'review').rerun).toBeNull();
+    expect(rcli('round', 'f', 'review').rerun).toBeNull();
   });
 
-  it('rejects --by without names or with an invalid name, and counts no round', () => {
+  it('rejects --by without names, an invalid name, a blocker without BLOCK lines or a malformed --blocks, and counts no round', () => {
     cli('start', 'f', 'feature');
     advanceTo('f', 'review');
-    expect(errorOf(() => cli('round', 'f', 'review', '--by')).message).toContain('--by needs agent names');
-    expect(errorOf(() => cli('round', 'f', 'review', '--by', '--reason')).message).toContain('Invalid --by agent "--reason"');
-    expect(errorOf(() => cli('round', 'f', 'review', '--by', 'Sophie;rm')).message).toContain('Invalid --by agent');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by')).message).toContain('--by needs agent names');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by', '--reason')).message).toContain('Invalid --by agent "--reason"');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by', 'Sophie;rm')).message).toContain('Invalid --by agent');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by', 'sophie')).message).toContain('--blocks sophie=<file>');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by', 'sophie', '--blocks', 'sophie=pass.txt')).message).toContain('--blocks sophie=<file>');
+    expect(errorOf(() => rcli('round', 'f', 'review', '--by', 'sophie', '--blocks', 'sophie')).message).toContain('--blocks needs <agent>=<review file>');
     expect(cli('status', 'f').totalRounds).toBe('0/3');
   });
 
