@@ -48,4 +48,4 @@ No design phase: the scope is already defined. Follow `.claude/rules/agent-workf
 
 ## Not needed
 
-julie, paul, romain, julien, antoine, clara, marine, camille, ines, eva.
+julie, paul, julien, antoine, clara, marine, ines, eva.

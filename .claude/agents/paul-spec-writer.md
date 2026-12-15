@@ -17,7 +17,7 @@ Layers: analyzer (Tree-sitter/sql.js), extension (VS Code services), CLI (`graph
 
 ## Method
 
-1. Read the stories and acceptance criteria validated by Romain.
+1. Read the stories and acceptance criteria validated by Julien.
 2. Identify affected layers and the developer for each.
 3. Specify TypeScript interfaces (types, messages, contracts).
 4. List required ADRs (Antoine validates).

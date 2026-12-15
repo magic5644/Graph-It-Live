@@ -1,5 +1,5 @@
 ---
-description: AIDD read-only memory leak audit — Mia checks caches, listeners, WASM instances and workers and returns CONFIRMED/SUSPECTED/NONE per component with evidence. Use when the user suspects a memory leak or growing memory in the extension, CLI, MCP server or workers.
+description: AIDD read-only memory leak audit — Ines checks caches, listeners, WASM instances and workers and returns CONFIRMED/SUSPECTED/NONE per component with evidence. Use when the user suspects a memory leak or growing memory in the extension, CLI, MCP server or workers.
 argument-hint: [component or area]
 allowed-tools: Read, Agent, Bash(node scripts/aidd-state.mjs *)
 hooks:
@@ -18,7 +18,7 @@ State: tier `leak-check` in `scripts/aidd-state.mjs` — resume with `status <id
 
 ## Sequence
 
-1. **mia-memory-leak-auditor**:
+1. **ines-performance-analyst** (leak audit):
    - Targets: caches (ReverseIndex, spider cache, symbol cache), webview listeners, WASM instances, workers, timers
    - Method: skill `memory-leak-audit`
    - Look for: unsubscribed listeners, closures holding references, Maps/Sets never purged, workers never terminated
