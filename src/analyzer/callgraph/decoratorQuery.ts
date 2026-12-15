@@ -399,14 +399,22 @@ export function isCsharpRow(row: Pick<StoredRow, "path">): boolean {
  * alias a row is spelled with all match; a qualified input also needs the proved type to sit under that qualifier.
  */
 function matchesCsharpName(row: StoredRow, decorator: string): boolean {
-  const { name } = csharpAttributeName(decorator);
-  const matched = row.name === name || row.name === csharpAttributeLastSegment(decorator) || csharpAttributeName(row.spelled).name === name;
-  return matched && qualifierHolds(row, decorator);
+  const input = parsedInput(decorator);
+  const matched = row.name === input.name || row.name === input.last || csharpAttributeName(row.spelled).name === input.name;
+  return matched && qualifierHolds(row, input.qualifier);
+}
+
+/** The `--decorator` input parsed once for a whole row loop (one entry: the filter runs per row with one input). */
+let lastInput: { decorator: string; name: string; last: string; qualifier: ReturnType<typeof csharpAttributeQualifier> } | null = null;
+function parsedInput(decorator: string): NonNullable<typeof lastInput> {
+  if (lastInput?.decorator !== decorator) {
+    lastInput = { decorator, name: csharpAttributeName(decorator).name, last: csharpAttributeLastSegment(decorator), qualifier: csharpAttributeQualifier(decorator) };
+  }
+  return lastInput;
 }
 
 /** `Ns.Foo` does not list `Other.Foo`: the qualifier ends the type's namespace on a `.` boundary (`global::` pins it); unproved rows stay. */
-function qualifierHolds(row: StoredRow, decorator: string): boolean {
-  const input = csharpAttributeQualifier(decorator);
+function qualifierHolds(row: StoredRow, input: ReturnType<typeof csharpAttributeQualifier>): boolean {
   if (input === null || row.resolvedType === null) return true;
   // An alias-qualified query (`M.Foo` for `[M.Foo]`) names the row's own qualifier: nothing to compare with the type.
   if (csharpAttributeQualifier(row.spelled)?.qualifier === input.qualifier) return true;

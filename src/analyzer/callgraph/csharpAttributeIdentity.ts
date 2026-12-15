@@ -27,7 +27,8 @@ export interface ClassRef {
 
 /** Workspace classes by simple name (`nodes` of type `class`, language C#). */
 export interface ClassIndex {
-  named(name: string): readonly ClassRef[];
+  /** The classes with this simple name and this owner: a direct lookup, never a scan of every class of that name. */
+  named(name: string, owner: string): readonly ClassRef[];
 }
 
 /** What every file's `global using` directives contribute, each fact with the first file (binary order) that holds it. */
@@ -148,8 +149,8 @@ export class AttributeLookup {
   private typesIn(owner: string, names: readonly string[], via: string | null = null, from = owner): Match[] {
     const found: Match[] = [];
     for (const name of names) {
-      for (const type of this.classes.named(name)) {
-        if (type.owner === owner) found.push({ full: owner === "" ? name : `${owner}.${name}`, owner, path: type.path, via, from });
+      for (const type of this.classes.named(name, owner)) {
+        found.push({ full: owner === "" ? name : `${owner}.${name}`, owner, path: type.path, via, from });
       }
     }
     return found;
@@ -191,7 +192,7 @@ export class AttributeLookup {
     const dot = type.lastIndexOf(".");
     const owner = dot < 0 ? "" : type.slice(0, dot);
     const name = type.slice(dot + 1);
-    return !this.classes.named(name).some((ref) => ref.owner === owner) && !this.otherType(owner, name);
+    return this.classes.named(name, owner).length === 0 && !this.otherType(owner, name);
   }
 
   private unreadNotice(): string | null {
