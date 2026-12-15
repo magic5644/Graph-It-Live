@@ -277,6 +277,20 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
   return target;
 }
 
+// Classes never deferred to an issue (closed list): they are fixed in the item, through rounds.
+export const NEVER_DEFERRED = /\b(secur\w*|s[ée]curit[ée]|vulnerab\w*|cwe\b|cwe-\d+|injection|traversal|complex\w*|quadratic|layers?|couches?|architecture|coverage|couverture|regress\w*|r[ée]gression\w*)/i;
+
+// A heuristic-accuracy finding below the spec's Definition of Done threshold becomes a tracked issue, not a round.
+export function defer(state, issue, reason) {
+  if (state.closed) throw new AiddError(`${state.id} is closed.`);
+  if (!/^\d+$/.test(issue ?? '')) throw new AiddError('defer needs --issue <number>: the GitHub issue that tracks the finding.');
+  if (!reason) throw new AiddError('defer needs --reason <text>.');
+  const banned = NEVER_DEFERRED.exec(reason);
+  if (banned) throw new AiddError(`"${banned[0]}" is never deferred (security, complexity, layers, coverage, regression): fix it in a round.`, 3);
+  state.deferred = [...(state.deferred ?? []), { issue: Number(issue), reason, at: now() }];
+  log(state, 'defer', `#${issue}: ${reason}`);
+}
+
 export function retier(state, tier) {
   if (!WORKFLOWS[tier]) throw new AiddError(`Unknown tier "${tier}".`);
   if (state.tierChanges >= 1) {
@@ -360,6 +374,7 @@ export function summary(state) {
     ciCommits: state.ciCommits ?? null,
     tierChanges: state.tierChanges,
     gates: state.gates,
+    deferred: state.deferred ?? [],
     rerun: state.rerun ? { step: state.rerun.step, agents: state.rerun.agents, reviewBase: state.rerun.base } : null,
     artifacts: state.artifacts,
     handoffs: Object.fromEntries(Object.entries(state.handoffs).map(([agent, h]) => [agent, h.text])),
@@ -431,6 +446,10 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
                                         the agents that blocked and their reviews: only they re-review, on
                                         git diff <HEAD now>..HEAD; "done <step>" then needs --artifact
                                         rereview-<agent>=<report>: "DIFF: <base>..<HEAD>", a PASS per BLOCK
+  defer <id> --issue <n> --reason <text>
+                                        a heuristic-accuracy finding under the spec's Definition of Done threshold
+                                        goes to issue <n>, not a round; refused for security, complexity, layers,
+                                        coverage or regression
   retier <id> <tier>                    change tier once
   override <id>                         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
@@ -506,6 +525,7 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
       round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null, blocks);
     },
     retier: () => retier(state, rest[0]),
+    defer: () => defer(state, option(rest, '--issue'), option(rest, '--reason')),
     undo: () => undo(state, rest[0]),
     override: () => override(state),
     handoff: () => recordHandoff(state, rest[0], readText(rest[1])),

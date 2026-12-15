@@ -316,6 +316,44 @@ describe('delta re-review (round --by)', () => {
   });
 });
 
+describe('defer', () => {
+  it('records a heuristic finding as a tracked issue without a round, visible in status', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    const result = cli('defer', 'f', '--issue', '931', '--reason', 'precision 0.93 on corpus B, DoD floor 0.95');
+    expect(result.deferred).toMatchObject([{ issue: 931, reason: 'precision 0.93 on corpus B, DoD floor 0.95' }]);
+    expect(result.next).toBe('review');
+    expect(result.totalRounds).toBe('0/3');
+    expect(cli('defer', 'f', '--issue', '932', '--reason', 'recall 0.8').deferred).toHaveLength(2);
+  });
+
+  it.each([
+    'security: path escapes the workspace',
+    'CWE-400 on repeated keys',
+    'quadratic complexity on nesting',
+    'layers: analyzer imports vscode',
+    'architecture rule broken',
+    'touched-file coverage 70%',
+    'regression against main on corpus A',
+    'Régression sur le corpus A',
+  ])('refuses to defer "%s" (exit 3)', (reason) => {
+    cli('start', 'f', 'feature');
+    const error = errorOf(() => cli('defer', 'f', '--issue', '1', '--reason', reason));
+    expect(error.code).toBe(3);
+    expect(error.message).toContain('is never deferred');
+    expect(cli('status', 'f').deferred).toEqual([]);
+  });
+
+  it('needs a numeric issue and a reason, and an open item', () => {
+    cli('start', 'f', 'feature');
+    expect(errorOf(() => cli('defer', 'f', '--reason', 'x')).message).toContain('--issue <number>');
+    expect(errorOf(() => cli('defer', 'f', '--issue', '#12', '--reason', 'x')).message).toContain('--issue <number>');
+    expect(errorOf(() => cli('defer', 'f', '--issue', '12')).message).toContain('--reason');
+    cli('close', 'f', '--reason', 'split');
+    expect(errorOf(() => cli('defer', 'f', '--issue', '12', '--reason', 'x')).message).toContain('closed');
+  });
+});
+
 describe('tier changes', () => {
   it('allows one tier change, keeps the branch, refuses a second (no ping-pong)', () => {
     cli('start', 'q', 'quick-win');
