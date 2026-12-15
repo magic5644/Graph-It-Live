@@ -41,7 +41,7 @@ export function isIndexStale(root) {
     return true;
   }
   const git = (...args) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); // NOSONAR: S4036, git from the developer's PATH, by design of a local hook
   try {
     if (Number(git("log", "-1", "--format=%ct").trim()) * 1000 > savedAt) return true;
     // -z: NUL-separated "XY path" entries.

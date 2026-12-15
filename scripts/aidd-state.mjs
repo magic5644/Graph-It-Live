@@ -3,7 +3,7 @@
 // agent handoffs and crash-safe resume. Used by the /aidd-* commands (.claude/commands/).
 // Exit codes: 0 ok, 2 invalid use, 3 bound reached or gate refused (stop and ask the human).
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +114,7 @@ const sameSha = (short, full) => /^[0-9a-f]{7,40}$/.test(short) && full.startsWi
 // A blocker proves its re-review with a report: "DIFF: <reviewBase>..<HEAD>" first, then one PASS line per BLOCK it raised.
 export function verifyRereview(state, artifacts, readText, head) {
   const { step, base, blocks } = state.rerun;
+  if (head === base) throw new AiddError(`HEAD is still ${base.slice(0, 12)}, the reviewed commit: commit the fix before the re-review.`);
   for (const name of state.rerun.agents) {
     const file = artifacts[`rereview-${name}`];
     const range = `${base.slice(0, 12)}..${head.slice(0, 12)}`;
@@ -124,11 +125,12 @@ export function verifyRereview(state, artifacts, readText, head) {
     } catch (error) {
       throw new AiddError(`Re-review ${file} unreadable (${error.message}).`);
     }
-    const diff = /^DIFF: (\S+)\.\.(\S+)$/.exec(text.trim().split('\n')[0].trim());
-    if (!diff || !sameSha(diff[1], base) || !sameSha(diff[2], head)) throw new AiddError(`Re-review ${file} must start with "DIFF: ${range}" (the delta since the BLOCK, up to HEAD).`);
+    const first = text.trim().split('\n')[0].trim();
+    const diff = first.startsWith('DIFF: ') ? first.slice(6).split('..') : [];
+    if (diff.length !== 2 || !sameSha(diff[0], base) || !sameSha(diff[1], head)) throw new AiddError(`Re-review ${file} must start with "DIFF: ${range}" (the delta since the BLOCK, up to HEAD).`);
     const lines = reviewLines(text);
     const unanswered = blocks[name].filter((key) => !lines.some((line) => line.key === key));
-    if (unanswered.length > 0) throw new AiddError(`Re-review ${file} does not answer the BLOCK at ${unanswered.join(', ')}.`);
+    if (unanswered.length > 0) throw new AiddError(`Re-review ${file} does not answer the BLOCK at ${unanswered.join(', ')}: answer each with its own "path:line" and PASS or BLOCK.`);
     const still = lines.filter((line) => line.verdict === 'BLOCK').map((line) => line.key);
     if (still.length > 0) throw new AiddError(`Re-review ${file} still blocks at ${still.join(', ')}: record a new round, not "done".`);
   }
@@ -210,33 +212,48 @@ export function verifyAcceptance(state, artifacts, repo) {
   const green = tests.filter((test) => test.status !== 'failed').map((test) => test.name);
   if (green.length > 0) throw new AiddError(`Red report ${file}: ${green.length} test(s) already pass or skip (${green.slice(0, 3).join('; ')}): an acceptance test must fail before the implementation.`);
   const files = [...new Set(tests.map((test) => test.file))];
+  const edited = files.filter((name) => repo.mtime(name) > (report.startTime ?? 0));
+  if (edited.length > 0) throw new AiddError(`Red report ${file} is older than ${edited.join(', ')} (edited, missing, or no startTime): rerun it.`);
   return Object.fromEntries(files.map((name) => [name, repo.hashFile(name)]));
 }
 
 // The implementer keeps the acceptance tests as written, unless the hand-back declares the deviation.
 function verifyAcceptanceKept(state, artifacts, repo) {
   const changed = Object.entries(state.acceptance ?? {}).filter(([name, hash]) => repo.hashFile(name) !== hash).map(([name]) => name);
-  if (changed.length > 0 && !artifacts.deviation) {
-    throw new AiddError(`Acceptance tests changed since "acceptance": ${changed.join(', ')}. Restore them, or declare why with "--artifact deviation=<file>".`);
+  if (changed.length === 0) return;
+  let why = '';
+  try {
+    why = artifacts.deviation ? repo.readText(artifacts.deviation).trim() : '';
+  } catch {
+    // an unreadable deviation file declares nothing
   }
+  if (!why) throw new AiddError(`Acceptance tests changed since "acceptance": ${changed.join(', ')}. Restore them, or declare why with "--artifact deviation=<file>" (a non-empty file).`);
+}
+
+// The evidence a step needs before it counts as done; returns the artifacts to record.
+function verifyStep(state, step, artifacts, repo) {
+  if (state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
+  if (step === 'implement') {
+    if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
+    verifyAcceptanceKept(state, artifacts, repo);
+  }
+  if (step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
+  if (PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
+  // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
+  if (step === 'pr') return { ...artifacts, prHead: repo.head() };
+  if (step === 'ci') {
+    // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
+    const findings = repo.sonarFindings();
+    if (findings.length > 0) throw new AiddError(`SonarCloud reports on the PR: ${findings.join('; ')}. Fix them (a CI fix round) before "done ${state.id} ci".`);
+    if (state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
+  }
+  return artifacts;
 }
 
 export function complete(state, step, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (isGate(step)) throw new AiddError(`${step} is a human gate: use "gate ${state.id} ${step} approve|reject".`);
-  if (repo && state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
-  if (repo && step === 'implement' && steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
-  if (repo && step === 'implement') verifyAcceptanceKept(state, artifacts, repo);
-  if (repo && step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
-  if (repo && PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
-  if (repo && step === 'ci') {
-    // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
-    const findings = repo.sonarFindings();
-    if (findings.length > 0) throw new AiddError(`SonarCloud reports on the PR: ${findings.join('; ')}. Fix them (a CI fix round) before "done ${state.id} ci".`);
-  }
-  // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
-  if (repo && step === 'pr') artifacts = { ...artifacts, prHead: repo.head() };
-  if (repo && step === 'ci' && state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
+  if (repo) artifacts = verifyStep(state, step, artifacts, repo);
   state.done.push(step);
   Object.assign(state.artifacts, artifacts);
   if (state.rerun?.step === step) delete state.rerun;
@@ -323,15 +340,21 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
 }
 
 // Classes never deferred to an issue (closed list): they are fixed in the item, through rounds.
-export const NEVER_DEFERRED = /\b(secur\w*|s[ée]curit[ée]|vulnerab\w*|cwe\b|cwe-\d+|injection|traversal|complex\w*|quadratic|cubic|exponential|unbounded|layers?|couches?|architecture|coverage|couverture|regress\w*|r[ée]gression\w*)/i;
+export const NEVER_DEFERRED = [
+  'secur', 'sécurit', 'vulnerab', 'cwe', 'injection', 'traversal', 'xss', 'leak',
+  'complex', 'quadratic', 'cubic', 'exponential', 'unbounded',
+  'layer', 'couche', 'architecture', 'coverage', 'couverture', 'regress', 'régress',
+];
+// A term counts at a word start: "secure" and "CWE-400" match, "insecurely" too, "unsecured" does not.
+const neverDeferred = (reason) => NEVER_DEFERRED.find((term) => new RegExp(String.raw`(?:^|[^\p{L}\d])${term}`, 'iu').test(reason));
 
 // A heuristic-accuracy finding below the spec's Definition of Done threshold becomes a tracked issue, not a round.
 export function defer(state, issue, reason) {
   if (state.closed) throw new AiddError(`${state.id} is closed.`);
   if (!/^\d+$/.test(issue ?? '')) throw new AiddError('defer needs --issue <number>: the GitHub issue that tracks the finding.');
   if (!reason) throw new AiddError('defer needs --reason <text>.');
-  const banned = NEVER_DEFERRED.exec(reason);
-  if (banned) throw new AiddError(`"${banned[0]}" is never deferred (security, complexity, layers, coverage, regression): fix it in a round.`, 3);
+  const banned = neverDeferred(reason);
+  if (banned) throw new AiddError(`"${banned}" is never deferred (security, complexity, layers, coverage, regression): fix it in a round.`, 3);
   state.deferred = [...(state.deferred ?? []), { issue: Number(issue), reason, at: now() }];
   log(state, 'defer', `#${issue}: ${reason}`);
 }
@@ -345,6 +368,8 @@ export function retier(state, tier) {
   const kept = state.done.filter((step) => WORKFLOWS[tier].includes(step) && ['branch', 'diagnose', 'classify'].includes(step));
   log(state, 'retier', `${state.tier} → ${tier}`);
   Object.assign(state, { tier, done: kept, gates: {}, tierChanges: state.tierChanges + 1, running: [] });
+  delete state.rerun;
+  delete state.acceptance;
 }
 
 // A step recorded done by mistake: reopen it and every later step. Not a correction round, so no bound.
@@ -623,6 +648,7 @@ const gitRepo = {
   root: ROOT,
   // A deleted file hashes as null, so removing an acceptance test counts as a change.
   hashFile: (file) => (existsSync(path.join(ROOT, file)) ? git('hash-object', '--', file) : null),
+  mtime: (file) => (existsSync(path.join(ROOT, file)) ? statSync(path.join(ROOT, file)).mtimeMs : Infinity),
   head: () => git('rev-parse', 'HEAD'),
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),

@@ -133,7 +133,7 @@ export function needsE2e(files) {
 /** Layer isolation (no vscode import in the Node.js-only layers) and graph-it check-architecture: 0 violations, 0 unmatched files. */
 export function layersResult(gate, architecture) {
   const problems = [];
-  if (!gate.ok) problems.push(gate.output.trim().split('\n').slice(0, 4).join(' | '));
+  if (!gate.ok) problems.push(`${gate.output}${gate.errors ?? ''}`.trim().split('\n').slice(0, 4).join(' | '));
   const totals = architecture?.totals;
   if (!totals) problems.push('check-architecture gave no result');
   else {
@@ -147,7 +147,7 @@ const runQuiet = (command, args) => {
   try {
     return { ok: true, output: execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }) }; // NOSONAR: S4036, local developer tool
   } catch (error) {
-    return { ok: false, output: String(error.stdout ?? '') + String(error.stderr ?? error.message) };
+    return { ok: false, output: String(error.stdout ?? ''), errors: String(error.stderr ?? error.message) };
   }
 };
 
@@ -188,7 +188,9 @@ function checkPrivate(files, base) {
   const sources = files.filter((file) => file !== DENYLIST && existsSync(path.join(ROOT, file))).map((file) => ({ name: file, text: readFileSync(path.join(ROOT, file), 'utf8') }));
   sources.push({ name: 'commit messages', text: git('log', '--format=%B', `${git('merge-base', base, 'HEAD')}..HEAD`) });
   const hits = privateHits(terms, sources);
-  return { ok: hits.length === 0, detail: hits.length ? `private name in ${hits.slice(0, 10).join(', ')}${hits.length > 10 ? ` (+${hits.length - 10})` : ''}: rewrite it neutrally` : `${terms.length} private name(s), none in ${sources.length - 1} changed file(s) or the commit messages` };
+  if (hits.length === 0) return { ok: true, detail: `${terms.length} private name(s), none in ${sources.length - 1} changed file(s) or the commit messages` };
+  const more = hits.length > 10 ? ` (+${hits.length - 10})` : '';
+  return { ok: false, detail: `private name in ${hits.slice(0, 10).join(', ')}${more}: rewrite it neutrally` };
 }
 
 function checkReview(base) {
