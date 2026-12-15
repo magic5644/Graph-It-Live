@@ -41,4 +41,4 @@ At task end add 3–6 durable bullets (decision, verified pattern, recurring tra
 - Required ADRs
 - Estimate (S/M/L/XL) with reason
 - For an analysis story (analyzer output, heuristics): a `## Definition of Done` section with measured thresholds per QA corpus (for example precision ≥ X, recall ≥ Y, 0 regression against `main`) and the classes never traded (security, complexity, layers, coverage, regression)
-- A `## Hand-back checks` section: every check the orchestrator runs after the developer (black-box and failure cases, bench, visual outputs, corrupt cache, Sonar); handoffs cite it instead of copying it
+- A `## Hand-back checks` section: the applicable checks of `.claude/rules/agent-workflow.md` § Rounds and Token Budget
