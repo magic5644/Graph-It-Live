@@ -11,7 +11,7 @@ Idea: $ARGUMENTS
 ## Sequence
 
 1. **julie-requirements-analyst**: problem space — impacted actors, needs addressed, three phrasings of the value.
-2. **romain-requirements-devil**: challenge the idea itself — why not do it, what already covers the need, scope-creep risk.
+2. **julien-spec-devil**: challenge the idea itself — why not do it, what already covers the need, scope-creep risk.
 3. **ines-performance-analyst**: quick feasibility — fit with the layers, estimated WASM/performance impact.
 4. The main conversation presents three options:
    - A: direct implementation (with estimate)

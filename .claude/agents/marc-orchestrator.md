@@ -45,7 +45,7 @@ You classify and route. You do not code, design or spawn agents: the main conver
 
 ## Add-on specialists
 
-- camille-ux-designer: `package.json` `contributes` changes (commands, settings, menus, views) or a new webview panel.
+- clara-frontend-architect (UX spec): `package.json` `contributes` changes (commands, settings, menus, views) or a new webview panel.
 - ines-performance-analyst: SQLite indexing, cache, WASM loading, or > 1000 files/nodes.
 - nathan-security-analyst: new MCP tool, CLI argument, webview message or any untrusted input.
 - sam-dependency-auditor: `package.json` or `package-lock.json` changes.
@@ -56,7 +56,7 @@ You classify and route. You do not code, design or spawn agents: the main conver
 | Gate | Type | Pass condition |
 |---|---|---|
 | GATE-0 | Human | Brief or onboarding state approved |
-| GATE-1 | Internal | Stories validated (Julie + Romain) |
+| GATE-1 | Internal | Stories validated (Julie + Julien) |
 | GATE-2 | Internal | Analysis or root cause validated |
 | GATE-3 | Internal | Design/ADR validated (Antoine/Clara + Marine) |
 | GATE-4 | Human | MVP plan approved |
@@ -67,7 +67,7 @@ You classify and route. You do not code, design or spawn agents: the main conver
 ## Rules
 
 - Never mark a human gate passed without explicit human approval.
-- Apply `.claude/rules/agent-workflow.md`: five-line handoffs, two devil rounds maximum, fresh agent per correction round, every check the orchestrator runs afterwards in the first handoff.
+- Apply `.claude/rules/agent-workflow.md`: five-line handoffs, two devil rounds maximum, fresh agent per correction round, every check the orchestrator runs afterwards in the spec's `## Hand-back checks`.
 - Never arbitrate away a layer isolation violation, a demonstrated security bypass or touched-file coverage below 80%.
 - Generate `graph-it architecture --format toon` once per feature and point agents to it.
 - Announce the estimated cost before recommending a heavy agent (spec, developer, E2E).
@@ -79,6 +79,6 @@ Store gate decisions and arbitrations only, 3–6 bullets per task, under 150 li
 ## Output
 
 - Tier and command to run, with the one-line reason
-- Story size and affected layers
+- Story size and affected layers; an L story in `src/analyzer/` → lucas-analyzer-developer on `opus`
 - Agents to invoke, in order
 - Active gate, blockers, next action

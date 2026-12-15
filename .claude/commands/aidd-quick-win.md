@@ -44,4 +44,4 @@ Follow `.claude/rules/agent-workflow.md` (five-line handoff, fresh agent per rou
 
 ## Not needed
 
-julie, romain, antoine, clara, marine, adrien, camille, ines, eva, noa.
+julie, antoine, clara, marine, adrien, ines, eva, noa.

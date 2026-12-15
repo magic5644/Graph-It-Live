@@ -48,14 +48,14 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 
 Manual-only commands (`disable-model-invocation`, heavy or with side effects): `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-plan-mvp`, `/aidd-onboard`, `/aidd-sprint-end`. Claude may suggest them but never starts them itself.
 
-Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (Review Gate, coverage, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
+Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (layers and architecture, Review Gate, coverage, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
 
 ## Gates
 
 | Gate | Type | When | Condition |
 |---|---|---|---|
 | GATE-0 | Human | `/aidd-clarify`, `/aidd-onboard` | Brief or state report approved |
-| GATE-1 | Internal | `/aidd-analyze-req` | Stories pass Romain |
+| GATE-1 | Internal | `/aidd-analyze-req` | Stories pass Julien |
 | GATE-2 | Internal | `/aidd-bug-hunt`, `/aidd-bugfix` | Root cause validated |
 | GATE-3 | Internal | `/aidd-design-archi` | ADRs pass Marine |
 | GATE-4 | Human | `/aidd-plan-mvp` | MVP plan approved |
@@ -73,11 +73,10 @@ Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd
 | julie-requirements-analyst | User stories | sonnet | yes |
 | paul-spec-writer | Specs, estimates | sonnet | yes |
 | antoine-system-architect | System architecture, ADRs | opus | yes |
-| clara-frontend-architect | Webview architecture | sonnet | yes |
-| camille-ux-designer | VS Code UX | sonnet | yes |
+| clara-frontend-architect | Webview architecture, VS Code UX | sonnet | yes |
 | nathan-security-analyst | Threat models, diff security review | opus | yes |
-| ines-performance-analyst | Performance analysis | sonnet | yes |
-| lucas-analyzer-developer | `src/analyzer/` | sonnet | yes |
+| ines-performance-analyst | Performance analysis, measured benchmarks, leak audit | sonnet | yes |
+| lucas-analyzer-developer | `src/analyzer/` | sonnet (opus for an L story, experiment) | yes |
 | emma-webview-developer | `src/webview/` | sonnet | yes |
 | marco-mcp-developer | `src/mcp/` | sonnet | yes |
 | kevin-extension-cli-developer | `src/extension/`, `src/cli/` | sonnet | yes |
@@ -86,20 +85,19 @@ Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd
 | alex-devops-engineer | Build, package, CI | sonnet | yes |
 | eva-release-manager | Demo, release notes, release | haiku | yes |
 | noa-retrospective-facilitator | Retro, memory consolidation | sonnet | yes |
-| romain-requirements-devil | Challenges Julie | sonnet | read-only |
-| julien-spec-devil | Challenges Paul | sonnet | read-only |
+| julien-spec-devil | Challenges Julie and Paul | sonnet | read-only |
 | marine-architecture-devil | Challenges Antoine, Clara | opus | read-only |
 | adrien-security-devil | Challenges Nathan | opus | read-only |
 | theo-code-review-devil | Challenges Sophie when output or classification logic changes | sonnet | read-only |
-| victor-benchmark-runner | Measured benchmarks | sonnet | yes |
 | diane-competitive-analyst | Competitor research | sonnet | yes |
 | leo-documentation-writer | Docs sync | sonnet | yes |
 | sam-dependency-auditor | Dependency audit | sonnet | yes |
 | diego-bug-investigator | Read-only root cause | opus | read-only |
-| mia-memory-leak-auditor | Read-only leak audit | sonnet | read-only |
 | iris-opportunity-scout | Debt and product gaps | sonnet | yes |
 
 Model policy: `opus` for rare, high-impact reasoning (architecture, security, root cause); `sonnet` for specs, implementation and reviews; `haiku` for checklists and synthesis. Every agent sets `model` explicitly so a nested call never inherits a costlier model.
+
+Read-only agents (Hugo, Sophie, Théo, Diego, the devils) keep Bash to run tests, graph-it and git read commands. Nothing blocks a write through Bash: read-only is their instruction, and the diff review catches a stray change.
 
 ## State and resume
 
