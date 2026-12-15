@@ -25,6 +25,7 @@ export const OPTIONAL_STEPS = new Set(['classify', 'spec', 'spec-review', 'ux', 
 export const LIMITS = { perStep: 2, total: 3, design: 3, ci: 2, diagnostic: 1 };
 const DIAGNOSTIC_STEPS = new Set(['investigate', 'audit', 'measure']);
 const HANDOFF_FIELDS = ['CONTEXT', 'PHASE', 'BLOCKERS', 'PRIOR OUTPUTS', 'ACTION'];
+export const ACTION_MAX_CHARS = 800;
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export class AiddError extends Error {
@@ -265,6 +266,11 @@ export function recordHandoff(state, agent, text) {
   if (missing.length > 0) throw new AiddError(`Handoff misses: ${missing.join(', ')}. Format: ${format}.`);
   const priorLines = (/^PRIOR OUTPUTS(?: \([^)\n]*\))?:([\s\S]*?)^ACTION(?: \([^)\n]*\))?:/m.exec(text)?.[1] ?? '').split('\n').filter((line) => line.trim()).length;
   if (priorLines > 2) throw new AiddError('PRIOR OUTPUTS holds at most two lines: point to artifacts instead of pasting output.');
+  const nextField = HANDOFF_FIELDS.filter((field) => field !== 'ACTION').join('|');
+  const action = (new RegExp(String.raw`^ACTION(?: \([^)\n]*\))?:([\s\S]*?)(?=^(?:${nextField})(?: \([^)\n]*\))?:|(?![\s\S]))`, 'm').exec(text)?.[1] ?? '').trim();
+  if (action.length > ACTION_MAX_CHARS) {
+    throw new AiddError(`ACTION holds at most ${ACTION_MAX_CHARS} characters (got ${action.length}): move the checks to the spec's "## Hand-back checks" section and cite the spec path.`);
+  }
   state.handoffs[agent] = { at: now(), text: text.trim() };
   log(state, 'handoff', agent);
 }

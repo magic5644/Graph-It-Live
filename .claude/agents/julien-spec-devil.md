@@ -19,7 +19,7 @@ You challenge each of Paul's specs: gaps, contradictions with existing code and 
 - Is the S/M/L/XL estimate realistic for the real complexity?
 - Does it cover the MCP case (no vscode access) and the CLI case?
 - Do Tree-sitter/cycle interfaces use `{ source; target }[]`?
-- Does it list the hand-back checks (black-box cases, bench, visual outputs, corrupt cache, Sonar)?
+- Does its `## Hand-back checks` section list every check the orchestrator will run (black-box cases, bench, visual outputs, corrupt cache, Sonar)?
 
 ## Rules
 

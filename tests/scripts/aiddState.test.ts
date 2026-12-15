@@ -10,6 +10,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  ACTION_MAX_CHARS,
   AiddError,
   LIMITS,
   briefLine,
@@ -257,6 +258,22 @@ describe('handoffs', () => {
     expect(missing.message).toContain('PHASE, BLOCKERS, PRIOR OUTPUTS');
     const pasted = HANDOFF.replace('PRIOR OUTPUTS: spec docs/specs/42.md', 'PRIOR OUTPUTS: a\nb\nc');
     expect(errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => pasted)).message).toContain('at most two lines');
+  });
+
+  it('caps ACTION at ACTION_MAX_CHARS and points to the spec hand-back checks', () => {
+    cli('start', 'f', 'feature');
+    const withAction = (body: string, head = 'ACTION:') => HANDOFF.replace('ACTION: implement section 2, tests with the code', `${head} ${body}`);
+    expect(run(['handoff', 'f', 'emma', 'x'], () => withAction('a'.repeat(ACTION_MAX_CHARS))).handoffs.emma).toContain('a'.repeat(ACTION_MAX_CHARS));
+    const long = errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => withAction('a'.repeat(ACTION_MAX_CHARS + 1))));
+    expect(long.message).toContain(`at most ${ACTION_MAX_CHARS} characters (got ${ACTION_MAX_CHARS + 1})`);
+    expect(long.message).toContain('## Hand-back checks');
+    expect(errorOf(() => run(['handoff', 'f', 'emma', 'x'], () => withAction('a'.repeat(ACTION_MAX_CHARS + 1), 'ACTION (lucas):'))).message).toContain('at most');
+  });
+
+  it('counts only the ACTION body when another field follows it', () => {
+    cli('start', 'f', 'feature');
+    const reordered = ['ACTION: implement section 2', 'CONTEXT: ' + 'c'.repeat(ACTION_MAX_CHARS * 2), 'PHASE: implement', 'BLOCKERS: none', 'PRIOR OUTPUTS: spec'].join('\n');
+    expect(run(['handoff', 'f', 'emma', 'x'], () => reordered).handoffs.emma).toContain('ACTION: implement section 2');
   });
 
   it('accepts a field that names its target before the colon', () => {
