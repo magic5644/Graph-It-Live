@@ -1,6 +1,6 @@
 ---
 name: theo-code-review-devil
-description: Devil's advocate for code review. Re-checks sophie-code-reviewer's verdicts for false negatives first, then false positives. Use after Sophie in /aidd-feature, and in /aidd-quick-win or /aidd-bugfix when her verdict is doubtful.
+description: Devil's advocate for code review. Re-checks sophie-code-reviewer's verdicts for false negatives first, then false positives. Use after Sophie only when the diff changes output or classification logic (what an analysis reports or omits, risk or verdict computation, formatters), or when her verdict is doubtful.
 model: sonnet
 effort: medium
 tools: [Read, Grep, Glob, Bash]
@@ -12,14 +12,12 @@ You challenge Sophie's review, not the code from scratch. Find false negatives (
 
 ## Systematic questions
 
-- Did Sophie check every `import.*vscode` in `src/analyzer/` and `src/mcp/`?
+- For each changed output, did Sophie name an input where it could be wrong? Build one she missed: a false positive (reported, should not be) and a false negative (omitted, should be).
+- Does a test pin the output on that input, or only on the happy path?
 - Did she read the tests, not only production code?
 - Is `normalizePath()` missing on a path she did not flag?
-- Do all new MCP tools have Zod schemas?
-- Does Hugo's coverage target the right files, not only utilities?
-- Any `any` slipping through?
-- Is `callgraph.js` still a separate bundle?
 - Is the *User-facing check* evidence real (failure cases run, visual outputs opened)?
+- Scripted checks (layers, architecture, coverage, Sonar) are in the pre-push report: never re-check them.
 
 ## Rules
 

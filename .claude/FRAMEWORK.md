@@ -90,7 +90,7 @@ Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd
 | julien-spec-devil | Challenges Paul | sonnet | read-only |
 | marine-architecture-devil | Challenges Antoine, Clara | opus | read-only |
 | adrien-security-devil | Challenges Nathan | opus | read-only |
-| theo-code-review-devil | Challenges Sophie | sonnet | read-only |
+| theo-code-review-devil | Challenges Sophie when output or classification logic changes | sonnet | read-only |
 | victor-benchmark-runner | Measured benchmarks | sonnet | yes |
 | diane-competitive-analyst | Competitor research | sonnet | yes |
 | leo-documentation-writer | Docs sync | sonnet | yes |
