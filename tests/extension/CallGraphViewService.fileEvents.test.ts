@@ -189,14 +189,17 @@ describe("CallGraphViewService applies file events after its workspace pass (#59
     }
   });
 
-  describe("resolves external edges once per apply (R2-9)", () => {
+  describe("resolves C# attribute identities once per apply (R2-9)", () => {
     const apply = async (events: Array<[string, "create" | "change" | "delete"]>, write?: [string, string]) => {
       const { service, internals, indexer } = await indexedService();
-      const resolve = vi.spyOn(indexer, "resolveExternalEdges");
+      const resolve = vi.spyOn(indexer, "resolveCsharpAttributeIdentities");
+      const external = vi.spyOn(indexer, "resolveExternalEdges");
       try {
         if (write) await fs.writeFile(write[0], write[1]);
         for (const [file, type] of events) service.markFileChanged(file, type);
         await internals.indexWorkspace(normalizePath(harness.root), indexer, internals.ensureExtractor(harness.root));
+        // show() resolves edges after indexImportTargets; resolving here would delete the active file's stubs.
+        expect(external).not.toHaveBeenCalled();
         return resolve.mock.calls.length;
       } finally {
         if (write) await fs.rm(write[0], { force: true });
@@ -212,7 +215,7 @@ describe("CallGraphViewService applies file events after its workspace pass (#59
 
     it("does not resolve when the only event is the skipped path, or a file no pass indexes", async () => {
       const { service, internals, indexer } = await indexedService();
-      const resolve = vi.spyOn(indexer, "resolveExternalEdges");
+      const resolve = vi.spyOn(indexer, "resolveCsharpAttributeIdentities");
       try {
         await fs.writeFile(card(), CARD);
         service.markFileChanged(card(), "change");
