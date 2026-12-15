@@ -53,6 +53,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 - Route `BLOCK` back to challenged agent.
 - Maximum two devil↔agent correction rounds; persistent disagreement is arbitrated by the main conversation or escalated to the human.
 - Never arbitrate away layer isolation violation, demonstrated security bypass, or touched-file coverage below 80%.
+- A heuristic-accuracy finding (a false positive or negative) on an item whose spec meets its `## Definition of Done` thresholds is not a round: open an issue, then `defer <id> --issue <n> --reason <text>`. Never deferred, whatever the thresholds: security, complexity, layers, coverage, regression against `main` (`defer` refuses them, exit 3).
 
 ## Loop Bounds
 
