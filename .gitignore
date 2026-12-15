@@ -169,6 +169,9 @@ vite.config.ts.timestamp-*
 !.claude/commands/
 !.claude/commands/**
 !.claude/FRAMEWORK.md
+!.claude/settings.json
+!.claude/hooks/
+!.claude/hooks/**
 docs/AGENT_*
 .github/agents
 .github/prompts

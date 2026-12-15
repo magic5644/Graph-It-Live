@@ -1,0 +1,54 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build)",
+      "Bash(npm run build:cli)",
+      "Bash(npm run watch)",
+      "Bash(npm test)",
+      "Bash(npm run test:unit)",
+      "Bash(npm run test:cli)",
+      "Bash(npm run test:vscode)",
+      "Bash(npm run test:coverage)",
+      "Bash(npm run test:mcp)",
+      "Bash(npm run lint)",
+      "Bash(npm run lint:fix)",
+      "Bash(npm run check:types)",
+      "Bash(npm run package)",
+      "Bash(npm run package:verify)",
+      "Bash(npx vitest run *)",
+      "Bash(npx vsce ls *)",
+      "Bash(gh issue list *)",
+      "Bash(gh issue view *)",
+      "Bash(git log *)",
+      "Bash(git diff *)",
+      "Bash(git status)",
+      "Bash(npm run aidd:prepush *)",
+      "Bash(node scripts/aidd-state.mjs *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v graph-it >/dev/null 2>&1 && node \"$CLAUDE_PROJECT_DIR/.claude/hooks/graph-it-hint.mjs\" || true"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" session || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
