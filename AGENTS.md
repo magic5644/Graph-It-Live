@@ -57,7 +57,7 @@ Before modifying matching paths—or when task topic matches—read correspondin
 | Release preparation (docs audit, media, site, changelog, tag) | `.claude/rules/release.md` |
 | CLI command or option, MCP tool, VS Code command, setting or view (issue, change or review) | `.claude/rules/user-contract.md` |
 
-Claude Code and VS Code load matching `.claude/rules` automatically. Codex must follow routing table explicitly.
+Claude Code and VS Code load matching `.claude/rules` automatically.
 
 ## Custom Agents and Automation
 
