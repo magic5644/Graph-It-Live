@@ -80,6 +80,13 @@ describe("C# attribute identity (ADR-414 addendum C3)", () => {
     expect(indexer.getDb().exec("SELECT parse_error FROM file_index")[0].values).toEqual([[null]]);
   });
 
+  it("IF12: #if inside one attribute list is a tree-sitter syntax error: only the first attribute is kept and the file is incomplete", async () => {
+    const source = "class C {\n  [A,\n#if X\n   B,\n#endif\n   C]\n  void N() {}\n}\n";
+    const { rows, indexer } = await run({ "a.cs": source });
+    expect(rows("a.cs").map((r) => r.name)).toEqual(["A"]);
+    expect(String(indexer.getDb().exec("SELECT parse_error FROM file_index")[0].values[0][0])).toMatch(/^syntax error at line \d+/);
+  });
+
   it("IF26: a skipped attribute in a file with #define flags the file; without #define it stays quiet", async () => {
     const flagged = await run({ "a.cs": "#define X\nclass C {\n#if X\n  [A]\n#endif\n  void N() {}\n}\n" });
     expect(flagged.rows("a.cs")).toEqual([]);
