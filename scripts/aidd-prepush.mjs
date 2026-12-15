@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pre-push check of the AIDD "checks" step: replays locally what fails a pull request after the push
-// (Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
+// (layer isolation and architecture rules, Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
 // --only <checks> runs a subset on a dirty tree, without a report. --handback runs every check on the
@@ -128,6 +128,39 @@ export function coverageFailures(summary, files) {
 
 export function needsE2e(files) {
   return files.filter((file) => E2E_SENSITIVE.some((pattern) => pattern.test(file)));
+}
+
+/** Layer isolation (no vscode import in the Node.js-only layers) and graph-it check-architecture: 0 violations, 0 unmatched files. */
+export function layersResult(gate, architecture) {
+  const problems = [];
+  if (!gate.ok) problems.push(gate.output.trim().split('\n').slice(0, 4).join(' | '));
+  const totals = architecture?.totals;
+  if (!totals) problems.push('check-architecture gave no result');
+  else {
+    if (!architecture.passed || totals.newErrors > 0) problems.push(`check-architecture: ${totals.newErrors} new error(s), ${totals.violations} violation(s)`);
+    if (totals.unmatchedFiles > 0) problems.push(`${totals.unmatchedFiles} file(s) match no element of graphit.architecture.json: ${(architecture.unmatchedFiles ?? []).slice(0, 5).join(', ')}`);
+  }
+  return { ok: problems.length === 0, detail: problems.length ? problems.join('; ') : `no vscode import in src/analyzer or src/mcp; architecture: 0 violations, 0 unmatched of ${totals.files} files` };
+}
+
+const runQuiet = (command, args) => {
+  try {
+    return { ok: true, output: execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }) }; // NOSONAR: S4036, local developer tool
+  } catch (error) {
+    return { ok: false, output: String(error.stdout ?? '') + String(error.stderr ?? error.message) };
+  }
+};
+
+function checkLayers() {
+  const gate = runQuiet('bash', ['scripts/aidd-gate-check.sh']);
+  const architecture = runQuiet(process.execPath, ['dist/graph-it.js', 'check-architecture', '--format', 'json']);
+  let parsed = null;
+  try {
+    parsed = JSON.parse(architecture.output);
+  } catch {
+    // reported below as "no result"
+  }
+  return layersResult(gate, parsed);
 }
 
 function checkReview(base) {
@@ -360,6 +393,7 @@ export async function main(argv) {
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
   const checks = {
+    layers: () => checkLayers(),
     review: () => checkReview(base),
     coverage: () => checkCoverage(files),
     sonar: () => checkSonar(files, base),

@@ -5,7 +5,28 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, handPosixRootLines, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, handPosixRootLines, layersResult, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+
+describe('layersResult', () => {
+  const PASS_GATE = { ok: true, output: 'PASS: layer isolation intact' };
+  const arch = (totals: Record<string, number>, extra: Record<string, unknown> = {}) => ({ passed: true, totals: { files: 10, unmatchedFiles: 0, violations: 0, newErrors: 0, ...totals }, ...extra });
+
+  it('passes with no vscode import, no violation and no unmatched file', () => {
+    expect(layersResult(PASS_GATE, arch({}))).toEqual({ ok: true, detail: 'no vscode import in src/analyzer or src/mcp; architecture: 0 violations, 0 unmatched of 10 files' });
+  });
+
+  it('fails on a vscode import, quoting the first lines of the gate output', () => {
+    const result = layersResult({ ok: false, output: 'BLOCK: vscode import\nsrc/mcp/a.ts:1:import * as vscode from "vscode"\n' }, arch({}));
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('BLOCK: vscode import | src/mcp/a.ts:1');
+  });
+
+  it('fails on a new architecture error, an unmatched file, or no result', () => {
+    expect(layersResult(PASS_GATE, arch({ newErrors: 2, violations: 2 }, { passed: false })).detail).toContain('2 new error(s), 2 violation(s)');
+    expect(layersResult(PASS_GATE, arch({ unmatchedFiles: 1 }, { unmatchedFiles: ['.claude/hooks/x.mjs'] })).detail).toContain('1 file(s) match no element of graphit.architecture.json: .claude/hooks/x.mjs');
+    expect(layersResult(PASS_GATE, null)).toEqual({ ok: false, detail: 'check-architecture gave no result' });
+  });
+});
 
 describe('gateThreshold', () => {
   it('reads fail-on-risk from the workflow, quoted or not', () => {

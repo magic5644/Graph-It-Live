@@ -35,7 +35,7 @@ const HANDOFF = [
 
 let dir: string;
 const HEAD = 'a'.repeat(40);
-const ALL_GREEN = { review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'before push' } };
+const ALL_GREEN = { layers: { ok: true }, review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'before push' } };
 const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
 const TREE = 'b'.repeat(40);
 const sonar = { findings: [] as string[] };
@@ -571,7 +571,7 @@ describe('pre-push report and CI commits', () => {
     ['a failed check', JSON.stringify({ head: HEAD, ok: false, checks: { ...ALL_GREEN, sonar: { ok: false } } }), 'failed checks: sonar'],
     ['ok true but a failed check', JSON.stringify({ head: HEAD, ok: true, checks: { ...ALL_GREEN, e2e: { ok: false } } }), 'failed checks: e2e'],
     ['another commit', JSON.stringify({ head: 'b'.repeat(40), ok: true, checks: ALL_GREEN }), 'rerun it'],
-    ['a check missing (--only run)', JSON.stringify({ head: HEAD, ok: true, checks: { sonar: { ok: true } } }), 'misses checks: review, coverage, windows, bidi, e2e'],
+    ['a check missing (--only run)', JSON.stringify({ head: HEAD, ok: true, checks: { sonar: { ok: true } } }), 'misses checks: layers, review, coverage, windows, bidi, e2e'],
     ['unreadable JSON', '{', 'unreadable'],
   ])('refuses a report with %s', (_name, text, message) => {
     reports['bad.json'] = text;
@@ -599,7 +599,7 @@ describe('pre-push report and CI commits', () => {
     reports['red.json'] = JSON.stringify({ head: HEAD, tree: TREE, ok: false, checks: { ...ALL_GREEN, coverage: { ok: false } } });
     expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=red.json')).message).toContain('failed checks: coverage');
     reports['part.json'] = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: { sonar: { ok: true } } });
-    expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=part.json')).message).toContain('misses checks: review');
+    expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=part.json')).message).toContain('misses checks: layers, review');
     expect(cli('done', 'h', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
   });
 
