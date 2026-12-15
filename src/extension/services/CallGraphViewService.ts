@@ -872,7 +872,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     // A deleted file needs no importer pass: invalidateFile already dropped the edges to it.
     await Promise.all(jobs.map((job) => this.reindexImporters(job.filePath, indexer, extractor)));
     // C# attribute identities depend on other files' declarations (R2-9); a skipped event runs no resolve.
-    if (jobs.length > 0 || deletedSupported) indexer.resolveExternalEdges();
+    // Not resolveExternalEdges(): it deletes the stubs show() has not yet given import targets (indexImportTargets).
+    if (jobs.length > 0 || deletedSupported) indexer.resolveCsharpAttributeIdentities();
   }
 
   /** Extract the workspace files the edges' `@@import:` stubs target when they are missing from the index or stale. */

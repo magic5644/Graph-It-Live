@@ -19,25 +19,30 @@ async function run(files: Record<string, string>) {
 }
 
 describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
-  it("50k same-named classes and 5,000 distinct-site rows resolve in under 2 s", async () => {
+  it("50k same-named classes add no per-row work to 5,000 distinct-site rows (time ratio, not a wall-clock bound)", async () => {
     // 10 files x 500 namespaces: every row is its own memo key, every row asks for `Foo`.
     const files: Record<string, string> = { "foo.cs": "namespace Z0 { public class Foo {} }\n" };
     for (let f = 0; f < 10; f++) files[`f${f}.cs`] = Array.from({ length: 500 }, (_, j) => `namespace P.Q.R.N${j} { [Foo] class C {} }`).join("\n") + "\n";
     const { indexer, rows } = await run(files);
     const db = indexer.getDb();
+    const timeResolve = () => {
+      markAllDirty(db);
+      const started = performance.now();
+      const stats = resolveCsharpAttributeIdentitiesInDb(db);
+      return { stats, elapsed: performance.now() - started };
+    };
+    const baseline = timeResolve();
     const insert = db.prepare("INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, owner, indexed_at) VALUES (?, 'Foo', 'class', 'csharp', ?, '', 1, 1, 0, ?, 0)");
     const path = `${root()}/foo.cs`;
     db.run("BEGIN");
     for (let i = 0; i < 50_000; i++) insert.run([`foo#${i}`, path, `Many.Z${i}`]);
     db.run("COMMIT");
     insert.free();
-    markAllDirty(db);
-    const started = performance.now();
-    const stats = resolveCsharpAttributeIdentitiesInDb(db);
-    const elapsed = performance.now() - started;
+    const { stats, elapsed } = timeResolve();
     expect(stats.rows).toBe(5000);
     expect(rows("f0.cs")).toHaveLength(500);
-    expect(elapsed).toBeLessThan(2000);
+    // A per-name scan made this ~9x the baseline (2.75 s); the keyed lookup only pays for loading the 50k rows.
+    expect(elapsed / Math.max(baseline.elapsed, 50)).toBeLessThan(4);
   }, 120_000);
 
   it("gives the same resolutions as a scan over every class of the name (mixed owners, duplicates, a static type)", () => {
