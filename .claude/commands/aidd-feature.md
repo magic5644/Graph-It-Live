@@ -21,7 +21,7 @@ Story: $ARGUMENTS
 
 State: tier `feature` in `scripts/aidd-state.mjs` — resume with `status <id>`, record every step, `round` on BLOCK; exit 3 = stop and ask the human (`.claude/rules/agent-workflow.md` § State and Resume).
 
-The main conversation orchestrates and holds the gates. Every agent call follows `.claude/rules/agent-workflow.md`: five-line handoff (CONTEXT, PHASE, BLOCKERS, PRIOR OUTPUTS ≤ 2 lines, ACTION), fresh agent per correction round, loop bounds (two rounds per gate, three per story, then the human decides), 1–2 file fixes made directly without an agent. Announce the estimated cost before each heavy agent.
+The main conversation orchestrates and holds the gates. Every agent call follows `.claude/rules/agent-workflow.md`: five-line handoff (CONTEXT, PHASE, BLOCKERS, PRIOR OUTPUTS ≤ 2 lines, ACTION ≤ 800 characters citing the spec's `## Hand-back checks`), fresh agent per correction round, loop bounds (two rounds per gate, three per story, then the human decides), 1–2 file fixes made directly without an agent. Announce the estimated cost before each heavy agent.
 
 ## GATE-5 — Spec
 
