@@ -1,6 +1,6 @@
 # Decorators
 
-Graph-It-Live lists the decorators applied in TypeScript and JavaScript files (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`): which classes are `@Injectable()`, where `@Get('/users')` is used, what each `@Module({ imports })` declares. It also [checks](#missing-decorator-check) that every class or method of a scope carries a decorator, as a CI gate. The answer comes from the call graph index, so a warm run reads no source file.
+Graph-It-Live lists the decorators applied in TypeScript and JavaScript files (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) and the attributes applied in C# files (`.cs`, see [C# attributes](#c-attributes)): which classes are `@Injectable()`, where `@Get('/users')` is used, what each `@Module({ imports })` declares. It also [checks](#missing-decorator-check) that every class or method of a scope carries a decorator, as a CI gate. The answer comes from the call graph index, so a warm run reads no source file.
 
 The same question has three entry points, with the same parameters and the same answer:
 
@@ -22,6 +22,17 @@ graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --targe
 Decorators on a **class** (`@d class C {}`, `export @d class C {}`, `@d export default class {}`, `export default @d class {}`) and on a **method** (instance or `static`, `private`, `protected` or `#name`, a string or computed name) are listed, one row each, in file, line and column order. Several decorators on one declaration give one row each, in source order. Legacy (`experimentalDecorators`) and standard decorators read the same: the output states what is written.
 
 Decorators on properties, accessors, parameters, constructors and class expressions are **counted, not listed**: `unsupported` gives one count per kind, under the same filters, and is always present.
+
+## C# attributes
+
+In `.cs` files every attribute application is listed, one row each, in the same output as TS/JS decorators (`decorator` is the attribute name).
+
+- **Targets.** Class, method, property, accessor, field, event, parameter, return, assembly, module, and `other` for type parameters (`typevar:`) and misplaced targets. `--target class|method` filters those two; the other targets are listed unfiltered.
+- **Name.** `Authorize` and `AuthorizeAttribute` are one name: `--decorator Authorize` finds both.
+- **Arguments.** Positional ones as written; named ones carry `name` and `nameKind` (`Obsolete("x", error = true)`), and static values are read as for TS/JS.
+- **Identity.** `local` (declared in the file), `imported` (a `using`, a `using static` or an alias that reaches a workspace type; `resolvedType` is the full type name when the workspace proves it), `global` (found through a `global using`, typically a framework attribute whose type is not in the workspace) or `unresolved`, with a `reason`. A `using static T` adds the nested types of `T` to the lookup when `T` is a workspace type.
+- **Limits.** Identity is the workspace's, not a project's: the reason says `project scope not checked`, so an unreferenced project's type in the same namespace can be taken. Generic arity is ignored; `extern alias` is not read; Razor and XAML files are not read. An attribute in an inactive `#if` branch is not listed; the file is flagged in `incompleteFiles` only when it has a `#define` or `#undef` that skipped a branch. A `#if` inside one attribute list is a parser syntax error: the first attribute is listed and the file is in `incompleteFiles`.
+- **Check mode.** `--require` does not read C# yet (#925): a scope holding any `.cs` file exits 1 with an error; narrow `--scope` to TS/JS files.
 
 ## Locations
 
@@ -53,7 +64,7 @@ A file is never reported as "no decorators" when its decorators could not all be
 - `syntax error at line N`: the shipped TypeScript grammar does not parse a parenthesized decorator (`@(factory())`), a subscript (`@x[0]`), a type argument (`@Foo<T>()`), a decorator on an abstract method or an overload signature, or an `accessor` field. Decorators elsewhere in the file are still listed.
 - `more than 500 decorators; first 500 listed`, `file larger than 2 MB; decorators not extracted`.
 
-`notIndexedFiles` lists the files that could not be read, parsed or written, with a fixed reason; the next run retries them. `skippedFiles` counts the indexed files of other languages by extension. Vue and Svelte single-file components are not read for decorators; Python, Java and C# annotations are tracked in #866.
+`notIndexedFiles` lists the files that could not be read, parsed or written, with a fixed reason; the next run retries them. `skippedFiles` counts the indexed files of other languages by extension. Vue and Svelte single-file components are not read for decorators; Python and Java annotations are tracked in #866.
 
 ## Freshness
 
@@ -96,4 +107,4 @@ graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --targe
 
 A name with no application, import or function, class or function-valued constant of that name in the workspace is read as a typo and names the closest ones; a decorator declared as `const Roles = createDecorator()` and never applied reads as one too.
 
-The index format changed in 1.27.0 (schema 22, then 23 for the check): the first run after the update rebuilds the index once.
+The index format changed in 1.27.0 (schema 22, 23 for the check, 24 for C# attributes): the first run after the update rebuilds the index once.

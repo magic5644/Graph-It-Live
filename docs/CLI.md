@@ -1132,7 +1132,7 @@ The VS Code Architecture view and the [`check_architecture`](#check_architecture
 
 ### decorators
 
-Lists the TypeScript and JavaScript **decorator applications** on classes and methods (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), read from the call graph index. Details and limits: [decorators guide](decorators.md).
+Lists the TypeScript and JavaScript **decorator applications** on classes and methods (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) and the **C# attribute applications** (`.cs`, on any of 11 targets, with named arguments and `resolvedType`), read from the call graph index. `--require` does not read C# yet (#925): a scope holding a `.cs` file exits 1 with an error; narrow `--scope` to TS/JS files. Details and limits: [decorators guide](decorators.md).
 
 ```bash
 graph-it decorators [--decorator <name>] [--module <path|package>] [--scope <file|dir|glob>] [--target class|method] [--limit N] [--offset N] [--format text|json|toon|markdown]
@@ -2296,7 +2296,7 @@ Available MCP tools:
   scan_dead_code               Lists the unused exported symbols across a whole workspace or directory.
   explore_architecture         Explores the workspace architecture step by step: groups, one group's boundary, then the file pairs behind a group edge.
   check_architecture           Checks the workspace imports against the architecture rules declared in graphit.architecture.json.
-  find_decorators              Lists the TypeScript and JavaScript decorator applications on classes and methods, with their resolved identity and arguments.
+  find_decorators              Lists the TypeScript and JavaScript decorator applications and the C# attribute applications, with their resolved identity and arguments.
   export_architecture_diagram  Draws a static architecture diagram of the workspace (units, one unit or folder's groups, or their dependency matrix), or the call flow or call sequence of one entry symbol, as SVG or self-contained HTML (a sequence also as Mermaid text), or returns its data as a diagram spec.
 ```
 
@@ -2817,7 +2817,7 @@ graph-it tool explore_architecture --folder='analyzer' --group='analyzer/communi
 
 #### `find_decorators`
 
-**What it returns:** what [`decorators`](#decorators) reports in `json`: the applications of the page and the summary of the whole filtered scope; with `--require`, the check result (`status`, `counts`, `missing`, `incomplete`, …).
+**What it returns:** what [`decorators`](#decorators) reports in `json` (C# attributes included; `require` refuses a scope holding `.cs` files): the applications of the page and the summary of the whole filtered scope; with `--require`, the check result (`status`, `counts`, `missing`, `incomplete`, …).
 
 ```bash
 graph-it tool find_decorators --require=Injectable --scope="src/**" --target=class
