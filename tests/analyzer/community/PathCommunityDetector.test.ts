@@ -127,7 +127,7 @@ describe('detectPathCommunities', () => {
 
   it('monorepo: files in same subdir get same communityId', () => {
     const a = normalizePath('/project/vue/src/services/userServices.ts');
-    const b = normalizePath('/project/vue/src/services/companyServices.ts');
+    const b = normalizePath('/project/vue/src/services/userService.ts');
     const c = normalizePath('/project/vue/src/store/store.ts');
     const result = detectPathCommunities([a, b, c], ROOT);
     expect(result.get(a)).toBe(result.get(b)); // both services
@@ -135,8 +135,8 @@ describe('detectPathCommunities', () => {
   });
 
   it('divergent roots (vue/src/ + backend/): nested src split by subdir', () => {
-    // app-bobbee case: two top-level roots, no common prefix, vue not umbrella
-    const views = normalizePath('/project/vue/src/views/GeneralLedger2.vue');
+    // Monorepo case: two top-level roots, no common prefix, vue not umbrella
+    const views = normalizePath('/project/vue/src/views/Dashboard.vue');
     const store = normalizePath('/project/vue/src/store/store.ts');
     const types = normalizePath('/project/vue/src/types/x.types.ts');
     const back = normalizePath('/project/backend/handlers/h.ts');
