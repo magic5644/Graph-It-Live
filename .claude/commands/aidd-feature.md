@@ -35,6 +35,7 @@ The main conversation orchestrates and holds the gates. Every agent call follows
 ## Implementation (after GATE-5)
 
 7. Create the branch from up-to-date `main` (`feat/<issue>-<slug>`); never commit on `main`. Record it: `done <id> branch --artifact branch=<name>` (the merge hook checks it).
+   Tests first (optional, M/L stories): a fresh developer agent of the layer, never the implementer, writes only the spec's `## Tests`; `done <id> acceptance` needs a vitest JSON report where each fails (the script prints the command), else `skip`. The implementer keeps them unless `done <id> implement` gets `--artifact deviation=<file>`.
 8. Developers by layer, in parallel when independent: **lucas-analyzer-developer** (`src/analyzer/`), **emma-webview-developer** (`src/webview/`), **marco-mcp-developer** (`src/mcp/`), **kevin-extension-cli-developer** (`src/extension/`, `src/cli/`). The first handoff cites the spec's `## Hand-back checks`; `done <id> implement --artifact handback=<report>` refuses a hand-back without a green `npm run aidd:prepush -- --handback --report .claude/aidd-state/<id>/handback.json` for the tree handed back.
 9. Deterministic checks (no agent):
    - `graph-it review-pr --base main --format toon` (breaking changes, impact, missing test candidates)
