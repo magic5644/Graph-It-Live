@@ -33,21 +33,25 @@ export interface ResolveStats {
 // INDEXED BY with the literal terms: sql.js runs no ANALYZE, and without the hint `name = ?` picks idx_nodes_type.
 export const CLASS_SELECT = "SELECT name, owner, path FROM nodes INDEXED BY idx_nodes_csharp_class WHERE lang = 'csharp' AND type = 'class'";
 
+const NONE: readonly ClassRef[] = [];
+
 function bulkClasses(db: Database): ClassIndex {
-  const byName = new Map<string, ClassRef[]>();
+  const byName = new Map<string, Map<string, ClassRef[]>>();
   const stmt = db.prepare(CLASS_SELECT);
   try {
     while (stmt.step()) {
       const [name, owner, path] = stmt.get();
       if (typeof name !== "string" || typeof owner !== "string" || typeof path !== "string") continue;
-      const list = byName.get(name);
+      const owners = byName.get(name) ?? new Map<string, ClassRef[]>();
+      byName.set(name, owners);
+      const list = owners.get(owner);
       if (list) list.push({ owner, path });
-      else byName.set(name, [{ owner, path }]);
+      else owners.set(owner, [{ owner, path }]);
     }
   } finally {
     stmt.free();
   }
-  return { named: (name) => byName.get(name) ?? [] };
+  return { named: (name, owner) => byName.get(name)?.get(owner) ?? NONE };
 }
 
 /** Whether a workspace interface, enum or delegate (`nodes` of type `interface` or `type`) has this owner and name; one statement per pass. */
@@ -66,21 +70,24 @@ function otherTypes(db: Database): { has(owner: string, name: string): boolean; 
 
 function lazyClasses(db: Database): { index: ClassIndex; free(): void } {
   const stmt = db.prepare(`${CLASS_SELECT} AND name = ?`);
-  const known = new Map<string, ClassRef[]>();
+  const known = new Map<string, Map<string, ClassRef[]>>();
   const index: ClassIndex = {
-    named(name) {
-      let found = known.get(name);
-      if (!found) {
-        found = [];
+    named(name, owner) {
+      let owners = known.get(name);
+      if (!owners) {
+        owners = new Map();
         stmt.bind([name]);
         while (stmt.step()) {
-          const [, owner, path] = stmt.get();
-          if (typeof owner === "string" && typeof path === "string") found.push({ owner, path });
+          const [, ownerName, path] = stmt.get();
+          if (typeof ownerName !== "string" || typeof path !== "string") continue;
+          const list = owners.get(ownerName);
+          if (list) list.push({ owner: ownerName, path });
+          else owners.set(ownerName, [{ owner: ownerName, path }]);
         }
         stmt.reset();
-        known.set(name, found);
+        known.set(name, owners);
       }
-      return found;
+      return owners.get(owner) ?? NONE;
     },
   };
   return { index, free: () => stmt.free() };

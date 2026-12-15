@@ -6,7 +6,7 @@
 import type { Node as TreeNode } from "web-tree-sitter";
 import {
   MAX_CSHARP_DIRECTIVES_BYTES, MAX_CSHARP_NAMESPACE_BLOCKS, MAX_CSHARP_USING_CHARS, MAX_CSHARP_USING_SPAN, MAX_CSHARP_USINGS_PER_FILE,
-  MAX_CSHARP_CONTAINER_CHARS,
+  MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS,
 } from "../languages/csharpLimits";
 import { fileScopedOf, leafText, namespaceName, usingParts } from "../languages/csharpSyntax";
 import { csharpContainer, csharpUsingNodes } from "./qualifiedCalls";
@@ -14,6 +14,7 @@ import { nearestScope, type ScopeKind } from "./scopeIndex";
 import type { CsharpAliasEntry, CsharpDirectiveBlock, CsharpDirectives, CsharpGlobalFacts } from "./decoratorTypes";
 
 export const MORE_THAN_USINGS = `more than ${MAX_CSHARP_USINGS_PER_FILE} using directives`;
+export const NESTED_TOO_DEEP = "attribute site nested too deep";
 export const MORE_THAN_BLOCKS = `more than ${MAX_CSHARP_NAMESPACE_BLOCKS} namespace blocks`;
 /** The `notRead` word of a file whose `using static` (read back from an older cache) or syntax error hides directives from other files. */
 export const NOT_READ_USING_STATIC = "using static";
@@ -112,6 +113,17 @@ function fullNamespaceName(node: TreeNode): string {
   return [outer, own].filter(Boolean).join(".");
 }
 
+/** The block table, or null when a namespace is too long: nested names repeat their outer names in every block, so refuse before the JSON. */
+function blocksOf(ordered: readonly TreeNode[], blockOf: (node: TreeNode) => number): CsharpDirectiveBlock[] | null {
+  const blocks = [newBlock("", -1)];
+  for (const owner of ordered) {
+    const ns = fullNamespaceName(owner);
+    if (ns.length > MAX_CSHARP_CONTAINER_CHARS || ns.split(".").length > MAX_CSHARP_CONTAINER_SEGMENTS) return null;
+    blocks.push(newBlock(ns, blockOf(owner)));
+  }
+  return blocks;
+}
+
 /** Every directive, or the reason the first unreadable one gives. */
 function readDirectiveNodes(nodes: readonly TreeNode[]): Directive[] | string {
   const directives: Directive[] = [];
@@ -156,7 +168,8 @@ export function usingFacts(root: TreeNode, withBlocks: boolean, extern: readonly
     }
     return 0;
   };
-  const blocks = [newBlock("", -1), ...ordered.map((owner) => newBlock(fullNamespaceName(owner), blockOf(owner)))];
+  const blocks = blocksOf(ordered, blockOf);
+  if (blocks === null) return unreadFacts(NESTED_TOO_DEEP);
   for (const directive of directives) {
     const block = blocks[blockOf(directive.node)];
     if (directive.isStatic) {

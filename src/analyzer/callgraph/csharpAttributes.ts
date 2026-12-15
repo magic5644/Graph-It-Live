@@ -136,13 +136,14 @@ function siteOf(source: string, owner: TreeNode, specifier: string | null): Site
   if (target === "other") return { ...NO_SITE, scopeNode: owner };
   const name = declarationName(owner);
   const enclosing = nearestScope(owner, TYPE_KIND);
+  const enclosingName = enclosing?.childForFieldName("name");
   const member = owner.type === "accessor_declaration" ? owner.parent?.parent ?? owner : owner;
   const hasVisibility = target !== "parameter";
   const scopeOfMember = hasVisibility && member !== owner ? nearestScope(member, TYPE_KIND) : enclosing;
   return {
     target,
     declaration: name ? textOf(source, name) : null,
-    className: enclosing?.childForFieldName("name")?.text ?? null,
+    className: enclosingName ? textOf(source, enclosingName) : null,
     isStatic: modifiersOf(member).includes("static"),
     visibility: hasVisibility ? visibilityOf(member, scopeOfMember) : null,
     at: name ? name.startPosition : null,
