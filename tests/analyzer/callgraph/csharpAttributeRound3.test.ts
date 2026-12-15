@@ -1,3 +1,4 @@
+import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +16,7 @@ let harness: Harness;
 const open: CallGraphIndexer[] = [];
 beforeAll(async () => { harness = await createTreeSitterHarness("gil-csr3-"); });
 afterAll(async () => { open.forEach((i) => i.dispose()); await harness.dispose(); });
-const root = () => harness.root.replaceAll("\\", "/");
+const root = () => normalizePath(harness.root);
 const fileOf = (name: string) => `${root()}/${name}`;
 async function run(files: Record<string, string>) {
   const indexer = await indexed(harness, files);

@@ -1,3 +1,4 @@
+import { normalizePath } from "@/shared/path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { indexed, rowsOf, stateOf, type Harness } from "./csharpAttributeHarness";
@@ -8,7 +9,7 @@ const open: CallGraphIndexer[] = [];
 beforeAll(async () => { harness = await createTreeSitterHarness("gil-csid-"); });
 afterAll(async () => { open.forEach((i) => i.dispose()); await harness.dispose(); });
 
-const root = () => harness.root.replaceAll("\\", "/");
+const root = () => normalizePath(harness.root);
 async function run(files: Record<string, string>) {
   const indexer = await indexed(harness, files);
   open.push(indexer);
