@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, denylistTerms, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -204,6 +204,35 @@ describe('needsE2e', () => {
       'tests/vscode-e2e/suite/x.test.ts',
       'src/analyzer/SpiderBuilder.ts',
     ]);
+  });
+});
+
+describe('e2eSuiteGlob', () => {
+  it('scopes a hand-back that touched one suite to it and architectureView', () => {
+    expect(e2eSuiteGlob(['tests/vscode-e2e/suite/lmTools.test.ts'])).toBe('suite/@(lmTools|architectureView).test.js');
+  });
+
+  it('scopes several suites in one glob, without duplicates', () => {
+    expect(e2eSuiteGlob([
+      'tests/vscode-e2e/suite/lmTools.test.ts',
+      'tests/vscode-e2e/suite/architectureView.test.ts',
+      'tests/vscode-e2e/suite/call-graph.test.ts',
+    ])).toBe('suite/@(lmTools|architectureView|call-graph).test.js');
+  });
+
+  it('runs every suite when any other E2E-sensitive file is touched', () => {
+    for (const other of [
+      'src/extension/GraphProvider.ts',
+      'src/analyzer/Spider.ts',
+      'src/mcp/shared/fileWatcher.ts',
+      'tests/vscode-e2e/runTests.ts',
+      'tests/vscode-e2e/suite/index.ts',
+      'tests/vscode-e2e/suite/_helpers.ts',
+      'tests/vscode-e2e/suite/multiRoot.launch.ts',
+      'tests/vscode-e2e/suite/nested/x.test.ts',
+      'tests/vscode-e2e/suite/a{b}.test.ts',
+    ]) expect(e2eSuiteGlob(['tests/vscode-e2e/suite/lmTools.test.ts', other]), other).toBeNull();
+    expect(e2eSuiteGlob([])).toBeNull();
   });
 });
 

@@ -362,11 +362,26 @@ function checkBidi(base) {
   return { ok: lines.length === 0, detail: lines.length ? `raw bidirectional character (Sonar S6389; write it as an escape): ${lines.join(', ')}` : 'no raw bidirectional character' };
 }
 
+const SUITE_FILE = /^tests\/vscode-e2e\/suite\/([\w-]+)\.test\.ts$/;
+
+/**
+ * `E2E_SUITE_GLOB` for a hand-back that only touched suites: those suites plus the layout-sensitive
+ * architectureView one (testing.md). null = every suite: any other file (extension, Spider, watcher,
+ * runner, helper, separate-launch suite) can break any suite.
+ */
+export function e2eSuiteGlob(sensitive) {
+  const names = sensitive.map((file) => SUITE_FILE.exec(file)?.[1]);
+  if (names.length === 0 || names.includes(undefined)) return null;
+  return `suite/@(${[...new Set([...names, 'architectureView'])].join('|')}).test.js`;
+}
+
 /** The local VS Code E2E suites, for a hand-back: the Linux run needs a pushed commit. */
 function localE2e(sensitive) {
+  const suites = e2eSuiteGlob(sensitive);
+  const scope = suites ? `scoped to ${suites}` : 'every suite';
   try {
-    tool('npm', ['run', 'test:vscode'], { stdio: ['ignore', 'ignore', 'pipe'] });
-    return { ok: true, detail: `local VS Code E2E suites green (${sensitive.length} file-event/E2E file(s) touched)` };
+    tool('npm', ['run', 'test:vscode'], { stdio: ['ignore', 'ignore', 'pipe'], env: suites ? { ...process.env, E2E_SUITE_GLOB: suites } : process.env });
+    return { ok: true, detail: `local VS Code E2E suites green, ${scope} (${sensitive.length} file-event/E2E file(s) touched)` };
   } catch (error) {
     return { ok: false, detail: `local VS Code E2E suites failed: ${String(error.stderr ?? error.message).split('\n').filter(Boolean).slice(-3).join(' | ')}` };
   }
