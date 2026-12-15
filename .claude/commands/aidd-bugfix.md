@@ -41,6 +41,7 @@ No design phase: the scope is already defined. Follow `.claude/rules/agent-workf
 6. In parallel:
    - **sophie-code-reviewer**: diff only; vscode imports, `normalizePath`, callbacks, edge cases, user contract. **theo-code-review-devil** if doubtful.
    - **nathan-security-analyst**: diff only; untrusted input (MCP payload, CLI args, webview messages): Zod, limits, paths (CWE-22, null bytes, workspace escape); no project data or absolute paths in logs or errors. **adrien-security-devil** if a BLOCK is disputed.
+   - A BLOCK is `round <id> review --by <blockers>`: only they re-review, on the delta (`.claude/rules/agent-workflow.md` § State and Resume).
    - BLOCK → step 3 with a fresh agent (one correction round).
 7. `npm run build`, lint, typecheck, then `npm run aidd:prepush -- --report .claude/aidd-state/<id>/prepush.json` on the commit to push, E2E included: file-event or E2E code needs a green `e2e-os.yml` run on Linux for that commit (the script prints the push and run commands). `done <id> pr --artifact prepush=<report>` refuses anything else. Then `git push -u origin <branch> && gh pr create --milestone <current milestone>` in one call; wait for CI green and SonarCloud 0 new issues (at most two fix pushes, then stop and report).
 8. **Light GATE-6**: the human confirms the bug is fixed; then `gh pr merge --rebase --delete-branch`.

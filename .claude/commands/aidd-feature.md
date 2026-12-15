@@ -41,8 +41,8 @@ The main conversation orchestrates and holds the gates. Every agent call follows
    - `graph-it review-pr --base main --format toon` (breaking changes, impact, missing test candidates)
    - `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit.
    - Any BLOCK → back to step 8 with a fresh agent (one correction round).
-10. **hugo-qa-engineer**: coverage and edge cases. BLOCK → step 8.
-11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (against the bounds set in the spec) (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round). After three code rounds on this story, stop and ask the human.
+10. **hugo-qa-engineer**: coverage and edge cases (after a review round: targeted tests of the delta's files). BLOCK → step 8.
+11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (against the bounds set in the spec) (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round), recorded with `round <id> review --by <blockers>`: only they re-review, on the delta (`.claude/rules/agent-workflow.md` § State and Resume). After three code rounds on this story, stop and ask the human.
 12. Package: `npm run package && npm run package:verify` (no agent; 0 `.map`, WASM and query assets, size below 20 MB). **alex-devops-engineer** only when dependencies, scripts, `esbuild.js`, `.vscodeignore` or a workflow changed; dependencies changed → **sam-dependency-auditor** first.
 13. **leo-documentation-writer** if a public API, CLI command, MCP tool, setting or VS Code command changed.
 
