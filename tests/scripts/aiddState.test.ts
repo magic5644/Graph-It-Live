@@ -277,10 +277,22 @@ describe('delta re-review (round --by)', () => {
     expect(message('rereview-sophie=sophie-ok.txt')).toContain('needs the re-review of nathan');
     expect(message('rereview-sophie=stale.txt', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
     expect(message('rereview-sophie=nodiff.txt', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
-    expect(message('rereview-sophie=skipped.txt', 'rereview-nathan=nathan-ok.txt')).toContain('does not answer the BLOCK at src/a.ts:10');
+    expect(message('rereview-sophie=skipped.txt', 'rereview-nathan=nathan-ok.txt')).toContain('does not answer the BLOCK at src/a.ts:10: answer each with its own "path:line"');
     expect(message('rereview-sophie=still.txt', 'rereview-nathan=nathan-ok.txt')).toContain('still blocks at src/c.ts:2');
     expect(message('rereview-sophie=missing.json', 'rereview-nathan=nathan-ok.txt')).toContain('must start with "DIFF:');
     expect(rcli('status', 'f').done).not.toContain('review');
+  });
+
+  it('refuses a re-review while HEAD is still the reviewed commit', () => {
+    blockReview();
+    head.value = BASE;
+    expect(message('rereview-sophie=sophie-ok.txt', 'rereview-nathan=nathan-ok.txt')).toContain('commit the fix before the re-review');
+  });
+
+  it('a tier change drops the pending re-review', () => {
+    blockReview();
+    rcli('retier', 'f', 'quick-win');
+    expect(rcli('status', 'f').rerun).toBeNull();
   });
 
   it('a round without --by on the same step drops the rerun; a round on another step keeps it', () => {
@@ -321,7 +333,7 @@ describe('acceptance (tests first)', () => {
   const ROOT_DIR = path.join(tmpdir(), 'repo');
   const hashes: Record<string, string | null> = {};
   const file = (name: string, tests: { fullName: string; status: string }[]) => ({ name: path.join(ROOT_DIR, name), status: 'failed', assertionResults: tests });
-  const red = (...files: unknown[]) => JSON.stringify({ numTotalTests: 1, testResults: files });
+  const red = (...files: unknown[]) => JSON.stringify({ numTotalTests: 1, startTime: 100, testResults: files });
   const reportsA: Record<string, string> = {
     'red.json': red(file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }, { fullName: 'a > refuses y', status: 'failed' }])),
     'half.json': red(file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }, { fullName: 'a > refuses y', status: 'passed' }])),
@@ -329,9 +341,14 @@ describe('acceptance (tests first)', () => {
     'empty.json': red(),
     'bad.json': '{',
     'why.md': 'the spec named the wrong export',
+    'blank.md': '  \n',
+    'stale.json': JSON.stringify({ startTime: 10, testResults: [file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }])] }),
   };
-  const arepo = { ...repo, root: ROOT_DIR, hashFile: (name: string) => (name in hashes ? hashes[name] : 'h0') };
-  const acli = (...args: string[]) => run(args, (f) => reportsA[f] ?? readText(f), arepo);
+  const arepo = { ...repo, root: ROOT_DIR, hashFile: (name: string) => (name in hashes ? hashes[name] : 'h0'), mtime: () => 50 };
+  const acli = (...args: string[]) => run(args, (f) => {
+    if (f === 'nofile.md') throw new Error('ENOENT');
+    return reportsA[f] ?? readText(f);
+  }, arepo);
   const toAcceptance = () => {
     acli('start', 'f', 'feature');
     advanceTo('f', 'acceptance');
@@ -363,6 +380,7 @@ describe('acceptance (tests first)', () => {
     expect(message('empty.json')).toContain('holds no test');
     expect(message('broken.json')).toContain('tests/a.test.ts ran no test (compile or import error)');
     expect(message('half.json')).toContain('1 test(s) already pass or skip (a > refuses y)');
+    expect(message('stale.json')).toContain('is older than tests/a.test.ts');
     expect(acli('done', 'f', 'acceptance', '--artifact', 'red=red.json').next).toBe('implement');
     expect(load('f').acceptance).toEqual({ 'tests/a.test.ts': 'h0' });
   });
@@ -374,6 +392,8 @@ describe('acceptance (tests first)', () => {
     expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json')).message).toContain('Acceptance tests changed since "acceptance": tests/a.test.ts');
     hashes['tests/a.test.ts'] = null;
     expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json')).message).toContain('--artifact deviation=<file>');
+    expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json', '--artifact', 'deviation=blank.md')).message).toContain('a non-empty file');
+    expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json', '--artifact', 'deviation=nofile.md')).message).toContain('a non-empty file');
     expect(acli('done', 'f', 'implement', '--artifact', 'handback=handback.json', '--artifact', 'deviation=why.md').done).toContain('implement');
   });
 
@@ -447,6 +467,8 @@ describe('defer', () => {
     'touched-file coverage 70%',
     'regression against main on corpus A',
     'Régression sur le corpus A',
+    'XSS in the SVG label',
+    'listener leak on reload',
   ])('refuses to defer "%s" (exit 3)', (reason) => {
     cli('start', 'f', 'feature');
     const error = errorOf(() => cli('defer', 'f', '--issue', '1', '--reason', reason));
