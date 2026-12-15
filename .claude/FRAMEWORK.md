@@ -48,7 +48,7 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 
 Manual-only commands (`disable-model-invocation`, heavy or with side effects): `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-plan-mvp`, `/aidd-onboard`, `/aidd-sprint-end`. Claude may suggest them but never starts them itself.
 
-Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (layers and architecture, Review Gate, coverage, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
+Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (layers and architecture, private names, Review Gate, coverage, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
 
 ## Gates
 
@@ -105,7 +105,7 @@ Read-only agents (Hugo, Sophie, Théo, Diego, the devils) keep Bash to run tests
 
 ## Memory
 
-Each agent's memory is `.claude/agent-memory/<agent-name>/MEMORY.md`.
+Each agent's memory is `.claude/agent-memory/<agent-name>/MEMORY.md` (local); shared knowledge is versioned in `.claude/knowledge/` (`method.md` project-agnostic, `project.md` Graph-It-Live). Scopes and promotion: `.claude/rules/agent-workflow.md` § Agent Memory Scope.
 
 - Write-capable agents use `memory: project`: the file loads automatically and the agent updates it.
 - Read-only agents read the file and return a `MEMORY:` block; the main conversation appends it.

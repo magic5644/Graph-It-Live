@@ -39,7 +39,7 @@ You challenge Julie's stories and Paul's specs: gaps, contradictions with existi
 
 ## Memory
 
-Read `.claude/agent-memory/julien-spec-devil/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/knowledge/method.md` and `.claude/knowledge/project.md` at start. Read `.claude/agent-memory/julien-spec-devil/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
 
 ## Output
 

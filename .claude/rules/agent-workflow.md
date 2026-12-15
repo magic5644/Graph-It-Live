@@ -79,6 +79,14 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 ## Agent Memory Scope
 
+Three scopes, from private to shared:
+
+- Agent memory, `.claude/agent-memory/<agent>/` (local, git-ignored): working notes of one agent on this checkout. The only place a private corpus, customer or codebase may be named.
+- Project knowledge, `.claude/knowledge/project.md` (versioned, public): Graph-It-Live facts and traps (a file, class, grammar quirk, CLI or MCP contract) that more than one agent needs.
+- Method knowledge, `.claude/knowledge/method.md` (versioned, public, project-agnostic): spec, review and security pitfalls that hold in any codebase, so the harness carries them to another repository unchanged.
+- paul-spec-writer, julien-spec-devil and nathan-security-analyst read both knowledge files at start; a handoff to another agent cites the relevant section instead of copying it.
+- A trap seen twice leaves memory: a test, lint rule or script when it can be checked, otherwise a knowledge bullet (method if it names nothing of this project, project otherwise), rewritten without private names, issue numbers or dates. `npm run aidd:prepush` refuses a changed file or commit message holding a name of the local `.claude/private-denylist.txt`.
+
 - Each agent uses only `.claude/agent-memory/<agent-name>/MEMORY.md`, not sprint or history files. Write-capable agents load it through `memory: project`; read-only agents read it and return a `MEMORY:` block that the main conversation appends as soon as the agent hands back, never batched for the end: a context summary or a pause loses blocks held back. Before a pause or a session end, check every agent of the session has its block.
 - At task end, add 3–6 factual bullets: durable decision, verified pattern, or recurring trap. Never activity logs. Keep each file under 150 lines.
 - marc-orchestrator stores gate decisions and arbitration only, not every micro-decision.

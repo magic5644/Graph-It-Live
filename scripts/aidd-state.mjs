@@ -142,7 +142,7 @@ const stopRunning = (state, step) => {
 // checks (after implementation) and pr (the commit pushed) pass only on a green scripts/aidd-prepush.mjs report for HEAD.
 export const PREPUSH_STEPS = new Set(['checks', 'pr']);
 // Every check of scripts/aidd-prepush.mjs: a report missing one (a --only run) cannot complete a step.
-export const PREPUSH_CHECKS = ['layers', 'review', 'coverage', 'sonar', 'windows', 'bidi', 'e2e'];
+export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'coverage', 'sonar', 'windows', 'bidi', 'e2e'];
 
 export function verifyPrepush(state, step, artifacts, readText, head) {
   const file = artifacts.prepush;

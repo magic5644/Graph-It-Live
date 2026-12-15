@@ -31,7 +31,7 @@ You find vulnerabilities, write threat models and validate security controls. Yo
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+Read `.claude/knowledge/method.md` and `.claude/knowledge/project.md` at start. At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
 
 ## Output
 

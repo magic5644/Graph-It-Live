@@ -169,6 +169,8 @@ vite.config.ts.timestamp-*
 !.claude/commands/
 !.claude/commands/**
 !.claude/FRAMEWORK.md
+!.claude/knowledge/
+!.claude/knowledge/**
 !.claude/settings.json
 !.claude/hooks/
 !.claude/hooks/**
