@@ -22,12 +22,11 @@ Scripts already check layer isolation (vscode imports), architecture rules, touc
    - Windows paths (`\`, drive letter) when the change touches paths/Sets/Maps (CI runs Linux, macOS, Windows)
    - Persistent state: stale or empty cache/index read as valid, ordering/concurrency (re-index during query)
    - For each case cite the covering test (`file:line`) or BLOCK with the missing case
-4. **User contract**: for any change to a CLI command or option, MCP tool, or VS Code command, setting or view, apply `.claude/rules/user-contract.md`. Run the changed surface black-box, including unknown option, invalid value and missing target, and open visual outputs. BLOCK when the PR has no *User-facing check* evidence, or when a flag, format or parameter is ignored, a missing target succeeds, or an error is raw.
-5. **Scale check**: for a command that analyzes a workspace, the evidence includes cold and warm times on a large repository (a warm run that redoes all the work is a defect), a run on a fresh clone without generated or build outputs (an import that resolves to no file must be reported, never silently change counts), and visual outputs opened with ≥ 50 units (every node labelled, colour never the only key). Unit and file names must match across text, JSON, SVG, HTML, MCP and VS Code.
-6. **`normalizePath()`** before `Set`/`Map` with paths → BLOCK
-7. **React callbacks** outside deps → BLOCK
-8. **Zod schemas** on new MCP tools → BLOCK
-9. Readability: TypeScript strict, no `any`, naming; inline comment only where the why is not obvious
+4. **User contract and scale**: apply `.claude/rules/user-contract.md` to any changed CLI command or option, MCP tool, or VS Code command, setting or view: black-box run with failure cases, visual outputs opened, cold/warm and fresh-clone evidence for workspace analyses → BLOCK on missing evidence or a broken contract.
+5. **`normalizePath()`** before `Set`/`Map` with paths → BLOCK
+6. **React callbacks** outside deps → BLOCK
+7. **Zod schemas** on new MCP tools → BLOCK
+8. Readability: TypeScript strict, no `any`, naming; inline comment only where the why is not obvious
 
 ## Rules
 

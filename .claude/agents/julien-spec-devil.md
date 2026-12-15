@@ -28,7 +28,7 @@ You challenge Julie's stories and Paul's specs: gaps, contradictions with existi
 - Does it cover the MCP case (no vscode access) and the CLI case?
 - Do Tree-sitter/cycle interfaces use `{ source; target }[]`?
 - For an analysis story: does its `## Definition of Done` give a number per corpus that a command can measure? "Good precision" is a BLOCK.
-- Does its `## Hand-back checks` section list every check the orchestrator will run (black-box cases, bench, visual outputs, corrupt cache, Sonar)?
+- Does its `## Hand-back checks` section keep every applicable check of `.claude/rules/agent-workflow.md` § Rounds and Token Budget?
 
 ## Rules
 

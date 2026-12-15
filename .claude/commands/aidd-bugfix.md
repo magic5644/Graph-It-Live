@@ -36,10 +36,10 @@ No design phase: the scope is already defined. Follow `.claude/rules/agent-workf
    - Critical rules still apply (no vscode in analyzer/MCP, `normalizePath`, etc.).
    - Windows cases when the fix touches paths/Sets/Maps.
    - Black-box failure cases when the bug is user-facing.
-4. `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (layer isolation and `check-architecture`, Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit. BLOCK → step 3 without an agent (one correction round).
+4. `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (every check of `scripts/aidd-prepush.mjs`, printed as it runs); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit. BLOCK → step 3 without an agent (one correction round).
 5. **hugo-qa-engineer**: the reproducing test exists and passes; touched file ≥ 80%. BLOCK → step 3 (one correction round).
 6. In parallel:
-   - **sophie-code-reviewer**: diff only; pre-push report, `normalizePath`, callbacks, edge cases, output correctness, user contract. **theo-code-review-devil** only when the diff changes output or classification logic (what an analysis reports or omits, risk or verdict computation, formatters), or when the verdict is doubtful.
+   - **sophie-code-reviewer**: diff only; pre-push report, `normalizePath`, callbacks, edge cases, output correctness, user contract. **theo-code-review-devil** when output or classification logic changes, or when the verdict is doubtful.
    - **nathan-security-analyst**: diff only; untrusted input (MCP payload, CLI args, webview messages): Zod, limits, paths (CWE-22, null bytes, workspace escape); no project data or absolute paths in logs or errors. **adrien-security-devil** if a BLOCK is disputed.
    - A BLOCK is `round <id> review --by <blockers>`: only they re-review, on the delta (`.claude/rules/agent-workflow.md` § State and Resume).
    - BLOCK → step 3 with a fresh agent (one correction round).
