@@ -248,8 +248,9 @@ A filter or scope matching nothing exits 1 naming the closest names or paths.
 C# (.cs files): every attribute is listed, on any target (class, method, property, field,
 event, parameter, return, assembly, module), with its arguments (named ones as name = value)
 and resolvedType, the full type name when the workspace proves it. Authorize and
-AuthorizeAttribute are one name. Identity is the workspace's, not a project's: a type found
-only through a global using is "global", and the reason says project scope not checked.
+AuthorizeAttribute are one name. Identity is the workspace's, not a project's: a workspace
+type from another file is "imported" and its reason says project scope not checked; a type
+found only through a global using (a framework type) is "global", with no resolvedType.
 Check mode does not read C# yet: --require on a scope holding .cs files exits 1; narrow
 --scope to TS/JS files.
 
