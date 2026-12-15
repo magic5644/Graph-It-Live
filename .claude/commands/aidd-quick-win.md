@@ -35,7 +35,7 @@ Follow `.claude/rules/agent-workflow.md` (five-line handoff, fresh agent per rou
 1. Branch from up-to-date `main` (`feat/`, `fix/`, `docs/` or `chore/`); never commit on `main`. Record it: `done <id> branch --artifact branch=<name>` (the merge hook checks it).
 2. **paul-spec-writer**: one paragraph plus a TypeScript interface if needed, with hand-back checks.
 3. **julien-spec-devil**: contradictions only.
-4. Developer of the layer (lucas / emma / marco / kevin): implementation with tests; black-box failure cases for user-facing changes.
+4. Developer of the layer (lucas / emma / marco / kevin): implementation with tests; black-box failure cases for user-facing changes. Hand-back: `npm run aidd:prepush -- --handback --report .claude/aidd-state/<id>/handback.json` green on the tree handed back; `done <id> implement --artifact handback=<report>` refuses anything else.
 5. `bash scripts/aidd-gate-check.sh`, `graph-it check-architecture`; `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit.
 6. **hugo-qa-engineer**: targeted tests and edge cases.
 7. **sophie-code-reviewer**: diff review (critical checklist, user contract). **theo-code-review-devil** only if the verdict is doubtful. **nathan-security-analyst** if the change touches untrusted input (CLI args, MCP payload, webview messages, paths).

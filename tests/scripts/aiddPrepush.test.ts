@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, handPosixRootLines, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('gateThreshold', () => {
   it('reads fail-on-risk from the workflow, quoted or not', () => {
@@ -89,6 +89,29 @@ describe('windowsIllegalLines', () => {
   });
 });
 
+describe('handPosixRootLines', () => {
+  const bs = '\\\\';
+  const diff = [
+    '+++ b/tests/a.test.ts',
+    '@@ -0,0 +1,6 @@',
+    `+const root = () => harness.root.replaceAll("${bs}", "/");`,
+    `+const rel = path.relative(tmpDir, file).replaceAll("${bs}", "/");`,
+    `+expect(html).not.toContain(root.replaceAll('${bs}', '/'));`,
+    `+const dir = tmpDir().replaceAll('${bs}', '/');`,
+    '+const ok = normalizePath(harness.root);',
+    `+const marked = tmpRoot.replaceAll("${bs}", "/"); // windows-ok`,
+  ].join('\n');
+
+  it('names added lines that make a root or temp folder posix by hand, except a leak check or a windows-ok line', () => {
+    expect(handPosixRootLines(diff)).toEqual(['tests/a.test.ts:1', 'tests/a.test.ts:4']);
+  });
+
+  it('ignores removed lines and relative paths', () => {
+    expect(handPosixRootLines(`+++ b/t.ts\n@@ -1 +0,0 @@\n-const r = harness.root.replaceAll("${bs}", "/");`)).toEqual([]);
+    expect(handPosixRootLines('')).toEqual([]);
+  });
+});
+
 describe('addedLines and newIssues', () => {
   const diff = ['+++ b/src/a.ts', '@@ -3,2 +3,0 @@', '-old', '-old', '@@ -9 +7,2 @@', '+one', '+two', '+++ b/src/b.ts', '@@ -0,0 +1 @@', '+first'].join('\n');
 
@@ -143,14 +166,16 @@ describe('needsE2e', () => {
 
 describe('parseOptions', () => {
   it('reads base, report, only and skips', () => {
-    expect(parseOptions(['--only', 'sonar,review', '--skip', 'e2e=later'])).toEqual({ base: 'origin/main', report: undefined, only: ['sonar', 'review'], skips: { e2e: 'later' } });
+    expect(parseOptions(['--only', 'sonar,review', '--skip', 'e2e=later'])).toEqual({ base: 'origin/main', report: undefined, only: ['sonar', 'review'], handback: false, skips: { e2e: 'later' } });
     expect(parseOptions(['--base', 'main', '--report', 'r.json'])).toMatchObject({ base: 'main', report: 'r.json', only: undefined, skips: {} });
+    expect(parseOptions(['--handback', '--report', 'h.json'])).toMatchObject({ handback: true, report: 'h.json', only: undefined });
   });
 
   it('refuses an unknown check, a partial report and a skip without reason', () => {
     expect(() => parseOptions(['--only', 'sonr'])).toThrow('unknown check sonr');
     expect(() => parseOptions(['--only', 'sonar', '--report', 'r.json'])).toThrow('drop --report');
     expect(() => parseOptions(['--skip', 'e2e'])).toThrow('--skip e2e needs a reason');
+    expect(() => parseOptions(['--handback', '--only', 'sonar'])).toThrow('drop --only');
     expect(() => parseOptions(['--only'])).toThrow('--only needs a check list');
     expect(() => parseOptions(['--only', ''])).toThrow('--only needs a check list');
   });

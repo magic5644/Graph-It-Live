@@ -31,7 +31,7 @@ No design phase: the scope is already defined. Follow `.claude/rules/agent-workf
    - Find every caller of the faulty function (`graph-it path-in`, `graph-it trace`); fix the root cause once in shared code.
    - Identify the layer (analyzer / extension / CLI / MCP / webview). Systemic → `/aidd-feature` (one tier change).
 2. Branch `fix/<issue>-<slug>` from up-to-date `main`. Record it: `done <id> branch --artifact branch=<name>` (the merge hook checks it).
-3. **Fix + test** by the developer of the layer: lucas (`src/analyzer/`), emma (`src/webview/`), marco (`src/mcp/`), kevin (`src/extension/`, `src/cli/`).
+3. **Fix + test** by the developer of the layer: lucas (`src/analyzer/`), emma (`src/webview/`), marco (`src/mcp/`), kevin (`src/extension/`, `src/cli/`). Hand-back: `npm run aidd:prepush -- --handback --report .claude/aidd-state/<id>/handback.json` green on the tree handed back; `done <id> implement --artifact handback=<report>` refuses anything else.
    - The test reproducing the bug ships with the fix.
    - Critical rules still apply (no vscode in analyzer/MCP, `normalizePath`, etc.).
    - Windows cases when the fix touches paths/Sets/Maps.

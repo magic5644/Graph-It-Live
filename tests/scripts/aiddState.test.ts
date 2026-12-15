@@ -3,6 +3,7 @@
  * tier changes, human gates, handoffs and crash-safe resume.
  */
 
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,8 +16,11 @@ import {
   createState,
   nextStep,
   rewindTarget,
+  isDesignRound,
   run,
+  sonarFindings,
   summary,
+  worktreeTree,
 } from '../../scripts/aidd-state.mjs';
 
 const HANDOFF = [
@@ -31,8 +35,11 @@ let dir: string;
 const HEAD = 'a'.repeat(40);
 const ALL_GREEN = { review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'before push' } };
 const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
-const repo = { head: () => HEAD, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1) };
-const reports: Record<string, string> = { 'green.json': GREEN };
+const TREE = 'b'.repeat(40);
+const sonar = { findings: [] as string[] };
+const repo = { head: () => HEAD, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, sonarFindings: () => sonar.findings };
+const HANDBACK = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: ALL_GREEN });
+const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK };
 const readText = (file: string) => reports[file] ?? HANDOFF;
 const cli = (...args: string[]) => run(args, readText, repo);
 const errorOf = (fn: () => unknown): AiddError => {
@@ -47,11 +54,13 @@ const advanceTo = (id: string, step: string) => {
   for (let next = cli('status', id).next; next !== step; next = cli('status', id).next) {
     if (next.startsWith('GATE-')) cli('gate', id, next, 'approve');
     else if (['checks', 'pr'].includes(next)) cli('done', id, next, '--artifact', 'prepush=green.json');
+    else if (next === 'implement' && cli('status', id).tier !== 'optimize') cli('done', id, next, '--artifact', 'handback=handback.json');
     else cli('done', id, next);
   }
 };
 
 beforeEach(() => {
+  sonar.findings = [];
   dir = mkdtempSync(path.join(tmpdir(), 'aidd-state-'));
   process.env.AIDD_STATE_DIR = dir;
 });
@@ -145,6 +154,34 @@ describe('loop bounds', () => {
     const total = errorOf(() => cli('round', 'f', 'checks'));
     expect(total.code).toBe(3);
     expect(total.message).toContain(`limit ${LIMITS.total}`);
+  });
+
+  it('counts spec rounds apart from code rounds, so spec work leaves the code its three rounds', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'spec-review');
+    cli('round', 'f', 'spec-review');
+    advanceTo('f', 'spec-review');
+    cli('round', 'f', 'spec-review');
+    advanceTo('f', 'GATE-5');
+    cli('gate', 'f', 'GATE-5', 'reject');
+    const status = cli('status', 'f');
+    expect([status.designRounds, status.totalRounds]).toEqual([`3/${LIMITS.design}`, `0/${LIMITS.total}`]);
+    advanceTo('f', 'GATE-5');
+    const design = errorOf(() => cli('gate', 'f', 'GATE-5', 'reject'));
+    expect(design.code).toBe(3);
+    expect(design.message).toContain(`design correction rounds already used on f (limit ${LIMITS.design})`);
+    cli('gate', 'f', 'GATE-5', 'approve');
+    for (const step of ['checks', 'qa', 'review']) {
+      advanceTo('f', step);
+      cli('round', 'f', step);
+    }
+    expect(cli('status', 'f').totalRounds).toBe(`3/${LIMITS.total}`);
+  });
+
+  it('classifies rounds before implement as design, and every round of a tier without implement as design', () => {
+    expect(['spec-review', 'GATE-5', 'checks', 'review', 'ci'].map((step) => isDesignRound('feature', step))).toEqual([true, true, false, false, false]);
+    expect(isDesignRound('epic', 'design-review')).toBe(true);
+    expect(isDesignRound('bug-hunt', 'investigate')).toBe(false);
   });
 
   it('keeps the bound event on disk even though the command failed', () => {
@@ -317,7 +354,7 @@ describe('one-line output of a change', () => {
   it('prints the next step, the gate and the step to redo', () => {
     cli('start', 'f', 'feature');
     advanceTo('f', 'GATE-5');
-    expect(briefLine('done', cli('status', 'f'))).toBe(`f [feature] done ok; next: GATE-5 (human gate); rounds 0/${LIMITS.total}, CI fixes 0/2`);
+    expect(briefLine('done', cli('status', 'f'))).toBe(`f [feature] done ok; next: GATE-5 (human gate); design rounds 0/${LIMITS.design}, code rounds 0/${LIMITS.total}, CI fixes 0/2`);
     advanceTo('f', 'review');
     expect(briefLine('round', cli('round', 'f', 'review'))).toContain('round ok; redo from implement; next: implement');
     expect(briefLine('close', cli('close', 'f', '--reason', 'x'))).toContain('next: closed');
@@ -333,7 +370,7 @@ describe('resume after a stop or crash', () => {
     expect(resumed.next).toBe('implement');
     expect(resumed.interrupted).toContain('lucas-analyzer-developer');
     expect(cli('status')).toEqual([expect.objectContaining({ id: 'f', next: 'implement', interrupted: true })]);
-    expect(cli('done', 'f', 'implement').interrupted).toBeNull();
+    expect(cli('done', 'f', 'implement', '--artifact', 'handback=handback.json').interrupted).toBeNull();
   });
 
   it('refuses to start an item twice and points to status', () => {
@@ -407,6 +444,63 @@ describe('pre-push report and CI commits', () => {
     expect(errorOf(() => cli('done', 'c', 'pr')).message).toContain('"pr" needs the pre-push report');
     expect(cli('done', 'c', 'pr', '--artifact', 'prepush=green.json').artifacts.prHead).toBe(HEAD);
     expect(cli('done', 'c', 'ci').ciCommits).toBe(4);
+  });
+
+  it('refuses implement without a green hand-back report for the working tree as it is now', () => {
+    cli('start', 'h', 'feature');
+    advanceTo('h', 'implement');
+    expect(errorOf(() => cli('done', 'h', 'implement')).message).toContain('--handback --report');
+    reports['edited.json'] = JSON.stringify({ head: HEAD, tree: 'c'.repeat(40), ok: true, checks: ALL_GREEN });
+    expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=edited.json')).message).toContain('edited since');
+    reports['red.json'] = JSON.stringify({ head: HEAD, tree: TREE, ok: false, checks: { ...ALL_GREEN, coverage: { ok: false } } });
+    expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=red.json')).message).toContain('failed checks: coverage');
+    reports['part.json'] = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: { sonar: { ok: true } } });
+    expect(errorOf(() => cli('done', 'h', 'implement', '--artifact', 'handback=part.json')).message).toContain('misses checks: review');
+    expect(cli('done', 'h', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
+  });
+
+  it('needs no hand-back report where the tier has no checks step (optimize)', () => {
+    cli('start', 'o', 'optimize');
+    advanceTo('o', 'implement');
+    expect(cli('done', 'o', 'implement').next).toBe('measure');
+  });
+
+  it('refuses ci while SonarCloud reports issues or a failed gate on the PR', () => {
+    cli('start', 's', 'quick-win');
+    advanceTo('s', 'ci');
+    sonar.findings = ['src/a.ts:3 typescript:S6606 Prefer using nullish coalescing'];
+    const error = errorOf(() => cli('done', 's', 'ci'));
+    expect(error.message).toContain('S6606');
+    expect(cli('status', 's').next).toBe('ci');
+    sonar.findings = [];
+    expect(cli('done', 's', 'ci').next).toBe('GATE-6');
+  });
+
+  it('fingerprints the working tree (edits and untracked files) without touching the real index', () => {
+    const repoDir = mkdtempSync(path.join(tmpdir(), 'aidd-tree-'));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repoDir, encoding: 'utf8' }).trim();
+    try {
+      git('init', '-q');
+      writeFileSync(path.join(repoDir, 'a.txt'), 'one');
+      git('add', 'a.txt');
+      git('commit', '-qm', 'init');
+      const clean = worktreeTree(repoDir);
+      expect(clean).toBe(git('rev-parse', 'HEAD^{tree}'));
+      writeFileSync(path.join(repoDir, 'b.txt'), 'new');
+      const untracked = worktreeTree(repoDir);
+      writeFileSync(path.join(repoDir, 'a.txt'), 'two');
+      expect(new Set([clean, untracked, worktreeTree(repoDir)]).size).toBe(3);
+      expect(git('status', '--porcelain')).toBe('M a.txt\n?? b.txt');
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
+
+  it('formats SonarCloud issues one line each, with the failed gate first', () => {
+    const issue = { component: 'org_project:src/a.ts', line: 3, rule: 'typescript:S6606', message: 'Prefer ??' };
+    expect(sonarFindings([issue], 'OK')).toEqual(['src/a.ts:3 typescript:S6606 Prefer ??']);
+    expect(sonarFindings([{ ...issue, line: undefined }], 'ERROR')).toEqual(['quality gate ERROR', 'src/a.ts:? typescript:S6606 Prefer ??']);
+    expect(sonarFindings([], 'OK')).toEqual([]);
   });
 
   it('leaves ciCommits null when the PR head was never recorded', () => {
