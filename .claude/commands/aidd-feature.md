@@ -35,22 +35,22 @@ The main conversation orchestrates and holds the gates. Every agent call follows
 ## Implementation (after GATE-5)
 
 7. Create the branch from up-to-date `main` (`feat/<issue>-<slug>`); never commit on `main`. Record it: `done <id> branch --artifact branch=<name>` (the merge hook checks it).
-8. Developers by layer, in parallel when independent: **lucas-analyzer-developer** (`src/analyzer/`), **emma-webview-developer** (`src/webview/`), **marco-mcp-developer** (`src/mcp/`), **kevin-extension-cli-developer** (`src/extension/`, `src/cli/`). The first handoff lists every check they must pass before handing back: tests with the code, black-box failure cases (`.claude/rules/user-contract.md`), A/B bench `scripts/bench-e2e.mjs` on each touched language corpus, visual outputs at ≥ 50 units, corrupt/truncated cache input, `npm run aidd:prepush -- --only review,coverage,sonar,windows,bidi` all green, and for a language with a QA corpus a fresh clone of each corpus with the expected file count written in the handoff.
+8. Developers by layer, in parallel when independent: **lucas-analyzer-developer** (`src/analyzer/`), **emma-webview-developer** (`src/webview/`), **marco-mcp-developer** (`src/mcp/`), **kevin-extension-cli-developer** (`src/extension/`, `src/cli/`). The first handoff lists every check they must pass before handing back: tests with the code, black-box failure cases (`.claude/rules/user-contract.md`), A/B bench `scripts/bench-e2e.mjs` on each touched language corpus, visual outputs at ≥ 50 units, corrupt/truncated cache input, a cheap complexity probe for each new loop over input (one key repeated many times, deep nesting, and a work count or time ratio when the input doubles: at most ~2x; 886, 896, 898, 913, 919 and 924 escaped spec review on exactly this), and `npm run aidd:prepush -- --handback --report .claude/aidd-state/<id>/handback.json` green on the tree handed back (E2E as local VS Code suites when file-event or E2E code changed); `done <id> implement --artifact handback=<report>` refuses anything else, and for a language with a QA corpus a fresh clone of each corpus with the expected file count written in the handoff.
 9. Deterministic checks (no agent):
    - `bash scripts/aidd-gate-check.sh` and `graph-it check-architecture` (0 violations, 0 unmatched)
    - `graph-it review-pr --base main --format toon` (breaking changes, impact, missing test candidates)
    - `npm run build`, then `npm run aidd:prepush -- --skip e2e=runs-before-the-push --report .claude/aidd-state/<id>/prepush.json` (Review Gate risk vs `fail-on-risk`, touched-file coverage ≥ 80%, Sonar on every changed file including tests with a control file, Windows-illegal test file names); `done <id> checks --artifact prepush=<report>` refuses a failed report or one for another commit.
    - Any BLOCK → back to step 8 with a fresh agent (one correction round).
 10. **hugo-qa-engineer**: coverage and edge cases. BLOCK → step 8.
-11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (against the bounds set in the spec) (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round). After three rounds on this story, stop and ask the human.
-12. **alex-devops-engineer**: package and CI check. If `package.json`/`package-lock.json` changed → **sam-dependency-auditor** first.
+11. In parallel: **sophie-code-reviewer**, then **theo-code-review-devil**; **nathan-security-analyst** on the diff (against the bounds set in the spec) (+ **adrien-security-devil** if a BLOCK is disputed). BLOCK → step 8 (one correction round). After three code rounds on this story, stop and ask the human.
+12. Package: `npm run package && npm run package:verify` (no agent; 0 `.map`, WASM and query assets, size below 20 MB). **alex-devops-engineer** only when dependencies, scripts, `esbuild.js`, `.vscodeignore` or a workflow changed; dependencies changed → **sam-dependency-auditor** first.
 13. **leo-documentation-writer** if a public API, CLI command, MCP tool, setting or VS Code command changed.
 
 ## Delivery
 
 14. `npm run build`, lint, typecheck, then `npm run aidd:prepush -- --report .claude/aidd-state/<id>/prepush.json` on the commit to push, E2E included: file-event or E2E code needs a green `e2e-os.yml` run on Linux for that commit (the script prints the push and run commands). `done <id> pr --artifact prepush=<report>` refuses anything else.
 15. Push and open the PR in the same call: `git push -u origin <branch> && gh pr create --milestone <current milestone>`; the PR body contains the *User-facing check* evidence.
-16. Wait for CI green and SonarCloud 0 new issues on the PR; fix root causes, never rerun. At most two fix pushes, then stop and report.
+16. Wait for CI green; `done <id> ci` then reads the SonarCloud PR analysis itself (gate passed, no open issue). Fix root causes, never rerun. At most two fix pushes, then stop and report.
 17. **eva-release-manager**: demo script and release notes.
 18. **Ask the human → GATE-6 (demo).** After approval: `gh pr merge --rebase --delete-branch`.
 

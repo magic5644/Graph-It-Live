@@ -3,7 +3,9 @@
 // (Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
-// --only <checks> runs a subset on a dirty tree, without a report. Coverage, Sonar and Windows read the
+// --only <checks> runs a subset on a dirty tree, without a report. --handback runs every check on the
+// working tree as a developer hands it back (E2E as local suites instead of the Linux run) and writes the
+// report "aidd-state done <id> implement" requires, tied to that tree. Coverage, Sonar and Windows read the
 // working tree, untracked files included; review (graph-it review-pr) sees uncommitted changes to tracked
 // files only: "git add -N" a new file for it to count.
 import { execFileSync, spawn } from 'node:child_process';
@@ -12,7 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PREPUSH_CHECKS } from './aidd-state.mjs';
+import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -30,6 +32,9 @@ const PATH_JOIN = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(/;
 const FS_WRITE = /\b(?:mkdirSync|mkdir|writeFileSync|writeFile|mkdtempSync|openSync|symlinkSync|renameSync)\s*\(/;
 // Bidirectional controls reorder how a line reads (Sonar S6389, Trojan Source): write them as escapes.
 const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+// A test root turned posix by hand keeps an upper-case drive letter, unlike the normalizePath()'d paths the code stores:
+// the rows never match on Windows (912, 924). A leak check (".not." assertion) is exempt; "// windows-ok" marks another deliberate use.
+const HAND_POSIX_ROOT = /\b\w*(?:root|dir|tmp)\w*(?:\(\))?\.replaceAll\(\s*(["'])\\\\\1\s*,\s*(["'])\/\2\s*\)/i;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
 const SONAR_SCRATCH = /(?:^|\/)zzAiddSonar[^/]*$/;
@@ -75,6 +80,11 @@ export function addedLines(diffText) {
 /** Lines added in test files that write a Windows-illegal file name. */
 export function windowsIllegalLines(diffText) {
   return addedLines(diffText).filter(({ text }) => WINDOWS_ILLEGAL.test(text) && (PATH_JOIN.test(text) || FS_WRITE.test(text))).map(({ file, line }) => `${file}:${line}`);
+}
+
+/** Lines added in test files that turn a root or temp folder posix by hand instead of normalizePath(). */
+export function handPosixRootLines(diffText) {
+  return addedLines(diffText).filter(({ text }) => HAND_POSIX_ROOT.test(text) && !text.includes('.not.') && !text.includes('windows-ok')).map(({ file, line }) => `${file}:${line}`);
 }
 
 /** Added lines that hold a raw bidirectional control character. */
@@ -274,8 +284,14 @@ async function checkSonar(files, base) {
 
 function checkWindows(base) {
   // Against the working tree, so an --only run on a dirty tree sees uncommitted lines too.
-  const lines = windowsIllegalLines(git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', 'tests'));
-  return { ok: lines.length === 0, detail: lines.length ? `control character in a test file name (Windows refuses it; use U+202E or [x]): ${lines.join(', ')}` : 'no Windows-illegal test file name' };
+  const diff = git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', 'tests');
+  const illegal = windowsIllegalLines(diff);
+  const roots = handPosixRootLines(diff);
+  const problems = [
+    ...(illegal.length ? [`control character in a test file name (Windows refuses it; use U+202E or [x]): ${illegal.join(', ')}`] : []),
+    ...(roots.length ? [`test root made posix by hand (drive-letter case differs on Windows; use normalizePath(), or mark // windows-ok): ${roots.join(', ')}`] : []),
+  ];
+  return { ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'no Windows-illegal test file name or hand-made posix root' };
 }
 
 function checkBidi(base) {
@@ -283,9 +299,20 @@ function checkBidi(base) {
   return { ok: lines.length === 0, detail: lines.length ? `raw bidirectional character (Sonar S6389; write it as an escape): ${lines.join(', ')}` : 'no raw bidirectional character' };
 }
 
-function checkE2e(files, head) {
+/** The local VS Code E2E suites, for a hand-back: the Linux run needs a pushed commit. */
+function localE2e(sensitive) {
+  try {
+    tool('npm', ['run', 'test:vscode'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    return { ok: true, detail: `local VS Code E2E suites green (${sensitive.length} file-event/E2E file(s) touched)` };
+  } catch (error) {
+    return { ok: false, detail: `local VS Code E2E suites failed: ${String(error.stderr ?? error.message).split('\n').filter(Boolean).slice(-3).join(' | ')}` };
+  }
+}
+
+function checkE2e(files, head, handback) {
   const sensitive = needsE2e(files);
   if (sensitive.length === 0) return { ok: true, detail: 'no file-event or E2E code touched' };
+  if (handback) return localE2e(sensitive);
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
   const command = `git push -u origin ${branch} && gh workflow run e2e-os.yml --ref ${branch} -f os=ubuntu-latest -f suite='**/**.test.js'`;
   let runs = [];
@@ -304,17 +331,19 @@ function option(args, name) {
   return index === -1 ? undefined : args[index + 1];
 }
 
-/** Command-line options, validated: --base, --report, --only a,b and --skip name=reason. */
+/** Command-line options, validated: --base, --report, --only a,b, --handback and --skip name=reason. */
 export function parseOptions(argv) {
   const report = option(argv, '--report');
+  const handback = argv.includes('--handback');
   if (argv.includes('--only') && !option(argv, '--only')) throw new Error('--only needs a check list, for example --only sonar.');
   const only = option(argv, '--only')?.split(',');
   const unknown = only?.filter((name) => !PREPUSH_CHECKS.includes(name)) ?? [];
   if (unknown.length > 0) throw new Error(`--only: unknown check ${unknown.join(', ')}. Checks: ${PREPUSH_CHECKS.join(', ')}.`);
   if (only && report) throw new Error('--only runs part of the checks: its report cannot complete a step, drop --report.');
+  if (only && handback) throw new Error('--handback runs every check: drop --only.');
   const skips = Object.fromEntries(argv.flatMap((arg, i) => (argv[i - 1] === '--skip' ? [arg.split('=')] : [])));
   for (const [name, reason] of Object.entries(skips)) if (!reason) throw new Error(`--skip ${name} needs a reason: --skip ${name}=<reason>`);
-  return { base: option(argv, '--base') ?? 'origin/main', report, only, skips };
+  return { base: option(argv, '--base') ?? 'origin/main', report, only, handback, skips };
 }
 
 /** A run killed mid-analysis leaves its Sonar scratch files: remove them before they block the clean-tree guard. */
@@ -323,11 +352,12 @@ function removeSonarScratch() {
 }
 
 export async function main(argv) {
-  const { base, report, only, skips } = parseOptions(argv);
+  const { base, report, only, handback, skips } = parseOptions(argv);
   removeSonarScratch();
-  if (!only && git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD.');
+  if (!only && !handback && git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD (or --handback for a developer hand-back).');
   if (!existsSync(path.join(ROOT, 'dist/graph-it.js'))) throw new Error('dist/graph-it.js missing: run npm run build first.');
   const head = git('rev-parse', 'HEAD');
+  const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
   const checks = {
     review: () => checkReview(base),
@@ -335,7 +365,7 @@ export async function main(argv) {
     sonar: () => checkSonar(files, base),
     windows: () => checkWindows(base),
     bidi: () => checkBidi(base),
-    e2e: () => checkE2e(files, head),
+    e2e: () => checkE2e(files, head, handback),
   };
   const results = {};
   for (const [name, run] of Object.entries(checks)) {
@@ -348,7 +378,7 @@ export async function main(argv) {
   }
   const ok = Object.values(results).every((r) => r.ok);
   console.log(ok ? 'All checks passed (exit 0).' : 'A check FAILED (exit 1): fix it before the push.');
-  const out = { head, base, at: new Date().toISOString(), ok, checks: results };
+  const out = { head, tree, base, at: new Date().toISOString(), ok, checks: results };
   if (report) writeFileSync(report, `${JSON.stringify(out, null, 2)}\n`);
   return out;
 }

@@ -3,7 +3,8 @@
 // agent handoffs and crash-safe resume. Used by the /aidd-* commands (.claude/commands/).
 // Exit codes: 0 ok, 2 invalid use, 3 bound reached or gate refused (stop and ask the human).
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,7 +20,9 @@ export const WORKFLOWS = {
   adr: ['options', 'challenge', 'write', 'GATE-ADR'],
 };
 export const OPTIONAL_STEPS = new Set(['classify', 'spec', 'spec-review', 'ux', 'package', 'docs', 'demo', 'security', 'security-review']);
-export const LIMITS = { perStep: 2, total: 3, ci: 2, diagnostic: 1 };
+// total = code rounds (implement onwards); design = rounds before implement (spec, stories, design reviews), counted apart
+// so spec work never leaves the code without a round (2026-12-15 retro: spec spill caused most overrides).
+export const LIMITS = { perStep: 2, total: 3, design: 3, ci: 2, diagnostic: 1 };
 const DIAGNOSTIC_STEPS = new Set(['investigate', 'audit', 'measure']);
 const HANDOFF_FIELDS = ['CONTEXT', 'PHASE', 'BLOCKERS', 'PRIOR OUTPUTS', 'ACTION'];
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
@@ -76,7 +79,7 @@ function log(state, event, detail = '') {
 export function createState(id, tier, parent = null) {
   if (!ID_PATTERN.test(id)) throw new AiddError(`Invalid id "${id}": use letters, digits, ".", "_" or "-" (max 64).`);
   if (!WORKFLOWS[tier]) throw new AiddError(`Unknown tier "${tier}". Known: ${Object.keys(WORKFLOWS).join(', ')}.`);
-  const state = { id, tier, parent, done: [], skipped: {}, rounds: {}, totalRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
+  const state = { id, tier, parent, done: [], skipped: {}, rounds: {}, totalRounds: 0, designRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
   log(state, 'start', tier);
   return state;
 }
@@ -125,10 +128,34 @@ export function verifyPrepush(state, step, artifacts, readText, head) {
   if (report.head !== head) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
 }
 
+// The developer's hand-back: every pre-push check but the Linux E2E run (local E2E instead) on the working tree as handed back.
+export function verifyHandback(state, artifacts, readText, tree) {
+  const file = artifacts.handback;
+  const command = `npm run aidd:prepush -- --handback --report .claude/aidd-state/${state.id}/handback.json`;
+  if (!file) throw new AiddError(`"implement" needs the hand-back report: ${command}, then "done ${state.id} implement --artifact handback=<report>".`);
+  let report;
+  try {
+    report = JSON.parse(readText(file));
+  } catch (error) {
+    throw new AiddError(`Hand-back report ${file} unreadable (${error.message}).`);
+  }
+  const missing = PREPUSH_CHECKS.filter((name) => !report.checks?.[name]);
+  const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
+  if (missing.length > 0) throw new AiddError(`Hand-back report ${file} misses checks: ${missing.join(', ')}. Run: ${command}`);
+  if (failed.length > 0) throw new AiddError(`Hand-back report ${file} has failed checks: ${failed.join(', ')}: back to the developer.`);
+  if (report.tree !== tree) throw new AiddError(`Hand-back report ${file} is for another working tree (edited since): rerun it.`);
+}
+
 export function complete(state, step, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (isGate(step)) throw new AiddError(`${step} is a human gate: use "gate ${state.id} ${step} approve|reject".`);
+  if (repo && step === 'implement' && steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
   if (repo && PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
+  if (repo && step === 'ci') {
+    // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
+    const findings = repo.sonarFindings();
+    if (findings.length > 0) throw new AiddError(`SonarCloud reports on the PR: ${findings.join('; ')}. Fix them (a CI fix round) before "done ${state.id} ci".`);
+  }
   // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
   if (repo && step === 'pr') artifacts = { ...artifacts, prHead: repo.head() };
   if (repo && step === 'ci' && state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
@@ -165,13 +192,25 @@ export function gate(state, step, decision) {
   round(state, step, 'human rejected the gate');
 }
 
+// A round raised before implement (spec, stories, design, their gates) is a design round; a tier with no implement has only those.
+export function isDesignRound(tier, step) {
+  const list = WORKFLOWS[tier];
+  const implement = list.indexOf('implement');
+  return implement === -1 ? !DIAGNOSTIC_STEPS.has(step) && step !== 'ci' : list.indexOf(step) < implement;
+}
+
 function budgetLeft(state, step) {
   let perStep = LIMITS.perStep;
   if (step === 'ci') perStep = LIMITS.ci;
   else if (DIAGNOSTIC_STEPS.has(step)) perStep = LIMITS.diagnostic;
   const used = state.rounds[step] ?? 0;
   if (used >= perStep + state.overrides) return `${used} correction round(s) already used on "${step}" (limit ${perStep})`;
-  if (step !== 'ci' && state.totalRounds >= LIMITS.total + state.overrides) return `${state.totalRounds} correction rounds already used on ${state.id} (limit ${LIMITS.total})`;
+  if (step === 'ci') return null;
+  if (isDesignRound(state.tier, step)) {
+    const design = state.designRounds ?? 0;
+    return design >= LIMITS.design + state.overrides ? `${design} design correction rounds already used on ${state.id} (limit ${LIMITS.design})` : null;
+  }
+  if (state.totalRounds >= LIMITS.total + state.overrides) return `${state.totalRounds} code correction rounds already used on ${state.id} (limit ${LIMITS.total})`;
   return null;
 }
 
@@ -185,6 +224,7 @@ export function round(state, step, reason = '') {
   }
   state.rounds[step] = (state.rounds[step] ?? 0) + 1;
   if (step === 'ci') state.ciFixes += 1;
+  else if (isDesignRound(state.tier, step)) state.designRounds = (state.designRounds ?? 0) + 1;
   else state.totalRounds += 1;
   rewind(state, target);
   state.running = [];
@@ -264,6 +304,7 @@ export function summary(state) {
     done: state.done,
     skipped: state.skipped,
     rounds: state.rounds,
+    designRounds: `${state.designRounds ?? 0}/${LIMITS.design + state.overrides}`,
     totalRounds: `${state.totalRounds}/${LIMITS.total + state.overrides}`,
     ciFixes: `${state.ciFixes}/${LIMITS.ci + state.overrides}`,
     ciCommits: state.ciCommits ?? null,
@@ -326,7 +367,9 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   status [<id>]                         no id: list open items (resume after a stop or crash)
   begin <id> <step> <agent>             mark a step running before invoking its agent
                                         (again for each agent running the same step in parallel)
-  done <id> <step> [--artifact k=path]  complete the next step ("checks" and "pr" need --artifact prepush=<aidd-prepush report>)
+  done <id> <step> [--artifact k=path]  complete the next step ("implement" needs --artifact handback=<aidd-prepush --handback report>
+                                        for the working tree, "checks" and "pr" --artifact prepush=<report> for HEAD,
+                                        "ci" a SonarCloud PR analysis with a passed gate and no open issue)
   undo <id> <step>                      reopen a step recorded done by mistake, and every later step (no round counted)
   skip <id> <step> --reason <text>      skip an optional step
   gate <id> <GATE-n> approve|reject     record the human decision
@@ -338,10 +381,43 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   close <id> [--reason <text>]          all steps done (the last done, skip or gate approve closes it already);
                                         with a reason, abandon an item that still has steps (superseded, split)`;
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim(); // NOSONAR: S4036, git from the developer's PATH by design
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// git, gh and curl are developer tools found on the developer's PATH, by design of a local workflow script.
+const tool = (command, args, options = {}) => execFileSync(command, args, { cwd: ROOT, encoding: 'utf8', ...options }).trim(); // NOSONAR: S4036
+const git = (...args) => tool('git', args);
+
+/** Tree id of the working tree as it is (tracked, staged and untracked files, ignored ones excepted), without touching the real index. */
+export function worktreeTree(cwd = ROOT) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'aidd-tree-'));
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') };
+  try {
+    for (const args of [['read-tree', 'HEAD'], ['add', '-A']]) execFileSync('git', args, { cwd, env, stdio: 'ignore' }); // NOSONAR: S4036
+    return execFileSync('git', ['write-tree'], { cwd, env, encoding: 'utf8' }).trim(); // NOSONAR: S4036
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Open SonarCloud issues of the current branch's pull request, and a failed quality gate, one line each. */
+export function sonarFindings(issues, gateStatus) {
+  const lines = issues.map((issue) => `${String(issue.component).split(':').pop()}:${issue.line ?? '?'} ${issue.rule} ${issue.message}`);
+  return gateStatus === 'OK' ? lines : [`quality gate ${gateStatus}`, ...lines];
+}
+
+function readPrSonar() {
+  const key = /sonar\.projectKey=(\S+)/.exec(readFileSync(path.join(ROOT, 'sonar-project.properties'), 'utf8'))?.[1];
+  const pr = tool('gh', ['pr', 'view', '--json', 'number', '-q', '.number']);
+  if (!key || !/^\d+$/.test(pr)) throw new AiddError(`Cannot read the SonarCloud analysis (project key ${key ?? 'missing'}, PR ${pr || 'none'}).`);
+  const api = (query) => JSON.parse(tool('curl', ['-sfS', `https://sonarcloud.io/api/${query}`]));
+  const gate = api(`qualitygates/project_status?projectKey=${key}&pullRequest=${pr}`).projectStatus?.status ?? 'NONE';
+  return sonarFindings(api(`issues/search?componentKeys=${key}&pullRequest=${pr}&resolved=false&ps=100`).issues ?? [], gate);
+}
+
 const gitRepo = {
   head: () => git('rev-parse', 'HEAD'),
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
+  tree: () => worktreeTree(),
+  sonarFindings: readPrSonar,
 };
 
 export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo = gitRepo) {
@@ -381,7 +457,7 @@ export function briefLine(command, s) {
   let next = 'closed';
   if (!s.closed) next = s.nextIsHumanGate ? `${s.next} (human gate)` : s.next;
   const redo = command === 'round' ? `; redo from ${s.next}` : '';
-  return `${s.id} [${s.tier}] ${command} ok${redo}; next: ${next}; rounds ${s.totalRounds}, CI fixes ${s.ciFixes}`;
+  return `${s.id} [${s.tier}] ${command} ok${redo}; next: ${next}; design rounds ${s.designRounds}, code rounds ${s.totalRounds}, CI fixes ${s.ciFixes}`;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
