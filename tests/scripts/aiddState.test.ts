@@ -18,6 +18,7 @@ import {
   nextStep,
   rewindTarget,
   isDesignRound,
+  load,
   run,
   sonarFindings,
   summary,
@@ -224,6 +225,72 @@ describe('loop bounds', () => {
     expect(rewindTarget('adr', 'challenge')).toBe('options');
     expect(rewindTarget('optimize', 'measure')).toBe('implement');
     expect(() => rewindTarget('feature', 'branch')).toThrow('cannot raise');
+  });
+});
+
+describe('delta re-review (round --by)', () => {
+  const blockReview = (...by: string[]) => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    return cli('round', 'f', 'review', '--reason', 'output wrong', ...by);
+  };
+
+  it('records the blockers and the reviewed HEAD, and shows them in status and the brief line', () => {
+    const result = blockReview('--by', 'sophie,nathan-security-analyst');
+    expect(result.rerun).toEqual({ step: 'review', agents: ['sophie', 'nathan-security-analyst'], reviewBase: HEAD });
+    expect(briefLine('round', result)).toContain(`review rerun: sophie, nathan-security-analyst on git diff ${HEAD.slice(0, 12)}..HEAD`);
+    expect(load('f').history.at(-1)).toMatchObject({ event: 'round', by: ['sophie', 'nathan-security-analyst'] });
+  });
+
+  it('refuses done review until every blocker has begun its re-review, then clears the rerun', () => {
+    blockReview('--by', 'sophie,nathan');
+    advanceTo('f', 'review');
+    cli('begin', 'f', 'review', 'sophie-code-reviewer');
+    const waiting = errorOf(() => cli('done', 'f', 'review'));
+    expect(waiting.message).toContain('re-review of nathan');
+    expect(waiting.message).toContain(`git diff ${HEAD.slice(0, 12)}..HEAD`);
+    expect(cli('status', 'f').rerun.agents).toEqual(['nathan']);
+    cli('begin', 'f', 'review', 'nathan-security-analyst');
+    const done = cli('done', 'f', 'review');
+    expect(done.rerun).toBeNull();
+    expect(done.done).toContain('review');
+  });
+
+  it('does not let a non-blocker or another step satisfy the rerun', () => {
+    blockReview('--by', 'nathan');
+    advanceTo('f', 'review');
+    cli('begin', 'f', 'review', 'nathanael-reviewer');
+    expect(errorOf(() => cli('done', 'f', 'review')).message).toContain('re-review of nathan');
+  });
+
+  it('a round without --by on the same step drops the rerun; a round on another step keeps it', () => {
+    blockReview('--by', 'sophie');
+    advanceTo('f', 'qa');
+    expect(cli('round', 'f', 'qa').rerun.agents).toEqual(['sophie']);
+    advanceTo('f', 'review');
+    cli('override', 'f');
+    expect(cli('round', 'f', 'review').rerun).toBeNull();
+  });
+
+  it('rejects --by without names or with an invalid name, and counts no round', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    expect(errorOf(() => cli('round', 'f', 'review', '--by')).message).toContain('--by needs agent names');
+    expect(errorOf(() => cli('round', 'f', 'review', '--by', '--reason')).message).toContain('Invalid --by agent "--reason"');
+    expect(errorOf(() => cli('round', 'f', 'review', '--by', 'Sophie;rm')).message).toContain('Invalid --by agent');
+    expect(cli('status', 'f').totalRounds).toBe('0/3');
+  });
+
+  it('reads a state written before --by existed', () => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', 'review');
+    const old = load('f');
+    delete old.rerun;
+    writeFileSync(path.join(dir, 'f.json'), JSON.stringify(old));
+    expect(cli('status', 'f').rerun).toBeNull();
+    expect(cli('round', 'f', 'review').rerun).toBeNull();
+    advanceTo('f', 'review');
+    expect(cli('done', 'f', 'review').done).toContain('review');
   });
 });
 
