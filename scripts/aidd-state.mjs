@@ -98,19 +98,39 @@ export function runningAgents(state) {
   return Array.isArray(state.running) ? state.running : [state.running];
 }
 
-// A blocker named "sophie" matches the agent "sophie-code-reviewer": --by takes short or full names.
-const isBlocker = (name, agent) => agent === name || agent.startsWith(`${name}-`);
+// Review lines are "path:line: PASS|BLOCK: <finding>. Fix: <action>" (.claude/rules/agent-workflow.md).
+const REVIEW_LINE = /^(\S+:\d+): (PASS|BLOCK):/;
+const reviewLines = (text) => text.split('\n').flatMap((line) => {
+  const match = REVIEW_LINE.exec(line.trim());
+  return match ? [{ key: match[1], verdict: match[2] }] : [];
+});
+const sameSha = (short, full) => /^[0-9a-f]{7,40}$/.test(short) && full.startsWith(short);
 
-// Blockers of the last round on step that have not started their re-review yet.
-function pendingRerun(state, step) {
-  const rerun = state.rerun;
-  if (rerun?.step !== step) return [];
-  return rerun.agents.filter((name) => !rerun.begun.some((agent) => isBlocker(name, agent)));
+// A blocker proves its re-review with a report: "DIFF: <reviewBase>..<HEAD>" first, then one PASS line per BLOCK it raised.
+export function verifyRereview(state, artifacts, readText, head) {
+  const { step, base, blocks } = state.rerun;
+  for (const name of state.rerun.agents) {
+    const file = artifacts[`rereview-${name}`];
+    const range = `${base.slice(0, 12)}..${head.slice(0, 12)}`;
+    if (!file) throw new AiddError(`"${step}" needs the re-review of ${name} on git diff ${range}: "done ${state.id} ${step} --artifact rereview-${name}=<report>".`);
+    let text;
+    try {
+      text = readText(file);
+    } catch (error) {
+      throw new AiddError(`Re-review ${file} unreadable (${error.message}).`);
+    }
+    const diff = /^DIFF: (\S+)\.\.(\S+)$/.exec(text.trim().split('\n')[0].trim());
+    if (!diff || !sameSha(diff[1], base) || !sameSha(diff[2], head)) throw new AiddError(`Re-review ${file} must start with "DIFF: ${range}" (the delta since the BLOCK, up to HEAD).`);
+    const lines = reviewLines(text);
+    const unanswered = blocks[name].filter((key) => !lines.some((line) => line.key === key));
+    if (unanswered.length > 0) throw new AiddError(`Re-review ${file} does not answer the BLOCK at ${unanswered.join(', ')}.`);
+    const still = lines.filter((line) => line.verdict === 'BLOCK').map((line) => line.key);
+    if (still.length > 0) throw new AiddError(`Re-review ${file} still blocks at ${still.join(', ')}: record a new round, not "done".`);
+  }
 }
 
 export function begin(state, step, agent) {
   expectNext(state, step);
-  if (state.rerun?.step === step && !state.rerun.begun.includes(agent)) state.rerun.begun.push(agent);
   state.running = [...runningAgents(state).filter((entry) => entry.agent !== agent), { step, agent, at: now() }];
   log(state, 'begin', `${step} ${agent}`);
 }
@@ -161,10 +181,7 @@ export function verifyHandback(state, artifacts, readText, tree) {
 export function complete(state, step, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (isGate(step)) throw new AiddError(`${step} is a human gate: use "gate ${state.id} ${step} approve|reject".`);
-  const pending = pendingRerun(state, step);
-  if (pending.length > 0) {
-    throw new AiddError(`"${step}" waits for the re-review of ${pending.join(', ')} on git diff ${state.rerun.base.slice(0, 12)}..HEAD: "begin ${state.id} ${step} <agent>" for each.`);
-  }
+  if (repo && state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
   if (repo && step === 'implement' && steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
   if (repo && PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
   if (repo && step === 'ci') {
@@ -233,11 +250,14 @@ function budgetLeft(state, step) {
 
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
-// by: the agents that blocked; only they re-review, on git diff base..HEAD (base = the HEAD they reviewed).
-export function round(state, step, reason = '', by = [], base = null) {
+// by: the agents that blocked, blocks: the "path:line" of each one's BLOCK lines; only they re-review,
+// on git diff base..HEAD (base = the HEAD they reviewed).
+export function round(state, step, reason = '', by = [], base = null, blocks = {}) {
   if (state.closed) throw new AiddError(`${state.id} is closed.`);
   const bad = by.filter((name) => !AGENT_NAME.test(name));
   if (bad.length > 0) throw new AiddError(`Invalid --by agent "${bad[0]}": use agent names separated by commas (sophie,nathan).`);
+  const empty = by.filter((name) => !blocks[name]?.length);
+  if (empty.length > 0) throw new AiddError(`--by ${empty[0]} needs its review: --blocks ${empty[0]}=<file> with its "path:line: BLOCK: ..." lines.`);
   const target = rewindTarget(state.tier, step);
   const exhausted = budgetLeft(state, step);
   if (exhausted) {
@@ -251,7 +271,7 @@ export function round(state, step, reason = '', by = [], base = null) {
   rewind(state, target);
   state.running = [];
   // A new round on the same step replaces its rerun; without --by, every reviewer reads the whole change again.
-  if (by.length > 0) state.rerun = { step, agents: by, base, begun: [] };
+  if (by.length > 0) state.rerun = { step, agents: by, base, blocks: Object.fromEntries(by.map((name) => [name, blocks[name]])) };
   else if (state.rerun?.step === step) delete state.rerun;
   log(state, 'round', reason ? `${step} → ${target}: ${reason}` : `${step} → ${target}`, by.length > 0 ? { by } : {});
   return target;
@@ -340,7 +360,7 @@ export function summary(state) {
     ciCommits: state.ciCommits ?? null,
     tierChanges: state.tierChanges,
     gates: state.gates,
-    rerun: state.rerun ? { step: state.rerun.step, agents: pendingRerun(state, state.rerun.step), reviewBase: state.rerun.base } : null,
+    rerun: state.rerun ? { step: state.rerun.step, agents: state.rerun.agents, reviewBase: state.rerun.base } : null,
     artifacts: state.artifacts,
     handoffs: Object.fromEntries(Object.entries(state.handoffs).map(([agent, h]) => [agent, h.text])),
   };
@@ -407,8 +427,10 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   round <id> <step> [--reason <text>] [--by <agents>]
                                         <step> = the step whose check, review or devil blocked (not the step to
                                         redo): rewinds to the step to redo, printed as "redo", and counts a round;
-                                        --by sophie,nathan = the agents that blocked: only they re-review, on
-                                        git diff <HEAD now>..HEAD, and "done <step>" waits until each has begun
+                                        [--by sophie,nathan --blocks sophie=<review> --blocks nathan=<review>]
+                                        the agents that blocked and their reviews: only they re-review, on
+                                        git diff <HEAD now>..HEAD; "done <step>" then needs --artifact
+                                        rereview-<agent>=<report>: "DIFF: <base>..<HEAD>", a PASS per BLOCK
   retier <id> <tier>                    change tier once
   override <id>                         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
@@ -475,7 +497,13 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
       const by = option(rest, '--by');
       if (rest.includes('--by') && !by) throw new AiddError('--by needs agent names: --by sophie,nathan.');
       const agents = by ? by.split(',').map((name) => name.trim()).filter(Boolean) : [];
-      round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null);
+      const blocks = Object.fromEntries(rest.flatMap((arg, i) => {
+        if (rest[i - 1] !== '--blocks') return [];
+        const [name, file] = arg.split('=');
+        if (!name || !file) throw new AiddError(`--blocks needs <agent>=<review file>, not "${arg}".`);
+        return [[name, reviewLines(readText(file)).filter((line) => line.verdict === 'BLOCK').map((line) => line.key)]];
+      }));
+      round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null, blocks);
     },
     retier: () => retier(state, rest[0]),
     undo: () => undo(state, rest[0]),
