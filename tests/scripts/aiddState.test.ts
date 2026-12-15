@@ -440,6 +440,8 @@ describe('defer', () => {
     'security: path escapes the workspace',
     'CWE-400 on repeated keys',
     'quadratic complexity on nesting',
+    'pairBases cubic cost on wide inputs',
+    'unbounded walk over imports',
     'layers: analyzer imports vscode',
     'architecture rule broken',
     'touched-file coverage 70%',

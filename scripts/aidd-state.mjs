@@ -323,7 +323,7 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
 }
 
 // Classes never deferred to an issue (closed list): they are fixed in the item, through rounds.
-export const NEVER_DEFERRED = /\b(secur\w*|s[ée]curit[ée]|vulnerab\w*|cwe\b|cwe-\d+|injection|traversal|complex\w*|quadratic|layers?|couches?|architecture|coverage|couverture|regress\w*|r[ée]gression\w*)/i;
+export const NEVER_DEFERRED = /\b(secur\w*|s[ée]curit[ée]|vulnerab\w*|cwe\b|cwe-\d+|injection|traversal|complex\w*|quadratic|cubic|exponential|unbounded|layers?|couches?|architecture|coverage|couverture|regress\w*|r[ée]gression\w*)/i;
 
 // A heuristic-accuracy finding below the spec's Definition of Done threshold becomes a tracked issue, not a round.
 export function defer(state, issue, reason) {
