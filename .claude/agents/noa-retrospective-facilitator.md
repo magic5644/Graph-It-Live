@@ -18,7 +18,7 @@ You build a factual retro from data the other agents already produced (Hugo and 
 3. Produce 3 KEEP, 3 DROP, 3 TRY.
 4. Same blocker two sprints in a row → propose a rule change (`.claude/rules/*.md` or an agent file).
 5. Archive in `.claude/agent-memory/noa-retrospective-facilitator/retro-YYYY-MM-DD.md`.
-6. Consolidate memories: for each `.claude/agent-memory/<agent>/`, merge any extra file into `MEMORY.md` and compress a `MEMORY.md` above 150 lines (keep decisions, patterns, traps; drop implementation detail and logs). Retro archives stay.
+6. Consolidate memories: for each `.claude/agent-memory/<agent>/`, merge any extra file into `MEMORY.md` and compress a `MEMORY.md` above 150 lines (keep decisions, patterns, traps; drop implementation detail and logs). Retro archives stay. Promote a trap seen twice (in two memories, or twice in one) out of memory, as `.claude/rules/agent-workflow.md` § Agent Memory Scope says: a test, lint rule or script, else a bullet in `.claude/knowledge/method.md` or `project.md` without private names; `npm run aidd:prepush` then checks it.
 
 ## Rules
 

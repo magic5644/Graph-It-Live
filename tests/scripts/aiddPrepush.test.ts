@@ -5,7 +5,29 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, handPosixRootLines, layersResult, needsE2e, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, denylistTerms, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+
+describe('denylistTerms and privateHits', () => {
+  it('reads one term per line, without comments or blank lines', () => {
+    expect(denylistTerms('# private corpora\n\n  acme-corp  \nSecretApp\n')).toEqual(['acme-corp', 'SecretApp']);
+    expect(denylistTerms('# none\n')).toEqual([]);
+  });
+
+  it('reports file:line of each hit, case-insensitive, never the term', () => {
+    const hits = privateHits(['acme-corp', 'secretapp'], [
+      { name: 'a.ts', text: 'ok\n// ACME-Corp case\nok' },
+      { name: 'commit messages', text: 'fix: works on SecretApp' },
+      { name: 'b.ts', text: 'clean' },
+    ]);
+    expect(hits).toEqual(['a.ts:2', 'commit messages:1']);
+    expect(hits.join(' ')).not.toMatch(/acme|secret/i);
+  });
+
+  it('finds nothing with no term or no source', () => {
+    expect(privateHits([], [{ name: 'a.ts', text: 'anything' }])).toEqual([]);
+    expect(privateHits(['x'], [])).toEqual([]);
+  });
+});
 
 describe('layersResult', () => {
   const PASS_GATE = { ok: true, output: 'PASS: layer isolation intact' };

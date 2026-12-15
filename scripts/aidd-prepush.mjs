@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pre-push check of the AIDD "checks" step: replays locally what fails a pull request after the push
-// (layer isolation and architecture rules, Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
+// (layer isolation and architecture rules, private names, Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
 // --only <checks> runs a subset on a dirty tree, without a report. --handback runs every check on the
@@ -161,6 +161,34 @@ function checkLayers() {
     // reported below as "no result"
   }
   return layersResult(gate, parsed);
+}
+
+// Local, git-ignored list of names that must never reach this public repository (private corpora, customers).
+export const DENYLIST = '.claude/private-denylist.txt';
+
+/** Terms of the denylist: one per line, "#" comments and blank lines ignored. */
+export function denylistTerms(text) {
+  return text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+}
+
+/** "file:line" of every line holding a denied term (case-insensitive); the term itself is never printed. */
+export function privateHits(terms, sources) {
+  const lowered = terms.map((term) => term.toLowerCase());
+  return sources.flatMap(({ name, text }) => text.split('\n').flatMap((line, i) => (lowered.some((term) => line.toLowerCase().includes(term)) ? [`${name}:${i + 1}`] : [])));
+}
+
+function checkPrivate(files, base) {
+  let terms;
+  try {
+    terms = denylistTerms(readFileSync(path.join(ROOT, DENYLIST), 'utf8'));
+  } catch {
+    return { ok: false, detail: `${DENYLIST} missing: list the private names that must never be committed, one per line (a file with only "#" comments states there are none)` };
+  }
+  if (terms.length === 0) return { ok: true, detail: `${DENYLIST} lists no name` };
+  const sources = files.filter((file) => file !== DENYLIST && existsSync(path.join(ROOT, file))).map((file) => ({ name: file, text: readFileSync(path.join(ROOT, file), 'utf8') }));
+  sources.push({ name: 'commit messages', text: git('log', '--format=%B', `${git('merge-base', base, 'HEAD')}..HEAD`) });
+  const hits = privateHits(terms, sources);
+  return { ok: hits.length === 0, detail: hits.length ? `private name in ${hits.slice(0, 10).join(', ')}${hits.length > 10 ? ` (+${hits.length - 10})` : ''}: rewrite it neutrally` : `${terms.length} private name(s), none in ${sources.length - 1} changed file(s) or the commit messages` };
 }
 
 function checkReview(base) {
@@ -394,6 +422,7 @@ export async function main(argv) {
   const files = changedFiles(base);
   const checks = {
     layers: () => checkLayers(),
+    private: () => checkPrivate(files, base),
     review: () => checkReview(base),
     coverage: () => checkCoverage(files),
     sonar: () => checkSonar(files, base),

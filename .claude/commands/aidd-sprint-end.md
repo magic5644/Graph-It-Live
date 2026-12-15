@@ -24,5 +24,5 @@ Work merges story by story through PRs (`gh pr merge --rebase --delete-branch` a
 5. After GATE-7:
    - Apply the approved rule changes (`.claude/rules/*.md` is versioned: branch `chore/` + PR).
    - Record the final sprint state in marc-orchestrator memory.
-   - **noa-retrospective-facilitator**: consolidate every `.claude/agent-memory/<agent>/` into its `MEMORY.md` and compress any file above 150 lines. Retro archives stay.
+   - **noa-retrospective-facilitator**: consolidate every `.claude/agent-memory/<agent>/` into its `MEMORY.md` and compress any file above 150 lines, and promote every trap seen twice to a check or a knowledge file (§ Agent Memory Scope). Retro archives stay.
 6. Release is separate: follow `.claude/rules/release.md`.
