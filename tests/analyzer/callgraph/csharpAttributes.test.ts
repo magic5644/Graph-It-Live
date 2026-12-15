@@ -1,3 +1,4 @@
+import { normalizePath } from "@/shared/path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { indexed, rowsOf, type Harness } from "./csharpAttributeHarness";
@@ -11,7 +12,7 @@ afterAll(async () => { open.forEach((i) => i.dispose()); await harness.dispose()
 async function run(files: Record<string, string>) {
   const indexer = await indexed(harness, files);
   open.push(indexer);
-  return { indexer, rows: (file?: string) => rowsOf(indexer, harness.root.replaceAll("\\", "/"), file) };
+  return { indexer, rows: (file?: string) => rowsOf(indexer, normalizePath(harness.root), file) };
 }
 
 const ATTR = "using System;\nnamespace Ns { public class FooAttribute : Attribute {} public class AuthorizeAttribute : Attribute {} }\n";
