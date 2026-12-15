@@ -55,6 +55,7 @@ const errorOf = (fn: () => unknown): AiddError => {
 const advanceTo = (id: string, step: string) => {
   for (let next = cli('status', id).next; next !== step; next = cli('status', id).next) {
     if (next.startsWith('GATE-')) cli('gate', id, next, 'approve');
+    else if (next === 'acceptance') cli('skip', id, next, '--reason', 'no tests-first run');
     else if (['checks', 'pr'].includes(next)) cli('done', id, next, '--artifact', 'prepush=green.json');
     else if (next === 'implement' && cli('status', id).tier !== 'optimize') cli('done', id, next, '--artifact', 'handback=handback.json');
     else cli('done', id, next);
@@ -313,6 +314,73 @@ describe('delta re-review (round --by)', () => {
     expect(cli('round', 'f', 'review').rerun).toBeNull();
     advanceTo('f', 'review');
     expect(cli('done', 'f', 'review').done).toContain('review');
+  });
+});
+
+describe('acceptance (tests first)', () => {
+  const ROOT_DIR = path.join(tmpdir(), 'repo');
+  const hashes: Record<string, string | null> = {};
+  const file = (name: string, tests: { fullName: string; status: string }[]) => ({ name: path.join(ROOT_DIR, name), status: 'failed', assertionResults: tests });
+  const red = (...files: unknown[]) => JSON.stringify({ numTotalTests: 1, testResults: files });
+  const reportsA: Record<string, string> = {
+    'red.json': red(file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }, { fullName: 'a > refuses y', status: 'failed' }])),
+    'half.json': red(file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }, { fullName: 'a > refuses y', status: 'passed' }])),
+    'broken.json': red(file('tests/a.test.ts', [])),
+    'empty.json': red(),
+    'bad.json': '{',
+    'why.md': 'the spec named the wrong export',
+  };
+  const arepo = { ...repo, root: ROOT_DIR, hashFile: (name: string) => (name in hashes ? hashes[name] : 'h0') };
+  const acli = (...args: string[]) => run(args, (f) => reportsA[f] ?? readText(f), arepo);
+  const toAcceptance = () => {
+    acli('start', 'f', 'feature');
+    advanceTo('f', 'acceptance');
+  };
+  beforeEach(() => {
+    for (const key of Object.keys(hashes)) delete hashes[key];
+  });
+
+  it('comes after branch for a new item and can be skipped', () => {
+    toAcceptance();
+    expect(acli('status', 'f').next).toBe('acceptance');
+    expect(acli('skip', 'f', 'acceptance', '--reason', 'S story').next).toBe('implement');
+  });
+
+  it('never appears in an item started before it existed', () => {
+    acli('start', 'f', 'feature');
+    const old = load('f');
+    delete old.version;
+    writeFileSync(path.join(dir, 'f.json'), JSON.stringify(old));
+    advanceTo('f', 'implement');
+    expect(acli('status', 'f').done).not.toContain('acceptance');
+  });
+
+  it('needs a red report where every test fails on an assertion, and records the test files', () => {
+    toAcceptance();
+    const message = (report?: string) => errorOf(() => acli('done', 'f', 'acceptance', ...(report ? ['--artifact', `red=${report}`] : []))).message;
+    expect(message()).toContain('needs the red report');
+    expect(message('bad.json')).toContain('unreadable');
+    expect(message('empty.json')).toContain('holds no test');
+    expect(message('broken.json')).toContain('tests/a.test.ts ran no test (compile or import error)');
+    expect(message('half.json')).toContain('1 test(s) already pass or skip (a > refuses y)');
+    expect(acli('done', 'f', 'acceptance', '--artifact', 'red=red.json').next).toBe('implement');
+    expect(load('f').acceptance).toEqual({ 'tests/a.test.ts': 'h0' });
+  });
+
+  it('refuses implement when an acceptance test changed or vanished, unless a deviation is declared', () => {
+    toAcceptance();
+    acli('done', 'f', 'acceptance', '--artifact', 'red=red.json');
+    hashes['tests/a.test.ts'] = 'h1';
+    expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json')).message).toContain('Acceptance tests changed since "acceptance": tests/a.test.ts');
+    hashes['tests/a.test.ts'] = null;
+    expect(errorOf(() => acli('done', 'f', 'implement', '--artifact', 'handback=handback.json')).message).toContain('--artifact deviation=<file>');
+    expect(acli('done', 'f', 'implement', '--artifact', 'handback=handback.json', '--artifact', 'deviation=why.md').done).toContain('implement');
+  });
+
+  it('lets implement through when the acceptance tests are unchanged', () => {
+    toAcceptance();
+    acli('done', 'f', 'acceptance', '--artifact', 'red=red.json');
+    expect(acli('done', 'f', 'implement', '--artifact', 'handback=handback.json').done).toContain('implement');
   });
 });
 

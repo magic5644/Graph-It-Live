@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 export const WORKFLOWS = {
   epic: ['brief', 'GATE-0', 'stories', 'stories-review', 'design', 'design-review', 'ux', 'security', 'security-review', 'plan', 'plan-review', 'GATE-4'],
-  feature: ['classify', 'spec', 'spec-review', 'GATE-5', 'branch', 'implement', 'checks', 'qa', 'review', 'package', 'docs', 'pr', 'ci', 'demo', 'GATE-6', 'merge'],
+  feature: ['classify', 'spec', 'spec-review', 'GATE-5', 'branch', 'acceptance', 'implement', 'checks', 'qa', 'review', 'package', 'docs', 'pr', 'ci', 'demo', 'GATE-6', 'merge'],
   'quick-win': ['branch', 'spec', 'spec-review', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
   bugfix: ['diagnose', 'branch', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
   'bug-hunt': ['investigate', 'report'],
@@ -19,7 +19,7 @@ export const WORKFLOWS = {
   'security-audit': ['threat-model', 'attack', 'harden', 'report'],
   adr: ['options', 'challenge', 'write', 'GATE-ADR'],
 };
-export const OPTIONAL_STEPS = new Set(['classify', 'spec', 'spec-review', 'ux', 'package', 'docs', 'demo', 'security', 'security-review']);
+export const OPTIONAL_STEPS = new Set(['classify', 'spec', 'spec-review', 'acceptance', 'ux', 'package', 'docs', 'demo', 'security', 'security-review']);
 // total = code rounds (implement onwards); design = rounds before implement (spec, stories, design reviews), counted apart
 // so spec work never leaves the code without a round (2026-12-15 retro: spec spill caused most overrides).
 export const LIMITS = { perStep: 2, total: 3, design: 3, ci: 2, diagnostic: 1 };
@@ -38,8 +38,13 @@ export class AiddError extends Error {
 const isGate = (step) => step.startsWith('GATE-');
 const now = () => new Date().toISOString();
 
+// Steps added after items already ran: a state written before (no version) never gets them, so its next step stays put.
+const ADDED_IN_V2 = new Set(['acceptance']);
+export const STATE_VERSION = 2;
+
 function steps(state) {
-  return WORKFLOWS[state.tier];
+  const list = WORKFLOWS[state.tier];
+  return (state.version ?? 1) >= 2 ? list : list.filter((step) => !ADDED_IN_V2.has(step));
 }
 
 export function nextStep(state) {
@@ -80,7 +85,7 @@ function log(state, event, detail = '', extra = {}) {
 export function createState(id, tier, parent = null) {
   if (!ID_PATTERN.test(id)) throw new AiddError(`Invalid id "${id}": use letters, digits, ".", "_" or "-" (max 64).`);
   if (!WORKFLOWS[tier]) throw new AiddError(`Unknown tier "${tier}". Known: ${Object.keys(WORKFLOWS).join(', ')}.`);
-  const state = { id, tier, parent, done: [], skipped: {}, rounds: {}, totalRounds: 0, designRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
+  const state = { id, tier, parent, version: STATE_VERSION, done: [], skipped: {}, rounds: {}, totalRounds: 0, designRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
   log(state, 'start', tier);
   return state;
 }
@@ -178,11 +183,51 @@ export function verifyHandback(state, artifacts, readText, tree) {
   if (report.tree !== tree) throw new AiddError(`Hand-back report ${file} is for another working tree (edited since): rerun it.`);
 }
 
+/** Tests of a vitest JSON report (--reporter=json): workspace-relative file, full name and status. */
+export function reportTests(report, root) {
+  return (report.testResults ?? []).flatMap((file) => {
+    const name = path.relative(root, file.name ?? '').replaceAll('\\', '/');
+    const results = file.assertionResults ?? [];
+    return results.length ? results.map((test) => ({ file: name, name: test.fullName ?? test.title, status: test.status })) : [{ file: name, name: null, status: file.status ?? 'failed' }];
+  });
+}
+
+// Tests first: a fresh agent writes the spec's tests before the implementer; they must all fail on an assertion.
+export function verifyAcceptance(state, artifacts, repo) {
+  const file = artifacts.red;
+  const command = `npx vitest run <acceptance test files> --reporter=json --outputFile=.claude/aidd-state/${state.id}/red.json`;
+  if (!file) throw new AiddError(`"acceptance" needs the red report: ${command}, then "done ${state.id} acceptance --artifact red=<report>".`);
+  let report;
+  try {
+    report = JSON.parse(repo.readText(file));
+  } catch (error) {
+    throw new AiddError(`Red report ${file} unreadable (${error.message}).`);
+  }
+  const tests = reportTests(report, repo.root);
+  if (tests.length === 0) throw new AiddError(`Red report ${file} holds no test: write the spec's "## Tests" first.`);
+  const broken = tests.filter((test) => test.name === null).map((test) => test.file);
+  if (broken.length > 0) throw new AiddError(`Red report ${file}: ${broken.join(', ')} ran no test (compile or import error): a test must fail on an assertion, not on loading.`);
+  const green = tests.filter((test) => test.status !== 'failed').map((test) => test.name);
+  if (green.length > 0) throw new AiddError(`Red report ${file}: ${green.length} test(s) already pass or skip (${green.slice(0, 3).join('; ')}): an acceptance test must fail before the implementation.`);
+  const files = [...new Set(tests.map((test) => test.file))];
+  return Object.fromEntries(files.map((name) => [name, repo.hashFile(name)]));
+}
+
+// The implementer keeps the acceptance tests as written, unless the hand-back declares the deviation.
+function verifyAcceptanceKept(state, artifacts, repo) {
+  const changed = Object.entries(state.acceptance ?? {}).filter(([name, hash]) => repo.hashFile(name) !== hash).map(([name]) => name);
+  if (changed.length > 0 && !artifacts.deviation) {
+    throw new AiddError(`Acceptance tests changed since "acceptance": ${changed.join(', ')}. Restore them, or declare why with "--artifact deviation=<file>".`);
+  }
+}
+
 export function complete(state, step, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (isGate(step)) throw new AiddError(`${step} is a human gate: use "gate ${state.id} ${step} approve|reject".`);
   if (repo && state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
   if (repo && step === 'implement' && steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
+  if (repo && step === 'implement') verifyAcceptanceKept(state, artifacts, repo);
+  if (repo && step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
   if (repo && PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
   if (repo && step === 'ci') {
     // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
@@ -433,7 +478,8 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   status [<id>]                         no id: list open items (resume after a stop or crash)
   begin <id> <step> <agent>             mark a step running before invoking its agent
                                         (again for each agent running the same step in parallel)
-  done <id> <step> [--artifact k=path]  complete the next step ("implement" needs --artifact handback=<aidd-prepush --handback report>
+  done <id> <step> [--artifact k=path]  complete the next step ("acceptance" needs --artifact red=<vitest json report> where every test fails,
+                                        "implement" refuses changed acceptance tests without --artifact deviation=<file>; "implement" needs --artifact handback=<aidd-prepush --handback report>
                                         for the working tree, "checks" and "pr" --artifact prepush=<report> for HEAD,
                                         "ci" a SonarCloud PR analysis with a passed gate and no open issue)
   undo <id> <step>                      reopen a step recorded done by mistake, and every later step (no round counted)
@@ -489,6 +535,9 @@ function readPrSonar() {
 }
 
 const gitRepo = {
+  root: ROOT,
+  // A deleted file hashes as null, so removing an acceptance test counts as a change.
+  hashFile: (file) => (existsSync(path.join(ROOT, file)) ? git('hash-object', '--', file) : null),
   head: () => git('rev-parse', 'HEAD'),
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),

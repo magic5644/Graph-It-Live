@@ -22,6 +22,7 @@ const bash = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input
 const toGate6 = (id: string) => {
   for (let next = state('status', id).next; next !== 'GATE-6'; next = state('status', id).next) {
     if (next === 'branch') state('done', id, 'branch', '--artifact', 'branch=fix/42-cache');
+    else if (next === 'acceptance') state('skip', id, next, '--reason', 'no tests-first run');
     else if (['checks', 'pr'].includes(next)) state('done', id, next, '--artifact', 'prepush=green.json');
     else if (next === 'implement') state('done', id, next, '--artifact', 'handback=green.json');
     else state('done', id, next);
