@@ -212,7 +212,7 @@ function argumentOf(source: string, argument: TreeNode, budget: ValueBudget): De
   const { text, truncated } = boundedText(source, target, MAX_ARGUMENT_TEXT);
   const textFields = truncated ? { text, textTruncated: true as const } : { text };
   const value = expression ? buildValue(source, expression, 1, budget) : unresolvedValue(source, argument);
-  const base = value === null ? { status: "partial" as const, valueTruncated: true as const } : value;
+  const base = value ?? { status: "partial" as const, valueTruncated: true as const };
   return { ...base, ...textFields, ...nameFields(name, argument) };
 }
 
