@@ -172,7 +172,7 @@ Fixture `tests/fixtures/csharp-attributes/` (+ `.csproj`), unit test on the extr
 | IF22 | `[assembly: A, B]`, `[module: M]`, in `AssemblyInfo.cs` after usings | NULL declaration; 2 rows |
 | IF23 | `[Lib::Foo]` with `extern alias Lib;` | name `Foo`, `global`, reason `extern alias not read` |
 | IF24 | `using M = Ns; [M.Foo]` | alias as first segment: resolved in `Ns` |
-| IF25 | `using static Ns.Holder;` and `global using static ...` (another file) | no match: `global` + `using static not read`; the other file counts as unread (`global usings of N C# files not read` on global-level results) |
+| IF25 | `using static Ns.Holder;` and `global using static ...` (another file) | no match: `global` + `using static not read`; the other file counts as unread (`global usings of N C# files not read` on global-level results) (superseded by §16 R2-14 for `using static`) |
 | IF26 | `#define X` + `#if X [A] #endif`, no other branch | `A` not listed; file in `incompleteFiles` `attribute in inactive #if branch not listed`; same file without `#define`: not flagged |
 | IF27 | whitespace and comments inside a name: `[Ns /*c*/ .Foo]`, `[Ns . Foo]` | name `Foo`; no fake qualifier `Ns/*c*/` |
 | IF28 | class declared inside an inactive `#if` branch | still counts as declared (LIMITS line); test names it |

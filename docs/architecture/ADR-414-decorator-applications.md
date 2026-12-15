@@ -1006,6 +1006,6 @@ without --require.` Never a pass that skipped C# classes. #868 is unreleased (1.
   `qualifiedCalls` symbols; `graph-it check-architecture` re-run on the branch.
 
 **Limits** (help, docs, description LIMITS): no project scope in identities (global usings of every project apply,
-an unreferenced project's type in the same namespace can be taken; the C# call edges share this); `using static` types
-are not looked up; generic arity is ignored (`Foo` and `Foo<T>` in one namespace are one name); inactive `#if` branches
+an unreferenced project's type in the same namespace can be taken; the C# call edges share this); `using static T` adds
+T's nested classes to the lookup when T is a workspace type (an unresolvable or unread target is named in the reason, #924 R2-14); generic arity is ignored (`Foo` and `Foo<T>` in one namespace are one name); inactive `#if` branches
 are not listed (a file with `#define`/`#undef` that skipped one is flagged; class nodes inside an inactive branch still count as declared); external attributes are proved only by an alias or a qualified name; `using static`, `extern alias` and unread global usings are named in the row's reason; `obj/` and `bin/` are indexed by the collector but skipped by the watcher (counts of a built tree and a fresh clone differ).
