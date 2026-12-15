@@ -468,6 +468,89 @@ export function listOpen() {
     });
 }
 
+const median = (values) => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/** Metrics of one item, computed from its state: what a retro used to rebuild by hand. */
+export function itemMetrics(state) {
+  const started = state.history[0]?.at ?? null;
+  const ended = state.closed ? state.history.at(-1)?.at : null;
+  const rounds = state.history.filter((entry) => entry.event === 'round');
+  return {
+    id: state.id,
+    tier: state.tier,
+    closed: state.closed,
+    started,
+    hours: started && ended ? Math.round((Date.parse(ended) - Date.parse(started)) / 36e5 * 10) / 10 : null,
+    roundsByStep: state.rounds,
+    designRounds: state.designRounds ?? 0,
+    codeRounds: state.totalRounds,
+    overrides: state.overrides,
+    ciFixes: state.ciFixes,
+    ciCommits: state.ciCommits ?? null,
+    agentCalls: state.history.filter((entry) => entry.event === 'begin').length,
+    blockedBy: rounds.flatMap((entry) => entry.by ?? []),
+    unattributedRounds: rounds.filter((entry) => !entry.by).length,
+    deferred: (state.deferred ?? []).length,
+  };
+}
+
+/** Totals over items started on or after since (ISO date), for the retro. */
+export function report(states, since = null) {
+  const items = states.filter((state) => !since || (state.history[0]?.at ?? '') >= since).map(itemMetrics);
+  const sum = (key) => items.reduce((total, item) => total + item[key], 0);
+  const roundsByStep = {};
+  const blockedBy = {};
+  for (const item of items) {
+    for (const [step, count] of Object.entries(item.roundsByStep)) roundsByStep[step] = (roundsByStep[step] ?? 0) + count;
+    for (const agent of item.blockedBy) blockedBy[agent] = (blockedBy[agent] ?? 0) + 1;
+  }
+  return {
+    since,
+    items: items.length,
+    itemsWithOverride: `${items.filter((item) => item.overrides > 0).length}/${items.length}`,
+    overrides: sum('overrides'),
+    medianCodeRounds: median(items.map((item) => item.codeRounds)),
+    medianDesignRounds: median(items.map((item) => item.designRounds)),
+    medianAgentCalls: median(items.map((item) => item.agentCalls)),
+    medianHours: median(items.flatMap((item) => (item.hours === null ? [] : [item.hours]))),
+    ciFixes: sum('ciFixes'),
+    deferred: sum('deferred'),
+    roundsByStep,
+    blockedBy,
+    unattributedRounds: sum('unattributedRounds'),
+    perItem: items,
+  };
+}
+
+/** Every readable state file; a corrupt one is listed, never silently dropped. */
+export function loadAll() {
+  if (!existsSync(stateDir())) return { states: [], corrupt: [] };
+  const states = [];
+  const corrupt = [];
+  for (const name of readdirSync(stateDir()).filter((file) => file.endsWith('.json'))) {
+    try {
+      states.push(load(name.slice(0, -5)));
+    } catch (error) {
+      corrupt.push(`${name}: ${error.message}`);
+    }
+  }
+  return { states, corrupt };
+}
+
+/** Words of the prompts (AGENTS.md, rules, commands, agents): the retro's rule budget. */
+export function promptWords(root = ROOT) {
+  const files = ['AGENTS.md', ...['rules', 'commands', 'agents'].flatMap((dir) => {
+    const full = path.join(root, '.claude', dir);
+    return existsSync(full) ? readdirSync(full).filter((file) => file.endsWith('.md')).map((file) => path.join('.claude', dir, file)) : [];
+  })];
+  return files.reduce((total, file) => total + (existsSync(path.join(root, file)) ? readFileSync(path.join(root, file), 'utf8').split(/\s+/).filter(Boolean).length : 0), 0);
+}
+
 function option(args, name) {
   const index = args.indexOf(name);
   return index === -1 ? undefined : args[index + 1];
@@ -499,6 +582,8 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   retier <id> <tier>                    change tier once
   override <id>                         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
+  report [--since <YYYY-MM-DD>]         retro metrics over every item (rounds, overrides, CI fixes, agent calls,
+                                        duration, who blocked) and the prompt word count
   close <id> [--reason <text>]          all steps done (the last done, skip or gate approve closes it already);
                                         with a reason, abandon an item that still has steps (superseded, split)`;
 
@@ -547,6 +632,12 @@ const gitRepo = {
 export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo = gitRepo) {
   const [command, id, ...rest] = argv;
   if (command === 'status' && !id) return listOpen();
+  if (command === 'report') {
+    const since = option(argv, '--since') ?? null;
+    if (argv.includes('--since') && !/^\d{4}-\d{2}-\d{2}/.test(since ?? '')) throw new AiddError('--since needs a date: --since 2026-12-01.');
+    const { states, corrupt } = loadAll();
+    return { ...report(states, since), promptWords: promptWords(), corrupt };
+  }
   if (!command || !id) throw new AiddError(USAGE);
   if (command === 'start') {
     if (existsSync(fileOf(id))) throw new AiddError(`State for "${id}" already exists: use "status ${id}" to resume.`);
@@ -602,7 +693,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const argv = process.argv.slice(2);
     const result = run(argv);
     // status prints the whole state; a change prints one line, so a handoff never echoes back into the chat.
-    console.log(argv[0] === 'status' ? JSON.stringify(result, null, 2) : briefLine(argv[0], result));
+    console.log(['status', 'report'].includes(argv[0]) ? JSON.stringify(result, null, 2) : briefLine(argv[0], result));
   } catch (error) {
     console.error(error.message);
     process.exit(error instanceof AiddError ? error.code : 1);

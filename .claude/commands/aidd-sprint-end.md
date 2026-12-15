@@ -15,7 +15,7 @@ Work merges story by story through PRs (`gh pr merge --rebase --delete-branch` a
 
 1. Check the sprint is closed: no open PR for the milestone (`gh pr list --search "milestone:<name>" --state open`); report any open PR or issue instead of continuing.
 2. **noa-retrospective-facilitator**:
-   - Metrics across every item of the milestone, read from `.claude/aidd-state/<id>.json` (history `round` reasons say who blocked): stories delivered, design and code rounds per gate and per blocking agent, overrides, CI failures by cause (the `ciFixes` count misses breaks fixed outside a CI round: read the round reasons), defect classes each gate caught and those that escaped to a later gate
+   - Metrics from `node scripts/aidd-state.mjs report --since <previous retro date>` (rounds per gate, overrides, CI fixes, agent calls, duration, `blockedBy` from `round --by`, prompt words), never rebuilt by hand; then, from the round reasons, CI failures by cause and the defect classes each gate caught or let escape
    - One retro per milestone, not per story: per-story retros each added a rule and the workflow kept growing. Rank changes that remove a step or turn a recurring escape into a script check above new prose rules; the rule budget of noa-retrospective-facilitator applies (net prompt words reported, never growing)
    - 3 KEEP / 3 DROP / 3 TRY
    - Archive in `.claude/agent-memory/noa-retrospective-facilitator/retro-YYYY-MM-DD.md`

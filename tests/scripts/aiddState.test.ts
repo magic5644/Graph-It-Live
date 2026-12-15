@@ -384,6 +384,47 @@ describe('acceptance (tests first)', () => {
   });
 });
 
+describe('report', () => {
+  const finish = (id: string) => {
+    cli('start', id, 'quick-win');
+    advanceTo(id, 'GATE-6');
+    cli('gate', id, 'GATE-6', 'approve');
+    cli('done', id, 'merge');
+  };
+
+  it('computes rounds, overrides, CI fixes, agent calls and who blocked, with and without --by', () => {
+    cli('start', 'a', 'feature');
+    advanceTo('a', 'review');
+    cli('begin', 'a', 'review', 'sophie-code-reviewer');
+    run(['round', 'a', 'review', '--by', 'sophie', '--blocks', 'sophie=sophie.txt'], (file) => (file === 'sophie.txt' ? 'src/a.ts:1: BLOCK: x. Fix: y' : readText(file)), repo);
+    cli('round', 'a', 'qa');
+    cli('override', 'a');
+    cli('defer', 'a', '--issue', '7', '--reason', 'recall 0.9');
+    finish('b');
+    const result = cli('report');
+    expect(result).toMatchObject({ items: 2, itemsWithOverride: '1/2', overrides: 1, deferred: 1, roundsByStep: { review: 1, qa: 1 }, blockedBy: { sophie: 1 }, unattributedRounds: 1, corrupt: [] });
+    expect(result.medianCodeRounds).toBe(1);
+    const a = result.perItem.find((item: { id: string }) => item.id === 'a');
+    expect(a).toMatchObject({ codeRounds: 2, agentCalls: 1, closed: false, hours: null });
+    expect(result.perItem.find((item: { id: string }) => item.id === 'b')).toMatchObject({ closed: true, codeRounds: 0 });
+    expect(result.promptWords).toBeGreaterThan(1000);
+  });
+
+  it('filters by start date and lists corrupt files instead of dropping them', () => {
+    finish('b');
+    writeFileSync(path.join(dir, 'bad.json'), '{');
+    expect(cli('report', '--since', '2999-01-01')).toMatchObject({ items: 0, medianCodeRounds: null, corrupt: [expect.stringContaining('bad.json')] });
+    expect(cli('report', '--since', '2000-01-01').items).toBe(1);
+    expect(errorOf(() => cli('report', '--since', 'yesterday')).message).toContain('--since needs a date');
+    expect(errorOf(() => cli('report', '--since')).message).toContain('--since needs a date');
+  });
+
+  it('works on an empty state folder', () => {
+    rmSync(dir, { recursive: true, force: true });
+    expect(cli('report')).toMatchObject({ items: 0, itemsWithOverride: '0/0', corrupt: [] });
+  });
+});
+
 describe('defer', () => {
   it('records a heuristic finding as a tracked issue without a round, visible in status', () => {
     cli('start', 'f', 'feature');
