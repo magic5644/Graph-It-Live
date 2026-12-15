@@ -26,6 +26,7 @@
       "path": [
         "tests/",
         "scripts/",
+        ".claude/hooks/",
         ".github/",
         "/esbuild.js",
         "/eslint.config.mjs",
