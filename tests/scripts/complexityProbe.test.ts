@@ -428,7 +428,8 @@ describe('cpu preload', () => {
     writeFileSync(counter, [
       "const fs = require('node:fs');",
       'const real = fs.writeFileSync;',
-      `fs.writeFileSync = function (file, ...rest) { if (file === ${JSON.stringify(out)}) fs.appendFileSync(${JSON.stringify(log)}, 'w\\n'); return real.call(this, file, ...rest); };`,
+      // paths come from the environment, never spliced into the generated code
+      "fs.writeFileSync = function (file, ...rest) { if (file === process.env.GRAPH_IT_PROBE_CPU_OUT) fs.appendFileSync(process.env.WRITES_LOG, 'w\\n'); return real.call(this, file, ...rest); };",
     ].join('\n'));
     writeFileSync(script, [
       "const { Worker, isMainThread } = require('node:worker_threads');",
@@ -436,7 +437,7 @@ describe('cpu preload', () => {
       "else { const end = Date.now() + 300; while (Date.now() < end); }",
     ].join('\n'));
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, ['-r', counter, '-r', CPU_PRELOAD, script], { env: { ...process.env, GRAPH_IT_PROBE_CPU_OUT: out }, stdio: 'ignore' });
+      const child = spawn(process.execPath, ['-r', counter, '-r', CPU_PRELOAD, script], { env: { ...process.env, GRAPH_IT_PROBE_CPU_OUT: out, WRITES_LOG: log }, stdio: 'ignore' });
       child.on('error', reject);
       child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
     });
