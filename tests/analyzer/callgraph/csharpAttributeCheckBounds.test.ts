@@ -133,6 +133,9 @@ describe("schema 25 (U35)", () => {
     expect(await saved((indexer) => indexer.getDb().run("UPDATE metadata SET value = '24' WHERE key = 'schema_version'"))).toBe(false);
     expect(await saved((indexer) => indexer.getDb().run("DROP TABLE class_bases"))).toBe(false);
     expect(await saved((indexer) => indexer.getDb().run("DROP INDEX idx_class_members_partial"))).toBe(false);
+    // U1-h: a v25 cache written before `using_ns` existed (same version, older table definition) is rebuilt, not read.
+    const withoutUsingNs = "ALTER TABLE class_members DROP COLUMN using_ns";
+    expect(await saved((indexer) => indexer.getDb().run(withoutUsingNs))).toBe(false);
   });
 
   it("a re-index replaces the member and base rows (no duplicates, ordinal reset) and a removed file takes them along", async () => {

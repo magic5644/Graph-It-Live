@@ -235,6 +235,7 @@ CREATE TABLE IF NOT EXISTS class_members (
     container   TEXT,                        -- C# class: csharpContainer; NULL for TS rows and methods
     arity       INTEGER,                     -- C# class: type parameter count
     partial_key TEXT,                        -- C# partial class or method; NULL otherwise
+    using_ns    TEXT,                        -- C# class: deepest enclosing namespace whose body holds a using; NULL otherwise
     is_override INTEGER NOT NULL DEFAULT 0,  -- C# method with the override modifier
     PRIMARY KEY (path, ordinal),
     FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
@@ -603,15 +604,15 @@ export class CallGraphIndexer {
     if (members.length === 0) return;
     const db = this.getDb();
     const stmt = db.prepare(
-      `INSERT INTO class_members (path, ordinal, kind, name, class_name, visibility, line, col, class_line, class_col, container, arity, partial_key, is_override)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO class_members (path, ordinal, kind, name, class_name, visibility, line, col, class_line, class_col, container, arity, partial_key, is_override, using_ns)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const baseStmt = db.prepare("INSERT INTO class_bases (path, class_ordinal, ordinal, qualifier, name, arity) VALUES (?, ?, ?, ?, ?, ?)");
     try {
       for (const row of members) {
         stmt.run([
           filePath, row.ordinal, row.kind, row.name, row.className, row.csharpVisibility ?? row.visibility, row.line, row.col, row.classLine, row.classCol,
-          row.container ?? null, row.arity ?? null, row.partialKey ?? null, row.override ? 1 : 0,
+          row.container ?? null, row.arity ?? null, row.partialKey ?? null, row.override ? 1 : 0, row.usingNs ?? null,
         ]);
         row.bases?.forEach((base, index) => baseStmt.run([filePath, row.ordinal, index, base.qualifier, base.name, base.arity]));
       }

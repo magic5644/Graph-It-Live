@@ -273,6 +273,7 @@ Every tolerance that can conclude `missing` is listed; the rest is stated as out
 | IF21 | class declared in a method body | not C# (syntax error): the file is `incomplete`, no verdict, no row | U46 |
 | IF22 | two workspace types `Base` in namespaces `A` and `B`, only `B.Base` carries the attribute, `class C : Base` in `A`; the same from a third namespace with a `using` | `A`: scoped to `A.Base`, `missing`, no `via` from `B.Base`; third namespace: no scope level hits, union of both candidates: `B.Base` carries -> `incomplete` `base-class` via `B.Base`; with no carrier `missing` + LIM1 | U42 |
 | IF23 | `public partial class Program` in two projects of one namespace | merged into one type (documented limit: no project scope here, #898); behaviour pinned | U47 |
+| IF24 | `using` in a namespace body (block or after a file-scoped `namespace A;`, plain, alias or static) written in a class's namespace chain | read before every outer namespace level: a base hit at a level strictly outside the deepest such namespace is not trusted (the name list is the candidate set, `external`, never `satisfied`); a base declared at the level of the using still wins; a compilation-unit using (before the namespace) binds last and changes nothing. Stored per class in `class_members.using_ns` (a v25 cache without the column is rebuilt) | U1-a to U1-h (`csharpAttributeUsingLevel.test.ts`, `csharpAttributeCheckBounds.test.ts`) |
 
 ## 9. Change map
 **Lucas (analyzer)**
@@ -326,7 +327,7 @@ Every tolerance that can conclude `missing` is listed; the rest is stated as out
 | U53 | report site: a partial key with the first part outside `--scope` is reported on the first in-scope clean part; a part row outside the workspace root is dropped and no absolute path is printed |
 | U54 | EXPLAIN QUERY PLAN of S1, S1c, S1b, S2, S3, S4 on the schema-25 DDL with 20,000 synthetic classes: plan text matches the table of 3.1 and never names `idx_nodes_type`; statement spy: each statement at most once per check call |
 | U55 | fan-out and budget: 8 same-name candidates joined; 9 -> `cut`, `incomplete` `base-class`; `MAX_BASE_EDGE_VISITS` lowered by test seam to 10 -> LIM4, no declaration `satisfied` through a cut |
-| U56 | namespace-scoped `using` (`namespace A.B { using X; class C : Base {} }` with `A.Base` and `X.Base` in the workspace): documented limit, result pinned |
+| U56 | namespace-scoped `using` (`namespace A.B { using X; class C : Base {} }` with `A.Base` and `X.Base` in the workspace): fixed by #925 U1 (IF24): C is incomplete `base-class@X.Base`, result pinned |
 | U57 | method target, no `--classSatisfies`, class on an external base: `missing`, never counted in LIM1 |
 | U58 | `class A : IDisposable` (no workspace class) and `class A : Foo` (no workspace class): first is not `external`, second is |
 | R1 | `tests/analyzer/callgraph/csharpAttributeQuery.test.ts:92` refusal -> U2 + U3 |
