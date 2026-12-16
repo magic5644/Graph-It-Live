@@ -76,6 +76,7 @@ describe("TS check golden (U1)", () => {
     }
     const text = JSON.stringify(actual, null, 1);
     if (process.env.WRITE_GOLDEN) writeFileSync(GOLDEN, text);
-    expect(text).toBe(readFileSync(GOLDEN, "utf8"));
+    // A Windows checkout may turn the golden into CRLF; the result is always LF.
+    expect(text).toBe(readFileSync(GOLDEN, "utf8").replaceAll("\r\n", "\n"));
   });
 });
