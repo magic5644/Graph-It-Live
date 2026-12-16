@@ -42,7 +42,7 @@ describe("namespace-body usings shadow outer levels (#925 U1)", () => {
   });
 
   it("U1-d: file-scoped namespace with a using after it shadows the outer level", async () => {
-    const { check } = await run({ "a.cs": `${OUTER}namespace Outer.In;\nusing Ext;\npublic class D : Base {}\n` });
+    const { check } = await run({ "b.cs": OUTER, "a.cs": "namespace Outer.In;\nusing Ext;\npublic class D : Base {}\n" });
     const result = check({ require: "Authorize", target: "class" });
     expect(verdict(result)).toBe("incomplete:base-class");
   });
