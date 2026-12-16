@@ -122,8 +122,12 @@ interface ClassInfo {
   arity: number;
 }
 
-/** The deepest namespace of `container` (itself included) whose body holds a `using`; null when none. */
-function usingNamespaceOf(container: string, usings: ReadonlySet<string>): string | null {
+/**
+ * The deepest namespace of `container` (itself included) whose body holds a `using`; null when none. Usings not read
+ * (`null`) give `container` itself, so no outer-level base is ever certain.
+ */
+function usingNamespaceOf(container: string, usings: ReadonlySet<string> | null): string | null {
+  if (usings === null) return container === "" ? null : container;
   if (usings.size === 0) return null;
   for (let level = container; level !== ""; level = level.includes(".") ? level.slice(0, level.lastIndexOf(".")) : "") if (usings.has(level)) return level;
   return null;
@@ -169,7 +173,7 @@ export function extractCsharpClassMembers(root: TreeNode, source: string, siteOf
 
 type RowBody = Omit<ClassMemberRow, "ordinal">;
 
-function classRow(node: TreeNode, source: string, siteOf: SiteOf, classes: Map<number, ClassInfo>, result: ClassMemberExtraction, usings: ReadonlySet<string>): RowBody | null {
+function classRow(node: TreeNode, source: string, siteOf: SiteOf, classes: Map<number, ClassInfo>, result: ClassMemberExtraction, usings: ReadonlySet<string> | null): RowBody | null {
   const container = csharpContainer(node);
   if (!containerFits(container)) {
     result.tooDeep = true;

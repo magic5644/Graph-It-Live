@@ -2,6 +2,7 @@ import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Node as TreeNode, Tree } from "web-tree-sitter";
+import { MAX_CSHARP_USINGS_PER_FILE } from "../languages/csharpLimits";
 import { namespaceName } from "../languages/csharpSyntax";
 import { parentOf } from "./parentOf";
 import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
@@ -106,12 +107,15 @@ export function csharpContainer(declaration: TreeNode): string {
 
 /**
  * Containers whose own body holds a `using` directive (#925 U1). A compilation-unit directive (outside any namespace, or
- * before a file-scoped `namespace A;`) is not one: it binds after every namespace level.
+ * before a file-scoped `namespace A;`) is not one: it binds after every namespace level. Null past
+ * `MAX_CSHARP_USINGS_PER_FILE` directives: unread, as `usingFacts` treats them (each walk costs the namespace depth).
  */
-export function csharpUsingContainers(root: TreeNode): Set<string> {
+export function csharpUsingContainers(root: TreeNode): Set<string> | null {
+  const nodes = csharpUsingNodes(root);
+  if (nodes.length > MAX_CSHARP_USINGS_PER_FILE) return null;
   const found = new Set<string>();
   const scoped = fileScopedNamespace(root.tree);
-  for (const using of csharpUsingNodes(root)) {
+  for (const using of nodes) {
     if (nearestScope(using, CSHARP_CONTAINER_KIND) === null && (scoped === undefined || using.startIndex < scoped.startIndex)) continue;
     const container = csharpContainer(using);
     if (container !== "") found.add(container);

@@ -67,6 +67,27 @@ describe("namespace-body usings shadow outer levels (#925 U1)", () => {
     expect(result.limitations?.length ?? 0).toBe(0);
   });
 
+  it("U1-j: past 256 using directives a file's usings are not walked: an outer-level base is never certain", async () => {
+    // Compilation-unit usings alone leave D satisfied (U1-e); 257 of them skip the per-using walk and fail closed.
+    const usings = Array.from({ length: 257 }, (_, i) => `using N${i};`).join("\n");
+    const { check } = await run({ "o.cs": OUTER, "a.cs": `${usings}\nnamespace Outer.In { public class D : Base {} }\n` });
+    expect(verdict(check({ require: "Authorize", target: "class" }))).toBe("incomplete:base-class");
+    const { check: under } = await run({ "o.cs": OUTER, "a.cs": `${usings.split("\n").slice(1).join("\n")}\nnamespace Outer.In { public class D : Base {} }\n` });
+    expect(verdict(under({ require: "Authorize", target: "class" }))).toBe("satisfied");
+  });
+
+  it("U1-k: 20,000 usings cost the same at namespace depth 25 and 200 (time ratio; the uncapped walk was ~5x)", async () => {
+    const file = (depth: number) => `${Array.from({ length: depth }, (_, i) => `namespace N${i} {`).join("")}\n${"using A;\n".repeat(20_000)}public class D : Base {}\n${"}".repeat(depth)}\n`;
+    const timed = async (depth: number) => {
+      const started = performance.now();
+      await run({ "a.cs": file(depth) });
+      return performance.now() - started;
+    };
+    const shallow = await timed(25);
+    const deep = await timed(200);
+    expect(deep / Math.max(shallow, 50)).toBeLessThan(2);
+  }, 120_000);
+
   // A partial class keeps the deepest body-using namespace of any part, whichever part is read first.
   it.each([
     ["the first part", { "a.cs": "namespace Outer.In { using Ext; public partial class D : Base {} }\n", "z.cs": "namespace Outer.In { public partial class D {} }\n" }],
