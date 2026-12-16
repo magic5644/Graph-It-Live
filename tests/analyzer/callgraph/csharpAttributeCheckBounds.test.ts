@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { S2_SQL, S3_SQL, S4_SQL } from "@/analyzer/callgraph/decoratorClassIndex";
@@ -204,7 +203,7 @@ describe("corrupt or foreign rows (U33, E8, B11)", () => {
     const { forge, check } = await forged();
     forge.raw("PRAGMA foreign_keys = OFF");
     forge.file("a.cs");
-    forge.raw("INSERT INTO class_members (path, ordinal, kind, name, visibility, line, col, container, arity) VALUES (?, 0, 'class', 'X', 'public', 1, 1, '', 0)", [`${harness.root}/${"p".repeat(5000)}.cs`]);
+    forge.raw("INSERT INTO class_members (path, ordinal, kind, name, visibility, line, col, container, arity) VALUES (?, 0, 'class', 'X', 'public', 1, 1, '', 0)", [`${forge.root}/${"p".repeat(5000)}.cs`]);
     expect(() => check({ require: "Tag" })).toThrow("The decorator index cannot be read; rebuild it with --reindex.");
   });
 
@@ -234,7 +233,7 @@ describe("corrupt or foreign rows (U33, E8, B11)", () => {
     });
     const cycle = check({ require: "Tag" });
     expect(incomplete(cycle)).toEqual(["A:base-class", "B:base-class"]);
-    forge.raw("INSERT INTO class_bases (path, class_ordinal, ordinal, qualifier, name, arity) VALUES (?, 0, 1, NULL, ?, 0)", [`${harness.root}/c.cs`, "n".repeat(1_000_000)]);
+    forge.raw("INSERT INTO class_bases (path, class_ordinal, ordinal, qualifier, name, arity) VALUES (?, 0, 1, NULL, ?, 0)", [`${forge.root}/c.cs`, "n".repeat(1_000_000)]);
     const big = check({ require: "Tag" });
     expect(incomplete(big)).toEqual(["A:base-class", "B:base-class"]);
     expect(big.limitations).toEqual(["C# class index over its read limit; inheritance or partial parts not read for some declarations."]);
@@ -268,17 +267,16 @@ describe("statements and plans (U54, B5)", () => {
     forge.batch(() => {
       for (let i = 0; i < 20_000; i += 1) {
         forge.classRow({ file: `c${Math.floor(i / 1000)}.cs`, ordinal: i % 1000, name: `C${i}`, container: "N", bases: [{ name: "B" }], partialKey: i % 20 === 0 ? `["N","C${i}",0]` : null });
-        forge.raw("INSERT INTO file_index (path, lang, last_modified, indexed_at) VALUES (?, 'typescript', 1, 1) ON CONFLICT DO NOTHING", [`${harness.root}/t${Math.floor(i / 1000)}.ts`]);
-        forge.raw("INSERT INTO class_members (path, ordinal, kind, name, visibility, line, col) VALUES (?, ?, 'class', ?, NULL, 1, 1)", [`${harness.root}/t${Math.floor(i / 1000)}.ts`, i % 1000, `T${i}`]);
+        forge.raw("INSERT INTO file_index (path, lang, last_modified, indexed_at) VALUES (?, 'typescript', 1, 1) ON CONFLICT DO NOTHING", [`${forge.root}/t${Math.floor(i / 1000)}.ts`]);
+        forge.raw("INSERT INTO class_members (path, ordinal, kind, name, visibility, line, col) VALUES (?, ?, 'class', ?, NULL, 1, 1)", [`${forge.root}/t${Math.floor(i / 1000)}.ts`, i % 1000, `T${i}`]);
       }
       for (let i = 0; i < 100; i += 1) forge.method({ file: "c0.cs", ordinal: 5000 + i, name: "M", className: "C", classLine: 1, line: 2, partialKey: `["N","C",0,"M",0,""]` });
     });
     const plans: Record<string, string> = {};
     for (const [name, sql] of Object.entries(SQL)) {
-      const rows = db.exec(`EXPLAIN QUERY PLAN ${sql}`, PARAMETERS[name].map(() => `${harness.root}/**`))[0].values;
+      const rows = db.exec(`EXPLAIN QUERY PLAN ${sql}`, PARAMETERS[name].map(() => `${forge.root}/**`))[0].values;
       plans[name] = rows.map((row) => String(row[3])).join(" | ");
     }
-    writeFileSync("/private/tmp/claude-501/s/989127303487/scratchpad/plans.json", JSON.stringify(plans, null, 1));
     for (const plan of Object.values(plans)) expect(plan).not.toContain("idx_nodes_type");
     expect(plans.S2).toContain("USING INDEX idx_class_members_csclass");
     expect(plans.S3).toMatch(/SCAN class_bases/);
