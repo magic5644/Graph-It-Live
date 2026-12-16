@@ -332,6 +332,31 @@ export function parse(input: string, radix?: number): number {
       expect(targets).not.toContain('/calls.ts:Outer.only');
     });
 
+    it('does not resolve this.method() inside a class expression to the enclosing class', () => {
+      const content = `export class Outer {
+  m() { return 1; }
+  run() { const C = class { r() { return this.m(); } }; return C; }
+}
+`;
+      expect(targetsOf(content, 'Outer')).not.toContain('/calls.ts:Outer.m');
+    });
+
+    it('resolves this.method() to the method of its own class when two classes share the name', () => {
+      const content = `export class A { m() { return 1; } a() { return this.m(); } }
+export class B { m() { return 2; } b() { return this.m(); } }
+`;
+      expect(targetsOf(content, 'B')).toEqual(['/calls.ts:B.m']);
+      expect(targetsOf(content, 'A')).toEqual(['/calls.ts:A.m']);
+    });
+
+    it('adds no edge for a getter, an unnamed class or a method missing from the class', () => {
+      const content = `export class G { get m() { return 1; } run() { return this.m; } call() { return this.absent(); } }
+export default class { m() { return 1; } run() { return this.m(); } }
+`;
+      expect(targetsOf(content, 'G')).toEqual([]);
+      expect(targetsOf(content, 'default')).toEqual([]);
+    });
+
     // Regression #943: each this.m() climbed to its class and scanned every member, so
     // N calls N deep (or N calls to N methods) did N² work. Counted, not timed.
     const workOf = (content: string, spied: { getParent: () => unknown } | { getName: () => unknown }, method: 'getParent' | 'getName') => {

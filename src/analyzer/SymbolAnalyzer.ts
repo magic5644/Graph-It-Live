@@ -106,6 +106,7 @@ interface ThisScopes {
 /** A scope that binds `this`; arrow functions keep the outer one. */
 function bindsThis(node: Node): boolean {
   return Node.isClassDeclaration(node)
+    || Node.isClassExpression(node)
     || Node.isFunctionDeclaration(node)
     || Node.isFunctionExpression(node)
     || Node.isObjectLiteralExpression(node);
