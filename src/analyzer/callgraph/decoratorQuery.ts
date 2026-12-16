@@ -239,13 +239,15 @@ const MEMBER_CONTAINER_CAP = 1024;
 const MEMBER_KEY_CAP = 2048;
 /** Rows of a C# file past this ordinal were never written by this schema (`MAX_MEMBERS_PER_FILE`). */
 const MEMBER_ORDINAL_CAP = 2000;
+/** C# member rows read per call (S1c); one more means the scope is too large to judge, every C# file of it is left unread. */
+export const MAX_CSHARP_MEMBER_ROWS = 500_000;
 const CSHARP_VISIBILITIES = new Set(["public", "private", "protected", "internal", "protected internal", "private protected"]);
 
 const capped = (value: SqlValue, cap: number): string | null => (typeof value === "string" && value.length <= cap ? value : null);
 
 /** S1c (spec 3.1): the C# member rows of a scope, with their read caps; same columns as `class_members`. */
 export const MEMBERS_CSHARP_SQL = `SELECT substr(path,1,${MEMBER_PATH_CAP + 1}), ordinal, kind, substr(name,1,${MEMBER_NAME_CAP + 1}), substr(class_name,1,${MEMBER_NAME_CAP + 1}), visibility, line, col, class_line, class_col, substr(container,1,${MEMBER_CONTAINER_CAP + 1}), arity, substr(partial_key,1,${MEMBER_KEY_CAP + 1}), is_override
-  FROM class_members WHERE path GLOB ? AND path GLOB '*.[cC][sS]' AND ordinal < ${MEMBER_ORDINAL_CAP} ORDER BY path, line, col`;
+  FROM class_members WHERE path GLOB ? AND path GLOB '*.[cC][sS]' AND ordinal < ${MEMBER_ORDINAL_CAP} ORDER BY path, line, col LIMIT ${MAX_CSHARP_MEMBER_ROWS + 1}`;
 /** S1b: the C# files that hold a row past the ordinal cap (never written by this schema). */
 export const MEMBERS_CSHARP_OVER_SQL = `SELECT DISTINCT substr(path,1,${MEMBER_PATH_CAP + 1}) FROM class_members WHERE path GLOB ? AND path GLOB '*.[cC][sS]' AND ordinal >= ${MEMBER_ORDINAL_CAP} LIMIT 1001`;
 /** S1: the TS/JS member rows, unchanged but for the C# exclusion. */
@@ -292,11 +294,17 @@ function markUnreadable(pathValue: SqlValue, inScope: (filePath: string) => bool
 }
 
 /** TS/JS member rows (S1) and, when the scope holds C#, the C# member rows (S1c) with the files a corrupt row makes unreadable (E8, S1b). */
-function readMembers(db: Database, scope: CompiledFileScope, hasCsharp: boolean, inScope: (filePath: string) => boolean): { members: StoredMember[]; unreadableMembers: Set<string> } {
+function readMembers(db: Database, scope: CompiledFileScope, csharpFiles: readonly string[], inScope: (filePath: string) => boolean): { members: StoredMember[]; unreadableMembers: Set<string> } {
   const members = (db.exec(MEMBERS_TS_SQL, [scope.sqlGlob])[0]?.values ?? []).map(toStoredMember).filter((member): member is StoredMember => member !== null && inScope(member.path));
   const unreadableMembers = new Set<string>();
-  if (!hasCsharp) return { members, unreadableMembers };
-  for (const values of db.exec(MEMBERS_CSHARP_SQL, [scope.sqlGlob])[0]?.values ?? []) {
+  if (csharpFiles.length === 0) return { members, unreadableMembers };
+  const csharpRows = db.exec(MEMBERS_CSHARP_SQL, [scope.sqlGlob])[0]?.values ?? [];
+  if (csharpRows.length > MAX_CSHARP_MEMBER_ROWS) {
+    // Over the cap the rows read are a prefix: no C# file can be judged, never a pass.
+    for (const file of csharpFiles) unreadableMembers.add(file);
+    return { members, unreadableMembers };
+  }
+  for (const values of csharpRows) {
     const member = toCsharpMember(values);
     if (member !== null) {
       if (inScope(member.path)) members.push(member);
@@ -329,7 +337,7 @@ export function readScope(db: Database, scope: CompiledFileScope, style: QuerySt
       [scope.sqlGlob],
     )[0]?.values ?? [];
     const rows = rowValues.map(toStoredRow).filter((row): row is StoredRow => row !== null && inScope(row.path));
-    const { members, unreadableMembers } = withMembers ? readMembers(db, scope, files.some((file) => CSHARP_ATTRIBUTE_FILE.test(file.path)), inScope) : { members: [], unreadableMembers: new Set<string>() };
+    const { members, unreadableMembers } = withMembers ? readMembers(db, scope, files.filter((file) => CSHARP_ATTRIBUTE_FILE.test(file.path)).map((file) => file.path), inScope) : { members: [], unreadableMembers: new Set<string>() };
     return { rows, files, members, unreadableMembers };
   } catch {
     throw new Error(`The decorator index cannot be read; rebuild it with ${style.reindex}.`);
