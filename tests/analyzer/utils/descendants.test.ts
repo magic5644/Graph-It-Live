@@ -36,7 +36,7 @@ describe("descendantsOfKind", () => {
     const sourceFile = parse(SAMPLE);
     const names = descendantsOfKind(sourceFile, SyntaxKind.Identifier).map((id) => id.getText());
     expect(names).toContain("helper");
-    expect(names.filter((name) => name === "helper").length).toBe(
+    expect(names.filter((name) => name === "helper")).toHaveLength(
       sourceFile.getDescendantsOfKind(SyntaxKind.Identifier).filter((id) => id.getText() === "helper").length,
     );
   });
@@ -62,7 +62,7 @@ describe("descendantsOfKind", () => {
       const parseTree = vi.spyOn(Node.prototype, "forEachChildAsArray");
       const tokens = vi.spyOn(Node.prototype, "getChildren");
       try {
-        expect(descendantsOfKind(sourceFile, kind).length).toBe(kind === SyntaxKind.CallExpression ? n : n + 1);
+        expect(descendantsOfKind(sourceFile, kind)).toHaveLength(kind === SyntaxKind.CallExpression ? n : n + 1);
         return parseTree.mock.calls.length + tokens.mock.calls.length;
       } finally {
         parseTree.mockRestore();
