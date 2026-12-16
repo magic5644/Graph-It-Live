@@ -126,6 +126,12 @@ describe("renderCheckText (#868)", () => {
     expect(renderCheckText(check())).not.toContain("Limitation:");
   });
 
+  it("prints no empty decorator list when a base-class row names none (#925)", () => {
+    const text = renderCheckText(check({ incomplete: [{ ...declaration, reason: "base-class", decorators: [], via: "Other.BaseC" }] }));
+    expect(text).toContain("  3:5      method `A.run`  (base-class, via `Other.BaseC`)");
+    expect(renderCheckText(check({ incomplete: [{ ...declaration, reason: "base-class", decorators: [] }] }))).toContain("`A.run`  (base-class)");
+  });
+
   it("words the inheritance header by language: TS-only keeps the old line, C# says base classes are read (#925)", () => {
     expect(renderCheckText(check())).toContain("\nDeclared members only, no inheritance.\n");
     const csharp = renderCheckText({ ...check(), csharp: true });

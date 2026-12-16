@@ -1,6 +1,6 @@
 /** #925 code round 1 review fixes: partial visibility (T1), guessed bases (T2), acronym classes (T3), bounded walks (N1-N5). */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
@@ -163,6 +163,9 @@ describe("N4: the global-usings prefix reads regular files only", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "gil-cr5-pfx-"));
     try {
       expect(readGlobalUsingsPrefix(dir)).toBeNull();
+      const file = path.join(dir, "G.cs");
+      writeFileSync(file, "global using Foo = Ns.Bar;\n");
+      expect(readGlobalUsingsPrefix(file)).not.toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
