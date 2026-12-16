@@ -70,7 +70,7 @@ function boundNames(name: Node | undefined): string[] {
   if (!name) return [];
   if (Node.isIdentifier(name)) return [name.getText()];
   return descendantsOfKind(name, SyntaxKind.BindingElement).map((element) => element.getNameNode())
-    .filter(Node.isIdentifier).map((id) => id.getText());
+    .flatMap((nameNode) => (Node.isIdentifier(nameNode) ? [nameNode.getText()] : []));
 }
 
 /** Names one statement of a block declares: `const a`, `let { b }`, `function c`, `class D`. */
