@@ -147,7 +147,7 @@ export interface Outcome {
   external: boolean;
   /** One of those external bases is not in `CSHARP_KNOWN_FRAMEWORK_BASES`. */
   unlisted: boolean;
-  /** Simple names of the external bases reached. */
+  /** Simple names of the external bases reached that are in `CSHARP_KNOWN_FRAMEWORK_BASES`. */
   externalNames: string[];
 }
 
@@ -163,7 +163,8 @@ export interface InheritanceOptions {
   maxEdgeVisits?: number;
 }
 
-const INTERFACE_NAME = /^I[A-Z]/;
+// `IDisposable`, not `IOException` or `IPAddress`: an acronym after the `I` is a class.
+const INTERFACE_NAME = /^I[A-Z][a-z]/;
 
 export function nodeId(part: WorkspaceClass): string {
   return part.partialKey ?? `${part.path}#${part.ordinal}`;
@@ -203,6 +204,8 @@ export class InheritanceIndex {
   private readonly resolutions = new Map<string, Resolution>();
   private visits = 0;
   budgetHit = false;
+  /** A base entry matched too many classes to join (`MAX_BASE_FANOUT`): reported like the budget (LIM4). */
+  fanoutCut = false;
   /** Nodes expanded and edge work counted, for the complexity probes. */
   expansions = 0;
   get edgeVisits(): number {
@@ -259,9 +262,10 @@ export class InheritanceIndex {
     const key = JSON.stringify([container, ref.qualifier, ref.name, ref.arity]);
     const known = this.resolutions.get(key);
     if (known) return known;
-    this.visits += 1;
+    // One for the entry, one per namespace level a nearest-first lookup climbs.
+    this.visits += 1 + container.split(".").length;
     const result = this.lookup(ref, container);
-    this.visits += result.nodes.length;
+    if (result.cut) this.fanoutCut = true;
     if (this.visits > this.maxVisits) this.budgetHit = true;
     this.resolutions.set(key, result);
     return result;
@@ -274,7 +278,7 @@ export class InheritanceIndex {
     // An alias qualifier (`M::X`) cannot be resolved without the file's directives: named fallback below.
     const aliased = qualifier !== null && qualifier.includes("::") && !qualifier.startsWith("global::");
     const hit = containers && !aliased ? nearestHit(containers, qualifier, container) : undefined;
-    if (hit) return { nodes: hit, external: false, cut: false };
+    if (hit) return hit.length > MAX_BASE_FANOUT ? { nodes: [], external: true, cut: true } : { nodes: hit, external: false, cut: false };
     const all = this.flat.get(key) ?? [];
     if (all.length === 0) return { nodes: [], external: true, cut: false };
     // A `using` may have bound the name to one of them, or to a type outside the workspace.
@@ -333,15 +337,20 @@ export class InheritanceIndex {
     if (frame.refIndex >= frame.refs.length) return "finished";
     const ref = frame.refs[frame.refIndex++];
     const resolution = this.resolve(ref, frame.node.container);
+    // Charged on every use, not once per memoised resolution: the candidates are joined at each class that names the base.
+    this.visits += resolution.nodes.length;
+    if (this.visits > this.maxVisits) this.budgetHit = true;
     frame.acc.cut ||= resolution.cut;
     // Only the first entry of a part can be a class: later entries resolve for `carries` but never set `external`.
     if (resolution.external && ref.ordinal === 0 && !this.isInterfaceName(ref)) markExternal(frame.acc, ref);
     frame.pending = [];
     frame.pendingIndex = 0;
+    const unique = !resolution.external && resolution.nodes.length === 1;
     for (const node of resolution.nodes) {
       if (carries(node)) {
         frame.acc.carries ??= displayOf(node);
-        if (inherits?.(node)) frame.acc.inherited ??= displayOf(node);
+        // Inherited for certain only from one workspace class: a guessed or ambiguous base is a candidate (incomplete).
+        if (unique && inherits?.(node)) frame.acc.inherited ??= displayOf(node);
       } else frame.pending.push(node);
     }
     return "continue";
@@ -386,8 +395,9 @@ export function emptyOutcome(): Outcome {
 
 function markExternal(acc: Outcome, ref: WorkspaceBase): void {
   acc.external = true;
-  if (!acc.externalNames.includes(ref.name)) acc.externalNames.push(ref.name);
+  // Only listed names are kept: the judge reads no other, and an unbounded list makes every join quadratic.
   if (!Object.hasOwn(CSHARP_KNOWN_FRAMEWORK_BASES, ref.name)) acc.unlisted = true;
+  else if (!acc.externalNames.includes(ref.name)) acc.externalNames.push(ref.name);
 }
 
 function joinOutcome(into: Outcome, from: Outcome): void {

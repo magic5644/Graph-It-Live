@@ -4,7 +4,7 @@
  * using, extern alias, comment or plain preprocessor line. A prefix that ends before the usings end stays unread.
  * Work is linear in the prefix bytes: one pass, every step advances the cursor, nothing is parsed with WASM.
  */
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { MAX_CSHARP_GLOBAL_PREFIX_BYTES, MAX_CSHARP_USING_CHARS, MAX_CSHARP_USINGS_PER_FILE } from "../languages/csharpLimits";
 import type { CsharpGlobalFacts } from "./decoratorTypes";
 
@@ -105,6 +105,7 @@ export function readGlobalUsingsPrefix(filePath: string): CsharpGlobalFacts | nu
   let fd: number | null = null;
   try {
     fd = openSync(filePath, "r");
+    if (!fstatSync(fd).isFile()) return null; // a FIFO or device would block or never end
     const buffer = Buffer.alloc(MAX_CSHARP_GLOBAL_PREFIX_BYTES);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
     return scanGlobalUsings(buffer.toString("utf8", 0, read), read === buffer.length);

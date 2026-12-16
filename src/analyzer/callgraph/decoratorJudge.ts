@@ -93,6 +93,7 @@ export class Judge {
   private readonly classAt = new Map<string, StoredMember>();
   private partialClasses = new Map<string, PartialGroup<StoredRow>>();
   private partialMethods = new Map<string, PartialGroup<StoredRow>>();
+  private readonly publicPartialKeys = new Set<string>();
   private classRead: BulkRead<WorkspaceClass> | null = null;
   private baseRead: BulkRead<WorkspaceBase> | null = null;
   private partialRead: BulkRead<WorkspacePartialMethod> | null = null;
@@ -354,7 +355,11 @@ export class Judge {
   /** The declarations `--publicOnly` keeps: TS/JS methods only, C# classes and methods (their default access is `internal`). */
   private visible(member: StoredMember): boolean {
     if (!this.input.selection.publicOnly) return true;
-    return (member.kind !== "method" && !isCsharpPath(member.path)) || member.visibility === "public";
+    if (member.kind !== "method" && !isCsharpPath(member.path)) return true;
+    if (member.visibility === "public") return true;
+    // A partial type is public when any part says so (C# merges the modifiers); an unread group is surfaced, never dropped.
+    const group = this.groupOf(member);
+    return group !== undefined && (group.unread || this.publicPartialKeys.has(`${member.kind}\0${member.partialKey}`));
   }
 
   /** Steps 7 and 8: the eligible members of clean files with their verdicts, and the exclusions that left one out. */
@@ -362,6 +367,9 @@ export class Judge {
     const { selection, unclean } = this.input;
     const usedExclusions = new Set<string>();
     const judged: Judged[] = [];
+    for (const member of this.input.members) {
+      if (member.partialKey && member.visibility === "public") this.publicPartialKeys.add(`${member.kind}\0${member.partialKey}`);
+    }
     for (const member of this.input.members) {
       if (member.kind !== selection.target || unclean.has(member.path)) continue;
       // An exclusion is used when it names a declaration of the target, even one the other filters leave out.
@@ -385,7 +393,7 @@ export class Judge {
 
   private indexOver(): boolean {
     const reads = [this.classRead, this.baseRead, this.partialRead];
-    return reads.some((read) => read !== null && (read.over || read.dropped)) || this.index?.budgetHit === true;
+    return reads.some((read) => read !== null && (read.over || read.dropped)) || this.index?.budgetHit === true || this.index?.fanoutCut === true;
   }
 }
 
