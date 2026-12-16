@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Black-box parity for QA: runs `check` and `init --dry-run` (JSON) with a main build and with this branch's build
 // on each workspace, then reports which JSON paths differ: main vs branch, and branch warm vs cold (--reindex).
-// Usage: node scripts/qa-compare.mjs --main <main checkout>/dist/graph-it.js [--branch <graph-it.js>] <workspace>...
+// It also lists the edges the branch adds or loses against main, per workspace and edge kind (`architecture`):
+// `import` (file → file) and `unit:<down|upward|cycle>` (unit → unit); --delta saves them as JSON.
+// Usage: node scripts/qa-compare.mjs --main <main checkout>/dist/graph-it.js [--branch <graph-it.js>] [--delta <file.json>] <workspace>...
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +38,39 @@ export function describe(label, a, b) {
   return `${label}: ${paths.length} difference(s): ${paths.slice(0, MAX_PATHS).join(', ')}${more}`;
 }
 
+// Code-unit order, the same on every locale.
+const byCode = (a, b) => (a < b ? -1 : Number(a > b));
+
+/** Edge keys per kind, from `architecture` (file imports) and `architecture --level units` JSON. */
+export function edgesByKind(files, units) {
+  // An empty delta on a folder without source files would be an empty success.
+  if (files.scannedFiles === 0) throw new Error('architecture found no source file: check the workspace path.');
+  if (!Array.isArray(files.edges) || files.edges.length !== files.edgeCount) throw new Error('architecture JSON: edges missing or truncated.');
+  if (!Array.isArray(units.unitEdges)) throw new Error('architecture --level units JSON: unitEdges missing.');
+  const kinds = new Map();
+  const add = (kind, key) => kinds.set(kind, (kinds.get(kind) ?? new Set()).add(key));
+  for (const edge of files.edges) add('import', `${edge.sourceRelative} -> ${edge.targetRelative}`);
+  for (const edge of units.unitEdges) add(`unit:${edge.kind}`, `${edge.from} -> ${edge.to}`);
+  return kinds;
+}
+
+/** Edges added and lost from `before` to `after`, per kind sorted by name; unchanged kinds left out. */
+export function edgeDelta(before, after) {
+  const none = new Set();
+  return [...new Set([...before.keys(), ...after.keys()])].sort(byCode).map((kind) => {
+    const was = before.get(kind) ?? none;
+    const is = after.get(kind) ?? none;
+    return { kind, added: [...is].filter((edge) => !was.has(edge)).sort(byCode), lost: [...was].filter((edge) => !is.has(edge)).sort(byCode) };
+  }).filter(({ added, lost }) => added.length > 0 || lost.length > 0);
+}
+
+/** One line per changed kind, or one line saying no edge changed. */
+export function describeDelta(label, delta) {
+  if (delta.length === 0) return [`${label}: no edge added or lost`];
+  const list = (sign, edges) => edges.slice(0, MAX_PATHS).map((edge) => `${sign} ${edge}`).concat(edges.length > MAX_PATHS ? [`(+${edges.length - MAX_PATHS} more)`] : []);
+  return delta.map(({ kind, added, lost }) => `${label} ${kind}: +${added.length} -${lost.length}: ${[...list('+', added), ...list('-', lost)].join(', ')}`);
+}
+
 /** Command-line options, validated. */
 export function parseOptions(argv) {
   const value = (name) => {
@@ -47,10 +82,11 @@ export function parseOptions(argv) {
   const main = value('--main');
   if (!main) throw new Error('--main <path to the main build graph-it.js> is required.');
   const branch = value('--branch') ?? path.join(ROOT, 'dist/graph-it.js');
-  const workspaces = argv.filter((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--main' && argv[i - 1] !== '--branch');
+  const delta = value('--delta');
+  const workspaces = argv.filter((arg, i) => !arg.startsWith('--') && !['--main', '--branch', '--delta'].includes(argv[i - 1]));
   if (workspaces.length === 0) throw new Error('Give at least one workspace.');
-  for (const file of [main, branch, ...workspaces]) if (!existsSync(file)) throw new Error(`Not found: ${file}`);
-  return { main: path.resolve(main), branch: path.resolve(branch), workspaces: workspaces.map((w) => path.resolve(w)) };
+  for (const file of [main, branch, ...workspaces, ...(delta ? [path.dirname(path.resolve(delta))] : [])]) if (!existsSync(file)) throw new Error(`Not found: ${file}`);
+  return { main: path.resolve(main), branch: path.resolve(branch), delta: delta && path.resolve(delta), workspaces: workspaces.map((w) => path.resolve(w)) };
 }
 
 function run(cli, workspace, args) {
@@ -62,9 +98,34 @@ function run(cli, workspace, args) {
   }
 }
 
+/** The edges of one build on one workspace, or why they cannot be read. */
+function edges(cli, workspace) {
+  // --no-cache on both builds: the delta shows the code change, never a cache effect.
+  const files = run(cli, workspace, ['architecture', '--no-cache']);
+  const units = run(cli, workspace, ['architecture', '--level', 'units', '--no-cache']);
+  const error = files.error ?? units.error;
+  if (error) return { error };
+  try {
+    return { kinds: edgesByKind(files.json, units.json) };
+  } catch (error_) {
+    return { error: error_.message };
+  }
+}
+
+/** The edge delta of one workspace, main vs branch: its saved entry and its printed lines. */
+function compareEdges(mainCli, branch, workspace) {
+  const before = edges(mainCli, workspace);
+  const after = edges(branch, workspace);
+  const error = before.error ?? after.error;
+  if (error) return { entry: { workspace, error }, lines: [`edges main vs branch: cannot compare (${error})`] };
+  const delta = edgeDelta(before.kinds, after.kinds);
+  return { entry: { workspace, delta }, lines: describeDelta('edges main vs branch', delta) };
+}
+
 export function main(argv) {
-  const { main: mainCli, branch, workspaces } = parseOptions(argv);
+  const { main: mainCli, branch, delta: deltaFile, workspaces } = parseOptions(argv);
   let differs = false;
+  const corpora = [];
   for (const workspace of workspaces) {
     console.log(`== ${workspace}`);
     for (const [name, args] of [['check', ['check']], ['init', ['init', '--dry-run']]]) {
@@ -77,7 +138,12 @@ export function main(argv) {
         console.log(line);
       }
     }
+    const { entry, lines } = compareEdges(mainCli, branch, workspace);
+    differs ||= Boolean(entry.error) || entry.delta.length > 0;
+    corpora.push(entry);
+    for (const line of lines) console.log(line);
   }
+  if (deltaFile) writeFileSync(deltaFile, `${JSON.stringify({ main: mainCli, branch, corpora }, null, 2)}\n`);
   return differs ? 1 : 0;
 }
 

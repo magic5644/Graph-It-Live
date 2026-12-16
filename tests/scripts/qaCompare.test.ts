@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe as suite, expect, it } from "vitest";
+import { describe as suite, expect, it, vi } from "vitest";
 // @ts-expect-error untyped repository script
-import { describe, jsonDiff, parseOptions } from "../../scripts/qa-compare.mjs";
+import { describe, describeDelta, edgeDelta, edgesByKind, jsonDiff, main, parseOptions } from "../../scripts/qa-compare.mjs";
 
 suite("jsonDiff", () => {
   it("is empty for equal outputs, volatile timing fields left out", () => {
@@ -41,6 +41,130 @@ suite("parseOptions", () => {
   });
 
   it("resolves the builds and the workspaces", () => {
-    expect(parseOptions(["--main", cli, "--branch", cli, dir])).toEqual({ main: cli, branch: cli, workspaces: [dir] });
+    expect(parseOptions(["--main", cli, "--branch", cli, dir])).toEqual({ main: cli, branch: cli, delta: undefined, workspaces: [dir] });
   });
+
+  it("takes --delta as a file, not a workspace, in an existing folder", () => {
+    const file = path.join(dir, "delta.json");
+    expect(parseOptions(["--main", cli, "--delta", file, "--branch", cli, dir])).toEqual({ main: cli, branch: cli, delta: file, workspaces: [dir] });
+    expect(() => parseOptions(["--main", cli, "--branch", cli, "--delta", path.join(dir, "absent", "d.json"), dir])).toThrow("Not found");
+    expect(() => parseOptions(["--main", cli, "--branch", cli, dir, "--delta"])).toThrow("--delta needs a path");
+  });
+});
+
+const files = (...pairs: string[][]) => ({ edgeCount: pairs.length, edges: pairs.map(([sourceRelative, targetRelative]) => ({ sourceRelative, targetRelative, line: 1 })) });
+const units = (...edges: string[][]) => ({ unitEdges: edges.map(([from, to, kind]) => ({ from, to, kind, fileEdgeCount: 1 })) });
+
+suite("edgesByKind", () => {
+  it("keys file edges as import and unit edges by their kind, lines ignored", () => {
+    const kinds = edgesByKind({ edgeCount: 2, edges: [{ sourceRelative: "a.ts", targetRelative: "b.ts", line: 1 }, { sourceRelative: "a.ts", targetRelative: "b.ts", line: 9 }] }, units(["api", "core", "down"], ["core", "api", "upward"]));
+    expect([...kinds.entries()].map(([kind, set]) => [kind, [...set]])).toEqual([["import", ["a.ts -> b.ts"]], ["unit:down", ["api -> core"]], ["unit:upward", ["core -> api"]]]);
+  });
+
+  it("is empty for a workspace without edges", () => {
+    expect(edgesByKind(files(), units()).size).toBe(0);
+  });
+
+  it("refuses missing or truncated edges instead of reporting them lost", () => {
+    expect(() => edgesByKind({ edgeCount: 3, edges: [] }, units())).toThrow("truncated");
+    expect(() => edgesByKind({ edgeCount: 0 }, units())).toThrow("edges missing");
+    expect(() => edgesByKind(files(), {})).toThrow("unitEdges missing");
+  });
+
+  it("refuses a workspace without source files instead of an empty delta", () => {
+    expect(() => edgesByKind({ ...files(), scannedFiles: 0 }, units())).toThrow("no source file");
+  });
+});
+
+suite("edgeDelta", () => {
+  it("lists added and lost edges per kind, sorted, unchanged kinds left out", () => {
+    const before = edgesByKind(files(["a", "b"], ["a", "c"]), units(["x", "y", "down"], ["p", "q", "down"]));
+    const after = edgesByKind(files(["a", "c"], ["z", "b"], ["a", "d"]), units(["x", "y", "upward"], ["p", "q", "down"]));
+    expect(edgeDelta(before, after)).toEqual([
+      { kind: "import", added: ["a -> d", "z -> b"], lost: ["a -> b"] },
+      { kind: "unit:down", added: [], lost: ["x -> y"] },
+      { kind: "unit:upward", added: ["x -> y"], lost: [] },
+    ]);
+  });
+
+  it("is empty when nothing changed, and for two empty graphs", () => {
+    const graph = edgesByKind(files(["a", "b"]), units(["x", "y", "down"]));
+    expect(edgeDelta(graph, graph)).toEqual([]);
+    expect(edgeDelta(new Map(), new Map())).toEqual([]);
+  });
+});
+
+suite("describeDelta", () => {
+  it("says explicitly when no edge changed", () => {
+    expect(describeDelta("edges", [])).toEqual(["edges: no edge added or lost"]);
+  });
+
+  it("prints one line per kind with counts and the first 20 edges of each sign", () => {
+    const added = Array.from({ length: 22 }, (_, i) => `a${String(i).padStart(2, "0")} -> b`);
+    const [line, other] = describeDelta("edges", [{ kind: "import", added, lost: ["x -> y"] }, { kind: "unit:cycle", added: [], lost: ["p -> q"] }]);
+    expect(line).toMatch(/^edges import: \+22 -1: \+ a00 -> b, /);
+    expect(line).toContain("+ a19 -> b, (+2 more), - x -> y");
+    expect(line).not.toContain("a20");
+    expect(other).toBe("edges unit:cycle: +0 -1: - p -> q");
+  });
+});
+
+suite("main", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-compare-main-"));
+  // A fake build: prints the JSON of its fixture file for the command it gets (architecture, units, check, init).
+  const build = (name: string, outputs: Record<string, unknown>) => {
+    const file = path.join(dir, `${name}.mjs`);
+    fs.writeFileSync(file, `const o = ${JSON.stringify(outputs)}; const a = process.argv.slice(2);
+const key = a[0] === "architecture" ? (a.includes("units") ? "units" : "files") : a[0];
+if (o[key] === undefined) { console.error("boom " + key); process.exit(3); }
+console.log(JSON.stringify(o[key]));`);
+    return file;
+  };
+  const same = { check: { unused: 0 }, init: { units: 1 }, units: units(["x", "y", "down"]) };
+  const log = (run: () => number) => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    try {
+      return { code: run(), lines };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("reports an empty delta explicitly, exit 0, and saves it", () => {
+    const cli = build("same", { ...same, files: files(["a", "b"]) });
+    const out = path.join(dir, "empty.json");
+    const { code, lines } = log(() => main(["--main", cli, "--branch", cli, "--delta", out, dir]));
+    expect(code).toBe(0);
+    expect(lines).toContain("edges main vs branch: no edge added or lost");
+    expect(JSON.parse(fs.readFileSync(out, "utf8"))).toEqual({ main: cli, branch: cli, corpora: [{ workspace: dir, delta: [] }] });
+  }, 60_000);
+
+  it("lists added and lost edges per kind, exit 1, and saves them", () => {
+    const before = build("before", { ...same, files: files(["a", "b"]) });
+    const after = build("after", { ...same, files: files(["a", "c"]) });
+    const out = path.join(dir, "delta.json");
+    const { code, lines } = log(() => main(["--main", before, "--branch", after, "--delta", out, dir]));
+    expect(code).toBe(1);
+    expect(lines).toContain("edges main vs branch import: +1 -1: + a -> c, - a -> b");
+    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, delta: [{ kind: "import", added: ["a -> c"], lost: ["a -> b"] }] }]);
+  }, 60_000);
+
+  it("says why it cannot compare edges, exit 1, and saves the error", () => {
+    const ok = build("ok", { ...same, files: files(["a", "b"]) });
+    const broken = build("broken", { check: same.check, init: same.init });
+    const out = path.join(dir, "error.json");
+    const { code, lines } = log(() => main(["--main", ok, "--branch", broken, "--delta", out, dir]));
+    expect(code).toBe(1);
+    expect(lines).toContain("edges main vs branch: cannot compare (exit 3: boom files)");
+    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, error: "exit 3: boom files" }]);
+  }, 60_000);
+
+  it("reports truncated edges as an error, never as lost edges", () => {
+    const ok = build("full", { ...same, files: files(["a", "b"]) });
+    const cut = build("cut", { ...same, files: { edgeCount: 1, edges: [] } });
+    const { code, lines } = log(() => main(["--main", ok, "--branch", cut, dir]));
+    expect(code).toBe(1);
+    expect(lines).toContain("edges main vs branch: cannot compare (architecture JSON: edges missing or truncated.)");
+  }, 60_000);
 });
