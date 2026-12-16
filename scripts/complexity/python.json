@@ -1,0 +1,40 @@
+{
+  "language": "python",
+  "file": "a.py",
+  "shapes": [
+    {
+      "name": "repeat-distinct",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "",
+      "tail": "\n",
+      "unit": "def f{i}(a):\n    return a + {i}",
+      "separator": "\n"
+    },
+    {
+      "name": "same-name",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "",
+      "tail": "\n",
+      "unit": "def f(a):\n    return a + 1",
+      "separator": "\n"
+    },
+    {
+      "name": "nest",
+      "kind": "nest",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 200,
+      "head": "class A:\n    def m(self):\n        pass\n    def run(self):\n        return ",
+      "tail": "\nclass B:\n    def m(self):\n        pass\n",
+      "unit": "(",
+      "separator": ", ",
+      "core": "self.m()",
+      "coreScale": 4,
+      "coreHead": "self.m(",
+      "coreTail": ")",
+      "close": ")"
+    }
+  ]
+}

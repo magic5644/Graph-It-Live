@@ -1,0 +1,51 @@
+{
+  "language": "typescript",
+  "file": "a.ts",
+  "shapes": [
+    {
+      "name": "repeat-distinct",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "",
+      "tail": "\n",
+      "unit": "export function f{i}(a: number) { return a + {i}; }",
+      "separator": "\n"
+    },
+    {
+      "name": "nest",
+      "kind": "nest",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 200,
+      "head": "class A {\n m(): number { return 1; }\n run(): number { return ",
+      "tail": "; }\n}\nclass B {\n m(): number { return 1; }\n}\n",
+      "unit": "(",
+      "separator": ", ",
+      "core": "this.m()",
+      "coreScale": 4,
+      "coreHead": "this.m(",
+      "coreTail": ")",
+      "close": ")"
+    },
+    {
+      "name": "chain",
+      "kind": "repeat",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 400,
+      "head": "class A {\n m(): number { return 1; }\n run(): number { return ",
+      "tail": "; }\n}\n",
+      "unit": "this.m()",
+      "separator": " + "
+    },
+    {
+      "name": "plain",
+      "kind": "repeat",
+      "n": 4000,
+      "head": "class A {\n run(): number { return ",
+      "tail": "; }\n}\n",
+      "unit": "1",
+      "separator": " + "
+    }
+  ]
+}

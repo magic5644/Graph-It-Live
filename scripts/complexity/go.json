@@ -1,0 +1,40 @@
+{
+  "language": "go",
+  "file": "a.go",
+  "shapes": [
+    {
+      "name": "repeat-distinct",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "package p\n",
+      "tail": "\n",
+      "unit": "func f{i}(a int) int { return a + {i} }",
+      "separator": "\n"
+    },
+    {
+      "name": "same-name",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "package p\n",
+      "tail": "\n",
+      "unit": "func f(a int) int { return a + 1 }",
+      "separator": "\n"
+    },
+    {
+      "name": "nest",
+      "kind": "nest",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 200,
+      "head": "package p\ntype A struct{}\ntype B struct{}\nfunc (a A) m() {}\nfunc (b B) m() {}\nfunc (a A) run() int {\n return ",
+      "tail": "\n}\n",
+      "unit": "(",
+      "separator": ", ",
+      "core": "a.m()",
+      "coreScale": 4,
+      "coreHead": "a.m(",
+      "coreTail": ")",
+      "close": ")"
+    }
+  ]
+}

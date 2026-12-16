@@ -1,0 +1,40 @@
+{
+  "language": "csharp",
+  "file": "A.cs",
+  "shapes": [
+    {
+      "name": "repeat-distinct",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "class A {\n",
+      "tail": "\n}\n",
+      "unit": " int f{i}(int a) { return a + {i}; }",
+      "separator": "\n"
+    },
+    {
+      "name": "same-name",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "class A {\n",
+      "tail": "\n}\n",
+      "unit": " int f(int a) { return a + 1; }",
+      "separator": "\n"
+    },
+    {
+      "name": "nest",
+      "kind": "nest",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 200,
+      "head": "class A {\n void m() {}\n int run() { return ",
+      "tail": "; }\n}\nclass B {\n void m() {}\n}\n",
+      "unit": "(",
+      "separator": ", ",
+      "core": "this.m()",
+      "coreScale": 4,
+      "coreHead": "this.m(",
+      "coreTail": ")",
+      "close": ")"
+    }
+  ]
+}

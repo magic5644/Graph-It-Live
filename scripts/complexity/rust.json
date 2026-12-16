@@ -1,0 +1,40 @@
+{
+  "language": "rust",
+  "file": "a.rs",
+  "shapes": [
+    {
+      "name": "repeat-distinct",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "",
+      "tail": "\n",
+      "unit": "fn f{i}(a: i32) -> i32 { a + {i} }",
+      "separator": "\n"
+    },
+    {
+      "name": "same-name",
+      "kind": "repeat",
+      "n": 1600,
+      "head": "",
+      "tail": "\n",
+      "unit": "fn f(a: i32) -> i32 { a + 1 }",
+      "separator": "\n"
+    },
+    {
+      "name": "nest",
+      "kind": "nest",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 200,
+      "head": "struct A; struct B;\nimpl A {\n fn m(&self) {}\n}\nimpl B {\n fn m(&self) {}\n}\nfn run(x: &A) { let y = ",
+      "tail": "; }\n",
+      "unit": "(",
+      "separator": ", ",
+      "core": "x.m()",
+      "coreScale": 4,
+      "coreHead": "x.m(",
+      "coreTail": ")",
+      "close": ")"
+    }
+  ]
+}

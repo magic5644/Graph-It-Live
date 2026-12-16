@@ -149,7 +149,9 @@ const stopRunning = (state, step) => {
 // checks (after implementation) and pr (the commit pushed) pass only on a green scripts/aidd-prepush.mjs report for HEAD.
 export const PREPUSH_STEPS = new Set(['checks', 'pr']);
 // Every check of scripts/aidd-prepush.mjs: a report missing one (a --only run) cannot complete a step.
-export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'coverage', 'sonar', 'windows', 'bidi', 'e2e'];
+export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'coverage', 'complexity', 'sonar', 'windows', 'bidi', 'e2e'];
+// `complexity` is optional in a loaded report: one written before #938 never had it (a present one failing still lands in `failed`).
+export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complexity');
 
 export function verifyPrepush(state, step, artifacts, readText, head) {
   const file = artifacts.prepush;
@@ -161,7 +163,7 @@ export function verifyPrepush(state, step, artifacts, readText, head) {
     throw new AiddError(`Pre-push report ${file} unreadable (${error.message}).`);
   }
   const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
-  const missing = PREPUSH_CHECKS.filter((name) => !report.checks?.[name]);
+  const missing = REQUIRED_CHECKS.filter((name) => !report.checks?.[name]);
   if (missing.length > 0) throw new AiddError(`Pre-push report ${file} misses checks: ${missing.join(', ')}. Run every check (no --only).`);
   if (!report.ok || failed.length > 0) throw new AiddError(`Pre-push report ${file} has failed checks: ${failed.join(', ') || 'ok is false'}.`);
   if (report.head !== head) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
@@ -178,7 +180,7 @@ export function verifyHandback(state, artifacts, readText, tree) {
   } catch (error) {
     throw new AiddError(`Hand-back report ${file} unreadable (${error.message}).`);
   }
-  const missing = PREPUSH_CHECKS.filter((name) => !report.checks?.[name]);
+  const missing = REQUIRED_CHECKS.filter((name) => !report.checks?.[name]);
   const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
   if (missing.length > 0) throw new AiddError(`Hand-back report ${file} misses checks: ${missing.join(', ')}. Run: ${command}`);
   if (failed.length > 0) throw new AiddError(`Hand-back report ${file} has failed checks: ${failed.join(', ')}: back to the developer.`);
