@@ -1,4 +1,4 @@
-import { MethodDeclaration, Node as TsNode, type Project } from 'ts-morph';
+import { Identifier, MethodDeclaration, Node as TsNode, type Project } from 'ts-morph';
 import { describe, expect, it, vi } from 'vitest';
 import { SymbolAnalyzer } from '../../src/analyzer/SymbolAnalyzer';
 
@@ -359,8 +359,8 @@ export default class { m() { return 1; } run() { return this.m(); } }
 
     // Regression #943: each this.m() climbed to its class and scanned every member, so
     // N calls N deep (or N calls to N methods) did N² work. Counted, not timed.
-    const workOf = (content: string, spied: { getParent: () => unknown } | { getName: () => unknown }, method: 'getParent' | 'getName') => {
-      const spy = vi.spyOn(spied as Record<typeof method, () => unknown>, method);
+    const workOf = <M extends 'getParent' | 'getName' | 'getText'>(content: string, spied: Record<M, () => unknown>, method: M) => {
+      const spy = vi.spyOn(spied, method);
       try {
         new SymbolAnalyzer().analyzeFileContent('/calls.ts', content);
         return spy.mock.calls.length;
@@ -376,6 +376,15 @@ export default class { m() { return 1; } run() { return this.m(); } }
     it('climbs once per node for this.method() calls in a deep expression', () => {
       const chain = (n: number) => `export class A {\n m() { return 1; }\n run() { return ${Array(n).fill('this.m()').join(' + ')}; }\n}\n`;
       expect(ratio((n) => workOf(chain(n), TsNode.prototype, 'getParent'))).toBeLessThanOrEqual(2.2);
+    });
+
+    // Regression #943: each `const m = await import(...)` walked every identifier of the file.
+    it('lists the identifiers of a file once for many dynamic import bindings', () => {
+      const imports = (n: number) => `export async function go() {\n${Array.from({ length: n }, (_, i) => ` const m${i} = await import("./x"); m${i}.run();`).join('\n')}\n}\n`;
+      // Identifier carries its own getText (a mixin), so spy it there.
+      const work = (n: number) => workOf(imports(n), Identifier.prototype, 'getText');
+      const base = work(1);
+      expect((work(400) - base) / (work(200) - base)).toBeLessThanOrEqual(2.2);
     });
 
     // Regression #943: ts-morph's recursive descendant generators overflowed the stack here.
