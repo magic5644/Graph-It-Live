@@ -45,7 +45,7 @@ describe("descendantsOfKind", () => {
       const sourceFile = parse(SAMPLE);
       expect(descendantsOfKind(sourceFile, kind).map((found) => found.getStart())).toEqual(expected);
       expect(sourceFile.getDescendantsOfKind(kind).map((found) => found.getStart())).toEqual(expected);
-      expect(sourceFile.getDescendants().length).toBe(fresh.getDescendants().length);
+      expect(sourceFile.getDescendants()).toHaveLength(fresh.getDescendants().length);
     },
   );
 
