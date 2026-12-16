@@ -379,6 +379,35 @@ export default class { m() { return 1; } run() { return this.m(); } }
     });
 
     // Regression #943: each `const m = await import(...)` walked every identifier of the file.
+    it('reads the members of a dynamic import binding afresh when the same file is analyzed again', () => {
+      const analyzer = new SymbolAnalyzer();
+      const targets = (member: string) => analyzer
+        .analyzeFileContent('/calls.ts', `export async function go() { const m = await import("./x"); return m.${member}(); }\n`)
+        .dependencies.map((d) => d.targetSymbolId);
+      expect(targets('a')).toContain('./x:a');
+      const second = targets('b');
+      expect(second).toContain('./x:b');
+      expect(second).not.toContain('./x:a');
+    });
+
+    it('reads the members of same-name bindings in first-read order, each leaving out only its own declaration', () => {
+      const content = `export async function go() { const m = await import("./x"); m.run(); }
+export async function go2() { const m = await import("./y"); m.stop(); m.run(); }
+export async function go3() { const m = await import("./z"); return m; }
+`;
+      expect(targetsOf(content, 'go')).toEqual(['./x:run', './x:*', './x:stop']);
+      expect(targetsOf(content, 'go2')).toEqual(['./y:*', './y:run', './y:stop']);
+      expect(targetsOf(content, 'go3')).toEqual(['./z:*', './z:run', './z:stop']);
+    });
+
+    // Regression #943: k bindings of one name each read every same-name identifier, O(k²).
+    it('reads the members of one name once for many same-name bindings', () => {
+      const blocks = (n: number) => Array(n).fill('{ const m = await import("./x"); m.run(); }').join('\n');
+      const work = (n: number) => workOf(`export async function go() {\n${blocks(n)}\n}\n`, TsNode.prototype, 'getParent');
+      const base = work(1);
+      expect((work(400) - base) / (work(200) - base)).toBeLessThanOrEqual(2.2);
+    });
+
     it('lists the identifiers of a file once for many dynamic import bindings', () => {
       const imports = (n: number) => `export async function go() {\n${Array.from({ length: n }, (_, i) => ` const m${i} = await import("./x"); m${i}.run();`).join('\n')}\n}\n`;
       // Identifier carries its own getText (a mixin), so spy it there.
