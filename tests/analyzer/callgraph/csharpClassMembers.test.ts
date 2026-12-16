@@ -7,6 +7,7 @@ import type { StoredRow } from "@/analyzer/callgraph/decoratorQuery";
 import { rowsOf, indexed, type Harness } from "./csharpAttributeHarness";
 import { CLI } from "./csharpAttributeCheckHarness";
 import { createTreeSitterHarness } from "./treeSitterHarness";
+import { normalizePath } from "@/shared/path";
 
 let harness: Harness;
 const open: CallGraphIndexer[] = [];
@@ -44,10 +45,10 @@ describe("extractCsharpClassMembers (spec 4.1)", () => {
       "public class L { void Host() { [A] void Local() {} } }",
     ].join("\n");
     const { indexer, rows } = await members(source);
-    const root = harness.root.replaceAll("\\", "/");
+    const root = normalizePath(harness.root);
     const memberKeys = new Set(rows.map((r) => `${r[5]}:${r[6]}`));
     const names = new Set(rows.map((r) => String(r[2])));
-    for (const application of rowsOf(indexer, root.replaceAll("\\", "/")).filter((row) => row.target === "class" || row.target === "method")) {
+    for (const application of rowsOf(indexer, root).filter((row) => row.target === "class" || row.target === "method")) {
       const eligible = ["C", "M", "R", "N"].includes(application.declaration ?? "");
       expect(memberKeys.has(`${application.declLine}:${application.declCol}`), String(application.declaration)).toBe(eligible);
     }

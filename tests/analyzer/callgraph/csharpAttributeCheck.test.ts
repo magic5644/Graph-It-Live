@@ -220,7 +220,7 @@ describe("rule G, wildcard and gates (U28, U29, U49, U51)", () => {
     expect(refuse("global::Http*")).toMatch(/is a simple name/);
     expect(refuse("Http?")).toBe('Name "Http?" contains "?" or "[", which are not name characters; use a prefix such as Http*.');
     expect(refuse("Http[")).toMatch(/contains "\?" or "\["/);
-    expect(refuse("Ht‮tp*x")).toContain("\\u{202E}");
+    expect(refuse("Ht\u202Etp*x")).toContain("\\u{202E}");
     expect(refuse("A".repeat(513))).toMatch(/^Name too long/);
     expect(refuse("F".repeat(512) + "*")).toMatch(/^Name too long/);
     expect(refuse(`${"F".repeat(511)}*`)).toMatch(/has no application/);
