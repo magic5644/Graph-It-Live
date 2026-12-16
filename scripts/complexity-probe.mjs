@@ -1,0 +1,385 @@
+#!/usr/bin/env node
+// Complexity probe (#938): generates a file per language template at sizes 1, N and 2N, runs the built CLI on
+// each, and fails when the work of 2N is more than 2.2 times the work of N (V8 block coverage counts), or
+// when the CPU time grows more than 2.5 times above a 500 ms floor. Tooling only: nothing under src/.
+// Exit codes: 0 every shape passed, 1 a shape failed or did no work, 2 invalid use or a run that could not be measured.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CPU_PRELOAD = path.join(ROOT, 'scripts', 'complexity-cpu.cjs');
+const DEFAULT_TEMPLATES = path.join(ROOT, 'scripts', 'complexity');
+
+const KIB = 1024;
+const MIB = KIB * KIB;
+export const MAX_TEMPLATE_BYTES = 64 * KIB;
+export const MAX_FIELD_CHARS = 4096;
+export const MAX_INPUT_BYTES = 900 * KIB; // the analyzer refuses a source over 1 MiB
+export const MIN_SCRIPT_WORK = 200_000;
+export const CPU_FLOOR_MS = 500;
+export const CPU_MAX_RATIO = 2.5;
+export const DEFAULT_MAX_RATIO = 2.2;
+const MIN_WORK_RATIO = 1.5; // below this the analyzer refused the input or did nothing
+const MAX_COVERAGE_FILES = 64;
+const MAX_COVERAGE_FILE = 128 * MIB;
+const MAX_COVERAGE_TOTAL = 256 * MIB;
+const MAX_STDERR = MIB;
+const RUN_TIMEOUT_MS = 120_000;
+const DEADLINE_MS = 600_000;
+
+export class ProbeError extends Error {
+  exitCode = 2;
+  constructor(message) {
+    super(message);
+    this.name = 'ProbeError';
+  }
+}
+
+/**
+ * @typedef {{ name: string, kind: 'repeat' | 'nest', command?: 'scan' | 'call-graph', entry?: string, n: number,
+ *   head: string, tail: string, unit: string, separator?: string, core?: string, coreScale?: number,
+ *   coreHead?: string, coreTail?: string, close?: string }} ComplexityShape
+ * @typedef {{ language: string, file: string, shapes: ComplexityShape[] }} ComplexityTemplate
+ * @typedef {Record<string, number>} ScriptCounts
+ * @typedef {{ counts: ScriptCounts, cpuMs: number }} MeasureResult
+ * @typedef {{ script: string, netN: number, net2N: number }} ScriptNet
+ * @typedef {{ status: 'pass' | 'fail' | 'no-work', cause: 'v8' | 'cpu' | 'v8+cpu' | null, ratio: number, script: string,
+ *   netN: number, net2N: number, cpuRatio: number | null, cpuNetN: number, cpuNet2N: number }} Verdict
+ * @typedef {Verdict & { language: string, shape: string, n: number }} ShapeResult
+ * @typedef {{ ok: boolean, maxRatio: number, cli: string, elapsedMs: number, shapes: ShapeResult[] }} ComplexityReport
+ * @typedef {{ cli: string, command: 'scan' | 'call-graph', entry?: string, file: string, text: string, root: string, k: number,
+ *   timeoutMs: number, signal?: AbortSignal }} MeasureRequest
+ */
+
+const SHAPE_STRINGS = ['head', 'tail', 'unit', 'separator', 'core', 'coreHead', 'coreTail', 'close'];
+
+function fail(template, shape, message) {
+  const where = shape ? `, shape ${shape}` : '';
+  throw new ProbeError(`template ${template}${where}: ${message}`);
+}
+
+function checkInt(value, min, max, label, template, shape) {
+  if (!Number.isInteger(value) || value < min || value > max) fail(template, shape, `${label} must be an integer in ${min}..${max}, got ${JSON.stringify(value)}`);
+}
+
+function checkStrings(raw, template, name) {
+  for (const key of SHAPE_STRINGS) {
+    const value = raw[key];
+    if (value !== undefined && (typeof value !== 'string' || value.length > MAX_FIELD_CHARS)) fail(template, name, `${key} must be a string of at most ${MAX_FIELD_CHARS} chars`);
+  }
+  for (const key of ['head', 'tail', 'unit']) if (typeof raw[key] !== 'string') fail(template, name, `${key} is required`);
+  if (raw.kind === 'nest' && (typeof raw.close !== 'string' || raw.close === '')) fail(template, name, 'nest needs a close');
+}
+
+function parseShape(raw, template, seen) {
+  const name = raw?.name;
+  if (typeof name !== 'string' || !/^[a-z0-9-]{1,40}$/.test(name)) fail(template, String(name), 'name must match [a-z0-9-]{1,40}');
+  if (seen.has(name)) fail(template, name, 'duplicate shape name');
+  seen.add(name);
+  if (raw.kind !== 'repeat' && raw.kind !== 'nest') fail(template, name, 'kind must be "repeat" or "nest"');
+  const command = raw.command ?? 'scan';
+  if (command !== 'scan' && command !== 'call-graph') fail(template, name, 'command must be "scan" or "call-graph"');
+  if (command === 'call-graph' && (typeof raw.entry !== 'string' || raw.entry === '')) fail(template, name, 'call-graph needs an entry symbol');
+  checkInt(raw.n, 50, 8000, 'n', template, name);
+  const coreScale = raw.coreScale ?? 0;
+  checkInt(coreScale, 0, 16, 'coreScale', template, name);
+  checkStrings(raw, template, name);
+  return { ...raw, command, separator: raw.separator ?? '', coreScale, core: raw.core ?? '', coreHead: raw.coreHead ?? '', coreTail: raw.coreTail ?? '', close: raw.close ?? '' };
+}
+
+/** Parses and validates a template (R1, R5); `stem` is the file name without `.json`. */
+export function parseTemplate(text, stem) {
+  if (text.length > MAX_TEMPLATE_BYTES) throw new ProbeError(`template ${stem}: over ${MAX_TEMPLATE_BYTES} bytes`);
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new ProbeError(`template ${stem}: invalid JSON (${error.message})`);
+  }
+  if (raw?.language !== stem || !/^[a-z]{2,20}$/.test(stem)) fail(stem, '', `language must equal the file stem "${stem}"`);
+  if (typeof raw.file !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(raw.file) || raw.file.includes('..') || path.basename(raw.file) !== raw.file) {
+    fail(stem, '', 'file must be a basename of [A-Za-z0-9_.-]{1,64}');
+  }
+  if (!Array.isArray(raw.shapes) || raw.shapes.length < 1 || raw.shapes.length > 16) fail(stem, '', 'shapes must hold 1..16 entries');
+  const seen = new Set();
+  return { language: stem, file: raw.file, shapes: raw.shapes.map((shape) => parseShape(shape, stem, seen)) };
+}
+
+/** Reads a template file; the size is checked with stat before the read. */
+export function loadTemplate(file) {
+  if (statSync(file).size > MAX_TEMPLATE_BYTES) throw new ProbeError(`template ${path.basename(file)}: over ${MAX_TEMPLATE_BYTES} bytes`);
+  return parseTemplate(readFileSync(file, 'utf8'), path.basename(file, '.json'));
+}
+
+const withIndex = (unit, i) => unit.replaceAll('{i}', String(i));
+
+/** Source text of a shape at size n (the only substitution is `{i}` in `unit`). */
+export function renderShape(shape, n) {
+  const units = Array.from({ length: n }, (_, i) => withIndex(shape.unit, i));
+  const separator = shape.separator ?? '';
+  if (shape.kind === 'repeat') return shape.head + units.join(separator) + shape.tail;
+  const coreCount = shape.coreScale ? shape.coreScale * n : 1;
+  const core = Array.from({ length: coreCount }, () => shape.core ?? '').join(separator);
+  return shape.head + units.join('') + (shape.coreHead ?? '') + core + (shape.coreTail ?? '') + (shape.close ?? '').repeat(n) + shape.tail;
+}
+
+/** Upper bound of the rendered size, computed without building the string (a `{i}` grows to at most 4 digits). */
+function estimateBytes(shape, n) {
+  const fixed = shape.head.length + shape.tail.length + (shape.coreHead ?? '').length + (shape.coreTail ?? '').length;
+  const indexed = shape.unit.split('{i}').length - 1;
+  const separator = (shape.separator ?? '').length;
+  if (shape.kind === 'repeat') return fixed + n * (shape.unit.length + 4 * indexed + separator);
+  const coreCount = shape.coreScale ? shape.coreScale * n : 1;
+  return fixed + n * (shape.unit.length + 4 * indexed + (shape.close ?? '').length) + coreCount * ((shape.core ?? '').length + separator);
+}
+
+/** R3 (2N below the analyzer cap, before any string is built) then R2 (input grows linearly: bytes 2N / bytes N in 1.8..2.2). */
+export function checkInputSize(shape, n = shape.n) {
+  if (estimateBytes(shape, 2 * n) > MAX_INPUT_BYTES) fail(shape.language ?? '?', shape.name, `R3: input at 2N=${2 * n} would exceed ${MAX_INPUT_BYTES} bytes`);
+  const ratio = renderShape(shape, 2 * n).length / renderShape(shape, n).length;
+  if (ratio < 1.8 || ratio > 2.2) fail(shape.language ?? '?', shape.name, `R2: input bytes grow ${ratio.toFixed(2)}x from N to 2N, expected 1.8..2.2 (nest by expression, not by indentation)`);
+}
+
+/** The coverage JSON files of one run, within the count and size caps (checked with stat before any read). */
+function coverageFiles(dir) {
+  const names = readdirSync(dir).filter((name) => name.endsWith('.json'));
+  if (names.length > MAX_COVERAGE_FILES) throw new ProbeError(`coverage folder holds ${names.length} files (max ${MAX_COVERAGE_FILES})`);
+  const sizes = names.map((name) => statSync(path.join(dir, name)).size);
+  const tooBig = sizes.findIndex((size) => size > MAX_COVERAGE_FILE);
+  if (tooBig !== -1) throw new ProbeError(`coverage file ${names[tooBig]} is ${sizes[tooBig]} bytes (max ${MAX_COVERAGE_FILE})`);
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  if (total > MAX_COVERAGE_TOTAL) throw new ProbeError(`coverage of one run is ${total} bytes (max ${MAX_COVERAGE_TOTAL})`);
+  return names.map((name) => path.join(dir, name));
+}
+
+const rangeSum = (script) => (script.functions ?? []).reduce((sum, fn) => sum + (fn.ranges ?? []).reduce((acc, range) => acc + range.count, 0), 0);
+
+/** Sums `count` of every range of every function per script basename (calls alone are blind to a loop inside one function). */
+export function sumCoverage(dir) {
+  const counts = {};
+  for (const file of coverageFiles(dir)) {
+    let data;
+    try {
+      data = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      throw new ProbeError(`coverage file ${path.basename(file)} unreadable (${error.message})`);
+    }
+    for (const script of (data.result ?? []).filter((item) => item.url && !item.url.startsWith('node:'))) {
+      const sum = rangeSum(script);
+      const base = path.posix.basename(script.url.split('?')[0]);
+      if (sum > 0) counts[base] = (counts[base] ?? 0) + sum;
+    }
+  }
+  return counts;
+}
+
+/** Work above the base run, per script, never below 0. */
+export function netWork(counts, base) {
+  return Object.fromEntries(Object.entries(counts).map(([script, count]) => [script, Math.max(0, count - (base[script] ?? 0))]));
+}
+
+export function pairNets(netN, net2N) {
+  return [...new Set([...Object.keys(netN), ...Object.keys(net2N)])].map((script) => ({ script, netN: netN[script] ?? 0, net2N: net2N[script] ?? 0 }));
+}
+
+const round2 = (value) => Math.round(value * 100) / 100;
+
+/** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
+export function verdict(scripts, { maxRatio, cpu }) {
+  const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: s.net2N / Math.max(s.netN, 1) }));
+  const worst = considered.reduce((best, s) => (best === null || s.ratio > best.ratio ? s : best), null);
+  const cpuJudged = cpu.net2N >= CPU_FLOOR_MS;
+  const cpuRatio = cpuJudged ? cpu.net2N / Math.max(cpu.netN, 1) : null;
+  const v8Fail = worst !== null && worst.ratio > maxRatio;
+  const cpuFail = cpuRatio !== null && cpuRatio > CPU_MAX_RATIO;
+  const base = {
+    ratio: worst ? round2(worst.ratio) : 0, script: worst?.script ?? '', netN: worst?.netN ?? 0, net2N: worst?.net2N ?? 0,
+    cpuRatio: cpuRatio === null ? null : round2(cpuRatio), cpuNetN: Math.round(cpu.netN), cpuNet2N: Math.round(cpu.net2N),
+  };
+  if (v8Fail || cpuFail) return { status: 'fail', cause: [v8Fail && 'v8', cpuFail && 'cpu'].filter(Boolean).join('+'), ...base };
+  if (worst === null || worst.ratio < MIN_WORK_RATIO) return { status: 'no-work', cause: null, ...base };
+  return { status: 'pass', cause: null, ...base };
+}
+
+const tail = (text, max) => (text.length > max ? text.slice(text.length - max) : text);
+
+/** Runs the CLI once on a generated file with V8 coverage and the CPU preload; resolves with the work counts and the CPU ms. */
+export function measureRun(req) {
+  const ws = path.join(req.root, `ws-${req.k}`);
+  const cov = path.join(req.root, `cov-${req.k}`);
+  const cpuFile = path.join(req.root, `cpu-${req.k}`);
+  mkdirSync(ws, { recursive: true });
+  writeFileSync(path.join(ws, 'package.json'), '{}');
+  writeFileSync(path.join(ws, req.file), req.text);
+  rmSync(cpuFile, { force: true });
+  const command = req.command === 'call-graph'
+    ? ['tool', 'query_call_graph', '--filePath', req.file, '--symbolName', req.entry, '--direction', 'callees', '--depth', '1', '-w', ws]
+    : ['scan', '-w', ws];
+  return new Promise((resolve, reject) => {
+    let stderr = '';
+    let timedOut = false;
+    const child = spawn(process.execPath, ['-r', CPU_PRELOAD, req.cli, ...command], {
+      cwd: ws,
+      env: { ...process.env, NODE_V8_COVERAGE: cov, GRAPH_IT_PROBE_CPU_OUT: cpuFile },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      signal: req.signal,
+      killSignal: 'SIGKILL',
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, req.timeoutMs);
+    child.stderr.on('data', (chunk) => {
+      stderr = tail(stderr + chunk, MAX_STDERR);
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(new ProbeError(error.name === 'AbortError' ? 'interrupted' : `cannot start the CLI: ${error.message}`));
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      try {
+        if (timedOut) throw new ProbeError(`run timed out after ${req.timeoutMs} ms`);
+        if (code !== 0) throw new ProbeError(`CLI exited with ${code ?? signal}: ${tail(stderr.trim(), 400)}`);
+        const cpuMs = existsSync(cpuFile) ? Number(readFileSync(cpuFile, 'utf8')) : Number.NaN;
+        if (!Number.isFinite(cpuMs) || cpuMs < 0) throw new ProbeError('the CPU preload wrote no valid CPU time');
+        resolve({ counts: existsSync(cov) ? sumCoverage(cov) : {}, cpuMs });
+      } catch (error) {
+        reject(error);
+      } finally {
+        rmSync(cov, { recursive: true, force: true });
+      }
+    });
+  });
+}
+
+function loadTemplates(dir, languages) {
+  const files = existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')).sort() : [];
+  if (files.length === 0) throw new ProbeError(`no template in ${dir}`);
+  const templates = files.map((name) => loadTemplate(path.join(dir, name)));
+  const unknown = (languages ?? []).filter((language) => !templates.some((t) => t.language === language));
+  if (unknown.length > 0) throw new ProbeError(`unknown language ${unknown.join(', ')}. Languages: ${templates.map((t) => t.language).join(', ')}`);
+  return languages ? templates.filter((t) => languages.includes(t.language)) : templates;
+}
+
+function selectShapes(templates, languages, shape, n) {
+  if (n !== undefined) checkInt(n, 50, 8000, '--n', 'options', '');
+  const all = templates.flatMap((t) => t.shapes.map((s) => ({ template: t, shape: s })));
+  const selected = all.filter(({ shape: s }) => !shape || s.name === shape);
+  if (selected.length === 0) throw new ProbeError(`unknown shape ${shape} for language ${languages?.join(',') ?? '*'}`);
+  return selected;
+}
+
+/** Runs every selected shape at sizes 1, N and 2N, sequentially, and returns the report. */
+export async function runProbe(options) {
+  const { cli, maxRatio, languages, shape, n, keep, templatesDir = DEFAULT_TEMPLATES, deadlineMs = DEADLINE_MS, signal, measure = measureRun, log = () => {} } = options;
+  const start = Date.now();
+  const selected = selectShapes(loadTemplates(templatesDir, languages), languages, shape, n);
+  for (const { template, shape: s } of selected) checkInputSize({ ...s, language: template.language }, n ?? s.n);
+  const root = mkdtempSync(path.join(os.tmpdir(), 'graph-it-complexity-'));
+  let k = 0;
+  const results = [];
+  const run = async (template, s, size) => {
+    if (signal?.aborted) throw new ProbeError('interrupted');
+    const remaining = start + deadlineMs - Date.now();
+    if (remaining <= 0) throw new ProbeError(`total time budget exceeded: ${results.length} of ${selected.length} shapes done`);
+    k += 1;
+    return measure({ cli, command: s.command, entry: s.entry, file: template.file, text: renderShape(s, size), root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
+  };
+  try {
+    for (const { template, shape: s } of selected) {
+      const size = n ?? s.n;
+      const base = await run(template, s, 1); // NOSONAR: sequential on purpose, one child at a time
+      const atN = await run(template, s, size); // NOSONAR
+      const at2N = await run(template, s, 2 * size); // NOSONAR
+      const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, base.counts));
+      const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - base.cpuMs) };
+      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu }) });
+      log(formatLine(results.at(-1)));
+    }
+  } finally {
+    if (keep) log(`kept ${root}`);
+    else rmSync(root, { recursive: true, force: true });
+  }
+  return { ok: results.every((r) => r.status === 'pass'), maxRatio, cli, elapsedMs: Date.now() - start, shapes: results };
+}
+
+const fmt = (value) => Math.round(value).toLocaleString('en-US').replaceAll(',', '_');
+
+export function formatLine(r) {
+  const cpu = r.cpuRatio === null ? 'n/j' : r.cpuRatio.toFixed(2);
+  return `${r.status.toUpperCase()} ${r.language}/${r.shape} ratio ${r.ratio.toFixed(2)} (${r.script || '-'} ${fmt(r.netN)} -> ${fmt(r.net2N)}) cpu ${cpu} (${r.cpuNetN} -> ${r.cpuNet2N} ms)`;
+}
+
+const USAGE = 'Usage: node scripts/complexity-probe.mjs [--language <a,b>] [--shape <name>] [--n <int>] [--max-ratio <num>] [--cli <path>] [--json] [--keep]';
+
+const intIn = (min, max) => (text, name) => {
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < min || n > max) throw new ProbeError(`${name} must be an integer in ${min}..${max}`);
+  return n;
+};
+const ratioIn = (text, name) => {
+  const ratio = Number(text);
+  if (!(ratio > 1 && ratio <= 10)) throw new ProbeError(`${name} must be a number in (1, 10]`);
+  return ratio;
+};
+// option -> [parsed key, converter]; an option with a converter takes a value
+const OPTIONS = {
+  '--language': ['languages', (text) => text.split(',')],
+  '--shape': ['shape', (text) => text],
+  '--cli': ['cli', (text) => path.resolve(text)],
+  '--n': ['n', intIn(50, 8000)],
+  '--max-ratio': ['maxRatio', ratioIn],
+};
+
+/** Command-line options, validated (a ProbeError, exit 2, on any unknown option or invalid value). */
+export function parseArgs(argv) {
+  const parsed = { cli: path.resolve('dist', 'graph-it.js'), maxRatio: DEFAULT_MAX_RATIO, json: false, keep: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--json' || arg === '--keep') {
+      parsed[arg.slice(2)] = true;
+    } else if (OPTIONS[arg]) {
+      const [key, convert] = OPTIONS[arg];
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new ProbeError(`${arg} needs a value. ${USAGE}`);
+      i += 1;
+      parsed[key] = convert(argv[i], arg);
+    } else throw new ProbeError(`unknown option ${arg}. ${USAGE}`);
+  }
+  return parsed;
+}
+
+/** Runs the probe for `argv`; returns the exit code. The only place that registers signal handlers. */
+export async function main(argv, deps = {}) {
+  const { run = runProbe, log = console.log } = deps;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  process.on('SIGINT', abort);
+  process.on('SIGTERM', abort);
+  try {
+    const args = parseArgs(argv);
+    if (!existsSync(args.cli)) throw new ProbeError(`CLI build missing: ${args.cli} (npm run build first)`);
+    const worker = path.join(path.dirname(args.cli), 'astWorker.js');
+    if (!existsSync(worker)) throw new ProbeError(`astWorker.js missing next to the CLI: ${worker} (npm run build first)`);
+    const report = await run({ cli: args.cli, maxRatio: args.maxRatio, languages: args.languages, shape: args.shape, n: args.n, keep: args.keep, signal: controller.signal, log: args.json ? () => {} : log });
+    if (args.json) log(JSON.stringify(report));
+    else {
+      const count = (status) => report.shapes.filter((r) => r.status === status).length;
+      log(`${report.shapes.length} shape(s): ${count('pass')} pass, ${count('fail')} fail, ${count('no-work')} no-work; ${Math.round(report.elapsedMs / 1000)} s`);
+    }
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    console.error(error instanceof ProbeError ? error.message : `complexity probe failed: ${error.message}`);
+    return 2;
+  } finally {
+    process.off('SIGINT', abort);
+    process.off('SIGTERM', abort);
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  process.exitCode = await main(process.argv.slice(2));
+}

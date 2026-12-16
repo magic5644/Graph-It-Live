@@ -3,9 +3,13 @@
  * a failure (gate threshold, coverage floor, Windows-illegal test file names, E2E-sensitive paths).
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { COVERAGE_MIN, addedLines, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { COVERAGE_MIN, addedLines, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -250,5 +254,121 @@ describe('parseOptions', () => {
     expect(() => parseOptions(['--handback', '--only', 'sonar'])).toThrow('drop --only');
     expect(() => parseOptions(['--only'])).toThrow('--only needs a check list');
     expect(() => parseOptions(['--only', ''])).toThrow('--only needs a check list');
+  });
+});
+
+describe('needsComplexity', () => {
+  it('is true for the analyzer only', () => {
+    expect(needsComplexity(['src/analyzer/x.ts', 'a.md'])).toBe(true);
+    expect(needsComplexity(['src/analyzer/queries/a.scm'])).toBe(true);
+    expect(needsComplexity(['src/mcp/x.ts', 'scripts/a.mjs', 'tests/analyzer/a.ts', 'src/analyzerx/a.ts'])).toBe(false);
+    expect(needsComplexity([])).toBe(false);
+  });
+});
+
+describe('complexityResult', () => {
+  const shape = (over: Record<string, unknown>) => ({ language: 'go', shape: 'nest', status: 'pass', cause: null, ratio: 2, cpuRatio: null, ...over });
+
+  it('summarizes an ok report with the count and the max ratio', () => {
+    expect(complexityResult({ ok: true, shapes: [shape({}), shape({ ratio: 2.03 })] })).toEqual({ ok: true, detail: '2 shape(s), max ratio 2.03' });
+  });
+
+  it('lists the first 3 failing shapes and the rerun command', () => {
+    const shapes = ['a', 'b', 'c', 'd'].map((name) => shape({ shape: name, status: 'fail', cause: 'v8', ratio: 3.5 }));
+    const result = complexityResult({ ok: false, shapes });
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('go/a ratio 3.50, go/b ratio 3.50, go/c ratio 3.50.');
+    expect(result.detail).not.toContain('go/d');
+    expect(result.detail).toContain('Rerun: node scripts/complexity-probe.mjs --language go --shape a');
+  });
+
+  it('prints the CPU ratio of a CPU-only fail, never a V8 ratio under 2.2', () => {
+    const detail = complexityResult({ ok: false, shapes: [shape({ shape: 'plain', status: 'fail', cause: 'cpu', ratio: 2, cpuRatio: 3.95 })] }).detail;
+    expect(detail).toContain('go/plain cpu 3.95');
+    expect(detail).not.toContain('ratio 2.00');
+  });
+
+  it('prints both on v8+cpu and names a no-work shape', () => {
+    const both = complexityResult({ ok: false, shapes: [shape({ status: 'fail', cause: 'v8+cpu', ratio: 3, cpuRatio: 3 })] }).detail;
+    expect(both).toContain('go/nest ratio 3.00 cpu 3.00');
+    expect(complexityResult({ ok: false, shapes: [shape({ status: 'no-work', ratio: 0 })] }).detail).toContain('go/nest no-work');
+  });
+});
+
+describe('staleBuild', () => {
+  it('is stale when src is newer than either dist file', () => {
+    expect(staleBuild(200, { graphIt: 100, astWorker: 300 }).ok).toBe(false);
+    expect(staleBuild(200, { graphIt: 300, astWorker: 100 }).ok).toBe(false);
+  });
+
+  it('is stale when a dist file is missing', () => {
+    expect(staleBuild(0, { graphIt: null, astWorker: 5 }).ok).toBe(false);
+    expect(staleBuild(0, { graphIt: 5, astWorker: null }).detail).toContain('npm run build');
+  });
+
+  it('passes with both dist files newer than src, or an empty src', () => {
+    expect(staleBuild(100, { graphIt: 200, astWorker: 300 }).ok).toBe(true);
+    expect(staleBuild(0, { graphIt: 1, astWorker: 1 }).ok).toBe(true);
+  });
+});
+
+describe('newestMtimeMs', () => {
+  it('finds a file outside src/analyzer, ignores symlinks, and gives 0 on an empty dir', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'newest-mtime-'));
+    try {
+      expect(newestMtimeMs(dir)).toBe(0);
+      mkdirSync(path.join(dir, 'mcp'));
+      const old = path.join(dir, 'a.ts');
+      const fresh = path.join(dir, 'mcp', 'b.ts');
+      writeFileSync(old, '');
+      writeFileSync(fresh, '');
+      utimesSync(old, 1000, 1000);
+      utimesSync(fresh, 2000, 2000);
+      const outside = path.join(dir, '..', `newest-target-${path.basename(dir)}`);
+      writeFileSync(outside, '');
+      utimesSync(outside, 9000, 9000);
+      try {
+        symlinkSync(outside, path.join(dir, 'link.ts'));
+      } catch {
+        // symlinks need privileges on some Windows setups: the rest of the test still holds
+      }
+      expect(newestMtimeMs(dir)).toBe(2_000_000);
+      rmSync(outside, { force: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('checkComplexity', () => {
+  const okReport = { ok: true, shapes: [{ ratio: 2, status: 'pass' }] };
+  const deps = (over: Record<string, unknown> = {}) => ({ run: vi.fn().mockResolvedValue(okReport), newest: () => 100, mtime: () => 200, ...over });
+
+  it('does not run the probe when no analyzer file changed', async () => {
+    const d = deps();
+    expect(await checkComplexity(['src/mcp/a.ts'], d)).toEqual({ ok: true, detail: 'no src/analyzer file touched' });
+    expect(d.run).not.toHaveBeenCalled();
+  });
+
+  it('fails on a stale build without running the probe', async () => {
+    const d = deps({ newest: () => 500 });
+    const result = await checkComplexity(['src/analyzer/a.ts'], d);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('npm run build');
+    expect(d.run).not.toHaveBeenCalled();
+  });
+
+  it('passes with the count and ratio, fails with the shapes, and reports a thrown error', async () => {
+    expect((await checkComplexity(['src/analyzer/a.ts'], deps())).detail).toBe('1 shape(s), max ratio 2.00');
+    const red = { ok: false, shapes: [{ language: 'go', shape: 'nest', status: 'fail', cause: 'v8', ratio: 3, cpuRatio: null }] };
+    const failed = await checkComplexity(['src/analyzer/a.ts'], deps({ run: vi.fn().mockResolvedValue(red) }));
+    expect(failed).toMatchObject({ ok: false });
+    expect(failed.detail).toContain('go/nest ratio 3.00');
+    const thrown = await checkComplexity(['src/analyzer/a.ts'], deps({ run: vi.fn().mockRejectedValue(new Error('boom')) }));
+    expect(thrown).toEqual({ ok: false, detail: 'boom' });
+  });
+
+  it('accepts --only complexity', () => {
+    expect(parseOptions(['--only', 'complexity']).only).toEqual(['complexity']);
   });
 });

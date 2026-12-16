@@ -9,11 +9,12 @@
 // working tree, untracked files included; review (graph-it review-pr) sees uncommitted changes to tracked
 // files only: "git add -N" a new file for it to count.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runProbe } from './complexity-probe.mjs';
 import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -404,6 +405,57 @@ function checkE2e(files, head, handback) {
   return { ok: false, detail: `${sensitive.length} file-event/E2E file(s) touched (${sensitive.slice(0, 3).join(', ')}); e2e-os.yml on ${head.slice(0, 8)}: ${state}. Run: ${command}` };
 }
 
+/** True when the change touches the analyzer: the complexity probe measures its work. A deletion-only change skips (changedFiles drops deleted files). */
+export function needsComplexity(files) {
+  return files.some((file) => file.startsWith('src/analyzer/'));
+}
+
+/** Newest mtime (ms) of the regular files under `dir`, symlinks not followed; 0 when there is none. */
+export function newestMtimeMs(dir) {
+  let newest = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) newest = Math.max(newest, newestMtimeMs(full));
+    else if (entry.isFile()) newest = Math.max(newest, lstatSync(full).mtimeMs);
+  }
+  return newest;
+}
+
+/** The probe measures the build: stale when a dist file is missing or older than the newest file of src/ (a false stale only forces a rebuild). */
+export function staleBuild(srcNewestMs, distMs) {
+  const times = [distMs.graphIt, distMs.astWorker];
+  if (times.includes(null) || srcNewestMs > Math.min(...times)) return { ok: false, detail: 'dist/graph-it.js or dist/astWorker.js is older than src/ (or missing): npm run build first' };
+  return { ok: true, detail: '' };
+}
+
+/** Prepush entry of a probe report: ok with the shape count and the worst ratio, else the first 3 failing shapes and the rerun command. */
+export function complexityResult(report) {
+  if (report.ok) return { ok: true, detail: `${report.shapes.length} shape(s), max ratio ${Math.max(0, ...report.shapes.map((s) => s.ratio)).toFixed(2)}` };
+  const failing = report.shapes.filter((s) => s.status !== 'pass');
+  const describe = (s) => {
+    const v8 = s.cause === 'cpu' ? '' : ` ratio ${s.ratio.toFixed(2)}`;
+    const cpu = s.cause?.includes('cpu') ? ` cpu ${s.cpuRatio?.toFixed(2)}` : '';
+    return `${s.language}/${s.shape}${s.status === 'no-work' ? ' no-work' : ''}${v8}${cpu}`;
+  };
+  const first = failing[0];
+  return { ok: false, detail: `${failing.slice(0, 3).map(describe).join(', ')}. Rerun: node scripts/complexity-probe.mjs --language ${first.language} --shape ${first.shape}` };
+}
+
+const statMtimeMs = (file) => (existsSync(file) ? lstatSync(file).mtimeMs : null);
+
+/** Complexity probe when `src/analyzer/**` changed (the key is always written); a thrown error is a failed check, never a pass. */
+export async function checkComplexity(files, deps = {}) {
+  const { run = runProbe, newest = newestMtimeMs, mtime = statMtimeMs } = deps;
+  if (!needsComplexity(files)) return { ok: true, detail: 'no src/analyzer file touched' };
+  const stale = staleBuild(newest(path.join(ROOT, 'src')), { graphIt: mtime(path.join(ROOT, 'dist', 'graph-it.js')), astWorker: mtime(path.join(ROOT, 'dist', 'astWorker.js')) });
+  if (!stale.ok) return stale;
+  try {
+    return complexityResult(await run({ maxRatio: 2.2, cli: path.join(ROOT, 'dist', 'graph-it.js') }));
+  } catch (error) {
+    return { ok: false, detail: error.message };
+  }
+}
+
 function option(args, name) {
   const index = args.indexOf(name);
   return index === -1 ? undefined : args[index + 1];
@@ -442,6 +494,7 @@ export async function main(argv) {
     private: () => checkPrivate(files, base),
     review: () => checkReview(base),
     coverage: () => checkCoverage(files),
+    complexity: () => checkComplexity(files),
     sonar: () => checkSonar(files, base),
     windows: () => checkWindows(base),
     bidi: () => checkBidi(base),

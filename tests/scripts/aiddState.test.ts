@@ -13,6 +13,8 @@ import {
   ACTION_MAX_CHARS,
   AiddError,
   LIMITS,
+  PREPUSH_CHECKS,
+  REQUIRED_CHECKS,
   briefLine,
   createState,
   nextStep,
@@ -713,6 +715,29 @@ describe('pre-push report and CI commits', () => {
     const error = errorOf(() => cli('done', 'r', 'checks', '--artifact', 'prepush=bad.json'));
     expect(error.message).toContain(message);
     expect(cli('status', 'r').next).toBe('checks');
+  });
+
+  it('loads a report written before the complexity check and refuses one with it failed', () => {
+    reports['old.json'] = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
+    cli('start', 'x', 'bugfix');
+    advanceTo('x', 'checks');
+    reports['red-complexity.json'] = JSON.stringify({ head: HEAD, ok: false, checks: { ...ALL_GREEN, complexity: { ok: false } } });
+    expect(errorOf(() => cli('done', 'x', 'checks', '--artifact', 'prepush=red-complexity.json')).message).toContain('failed checks: complexity');
+    expect(cli('done', 'x', 'checks', '--artifact', 'prepush=old.json').next).toBe('qa');
+  });
+
+  it('loads a hand-back without complexity and refuses it failed', () => {
+    cli('start', 'y', 'feature');
+    advanceTo('y', 'implement');
+    reports['hb-red.json'] = JSON.stringify({ head: HEAD, tree: TREE, ok: false, checks: { ...ALL_GREEN, complexity: { ok: false } } });
+    expect(errorOf(() => cli('done', 'y', 'implement', '--artifact', 'handback=hb-red.json')).message).toContain('failed checks: complexity');
+    expect(cli('done', 'y', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
+  });
+
+  it('lists complexity as a check but does not require it', () => {
+    expect(PREPUSH_CHECKS).toContain('complexity');
+    expect(REQUIRED_CHECKS).not.toContain('complexity');
+    expect(REQUIRED_CHECKS).toHaveLength(PREPUSH_CHECKS.length - 1);
   });
 
   it('counts the commits pushed after the PR opened when CI completes', () => {
