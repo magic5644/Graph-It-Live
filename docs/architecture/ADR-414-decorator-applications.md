@@ -721,11 +721,13 @@ interface CheckDecoratorsResult {
   counts: { checked: number; satisfied: number; satisfiedByClass: number; missing: number; incomplete: number };
   total: number; returned: number; truncated: boolean; nextOffset: number | null;   // over missing + incomplete
   missing: CheckedDeclaration[];
-  incomplete: (CheckedDeclaration & { reason: "unresolved-identity"; decorators: string[] })[];
+  incomplete: (CheckedDeclaration & { reason: "unresolved-identity" | "partial-part-unread" | "base-class" | "assembly-attribute"; decorators: string[]; via?: string })[];   // #925 reasons
   incompleteFiles: { count: number; first: { path: string; reason: "parse-error" | "file-not-indexed"; detail: string }[] };
   skippedFiles: FindDecoratorsResult["skippedFiles"];
   satisfiedByClass: { count: number; first: CheckedDeclaration[] };
   unusedExclusions: string[];
+  limitations?: string[];                        // #925: one line per C# limit hit (base outside the workspace, index cut)
+  csharp?: true;                                 // #925: the scope held C# declarations
 }
 ```
 
@@ -985,6 +987,8 @@ shape-checked in `try/catch`, never truncated.
 
 ### C7. The check stays TS/JS until #925
 
+*Superseded by [Addendum #925](#addendum-925-2026-12-16-the-check-reads-c): the check reads C# and this refusal no longer exists.*
+
 `checkDecoratorsInDb` keeps `DECORATOR_FILE`. After `loadScope`, a scope holding any `.cs` file fails, exit 1:
 `The decorator check does not read C# files yet (N in <scope>); narrow --scope to TS/JS files, or list C# attributes
 without --require.` Never a pass that skipped C# classes. #868 is unreleased (1.27.0), so no user loses a passing run.
@@ -1009,3 +1013,19 @@ without --require.` Never a pass that skipped C# classes. #868 is unreleased (1.
 an unreferenced project's type in the same namespace can be taken; the C# call edges share this); `using static T` adds
 T's nested classes to the lookup when T is a workspace type (an unresolvable or unread target is named in the reason, #924 R2-14); generic arity is ignored (`Foo` and `Foo<T>` in one namespace are one name); inactive `#if` branches
 are not listed (a file with `#define`/`#undef` that skipped one is flagged; class nodes inside an inactive branch still count as declared); external attributes are proved only by an alias or a qualified name; `using static`, `extern alias` and unread global usings are named in the row's reason; `obj/` and `bin/` are indexed by the collector but skipped by the watcher (counts of a built tree and a fresh clone differ).
+
+## Addendum #925 (2026-12-16): the check reads C#
+
+Decision summary; the rules, bounds and error contract are in `docs/specs/925-csharp-attribute-check.md`.
+
+- **C7 replaced.** `--require` no longer refuses a scope holding `.cs` files. Eligible: classes (records included) and methods. `--publicOnly` also leaves out non-public C# classes; a partial class is public if any part is.
+- **Schema 25.** Four columns and a `class_bases` table with two partial indexes. The base list is stored rather than read from `INHERITS` edges (rationale in the spec). The first run after the update rebuilds the index once (shared with #924).
+- **Rule G.** A framework attribute the resolver found no workspace type for is matched by name (`ApiController`, `HttpGet`). A same-name type of a package can spoof it: a gate on a workspace attribute adds `--requireModule <path>`, and an attribute that cannot be proved to come from the module is `incomplete`.
+- **Wildcard.** `--require` accepts one trailing `*` (`Http*`), on the simple name, in TS/JS as well; `--inClassDecorator` takes no wildcard. Invalid names are refused before any read.
+- **Partial classes.** Parts merge by key (arity and signature), once per key; a part that cannot be read (over `MAX_PARTIAL_PARTS`, 64) makes the declaration `partial-part-unread`. A partial class across projects merges (known limit).
+- **Inheritance.** Bases come from the stored list, resolved by namespace and container. A unique certain workspace base passes its attributes on; the inherited-by-framework attributes (`CSHARP_INHERITED_FRAMEWORK_ATTRIBUTES`) and the known external bases (`CSHARP_KNOWN_FRAMEWORK_BASES`) are listed in `decoratorInheritance.ts`. Any other external, guessed or ambiguous base is `incomplete`. An override is never `missing`.
+- **New `reason` values** on `incomplete[]`: `base-class` (with `via`), `partial-part-unread`, `assembly-attribute` (`via` = the file of the `[assembly: X]` attribute). Additive for MCP clients; `unresolved-identity` is unchanged.
+- **Limitations.** Fixed sentences, counts only (base outside the workspace, classes left out of the `--inClassDecorator` selection, attribute unprovable against `--requireModule`, class index over its read limit), in `limitations`.
+- **CI-gate contract (Q7).** A result with only `incomplete` entries exits 0, as in TS/JS. A gate that must not be bypassed also fails on `counts.incomplete > 0`, `incompleteFiles.count > 0` or a limitation.
+- **Known limits.** A `using` inside a namespace body makes outer-namespace bases `incomplete` (over-caution: 0 of 1,404 files in 7 open-source repositories). More than 256 `using` directives in a file: the walk is skipped and the file fails closed.
+- **Layers.** New files sit in `src/analyzer/callgraph/`; `graphit.architecture.json` is unchanged.
