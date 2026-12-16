@@ -397,7 +397,7 @@ describe.skipIf(!distExists)("MCP units contract (#776, E2E)", { timeout: TIMEOU
 });
 
 
-// #924: a C# workspace over stdio answers attribute rows, never "0 files indexed"; the check refuses it in one line.
+// #924: a C# workspace over stdio answers attribute rows, never "0 files indexed"; the check reads it (#925).
 describe.skipIf(!distExists)("MCP C# attributes contract (#924, E2E)", { timeout: TIMEOUT_MS }, () => {
   let session: Awaited<ReturnType<typeof startMcpSession>>;
   let csRoot = "";
@@ -426,11 +426,23 @@ describe.skipIf(!distExists)("MCP C# attributes contract (#924, E2E)", { timeout
     expect(data.applications[0].arguments[0]).toMatchObject({ name: "Roles", nameKind: "property" });
   });
 
-  it("refuses the check over C# files in one readable line", async () => {
-    const result = await session.callTool("graphitlive_find_decorators", { require: "Foo", scope: "src/**", target: "class" });
+  it("R3 success: the check passes over C# classes and methods, with a wildcard", async () => {
+    const byClass = await session.callTool("graphitlive_find_decorators", { require: "Foo", scope: "src/Api.cs", target: "class", response_format: "json" });
+    const byMethod = await session.callTool("graphitlive_find_decorators", { require: "Fo*", scope: "src/Api.cs", target: "method", response_format: "json" });
 
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("The decorator check does not read C# files yet");
-    expect(result.content[0].text).not.toContain(csRoot);
+    expect(byClass.isError, byClass.content[0].text).toBeFalsy();
+    expect(JSON.parse(byClass.content[0].text).data).toMatchObject({ status: "pass", counts: { checked: 1, satisfied: 1 } });
+    expect(JSON.parse(byMethod.content[0].text).data).toMatchObject({ status: "pass", counts: { checked: 1, satisfied: 1 } });
+  });
+
+  it("R3 failure: a bad wildcard and a scope with nothing eligible are one readable tool error without the absolute path", async () => {
+    const wildcard = await session.callTool("graphitlive_find_decorators", { require: "Ht*tp", scope: "src/**", target: "class" });
+    const nothing = await session.callTool("graphitlive_find_decorators", { require: "Foo", scope: "src/Foo.cs", target: "method" });
+
+    expect(wildcard.isError).toBe(true);
+    expect(wildcard.content[0].text).toContain("has a wildcard that is not the last character; use a prefix such as Http*.");
+    expect(nothing.isError).toBe(true);
+    expect(nothing.content[0].text).toContain("No eligible method");
+    expect(`${wildcard.content[0].text}${nothing.content[0].text}`).not.toContain(csRoot);
   });
 });

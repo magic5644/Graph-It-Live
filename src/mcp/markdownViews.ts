@@ -699,7 +699,8 @@ function counted(value: unknown, noun: string): string {
 function checkedRow(entry: Row): string {
   const name = entry.className ? `${text(entry.className)}.${text(entry.name)}` : text(entry.name);
   const decorators = Array.isArray(entry.decorators) ? entry.decorators.map((value: unknown) => code(`@${text(value)}`)).join(", ") : "";
-  const reason = entry.reason ? ` | ${text(entry.reason)} | ${decorators}` : "";
+  const via = typeof entry.via === "string" && entry.via !== "" ? ` (via ${code(entry.via)})` : "";
+  const reason = entry.reason ? ` | ${text(entry.reason)}${via} | ${decorators}` : "";
   return `| ${code(entry.file)} | ${text(entry.line)}:${text(entry.column)} | ${text(entry.target)} | ${code(name)}${reason} |`;
 }
 
@@ -711,6 +712,7 @@ function decoratorCheckMarkdown(d: Data): string[] {
   const skipped = (d.skippedFiles ?? {}) as Data;
   const missing = rows(d.missing);
   const incomplete = rows(d.incomplete);
+  const limitations = Array.isArray(d.limitations) ? (d.limitations as unknown[]).filter((line): line is string => typeof line === "string") : [];
   const unused = Array.isArray(d.unusedExclusions) ? (d.unusedExclusions as unknown[]).map((value) => code(value)) : [];
   return [
     `# Decorator check: ${text(d.status)}`,
@@ -740,6 +742,7 @@ function decoratorCheckMarkdown(d: Data): string[] {
       `## Satisfied by class (${text(byClass.count)})`, "", "| File | Line | Target | Declaration |", "| --- | --- | --- | --- |", ...rows(byClass.first).map(checkedRow), "",
     ]),
     ...(d.nextOffset === null || d.nextOffset === undefined ? [] : [`_Next page: offset ${text(d.nextOffset)}._`, ""]),
+    ...(limitations.length === 0 ? [] : ["## Limitations", "", ...limitations.map((line) => `- ${markdownText(line)}`), ""]),
     `${counted(counts.incomplete, "declaration")} and ${counted(files.count, "file")} could not be checked (see incomplete).`,
   ];
 }

@@ -114,6 +114,25 @@ describe("renderCheckText (#868)", () => {
     ...overrides,
   });
 
+  it("prints the base class of a base-class row and each limitation on its own line (#925)", () => {
+    const text = renderCheckText(check({
+      missing: [],
+      incomplete: [{ ...declaration, file: "src/A.cs", reason: "base-class", decorators: ["Authorize"], via: "App.Base" }],
+      limitations: ["1 missing C# declarations may have a base class outside the workspace or matched by simple name only; attributes inherited from it are not read."],
+    }));
+
+    expect(text).toContain("  3:5      method `A.run`  (base-class: `@Authorize`, via `App.Base`)");
+    expect(text).toContain("Limitation: 1 missing C# declarations may have a base class outside the workspace");
+    expect(renderCheckText(check())).not.toContain("Limitation:");
+  });
+
+  it("words the inheritance header by language: TS-only keeps the old line, C# says base classes are read (#925)", () => {
+    expect(renderCheckText(check())).toContain("\nDeclared members only, no inheritance.\n");
+    const csharp = renderCheckText({ ...check(), csharp: true });
+    expect(csharp).toContain("Declared members; C# base classes are read inside the workspace only.");
+    expect(csharp).not.toContain("no inheritance");
+  });
+
   it("states the verdict, what could not be checked, the missing rows by file and the next page", () => {
     expect(renderCheckText(check()).split("\n")).toEqual([
       "FAIL: 2 declarations missing the decorator, 30 checked (satisfied 25, satisfied by class 22, incomplete 1).",
@@ -208,6 +227,7 @@ describe.skipIf(!HAS_WASM)("run on a C# workspace (#924)", () => {
     fs.mkdirSync(path.join(root, "src"));
     fs.writeFileSync(path.join(root, "src/G.cs"), "global using Acme.Sec;\n");
     fs.writeFileSync(path.join(root, "src/Sec.cs"), "namespace Acme.Sec;\npublic class MineAttribute : System.Attribute { public MineAttribute(string s) {} }\n");
+    fs.writeFileSync(path.join(root, "src/Plain.cs"), "namespace App;\npublic class P { }\n");
     fs.writeFileSync(path.join(root, "src/Use.cs"), 'namespace App;\n[Mine("a\u202Eb", Roles = "x")]\n[Fo\u200Do]\npublic class C { }\n');
     workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 50, extensionPath: EXTENSION_PATH };
     workerState.indexCache = null;
@@ -229,8 +249,16 @@ describe.skipIf(!HAS_WASM)("run on a C# workspace (#924)", () => {
     expect(text).not.toContain(root);
   });
 
-  it("refuses --require on a scope holding .cs files and names the closest name for an unknown one", async () => {
-    await expect(run(["--require", "Mine", "--scope", "src", "--target", "class"], runtime(), "text")).rejects.toThrow("The decorator check does not read C# files yet");
+  it("checks --require on .cs files: pass, a failure with its report, a bad wildcard and an unknown name", async () => {
+    const pass = JSON.parse(await run(["--require", "Mine", "--scope", "src/Use.cs", "--target", "class"], runtime(), "json"));
+    expect(pass).toMatchObject({ status: "pass" });
+    expect(JSON.stringify(pass)).not.toContain(root);
+
+    const failure = await run(["--require", "Mine", "--scope", "src/Plain.cs", "--target", "class"], runtime(), "text").catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CliError);
+    expect((failure as CliError).message).toBe("Decorator check failed: 1 declaration misses @Mine.");
+
+    await expect(run(["--require", "Http*x", "--scope", "src", "--target", "class"], runtime(), "text")).rejects.toThrow("wildcard that is not the last character");
     await expect(run(["--decorator", "Mien"], runtime(), "text")).rejects.toThrow("Closest names found: Mine");
   });
 });

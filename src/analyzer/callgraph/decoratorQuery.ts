@@ -211,6 +211,14 @@ export interface StoredMember {
   col: number;
   classLine: number | null;
   classCol: number | null;
+  /** C# only, absent on a TS/JS row (optional: a required member would retype this exported interface, #925). Source order in the file. */
+  ordinal?: number;
+  /** C# class only. */
+  container?: string | null;
+  arity?: number | null;
+  /** C# partial class or method key. */
+  partialKey?: string | null;
+  override?: boolean;
 }
 
 function toStoredMember(values: SqlValue[]): StoredMember | null {
@@ -224,11 +232,80 @@ function toStoredMember(values: SqlValue[]): StoredMember | null {
   };
 }
 
+/** Text caps of a C# member row (spec B11): a value over one is a corrupt row. */
+const MEMBER_PATH_CAP = 4096;
+const MEMBER_NAME_CAP = 512;
+const MEMBER_CONTAINER_CAP = 1024;
+const MEMBER_KEY_CAP = 2048;
+/** Rows of a C# file past this ordinal were never written by this schema (`MAX_MEMBERS_PER_FILE`). */
+const MEMBER_ORDINAL_CAP = 2000;
+const CSHARP_VISIBILITIES = new Set(["public", "private", "protected", "internal", "protected internal", "private protected"]);
+
+const capped = (value: SqlValue, cap: number): string | null => (typeof value === "string" && value.length <= cap ? value : null);
+
+/** S1c (spec 3.1): the C# member rows of a scope, with their read caps; same columns as `class_members`. */
+export const MEMBERS_CSHARP_SQL = `SELECT substr(path,1,${MEMBER_PATH_CAP + 1}), ordinal, kind, substr(name,1,${MEMBER_NAME_CAP + 1}), substr(class_name,1,${MEMBER_NAME_CAP + 1}), visibility, line, col, class_line, class_col, substr(container,1,${MEMBER_CONTAINER_CAP + 1}), arity, substr(partial_key,1,${MEMBER_KEY_CAP + 1}), is_override
+  FROM class_members WHERE path GLOB ? AND path GLOB '*.[cC][sS]' AND ordinal < ${MEMBER_ORDINAL_CAP} ORDER BY path, line, col`;
+/** S1b: the C# files that hold a row past the ordinal cap (never written by this schema). */
+export const MEMBERS_CSHARP_OVER_SQL = `SELECT DISTINCT substr(path,1,${MEMBER_PATH_CAP + 1}) FROM class_members WHERE path GLOB ? AND path GLOB '*.[cC][sS]' AND ordinal >= ${MEMBER_ORDINAL_CAP} LIMIT 1001`;
+/** S1: the TS/JS member rows, unchanged but for the C# exclusion. */
+export const MEMBERS_TS_SQL = "SELECT path, kind, name, class_name, visibility, line, col, class_line, class_col FROM class_members WHERE path GLOB ? AND NOT (path GLOB '*.[cC][sS]') ORDER BY path, line, col";
+
+/** The nullable columns of a C# member row are what this schema writes (spec B11). */
+function optionalColumnsFit(visibility: SqlValue, className: SqlValue, partialKey: SqlValue, isOverride: SqlValue): boolean {
+  if (visibility !== null && !(typeof visibility === "string" && CSHARP_VISIBILITIES.has(visibility))) return false;
+  if (isOverride !== 0 && isOverride !== 1) return false;
+  return (partialKey === null || capped(partialKey, MEMBER_KEY_CAP) !== null) && (className === null || capped(className, MEMBER_NAME_CAP) !== null);
+}
+
+/** One C# member row: the member, or null when a column is not what this schema writes. */
+function toCsharpMember(values: SqlValue[]): StoredMember | null {
+  const [filePath, ordinal, kind, name, className, visibility, line, col, classLine, classCol, container, arity, partialKey, isOverride] = values;
+  const [o, l, c, a] = [integer(ordinal), integer(line), integer(col), integer(arity)];
+  const [pathText, nameText] = [capped(filePath, MEMBER_PATH_CAP), capped(name, MEMBER_NAME_CAP)];
+  if (pathText === null || nameText === null || o === null || l === null || c === null || (kind !== "class" && kind !== "method")) return null;
+  if (!optionalColumnsFit(visibility, className, partialKey, isOverride)) return null;
+  if (kind === "class" && (capped(container, MEMBER_CONTAINER_CAP) === null || a === null)) return null;
+  const classPosition = kind === "method" ? [integer(classLine), integer(classCol)] : [null, null];
+  if (kind === "method" && (classPosition[0] === null || classPosition[1] === null)) return null;
+  return {
+    path: pathText, kind, name: nameText, className: text(className), visibility: text(visibility), line: l, col: c,
+    classLine: classPosition[0], classCol: classPosition[1], ordinal: o, container: kind === "class" ? text(container) : null,
+    arity: kind === "class" ? a : null, partialKey: text(partialKey), override: isOverride === 1,
+  };
+}
+
 export interface ScopeData {
   rows: StoredRow[];
   files: IndexedFile[];
   /** Read only when asked (check mode). */
   members: StoredMember[];
+  /** C# files whose member rows could not be read in full (E8): never judged, never `pass`. */
+  unreadableMembers: Set<string>;
+}
+
+/** A C# file whose member rows cannot be read in full; a row with no usable path cannot be attributed to a file: the index is unreadable as a whole. */
+function markUnreadable(pathValue: SqlValue, inScope: (filePath: string) => boolean, unreadable: Set<string>): void {
+  const filePath = capped(pathValue, MEMBER_PATH_CAP);
+  if (filePath === null) throw new Error("unreadable member path");
+  if (inScope(filePath)) unreadable.add(filePath);
+}
+
+/** TS/JS member rows (S1) and, when the scope holds C#, the C# member rows (S1c) with the files a corrupt row makes unreadable (E8, S1b). */
+function readMembers(db: Database, scope: CompiledFileScope, hasCsharp: boolean, inScope: (filePath: string) => boolean): { members: StoredMember[]; unreadableMembers: Set<string> } {
+  const members = (db.exec(MEMBERS_TS_SQL, [scope.sqlGlob])[0]?.values ?? []).map(toStoredMember).filter((member): member is StoredMember => member !== null && inScope(member.path));
+  const unreadableMembers = new Set<string>();
+  if (!hasCsharp) return { members, unreadableMembers };
+  for (const values of db.exec(MEMBERS_CSHARP_SQL, [scope.sqlGlob])[0]?.values ?? []) {
+    const member = toCsharpMember(values);
+    if (member !== null) {
+      if (inScope(member.path)) members.push(member);
+      continue;
+    }
+    markUnreadable(values[0], inScope, unreadableMembers);
+  }
+  for (const [value] of db.exec(MEMBERS_CSHARP_OVER_SQL, [scope.sqlGlob])[0]?.values ?? []) markUnreadable(value, inScope, unreadableMembers);
+  return { members: members.toSorted((a, b) => compareText(a.path, b.path) || a.line - b.line || a.col - b.col), unreadableMembers };
 }
 
 /** Rows and indexed files in scope: SQL GLOB is a superset, each distinct path is confirmed by `matches()`. */
@@ -252,14 +329,8 @@ export function readScope(db: Database, scope: CompiledFileScope, style: QuerySt
       [scope.sqlGlob],
     )[0]?.values ?? [];
     const rows = rowValues.map(toStoredRow).filter((row): row is StoredRow => row !== null && inScope(row.path));
-    const memberValues = withMembers
-      ? db.exec(
-        "SELECT path, kind, name, class_name, visibility, line, col, class_line, class_col FROM class_members WHERE path GLOB ? ORDER BY path, line, col",
-        [scope.sqlGlob],
-      )[0]?.values ?? []
-      : [];
-    const members = memberValues.map(toStoredMember).filter((member): member is StoredMember => member !== null && inScope(member.path));
-    return { rows, files, members };
+    const { members, unreadableMembers } = withMembers ? readMembers(db, scope, files.some((file) => CSHARP_ATTRIBUTE_FILE.test(file.path)), inScope) : { members: [], unreadableMembers: new Set<string>() };
+    return { rows, files, members, unreadableMembers };
   } catch {
     throw new Error(`The decorator index cannot be read; rebuild it with ${style.reindex}.`);
   }
@@ -394,23 +465,43 @@ export function isCsharpRow(row: Pick<StoredRow, "path">): boolean {
   return CSHARP_ATTRIBUTE_FILE.test(row.path);
 }
 
-/**
- * C# rows: the row's name, the input's last segment as written (`@FooAttribute` rows are found by `FooAttribute`), or the
- * alias a row is spelled with all match; a qualified input also needs the proved type to sit under that qualifier.
- */
-function matchesCsharpName(row: StoredRow, decorator: string): boolean {
-  const input = parsedInput(decorator);
-  const matched = row.name === input.name || row.name === input.last || csharpAttributeName(row.spelled).name === input.name;
-  return matched && qualifierHolds(row, input.qualifier);
+/** A `--decorator` / `--require` input read once for a whole row loop (spec 4.2): the name as the check and the inventory both match it. */
+export interface ParsedCsharpInput {
+  name: string;
+  last: string;
+  qualifier: ReturnType<typeof csharpAttributeQualifier>;
 }
 
-/** The `--decorator` input parsed once for a whole row loop (one entry: the filter runs per row with one input). */
-let lastInput: { decorator: string; name: string; last: string; qualifier: ReturnType<typeof csharpAttributeQualifier> } | null = null;
-function parsedInput(decorator: string): NonNullable<typeof lastInput> {
-  if (lastInput?.decorator !== decorator) {
-    lastInput = { decorator, name: csharpAttributeName(decorator).name, last: csharpAttributeLastSegment(decorator), qualifier: csharpAttributeQualifier(decorator) };
-  }
-  return lastInput;
+export function parseCsharpInput(decorator: string): ParsedCsharpInput {
+  return { name: csharpAttributeName(decorator).name, last: csharpAttributeLastSegment(decorator), qualifier: csharpAttributeQualifier(decorator) };
+}
+
+/** The row's name, the input's last segment as written (`@FooAttribute` rows are found by `FooAttribute`), or the alias a row is spelled with. */
+export function matchesCsharpNameOnly(row: StoredRow, input: ParsedCsharpInput): boolean {
+  return row.name === input.name || row.name === input.last || csharpAttributeName(row.spelled).name === input.name;
+}
+
+/** Name and, for a qualified input, the proved namespace (unproved rows stay: the inventory lists what it cannot exclude). */
+export function matchesParsedCsharpName(row: StoredRow, input: ParsedCsharpInput): boolean {
+  return matchesCsharpNameOnly(row, input) && qualifierHolds(row, input.qualifier);
+}
+
+/** The check's stricter reading of a qualified input: the row proves the qualifier (its type, or the alias it is spelled with). */
+export function qualifierProved(row: StoredRow, input: ParsedCsharpInput): boolean {
+  if (input.qualifier === null) return true;
+  if (row.resolvedType === null) return csharpAttributeQualifier(row.spelled)?.qualifier === input.qualifier.qualifier;
+  return qualifierHolds(row, input.qualifier);
+}
+
+function matchesCsharpName(row: StoredRow, decorator: string): boolean {
+  return matchesParsedCsharpName(row, parsedInput(decorator));
+}
+
+/** The `--decorator` input parsed once for a whole row loop (one entry: the inventory filters per row with one input). */
+let lastInput: { decorator: string; parsed: ParsedCsharpInput } | null = null;
+function parsedInput(decorator: string): ParsedCsharpInput {
+  if (lastInput?.decorator !== decorator) lastInput = { decorator, parsed: parseCsharpInput(decorator) };
+  return lastInput.parsed;
 }
 
 /** `Ns.Foo` does not list `Other.Foo`: the qualifier ends the type's namespace on a `.` boundary (`global::` pins it); unproved rows stay. */

@@ -34,6 +34,7 @@ const token = { isCancellationRequested: false, onCancellationRequested: vi.fn((
 const FILES = {
   'src/G.cs': 'global using Acme.Sec;\n',
   'src/Sec.cs': 'namespace Acme.Sec;\npublic class MineAttribute : System.Attribute { public MineAttribute(string s) {} }\n',
+  'src/Plain.cs': 'namespace App;\npublic class P { }\n',
   'src/Use.cs': 'namespace App;\n[Mine("a\u202Eb", Roles = "x")]\n[Fo\u200Do]\npublic class C { }\n',
 };
 
@@ -81,9 +82,19 @@ describe('LmToolsService graph-it-live_find_decorators on C# attributes (#924)',
     expect(JSON.stringify(answer)).not.toMatch(/[\u200D\u202E]/);
   });
 
-  it('refuses --require on a scope holding .cs files and names the closest name for an unknown one', async () => {
-    expect(JSON.parse(await invoke({ require: 'Mine', scope: 'src', target: 'class', response_format: 'json' })).error)
-      .toContain('The decorator check does not read C# files yet');
+  it('checks --require on a scope holding .cs files: a class carrying it passes, a class without it fails', async () => {
+    const pass = JSON.parse(await invoke({ require: 'Mine', scope: 'src/Use.cs', target: 'class', response_format: 'json' }));
+    expect(pass.status).toBe('pass');
+    expect(JSON.stringify(pass)).not.toContain(harness.root);
+
+    const fail = JSON.parse(await invoke({ require: 'Mine', scope: 'src/Plain.cs', target: 'class', response_format: 'json' }));
+    expect(fail.status).toBe('fail');
+    expect(fail.counts.missing).toBe(1);
+  });
+
+  it('answers a bad wildcard and an unknown name with an actionable error', async () => {
+    expect(JSON.parse(await invoke({ require: 'Http*x', scope: 'src', target: 'class', response_format: 'json' })).error)
+      .toContain('wildcard that is not the last character');
     expect(JSON.parse(await invoke({ decorator: 'Mien', response_format: 'json' })).error).toContain('Closest names found: Mine');
   });
 });

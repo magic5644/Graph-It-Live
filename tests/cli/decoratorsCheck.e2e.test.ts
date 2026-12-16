@@ -135,7 +135,7 @@ describe.skipIf(!distExists)("graph-it decorators --require (E2E)", { timeout: 1
   it("documents the check options, the no-inheritance rule and a check example (A7.6, A7.7, B2.4)", () => {
     const help = getCommandHelp("decorators") ?? "";
 
-    expect(help).toContain("Declared members only, no inheritance.");
+    expect(help).toContain("Declared members only, no inheritance for TS/JS;");
     // The global options stay under Options, before the check-only block.
     expect(help.indexOf("--format, -f")).toBeLessThan(help.indexOf("Check options"));
     expect(help.indexOf("--workspace, -w")).toBeLessThan(help.indexOf("Check options"));

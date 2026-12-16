@@ -850,17 +850,17 @@ export const FindDecoratorsParamsSchema = z.object({
   offset: z.number().int().min(0).max(1_000_000).optional()
     .describe("Applications (check: listed declarations) to skip, usually the nextOffset of the previous response (default: 0)"),
   require: SymbolNameSchema.min(1).optional()
-    .describe("Check mode: the decorator every eligible declaration must carry; needs scope and target (e.g. Injectable)"),
+    .describe("Check mode: the decorator every eligible declaration must carry, or a prefix ending in * (Http*); needs scope and target (e.g. Injectable). C#: Authorize and AuthorizeAttribute are one name; a qualified Ns.Name pins the namespace"),
   requireModule: FilePathSchema.min(1).optional()
     .describe("Check mode: module of the required decorator, a workspace-relative path or a package specifier"),
   inClassDecorator: SymbolNameSchema.min(1).optional()
-    .describe("Check mode: only classes carrying this decorator, or the methods of those classes (e.g. Controller)"),
+    .describe("Check mode: only classes carrying this decorator, or the methods of those classes (e.g. Controller); one name, no wildcard. C#: a class inheriting it from a workspace base is kept as incomplete"),
   inClassDecoratorModule: FilePathSchema.min(1).optional()
     .describe("Check mode: module of inClassDecorator, a workspace-relative path or a package specifier"),
   classSatisfies: z.boolean().optional()
     .describe("Check mode, target method: the required decorator on the class satisfies its methods (listed as satisfiedByClass)"),
   publicOnly: z.boolean().optional()
-    .describe("Check mode: leave out private, protected and #name methods (no effect with target class)"),
+    .describe("Check mode: leave out private, protected and #name methods (C#: also non-public classes with target class)"),
   excludeName: z.array(SymbolNameSchema.min(1)).max(100).optional()
     .describe("Check mode: names (Class or method) or Class.method to leave out, at most 100; unused values are listed in unusedExclusions"),
 }).strict();

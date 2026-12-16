@@ -282,8 +282,8 @@ suite('LM Tools Registration Test Suite', () => {
     }
   });
 
-  // #924: C# attributes: listed on every target, resolved once the declaring file exists, check refused on .cs.
-  test('find_decorators lists C# attributes, resolves one after an edit, and refuses the check on a .cs scope', async function () {
+  // #924: C# attributes: listed on every target, resolved once the declaring file exists, check reads .cs.
+  test('find_decorators lists C# attributes, resolves one after an edit, and checks a .cs scope', async function () {
     this.timeout(180000);
     if (typeof vscode.lm.invokeTool !== 'function') {
       this.skip();
@@ -319,8 +319,16 @@ suite('LM Tools Registration Test Suite', () => {
       assert.strictEqual(resolved.error, undefined, JSON.stringify(resolved));
       assert.deepStrictEqual((resolved.applications as Application[]).map((a) => a.identity.resolvedType), ['Zz.Attrs.MineAttribute', 'Zz.Attrs.MineAttribute'], JSON.stringify(resolved));
 
-      const refused = await find({ require: 'Mine', target: 'class' });
-      assert.match(String(refused.error), /^The decorator check does not read C# files yet \(\d+ in /, JSON.stringify(refused));
+      // #925: the check reads C#: pass on the class, fail on the method (with the wildcard), error on a bad wildcard.
+      const passed = await find({ require: 'Authorize', target: 'class' });
+      assert.strictEqual(passed.error, undefined, JSON.stringify(passed));
+      assert.strictEqual(passed.status, 'pass', JSON.stringify(passed));
+      const failed = await find({ require: 'Auth*', target: 'method' });
+      assert.strictEqual(failed.error, undefined, JSON.stringify(failed));
+      assert.strictEqual(failed.status, 'fail', JSON.stringify(failed));
+      assert.deepStrictEqual((failed.missing as Array<{ name: string }>).map((entry) => entry.name), ['Run'], JSON.stringify(failed));
+      const badWildcard = await find({ require: 'Http*x', target: 'class' });
+      assert.match(String(badWildcard.error), /^Name "Http\*x" has a wildcard that is not the last character/, JSON.stringify(badWildcard));
       const unknown = await find({ decorator: 'Mien' });
       assert.match(String(unknown.error), /Closest names found: .*Mine/, JSON.stringify(unknown));
     } finally {

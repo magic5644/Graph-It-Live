@@ -178,6 +178,12 @@ describe.runIf(HAS_WASM)("graphitlive_find_decorators on a workspace", () => {
   });
 });
 
+interface CheckResult {
+  status: string;
+  counts: Record<string, number>;
+  missing: Array<{ file: string; name: string; target: string }>;
+}
+
 describe.runIf(HAS_WASM)("graphitlive_find_decorators on a C# workspace (#924)", () => {
   let root: string;
   const write = (relPath: string, content: string): void => {
@@ -259,9 +265,42 @@ describe.runIf(HAS_WASM)("graphitlive_find_decorators on a C# workspace (#924)",
     expect(json.incompleteFiles.first.map((file: { path: string }) => file.path)).toContain("src/Broken.cs");
   });
 
-  it("E7: the check refuses a scope holding C# files in one readable line", async () => {
-    await expect(executeFindDecorators({ require: "Foo", scope: "src/**", target: "class" }))
-      .rejects.toThrow(/The decorator check does not read C# files yet \(\d+ in "src\/\*\*"\); narrow scope to TS\/JS files, or list C# attributes without require\./);
+  it("R4 success: the check reads C# methods with a wildcard, and classes once the unproven alias is excluded", async () => {
+    const byMethod = await executeFindDecorators({ require: "Fo*", scope: "src/Api.cs", target: "method" }) as unknown as CheckResult;
+    const byClass = await executeFindDecorators({ require: "Foo", scope: "src/Api.cs", target: "class", excludeName: ["Aliased"] }) as unknown as CheckResult;
+
+    expect(byMethod).toMatchObject({ status: "pass", counts: { checked: 1, satisfied: 1 } });
+    expect(byClass).toMatchObject({ status: "pass", counts: { checked: 1, satisfied: 1, missing: 0 } });
+  });
+
+  it("R4 failure: a C# class without the attribute is missing; the answer is a result, not a tool error", async () => {
+    const result = await executeFindDecorators({ require: "Foo", scope: "src/Api.cs", target: "class" }) as unknown as CheckResult;
+    const markdown = await respond({ require: "Foo", scope: "src/Api.cs", target: "class" }, "markdown");
+
+    expect(result).toMatchObject({ status: "fail", counts: { checked: 2, satisfied: 1, missing: 1 } });
+    expect(result.missing[0]).toMatchObject({ file: "src/Api.cs", name: "Aliased", target: "class" });
+    expect(markdown).toContain("# Decorator check: fail");
+  });
+
+  it("lists a class with a base outside the workspace as incomplete base-class, never missing", async () => {
+    const result = await executeFindDecorators({ require: "Foo", scope: "src/Foo.cs", target: "class" }) as unknown as CheckResult & { incomplete: Array<{ reason: string }> };
+
+    expect(result.counts).toMatchObject({ missing: 0, incomplete: 1 });
+    expect(result.incomplete[0].reason).toBe("base-class");
+  });
+
+  it("E3/E4: a typo, a malformed wildcard and a long name are readable errors; the schema stops at 500, the analyzer at 512", async () => {
+    await expect(executeFindDecorators({ require: "Fooo", scope: "src/Api.cs", target: "class" })).rejects.toThrow(/Foo/);
+    await expect(executeFindDecorators({ require: "Ht*tp", scope: "src/Api.cs", target: "class" })).rejects.toThrow(/wildcard that is not the last character; use a prefix such as Http\*/);
+    await expect(executeFindDecorators({ require: "*", scope: "src/Api.cs", target: "class" })).rejects.toThrow(/A wildcard needs a prefix/);
+    await expect(executeFindDecorators({ require: "Http?", scope: "src/Api.cs", target: "class" })).rejects.toThrow(/contains "\?" or "\["/);
+    await expect(executeFindDecorators({ require: "A".repeat(513), scope: "src/Api.cs", target: "class" })).rejects.toThrow(/Name too long/);
+    expect(FindDecoratorsParamsSchema.safeParse({ require: "A".repeat(500) }).success).toBe(true);
+    expect(FindDecoratorsParamsSchema.safeParse({ require: "A".repeat(501) }).success).toBe(false);
+  });
+
+  it("E1: a C# scope with nothing eligible is an error naming the scope", async () => {
+    await expect(executeFindDecorators({ require: "Foo", scope: "src/Foo.cs", target: "method" })).rejects.toThrow(/No eligible method in "src\/Foo\.cs"/);
   });
 
   it("keeps the check working on a TS-only scope", async () => {

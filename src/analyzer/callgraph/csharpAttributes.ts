@@ -9,9 +9,10 @@ import {
   MAX_CSHARP_ATTRIBUTE_ARG_BYTES, MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS, MAX_CSHARP_NAME_SPAN,
 } from "../languages/csharpLimits";
 import { attributeNameOf, inactiveTest, leafText, modifiersOf } from "../languages/csharpSyntax";
-import { capString, MAX_DECORATORS_PER_FILE, MAX_STORED_STRING, NOT_EXTRACTED, syntaxError } from "./decoratorApplications";
+import { capString, MAX_DECORATORS_PER_FILE, MAX_STORED_STRING, NOT_EXTRACTED, syntaxError, TOO_MANY_MEMBERS } from "./decoratorApplications";
 import { directiveRegionHasError, NOT_READ_SYNTAX, usingFacts, type UsingFacts } from "./csharpAttributeFacts";
 import { readCsharpArguments } from "./csharpAttributeValues";
+import { BASES_TOO_LONG, extractCsharpClassMembers, SIGNATURE_TOO_LONG, TYPE_TOO_DEEP } from "./csharpClassMembers";
 import type { CsharpDirectives, DecoratorApplicationRow, DecoratorIdentity, DecoratorTarget, FileDecorators } from "./decoratorTypes";
 import { csharpContainer } from "./qualifiedCalls";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
@@ -71,18 +72,22 @@ const OWNER_RULES: Readonly<Record<string, OwnerRule>> = {
 const PRIMARY_PARAMETER_EXPLICIT: Readonly<Record<string, DecoratorTarget>> = { param: "parameter", property: "property", field: "field" };
 
 /** What a row says about the declaration it sits on. */
-interface Site {
+export interface Site {
   target: DecoratorTarget;
   declaration: string | null;
   className: string | null;
   isStatic: boolean;
   visibility: Visibility;
   at: { row: number; column: number } | null;
+  /** Name position of the nearest enclosing type (the class a method row joins), null when none. */
+  classAt: { row: number; column: number } | null;
+  /** Modifier words of the member, read once (`partial`, `override`, ...). */
+  modifiers: readonly string[];
   /** The node whose enclosing namespaces and types the attribute name is looked up in. */
   scopeNode: TreeNode | null;
 }
 
-const NO_SITE: Site = { target: "other", declaration: null, className: null, isStatic: false, visibility: null, at: null, scopeNode: null };
+const NO_SITE: Site = { target: "other", declaration: null, className: null, isStatic: false, visibility: null, at: null, classAt: null, modifiers: [], scopeNode: null };
 
 function textOf(source: string, node: TreeNode): string {
   return capString(source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + MAX_STORED_STRING + 1)));
@@ -116,8 +121,8 @@ function accessibility(words: readonly string[]): Visibility {
 }
 
 /** Written accessibility, else the C# default: top-level types `internal`, members `private`, interface and enum members `public`. */
-function visibilityOf(owner: TreeNode, enclosing: TreeNode | null): Visibility {
-  const written = accessibility(modifiersOf(owner).filter((word) => ACCESS_WORDS.has(word)));
+function visibilityOf(owner: TreeNode, enclosing: TreeNode | null, modifiers: readonly string[] = modifiersOf(owner)): Visibility {
+  const written = accessibility(modifiers.filter((word) => ACCESS_WORDS.has(word)));
   if (written) return written;
   if (owner.type === "enum_member_declaration" || enclosing?.type === "interface_declaration") return "public";
   return enclosing === null && owner.type in TYPE_DECLARATIONS ? "internal" : "private";
@@ -131,7 +136,7 @@ function targetOf(owner: TreeNode, specifier: string | null): DecoratorTarget {
 }
 
 /** The site of an attribute list on `owner`; an owner no rule names, or a misplaced target, is `other` with nothing declared. */
-function siteOf(source: string, owner: TreeNode, specifier: string | null): Site {
+export function siteOf(source: string, owner: TreeNode, specifier: string | null): Site {
   const target = targetOf(owner, specifier);
   if (target === "other") return { ...NO_SITE, scopeNode: owner };
   const name = declarationName(owner);
@@ -140,13 +145,16 @@ function siteOf(source: string, owner: TreeNode, specifier: string | null): Site
   const member = owner.type === "accessor_declaration" ? owner.parent?.parent ?? owner : owner;
   const hasVisibility = target !== "parameter";
   const scopeOfMember = hasVisibility && member !== owner ? nearestScope(member, TYPE_KIND) : enclosing;
+  const modifiers = modifiersOf(member);
   return {
     target,
     declaration: name ? textOf(source, name) : null,
     className: enclosingName ? textOf(source, enclosingName) : null,
-    isStatic: modifiersOf(member).includes("static"),
-    visibility: hasVisibility ? visibilityOf(member, scopeOfMember) : null,
+    isStatic: modifiers.includes("static"),
+    visibility: hasVisibility ? visibilityOf(member, scopeOfMember, modifiers) : null,
     at: name ? name.startPosition : null,
+    classAt: enclosingName ? enclosingName.startPosition : null,
+    modifiers,
     scopeNode: owner,
   };
 }
@@ -282,6 +290,40 @@ function inactiveFlag(root: TreeNode, skipped: number): string | null {
   return skipped > 0 && definesSymbols(root) ? INACTIVE_NOT_LISTED : null;
 }
 
+interface Collected {
+  applications: DecoratorApplicationRow[];
+  skipped: number;
+  argumentsDropped: boolean;
+  tooMany: boolean;
+}
+
+/** The rows of the active attributes, in order, with what the file budgets cut. */
+function collectApplications(attributes: readonly TreeNode[], source: string, facts: UsingFacts, inactive: ((index: number) => boolean) | null): Collected {
+  const collected: Collected = { applications: [], skipped: 0, argumentsDropped: false, tooMany: false };
+  const sites = new Map<number, Site>();
+  const owners = new Map<string, Site>();
+  let argumentBytes = 0;
+  for (const attribute of attributes) {
+    if (inactive?.(attribute.startIndex)) {
+      collected.skipped += 1;
+      continue;
+    }
+    if (collected.applications.length >= MAX_DECORATORS_PER_FILE) {
+      collected.tooMany = true;
+      break;
+    }
+    const site = siteOfAttribute(source, attribute, sites, owners);
+    let row = rowOf(source, attribute, collected.applications.length, site, facts);
+    if (argumentBytes > MAX_CSHARP_ATTRIBUTE_ARG_BYTES) {
+      row = withoutArguments(row, attribute);
+      collected.argumentsDropped = true;
+    }
+    argumentBytes += argumentBytesOf(row);
+    collected.applications.push(row);
+  }
+  return collected;
+}
+
 function readAttributes(root: TreeNode, source: string): FileDecorators {
   // No `[` and no `extern` means no attribute and no extern alias: skip the tree walk.
   const nodes = source.includes("[") || source.includes("extern") ? root.descendantsOfType(["attribute", "extern_alias_directive"]) : [];
@@ -292,35 +334,17 @@ function readAttributes(root: TreeNode, source: string): FileDecorators {
   // A syntax error in the directive region may have hidden a `global using`: other files count this one as unread.
   const global = directiveError ? { usings: [], aliases: [], ...facts.global, notRead: facts.global?.notRead ?? NOT_READ_SYNTAX } : facts.global;
   const inactive = source.includes("#if") ? inactiveTest(root) : null;
-
-  const applications: DecoratorApplicationRow[] = [];
-  const sites = new Map<number, Site>();
-  const owners = new Map<string, Site>();
-  let skipped = 0;
-  let argumentBytes = 0;
-  let argumentsDropped = false;
-  let tooMany = false;
-  for (const attribute of attributes) {
-    if (inactive?.(attribute.startIndex)) {
-      skipped += 1;
-      continue;
-    }
-    if (applications.length >= MAX_DECORATORS_PER_FILE) {
-      tooMany = true;
-      break;
-    }
-    const site = siteOfAttribute(source, attribute, sites, owners);
-    let row = rowOf(source, attribute, applications.length, site, facts);
-    if (argumentBytes > MAX_CSHARP_ATTRIBUTE_ARG_BYTES) {
-      row = withoutArguments(row, attribute);
-      argumentsDropped = true;
-    }
-    argumentBytes += argumentBytesOf(row);
-    applications.push(row);
-  }
-  const parseError = syntax
+  const { applications, skipped, argumentsDropped, tooMany } = collectApplications(attributes, source, facts, inactive);
+  const extraction = extractCsharpClassMembers(root, source, (node) => siteOf(source, node, null), inactive);
+  const reason = syntax
     ?? (tooMany ? TOO_MANY_ATTRIBUTES : null)
-    ?? (argumentsDropped ? ARGUMENTS_OVER_BUDGET : null)
-    ?? inactiveFlag(root, skipped);
-  return { applications, members: [], parseError, csharp: { blocks: applications.length > 0 ? facts.blocks : [], global } };
+    ?? (extraction.tooMany ? TOO_MANY_MEMBERS : null)
+    ?? (extraction.tooDeep ? TYPE_TOO_DEEP : null)
+    ?? (extraction.basesTooLong ? BASES_TOO_LONG : null)
+    ?? (extraction.signatureTooLong ? SIGNATURE_TOO_LONG : null)
+    ?? inactiveFlag(root, skipped + extraction.skipped);
+  // Arguments over budget only drop values: it never masks another reason of the file.
+  let parseError = reason;
+  if (argumentsDropped) parseError = reason === null ? ARGUMENTS_OVER_BUDGET : `${reason}; ${ARGUMENTS_OVER_BUDGET}`;
+  return { applications, members: extraction.members, parseError, csharp: { blocks: applications.length > 0 ? facts.blocks : [], global } };
 }

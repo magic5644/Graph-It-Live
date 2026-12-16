@@ -86,10 +86,17 @@ describe("matching a name (IF1, IF5, IF8, IF9, R2-8)", () => {
 });
 
 describe("check path and workspace guards (E7, R2-7)", () => {
-  it("E7: --require over a scope holding .cs refuses with the narrow-scope message", async () => {
-    const { indexer } = await run({ "a.cs": "[Foo] class A {}\n", "b.ts": "export const x = 1;\n" });
-    expect(() => checkDecoratorsInDb(indexer.getDb(), root(), { require: "Foo", scope: "**/*", target: "class" }, CLI))
-      .toThrow(/does not read C# files yet/);
+  it("R1 success: --require over a scope holding .cs checks the C# classes (the refusal is gone)", async () => {
+    const { indexer } = await run({ "a.cs": "[Foo] class A { }\nclass B { }\n", "b.ts": "export const x = 1;\n" });
+    const result = checkDecoratorsInDb(indexer.getDb(), root(), { require: "Foo", scope: "**/*", target: "class" }, CLI);
+    expect(result.status).toBe("fail");
+    expect(result.counts).toMatchObject({ checked: 2, satisfied: 1, missing: 1 });
+    expect(result.missing.map((d) => [d.file, d.name, d.line])).toEqual([["a.cs", "B", 2]]);
+  });
+
+  it("R1 failure: a misspelled name over C# is the typo error, never an empty pass", async () => {
+    const { indexer } = await run({ "a.cs": "[Foo] class A { }\n" });
+    expect(() => checkDecoratorsInDb(indexer.getDb(), root(), { require: "Fooo", scope: "**/*", target: "class" }, CLI)).toThrow(/Decorator "Fooo" has no application/);
   });
 
   it("getDecoratorDependentFiles ignores .cs rows", async () => {
