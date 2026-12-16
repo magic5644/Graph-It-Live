@@ -6,6 +6,7 @@ import {
   type CallExpression,
   type ClassDeclaration,
   type VariableStatement,
+  type ts,
 } from "ts-morph";
 import { FileReader } from "./FileReader";
 import { ISymbolAnalyzer, SymbolDependency, SymbolInfo } from "./types";
@@ -1115,6 +1116,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     dependencies: Array<UsedSymbol>,
   ): void {
     const callExpressions = descendantsOfKind(node, SyntaxKind.CallExpression);
+    const recorded = new Set(dependencies.map((d) => d.symbolId));
 
     for (const callExpr of callExpressions) {
       const importPath = this.extractDynamicImportPath(callExpr);
@@ -1126,7 +1128,8 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
 
       for (const symbolName of symbolNames) {
         const targetSymbolId = `${modulePath}:${symbolName}`;
-        if (dependencies.some((d) => d.symbolId === targetSymbolId)) continue;
+        if (recorded.has(targetSymbolId)) continue;
+        recorded.add(targetSymbolId);
 
         dependencies.push({
           symbolId: targetSymbolId,
@@ -1369,15 +1372,32 @@ function requireBindings(callExpr: Node): string[] {
  * `default`, as before. Same-name identifiers of other scopes count too, which only keeps more exports.
  */
 function namespaceMembersRead(binding: Node): string[] {
-  const name = binding.getText();
   const members = new Set<string>();
-  for (const use of descendantsOfKind(binding.getSourceFile(), SyntaxKind.Identifier)) {
-    if (use === binding || use.getText() !== name) continue;
+  for (const use of identifiersNamed(binding.getSourceFile(), binding.getText())) {
+    if (use === binding) continue;
     const parent = use.getParent();
     if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === use) members.add(parent.getName());
     else if (!isPropertyName(use, parent)) members.add("*");
   }
   return members.size > 0 ? [...members] : ["default"];
+}
+
+/** Identifiers of one parsed file by name, listed once: a walk per binding was O(bindings × file) (#943). */
+const identifiersByName = new WeakMap<ts.SourceFile, Map<string, Node[]>>();
+
+function identifiersNamed(sourceFile: SourceFile, name: string): Node[] {
+  let index = identifiersByName.get(sourceFile.compilerNode);
+  if (!index) {
+    index = new Map();
+    for (const identifier of descendantsOfKind(sourceFile, SyntaxKind.Identifier)) {
+      const text = identifier.getText();
+      const named = index.get(text);
+      if (named) named.push(identifier);
+      else index.set(text, [identifier]);
+    }
+    identifiersByName.set(sourceFile.compilerNode, index);
+  }
+  return index.get(name) ?? [];
 }
 
 /** `x` in `o.x` or `{ x: 1 }`: a property name, not a use of a binding named x. */

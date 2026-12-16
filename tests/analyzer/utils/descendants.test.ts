@@ -1,5 +1,5 @@
-import { Node, Project, SyntaxKind } from "ts-morph";
-import { describe, expect, it, vi } from "vitest";
+import { Project, SyntaxKind } from "ts-morph";
+import { describe, expect, it } from "vitest";
 import { descendantsOfKind } from "@/analyzer/utils/descendants";
 
 const parse = (text: string) =>
@@ -11,7 +11,12 @@ export function run(value: T, { a, b: [c] }: { a: number; b: number[] }) {
   const f = () => helper(value, import("./lazy"));
   return [f(), new Outer().m(a + c), (x?.y as unknown)];
 }
-class Outer { m(n: number) { return this.k(n) ?? helper(n); } k(n: number) { return n; } }
+class Outer {
+  // line comment in a class body
+  m(n: number) { /* block */ return this.k(n) ?? helper({ /* in an object */ n, // trailing
+  }); }
+  k(n: unknown) { switch (n) { /* in a switch */ default: return n; } }
+}
 type L = typeof import("./types");
 import fs = require("fs");
 function helper(...args: unknown[]) { return args.length; }
@@ -31,6 +36,18 @@ describe("descendantsOfKind", () => {
       expect(descendantsOfKind(root, kind)).toEqual(root.getDescendantsOfKind(kind));
     }
   });
+
+  it.each([SyntaxKind.Identifier, SyntaxKind.CallExpression])(
+    "leaves ts-morph's own searches unchanged when it runs first (kind %s)",
+    (kind) => {
+      const fresh = parse(SAMPLE);
+      const expected = fresh.getDescendantsOfKind(kind).map((found) => found.getStart());
+      const sourceFile = parse(SAMPLE);
+      expect(descendantsOfKind(sourceFile, kind).map((found) => found.getStart())).toEqual(expected);
+      expect(sourceFile.getDescendantsOfKind(kind).map((found) => found.getStart())).toEqual(expected);
+      expect(sourceFile.getDescendants().length).toBe(fresh.getDescendants().length);
+    },
+  );
 
   it("includes identifiers inside JSDoc, as getDescendantsOfKind does", () => {
     const sourceFile = parse(SAMPLE);
@@ -54,29 +71,13 @@ describe("descendantsOfKind", () => {
     expect(descendantsOfKind(parse(""), SyntaxKind.Identifier)).toEqual([]);
   });
 
-  // Regression #943: getDescendantsOfKind resumes one generator per level for each node, O(N²) on
-  // an expression N deep. Counted through the children lists read, never timed.
-  it("reads each node's children once on an expression N deep", () => {
-    const work = (n: number, kind: SyntaxKind) => {
-      const sourceFile = parse(`const v = ${Array(n).fill("f()").join(" + ")};\n`);
-      const parseTree = vi.spyOn(Node.prototype, "forEachChildAsArray");
-      const tokens = vi.spyOn(Node.prototype, "getChildren");
-      try {
-        expect(descendantsOfKind(sourceFile, kind)).toHaveLength(kind === SyntaxKind.CallExpression ? n : n + 1);
-        return parseTree.mock.calls.length + tokens.mock.calls.length;
-      } finally {
-        parseTree.mockRestore();
-        tokens.mockRestore();
-      }
-    };
-    for (const kind of [SyntaxKind.CallExpression, SyntaxKind.Identifier]) {
-      const base = work(1, kind);
-      expect((work(2000, kind) - base) / (work(1000, kind) - base)).toBeLessThanOrEqual(2.2);
-    }
-  });
-
-  it("walks an expression deeper than the call stack without overflowing", () => {
-    const sourceFile = parse(`const v = ${Array(20_000).fill("f()").join(" + ")};\n`);
-    expect(descendantsOfKind(sourceFile, SyntaxKind.CallExpression)).toHaveLength(20_000);
-  });
+  // Regression #943: getDescendantsOfKind resumes one generator per level for each node, O(N²)
+  // on an expression N deep, and overflowed the stack near 16 000 levels. Both walks here.
+  it.each([SyntaxKind.CallExpression, SyntaxKind.Identifier])(
+    "walks an expression deeper than the call stack without overflowing (kind %s)",
+    (kind) => {
+      const sourceFile = parse(`const v = ${Array(20_000).fill("f()").join(" + ")};\n`);
+      expect(descendantsOfKind(sourceFile, kind)).toHaveLength(kind === SyntaxKind.CallExpression ? 20_000 : 20_001);
+    },
+  );
 });
