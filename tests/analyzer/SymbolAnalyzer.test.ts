@@ -1,5 +1,5 @@
-import type { Project } from 'ts-morph';
-import { describe, expect, it } from 'vitest';
+import { MethodDeclaration, Node as TsNode, type Project } from 'ts-morph';
+import { describe, expect, it, vi } from 'vitest';
 import { SymbolAnalyzer } from '../../src/analyzer/SymbolAnalyzer';
 
 describe('SymbolAnalyzer', () => {
@@ -311,6 +311,54 @@ export function parse(input: string, radix?: number): number {
 }
 `;
       expect(targetsOf(content, 'Greeter')).not.toContain('/calls.ts:Greeter.wrap');
+    });
+
+    it('resolves this.method() in a class nested in a method to the nested class, and outside it to the outer one', () => {
+      const content = `export class Outer {
+  run() {
+    class Inner { only() { return 1; } call() { return this.only(); } }
+    const o = { k() { return this.wrap(); } };
+    return [new Inner().call(), o.k(), this.wrap(), this.only?.()];
+  }
+  wrap() { return 1; }
+  static make() { return this.build(); }
+  static build() { return new Outer(); }
+}
+`;
+      const targets = targetsOf(content, 'Outer');
+      expect(targets).toContain('/calls.ts:Inner.only');
+      expect(targets).toContain('/calls.ts:Outer.wrap');
+      expect(targets).toContain('/calls.ts:Outer.build');
+      expect(targets).not.toContain('/calls.ts:Outer.only');
+    });
+
+    // Regression #943: each this.m() climbed to its class and scanned every member, so
+    // N calls N deep (or N calls to N methods) did N² work. Counted, not timed.
+    const workOf = (content: string, spied: { getParent: () => unknown } | { getName: () => unknown }, method: 'getParent' | 'getName') => {
+      const spy = vi.spyOn(spied as Record<typeof method, () => unknown>, method);
+      try {
+        new SymbolAnalyzer().analyzeFileContent('/calls.ts', content);
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const ratio = (work: (n: number) => number) => {
+      const base = work(1);
+      return (work(400) - base) / (work(200) - base);
+    };
+
+    it('climbs once per node for this.method() calls in a deep expression', () => {
+      const chain = (n: number) => `export class A {\n m() { return 1; }\n run() { return ${Array(n).fill('this.m()').join(' + ')}; }\n}\n`;
+      expect(ratio((n) => workOf(chain(n), TsNode.prototype, 'getParent'))).toBeLessThanOrEqual(2.2);
+    });
+
+    it('lists the class methods once for this.method() calls to many methods', () => {
+      const calls = (n: number) => {
+        const ids = Array.from({ length: n }, (_, i) => i);
+        return `export class A {\n${ids.map((i) => ` m${i}() { return ${i}; }`).join('\n')}\n run() { return [${ids.map((i) => `this.m${i}()`).join(', ')}]; }\n}\n`;
+      };
+      expect(ratio((n) => workOf(calls(n), MethodDeclaration.prototype, 'getName'))).toBeLessThanOrEqual(2.2);
     });
   });
 

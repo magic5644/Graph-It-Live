@@ -97,6 +97,52 @@ function isShadowed(identifier: Node, name: string): boolean {
   return false;
 }
 
+/** Memo of one declaration's call walk: each node climbs once, each class lists its methods once. */
+interface ThisScopes {
+  owners: Map<Node, Node | undefined>;
+  methods: Map<Node, Set<string>>;
+}
+
+/** A scope that binds `this`; arrow functions keep the outer one. */
+function bindsThis(node: Node): boolean {
+  return Node.isClassDeclaration(node)
+    || Node.isFunctionDeclaration(node)
+    || Node.isFunctionExpression(node)
+    || Node.isObjectLiteralExpression(node);
+}
+
+/**
+ * The nearest ancestor of `node` that binds `this`. Every node passed on the way
+ * is memoized, so N calls in an expression N deep cost O(N), not O(N²) climbs.
+ */
+function thisOwner(node: Node, scopes: ThisScopes): Node | undefined {
+  const passed: Node[] = [];
+  let owner: Node | undefined;
+  for (let current = node.getParent(); current; current = current.getParent()) {
+    if (scopes.owners.has(current)) {
+      owner = scopes.owners.get(current);
+      break;
+    }
+    if (bindsThis(current)) {
+      owner = current;
+      break;
+    }
+    passed.push(current);
+  }
+  for (const visited of passed) scopes.owners.set(visited, owner);
+  return owner;
+}
+
+/** The method names of a class, listed once per walk: `getMethod(name)` scans every member per call. */
+function classMethodNames(owner: ClassDeclaration, scopes: ThisScopes): Set<string> {
+  let names = scopes.methods.get(owner);
+  if (!names) {
+    names = new Set(owner.getMethods().map((method) => method.getName()));
+    scopes.methods.set(owner, names);
+  }
+  return names;
+}
+
 /** `<main />`, `<my-element />`: a lowercase tag name is an intrinsic element, as in React. */
 function isIntrinsicTag(identifier: Node): boolean {
   const parent = identifier.getParent();
@@ -762,9 +808,10 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
 
     // Find all CallExpression nodes in this declaration
     const callExpressions = node.getDescendantsOfKind(SyntaxKind.CallExpression);
+    const scopes: ThisScopes = { owners: new Map(), methods: new Map() };
 
     for (const callExpr of callExpressions) {
-      this.processCallExpression(callExpr, functionNames, filePath, calls);
+      this.processCallExpression(callExpr, functionNames, filePath, calls, scopes);
     }
 
     return calls;
@@ -790,7 +837,8 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     callExpr: Node,
     functionNames: Set<string>,
     filePath: string,
-    calls: Array<UsedSymbol>
+    calls: Array<UsedSymbol>,
+    scopes: ThisScopes
   ): void {
     if (!Node.isCallExpression(callExpr)) return;
 
@@ -804,7 +852,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
 
     // Property access: obj.method()
     if (Node.isPropertyAccessExpression(expression)) {
-      this.addPropertyAccessCall(expression, filePath, calls);
+      this.addPropertyAccessCall(expression, filePath, calls, scopes);
     }
   }
 
@@ -838,19 +886,15 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   private addPropertyAccessCall(
     expression: Node,
     filePath: string,
-    calls: Array<UsedSymbol>
+    calls: Array<UsedSymbol>,
+    scopes: ThisScopes
   ): void {
     if (!Node.isPropertyAccessExpression(expression) || !Node.isThisExpression(expression.getExpression())) return;
-    // The nearest scope that binds `this`; arrow functions keep the outer one.
-    const owner = expression.getFirstAncestor((ancestor) =>
-      Node.isClassDeclaration(ancestor)
-      || Node.isFunctionDeclaration(ancestor)
-      || Node.isFunctionExpression(ancestor)
-      || Node.isObjectLiteralExpression(ancestor));
+    const owner = thisOwner(expression, scopes);
     if (!owner || !Node.isClassDeclaration(owner)) return;
     const className = owner.getName();
     const methodName = expression.getName();
-    if (!className || !owner.getMethod(methodName)) return;
+    if (!className || !classMethodNames(owner, scopes).has(methodName)) return;
     calls.push({
       symbolId: `${filePath}:${className}.${methodName}`,
       filePath,
