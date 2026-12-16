@@ -1372,32 +1372,66 @@ function requireBindings(callExpr: Node): string[] {
  * `default`, as before. Same-name identifiers of other scopes count too, which only keeps more exports.
  */
 function namespaceMembersRead(binding: Node): string[] {
-  const members = new Set<string>();
-  for (const use of identifiersNamed(binding.getSourceFile(), binding.getText())) {
-    if (use === binding) continue;
-    const parent = use.getParent();
-    if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === use) members.add(parent.getName());
-    else if (!isPropertyName(use, parent)) members.add("*");
-  }
-  return members.size > 0 ? [...members] : ["default"];
+  // Every read but the binding's own, in the order of the first read left: the binding is skipped,
+  // so a member it reads first is ordered by its second read, and dropped when it has none.
+  const members = memberReadsOf(binding.getSourceFile(), binding.getText())
+    .filter((read) => read.first !== binding || read.secondAt !== undefined)
+    .map((read) => ({ member: read.member, at: read.first === binding ? (read.secondAt as number) : read.firstAt }))
+    .sort((a, b) => a.at - b.at)
+    .map((read) => read.member);
+  return members.length > 0 ? members : ["default"];
 }
 
-/** Identifiers of one parsed file by name, listed once: a walk per binding was O(bindings × file) (#943). */
-const identifiersByName = new WeakMap<ts.SourceFile, Map<string, Node[]>>();
+/** A member read through identifiers of one name: where it is first read, and by whom, and where next. */
+interface MemberRead {
+  member: string;
+  first: Node;
+  firstAt: number;
+  secondAt?: number;
+}
 
-function identifiersNamed(sourceFile: SourceFile, name: string): Node[] {
-  let index = identifiersByName.get(sourceFile.compilerNode);
-  if (!index) {
-    index = new Map();
+/**
+ * The members read through identifiers named `name` in a parsed file, listed once per file and name: a walk of
+ * the file per binding was O(bindings × file), and of the same-name identifiers per binding O(k²) for k bindings
+ * of one name (#943). A binding then only leaves out its own read. Keyed by the compiler SourceFile: ts-morph
+ * replaces it on every edit, so a re-analysis never reads a stale index.
+ */
+const memberReadsByName = new WeakMap<ts.SourceFile, Map<string, MemberRead[]>>();
+
+function memberReadsOf(sourceFile: SourceFile, name: string): MemberRead[] {
+  let byName = memberReadsByName.get(sourceFile.compilerNode);
+  if (!byName) {
+    byName = new Map();
+    const identifiers = new Map<string, Node[]>();
     for (const identifier of descendantsOfKind(sourceFile, SyntaxKind.Identifier)) {
       const text = identifier.getText();
-      const named = index.get(text);
+      const named = identifiers.get(text);
       if (named) named.push(identifier);
-      else index.set(text, [identifier]);
+      else identifiers.set(text, [identifier]);
     }
-    identifiersByName.set(sourceFile.compilerNode, index);
+    for (const [text, named] of identifiers) byName.set(text, memberReads(named));
+    memberReadsByName.set(sourceFile.compilerNode, byName);
   }
-  return index.get(name) ?? [];
+  return byName.get(name) ?? [];
+}
+
+function memberReads(uses: Node[]): MemberRead[] {
+  const reads = new Map<string, MemberRead>();
+  uses.forEach((use, at) => {
+    const member = memberReadBy(use);
+    if (member === undefined) return;
+    const read = reads.get(member);
+    if (!read) reads.set(member, { member, first: use, firstAt: at });
+    else read.secondAt ??= at;
+  });
+  return [...reads.values()];
+}
+
+/** The member `use` reads on a module object: `run` in `m.run`, `*` for any other use, none for a property name. */
+function memberReadBy(use: Node): string | undefined {
+  const parent = use.getParent();
+  if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === use) return parent.getName();
+  return isPropertyName(use, parent) ? undefined : "*";
 }
 
 /** `x` in `o.x` or `{ x: 1 }`: a property name, not a use of a binding named x. */
