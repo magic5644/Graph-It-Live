@@ -101,7 +101,7 @@ export function parseTemplate(text, stem) {
     throw new ProbeError(`template ${stem}: invalid JSON (${error.message})`);
   }
   if (raw?.language !== stem || !/^[a-z]{2,20}$/.test(stem)) fail(stem, '', `language must equal the file stem "${stem}"`);
-  if (typeof raw.file !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(raw.file) || raw.file.includes('..') || path.basename(raw.file) !== raw.file) {
+  if (typeof raw.file !== 'string' || !/^\w[\w.-]{0,63}$/.test(raw.file) || raw.file.includes('..') || path.basename(raw.file) !== raw.file) {
     fail(stem, '', 'file must be a basename of [A-Za-z0-9_.-]{1,64}, not starting with a dot');
   }
   if (!Array.isArray(raw.shapes) || raw.shapes.length < 1 || raw.shapes.length > 16) fail(stem, '', 'shapes must hold 1..16 entries');
