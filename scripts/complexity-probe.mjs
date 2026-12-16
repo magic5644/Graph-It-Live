@@ -83,6 +83,7 @@ function parseShape(raw, template, seen) {
   const command = raw.command ?? 'scan';
   if (command !== 'scan' && command !== 'call-graph') fail(template, name, 'command must be "scan" or "call-graph"');
   if (command === 'call-graph' && (typeof raw.entry !== 'string' || raw.entry === '')) fail(template, name, 'call-graph needs an entry symbol');
+  if (raw.entry !== undefined && (typeof raw.entry !== 'string' || raw.entry.length > MAX_FIELD_CHARS)) fail(template, name, `entry must be a string of at most ${MAX_FIELD_CHARS} chars`);
   checkInt(raw.n, 50, 8000, 'n', template, name);
   const coreScale = raw.coreScale ?? 0;
   checkInt(coreScale, 0, 16, 'coreScale', template, name);
@@ -100,8 +101,8 @@ export function parseTemplate(text, stem) {
     throw new ProbeError(`template ${stem}: invalid JSON (${error.message})`);
   }
   if (raw?.language !== stem || !/^[a-z]{2,20}$/.test(stem)) fail(stem, '', `language must equal the file stem "${stem}"`);
-  if (typeof raw.file !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(raw.file) || raw.file.includes('..') || path.basename(raw.file) !== raw.file) {
-    fail(stem, '', 'file must be a basename of [A-Za-z0-9_.-]{1,64}');
+  if (typeof raw.file !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(raw.file) || raw.file.includes('..') || path.basename(raw.file) !== raw.file) {
+    fail(stem, '', 'file must be a basename of [A-Za-z0-9_.-]{1,64}, not starting with a dot');
   }
   if (!Array.isArray(raw.shapes) || raw.shapes.length < 1 || raw.shapes.length > 16) fail(stem, '', 'shapes must hold 1..16 entries');
   const seen = new Set();
@@ -169,6 +170,7 @@ export function sumCoverage(dir) {
     }
     for (const script of (data.result ?? []).filter((item) => item.url && !item.url.startsWith('node:'))) {
       const sum = rangeSum(script);
+      // shortcut: keyed by basename, so two same-named scripts would merge; the CLI bundle names are distinct, key by path if that changes.
       const base = path.posix.basename(script.url.split('?')[0]);
       if (sum > 0) counts[base] = (counts[base] ?? 0) + sum;
     }
@@ -302,7 +304,7 @@ export async function runProbe(options) {
     }
   } finally {
     if (keep) log(`kept ${root}`);
-    else rmSync(root, { recursive: true, force: true });
+    else rmSync(root, { recursive: true, force: true, maxRetries: 3 }); // an aborted child may still be exiting
   }
   return { ok: results.every((r) => r.status === 'pass'), maxRatio, cli, elapsedMs: Date.now() - start, shapes: results };
 }

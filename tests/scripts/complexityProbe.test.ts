@@ -96,12 +96,13 @@ describe('parseTemplate', () => {
   });
 
   it('rejects a file holding a path separator or ..', () => {
-    for (const file of ['../a.go', 'sub/a.go', 'sub\\a.go', 'a..go', '']) expect(errorOf(() => parseTemplate(template({ file }), 'go')).message).toContain('file must be a basename');
+    for (const file of ['../a.go', 'sub/a.go', 'sub\\a.go', 'a..go', '', '.', '.hidden']) expect(errorOf(() => parseTemplate(template({ file }), 'go')).message).toContain('file must be a basename');
   });
 
   it('rejects nest without close and call-graph without entry', () => {
     expect(errorOf(() => parseTemplate(template({}, [shape({ kind: 'nest' })]), 'go')).message).toContain('nest needs a close');
     expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'call-graph' })]), 'go')).message).toContain('call-graph needs an entry');
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'call-graph', entry: 'x'.repeat(4097) })]), 'go')).message).toContain('entry must be a string');
   });
 
   it('rejects invalid JSON and a file over 64 KiB (stat before read)', () => {
