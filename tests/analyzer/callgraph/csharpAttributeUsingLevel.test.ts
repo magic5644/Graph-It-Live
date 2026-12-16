@@ -1,0 +1,69 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
+import type { CheckDecoratorsResult } from "@/analyzer/callgraph/decoratorCheck";
+import type { Harness } from "./csharpAttributeHarness";
+import { workspace } from "./csharpAttributeCheckHarness";
+import { createTreeSitterHarness } from "./treeSitterHarness";
+
+let harness: Harness;
+const open: CallGraphIndexer[] = [];
+beforeAll(async () => { harness = await createTreeSitterHarness("gil-cul-"); });
+afterAll(async () => { open.forEach((i) => i.dispose()); await harness.dispose(); });
+const run = (files: Record<string, string>) => workspace(harness, files, open);
+
+/** D is judged exactly one way: missing, incomplete with its reason, or (in neither list) satisfied. */
+const verdict = (r: CheckDecoratorsResult, name = "D") => {
+  if (r.missing.some((d) => d.name === name)) return "missing";
+  const row = r.incomplete.find((d) => d.name === name);
+  return row ? `incomplete:${row.reason}` : "satisfied";
+};
+
+// #925 U1 (`Authorize` is a listed inherited attribute: a certain workspace base makes D satisfied): a `using` in a namespace body is read before the outer namespace levels.
+const OUTER = "namespace Outer { [Authorize] public class Base {} }\n";
+
+describe("namespace-body usings shadow outer levels (#925 U1)", () => {
+  it("U1-a: using Ext in Outer.In shadows Outer.Base; Ext outside the workspace: D is incomplete, never satisfied", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}namespace Outer.In { using Ext; public class D : Base {} }\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).toBe("incomplete:base-class");
+  });
+
+  it("U1-b: Ext.Base in the workspace without the attribute: D is not satisfied", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}namespace Ext { public class Base {} }\nnamespace Outer.In { using Ext; public class D : Base {} }\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).not.toBe("satisfied");
+  });
+
+  it("U1-c: a Base declared at the level of the using wins over it: D stays satisfied", async () => {
+    const { check } = await run({ "a.cs": "namespace Outer { using Ext; [Authorize] public class Base {} public class D : Base {} }\n" });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).toBe("satisfied");
+    expect(result.limitations?.length ?? 0).toBe(0);
+  });
+
+  it("U1-d: file-scoped namespace with a using after it shadows the outer level", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}namespace Outer.In;\nusing Ext;\npublic class D : Base {}\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).toBe("incomplete:base-class");
+  });
+
+  it("U1-e: a compilation-unit using (before the namespace) does not shadow: the outer Base is found first and D is satisfied", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}using Ext;\nnamespace Outer.In { public class D : Base {} }\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).toBe("satisfied");
+    expect(result.limitations?.length ?? 0).toBe(0);
+  });
+
+  it("U1-f: an alias using in the namespace body shadows too", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}namespace Outer.In { using Base = Ext.Thing; public class D : Base {} }\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).not.toBe("satisfied");
+  });
+
+  it("U1-g: a using in a sibling namespace does not shadow", async () => {
+    const { check } = await run({ "a.cs": `${OUTER}namespace Outer.A { using Ext; public class X {} }\nnamespace Outer.In { public class D : Base {} }\n` });
+    const result = check({ require: "Authorize", target: "class" });
+    expect(verdict(result)).toBe("satisfied");
+    expect(result.limitations?.length ?? 0).toBe(0);
+  });
+});

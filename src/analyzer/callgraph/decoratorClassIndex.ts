@@ -19,7 +19,7 @@ const CONTAINER_CAP = 1024;
 const KEY_CAP = 2048;
 export const MAX_BASE_ORDINAL = 64;
 
-export interface WorkspaceClass { path: string; ordinal: number; name: string; container: string; arity: number; partialKey: string | null; line: number; col: number }
+export interface WorkspaceClass { path: string; ordinal: number; name: string; container: string; arity: number; partialKey: string | null; line: number; col: number; usingNs?: string | null }
 export interface WorkspaceBase { path: string; classOrdinal: number; ordinal: number; qualifier: string | null; name: string; arity: number }
 export interface WorkspacePartialMethod { path: string; ordinal: number; partialKey: string; line: number; col: number }
 
@@ -31,7 +31,7 @@ export interface BulkRead<T> {
 }
 
 /** SQL text of S2, S3 and S4 (U54 asserts their plans). Every bound is a literal of this file, no user text is interpolated. */
-export const S2_SQL = `SELECT substr(path,1,${PATH_CAP + 1}), ordinal, substr(name,1,${NAME_CAP + 1}), substr(container,1,${CONTAINER_CAP + 1}), arity, substr(partial_key,1,${KEY_CAP + 1}), line, col
+export const S2_SQL = `SELECT substr(path,1,${PATH_CAP + 1}), ordinal, substr(name,1,${NAME_CAP + 1}), substr(container,1,${CONTAINER_CAP + 1}), arity, substr(partial_key,1,${KEY_CAP + 1}), line, col, substr(using_ns,1,${CONTAINER_CAP + 1})
   FROM class_members INDEXED BY idx_class_members_csclass WHERE kind = 'class' AND container IS NOT NULL LIMIT ${MAX_CLASS_ROWS + 1}`;
 export const S3_SQL = `SELECT substr(path,1,${PATH_CAP + 1}), class_ordinal, ordinal, substr(qualifier,1,${NAME_CAP + 1}), substr(name,1,${NAME_CAP + 1}), arity
   FROM class_bases LIMIT ${MAX_BASE_ROWS + 1}`;
@@ -79,15 +79,16 @@ function bulk<T>(db: Database, sql: string, cap: number, root: string, reindex: 
 
 /** S2: every C# class of the index. */
 export function readWorkspaceClasses(db: Database, root: string, reindex: string): BulkRead<WorkspaceClass> {
-  return bulk(db, S2_SQL, MAX_CLASS_ROWS, root, reindex, ([path, ordinal, name, container, arity, partialKey, line, col]) => {
+  return bulk(db, S2_SQL, MAX_CLASS_ROWS, root, reindex, ([path, ordinal, name, container, arity, partialKey, line, col, usingNs]) => {
     const [o, a, l, c] = [integer(ordinal), integer(arity), integer(line), integer(col)];
     const key = partialKey === null ? null : textUpTo(partialKey, KEY_CAP);
     const filePath = textUpTo(path, PATH_CAP);
     const text = textUpTo(name, NAME_CAP);
     const where = textUpTo(container, CONTAINER_CAP);
     if (filePath === null || text === null || where === null || o === null || a === null || l === null || c === null) return null;
-    if (partialKey !== null && key === null) return null;
-    return { path: filePath, ordinal: o, name: text, container: where, arity: a, partialKey: key, line: l, col: c };
+    const using = usingNs === null ? null : textUpTo(usingNs, CONTAINER_CAP);
+    if ((partialKey !== null && key === null) || (usingNs !== null && using === null)) return null;
+    return { path: filePath, ordinal: o, name: text, container: where, arity: a, partialKey: key, line: l, col: c, usingNs: using };
   });
 }
 

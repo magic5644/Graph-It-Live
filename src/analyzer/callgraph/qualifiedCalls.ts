@@ -104,6 +104,21 @@ export function csharpContainer(declaration: TreeNode): string {
   return names.join(".");
 }
 
+/**
+ * Containers whose own body holds a `using` directive (#925 U1). A compilation-unit directive (outside any namespace, or
+ * before a file-scoped `namespace A;`) is not one: it binds after every namespace level.
+ */
+export function csharpUsingContainers(root: TreeNode): Set<string> {
+  const found = new Set<string>();
+  const scoped = fileScopedNamespace(root.tree);
+  for (const using of csharpUsingNodes(root)) {
+    if (nearestScope(using, CSHARP_CONTAINER_KIND) === null && (scoped === undefined || using.startIndex < scoped.startIndex)) continue;
+    const container = csharpContainer(using);
+    if (container !== "") found.add(container);
+  }
+  return found;
+}
+
 /** The name a container declares, from its identifier leaves: a comment or whitespace written inside a dotted namespace name never reaches `nodes.owner`. */
 function containerName(container: TreeNode): string {
   if (CSHARP_NAMESPACES.has(container.type)) return namespaceName(container);

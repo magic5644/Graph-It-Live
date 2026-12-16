@@ -135,6 +135,8 @@ export interface ClassNode {
   parts: WorkspaceClass[];
   /** Over `MAX_PARTIAL_PARTS` parts: the node is not fully read. */
   overParts: boolean;
+  /** The deepest namespace of any part whose body holds a `using` (#925 U1); null when none. */
+  usingNs: string | null;
 }
 
 export interface Outcome {
@@ -182,15 +184,19 @@ function levelsOf(container: string): string[] {
   return levels;
 }
 
-/** The classes `qualifier.name` names from `container`, nearest namespace level first; undefined when none matches. */
-function nearestHit(containers: Map<string, ClassNode[]>, qualifier: string | null, container: string): ClassNode[] | undefined {
+/**
+ * The classes `qualifier.name` names from `container`, nearest namespace level first; undefined when none matches. A hit
+ * at a level strictly outside `usingNs` is undefined too: a `using` in the body of a deeper namespace is read before it
+ * (a type declared at `usingNs` itself still wins over that namespace's usings).
+ */
+function nearestHit(containers: Map<string, ClassNode[]>, qualifier: string | null, container: string, usingNs: string | null): ClassNode[] | undefined {
   const rooted = qualifier?.startsWith("global::") === true;
   const written = rooted ? (qualifier as string).slice("global::".length) : qualifier;
   for (const level of rooted ? [""] : levelsOf(container)) {
     let wanted = level;
     if (written !== null && written !== "") wanted = level === "" ? written : `${level}.${written}`;
     const hit = containers.get(wanted);
-    if (hit) return hit;
+    if (hit) return usingNs !== null && level !== usingNs && (level === "" || usingNs.startsWith(`${level}.`)) ? undefined : hit;
   }
   return undefined;
 }
@@ -222,10 +228,11 @@ export class InheritanceIndex {
       const id = nodeId(part);
       let node = this.nodes.get(id);
       if (!node) {
-        node = { id, name: part.name, container: part.container, arity: part.arity, parts: [], overParts: false };
+        node = { id, name: part.name, container: part.container, arity: part.arity, parts: [], overParts: false, usingNs: null };
         this.nodes.set(id, node);
         this.indexName(node);
       }
+      if (part.usingNs && part.usingNs.length > (node.usingNs?.length ?? 0)) node.usingNs = part.usingNs;
       if (node.parts.length >= MAX_PARTIAL_PARTS) node.overParts = true;
       else node.parts.push(part);
       this.nodeAt.set(positionKey(part.path, part.line, part.col), node);
@@ -258,26 +265,26 @@ export class InheritanceIndex {
   }
 
   /** Where a base entry written in a class of `container` points; memoised per (container, qualifier, name, arity). */
-  private resolve(ref: WorkspaceBase, container: string): Resolution {
-    const key = JSON.stringify([container, ref.qualifier, ref.name, ref.arity]);
+  private resolve(ref: WorkspaceBase, container: string, usingNs: string | null): Resolution {
+    const key = JSON.stringify([container, usingNs, ref.qualifier, ref.name, ref.arity]);
     const known = this.resolutions.get(key);
     if (known) return known;
     // One for the entry, one per namespace level a nearest-first lookup climbs.
     this.visits += 1 + container.split(".").length;
-    const result = this.lookup(ref, container);
+    const result = this.lookup(ref, container, usingNs);
     if (result.cut) this.fanoutCut = true;
     if (this.visits > this.maxVisits) this.budgetHit = true;
     this.resolutions.set(key, result);
     return result;
   }
 
-  private lookup(ref: WorkspaceBase, container: string): Resolution {
+  private lookup(ref: WorkspaceBase, container: string, usingNs: string | null): Resolution {
     const key = `${ref.name}|${ref.arity}`;
     const containers = this.byName.get(key);
     const qualifier = ref.qualifier;
     // An alias qualifier (`M::X`) cannot be resolved without the file's directives: named fallback below.
     const aliased = qualifier !== null && qualifier.includes("::") && !qualifier.startsWith("global::");
-    const hit = containers && !aliased ? nearestHit(containers, qualifier, container) : undefined;
+    const hit = containers && !aliased ? nearestHit(containers, qualifier, container, usingNs) : undefined;
     if (hit) return hit.length > MAX_BASE_FANOUT ? { nodes: [], external: true, cut: true } : { nodes: hit, external: false, cut: false };
     const all = this.flat.get(key) ?? [];
     if (all.length === 0) return { nodes: [], external: true, cut: false };
@@ -336,7 +343,7 @@ export class InheritanceIndex {
     if (frame.pendingIndex < frame.pending.length) return this.takePending(frame, memo);
     if (frame.refIndex >= frame.refs.length) return "finished";
     const ref = frame.refs[frame.refIndex++];
-    const resolution = this.resolve(ref, frame.node.container);
+    const resolution = this.resolve(ref, frame.node.container, frame.node.usingNs);
     // Charged on every use, not once per memoised resolution: the candidates are joined at each class that names the base.
     this.visits += resolution.nodes.length;
     if (this.visits > this.maxVisits) this.budgetHit = true;
@@ -373,7 +380,7 @@ export class InheritanceIndex {
   /** The first workspace base of a class (any part), for an `override` that has none carrying the name. */
   firstBase(node: ClassNode): ClassNode | null {
     for (const ref of this.basesOfNode.get(node.id) ?? []) {
-      const resolution = this.resolve(ref, node.container);
+      const resolution = this.resolve(ref, node.container, node.usingNs);
       if (!resolution.external && resolution.nodes.length > 0) return resolution.nodes[0];
     }
     return null;

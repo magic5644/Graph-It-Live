@@ -109,6 +109,8 @@ export interface ClassMemberRow {
   container?: string;
   /** C# class only: type parameter count. */
   arity?: number;
+  /** C# class only: the deepest enclosing namespace whose body holds a `using` directive; absent when none (#925 U1). */
+  usingNs?: string;
   /** C# partial class or method: JSON key, see `csharpClassMembers.ts`. <= 2048 chars. */
   partialKey?: string;
   /** C# method with the `override` modifier. */

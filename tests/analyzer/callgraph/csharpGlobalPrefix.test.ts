@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +46,12 @@ describe("readGlobalUsingsPrefix (bound)", () => {
     const far = file("far.cs", `${pad(MAX_CSHARP_GLOBAL_PREFIX_BYTES + 1000)}global using A;\nclass C {}\n`);
     expect(readGlobalUsingsPrefix(near)).toEqual({ usings: ["A"], aliases: [] });
     expect(readGlobalUsingsPrefix(far)?.notRead).toBe("prefix");
+  });
+
+  it.skipIf(process.platform === "win32")("U2: a FIFO with no writer returns null without blocking the open", () => {
+    const fifo = join(dir, "pipe.cs");
+    execFileSync("mkfifo", [fifo]);
+    expect(readGlobalUsingsPrefix(fifo)).toBeNull();
   });
 
   it("returns null for a file that cannot be read", () => {

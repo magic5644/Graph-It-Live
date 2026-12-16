@@ -12,7 +12,7 @@ import { flattenChain, leafText } from "../languages/csharpSyntax";
 import { MAX_MEMBERS_PER_FILE } from "./decoratorApplications";
 import type { ClassMemberRow, CsharpBaseRef, DecoratorApplicationRow } from "./decoratorTypes";
 import type { Site } from "./csharpAttributes";
-import { csharpContainer } from "./qualifiedCalls";
+import { csharpContainer, csharpUsingContainers } from "./qualifiedCalls";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
 
 export const BASES_TOO_LONG = "base type list too long; not checked";
@@ -122,6 +122,13 @@ interface ClassInfo {
   arity: number;
 }
 
+/** The deepest namespace of `container` (itself included) whose body holds a `using`; null when none. */
+function usingNamespaceOf(container: string, usings: ReadonlySet<string>): string | null {
+  if (usings.size === 0) return null;
+  for (let level = container; level !== ""; level = level.includes(".") ? level.slice(0, level.lastIndexOf(".")) : "") if (usings.has(level)) return level;
+  return null;
+}
+
 function containerFits(container: string): boolean {
   return container.length <= MAX_CSHARP_CONTAINER_CHARS && container.split(".").length <= MAX_CSHARP_CONTAINER_SEGMENTS && !container.includes("/");
 }
@@ -145,6 +152,7 @@ function skipsNode(node: TreeNode, enclosing: TreeNode | null, classes: Readonly
 export function extractCsharpClassMembers(root: TreeNode, source: string, siteOf: SiteOf, inactive: ((index: number) => boolean) | null): ClassMemberExtraction {
   const result: ClassMemberExtraction = { members: [], tooMany: false, basesTooLong: false, signatureTooLong: false, tooDeep: false, skipped: 0 };
   const classes = new Map<number, ClassInfo>();
+  const usings = csharpUsingContainers(root);
   for (const node of root.descendantsOfType(MEMBER_NODES)) {
     const isMethod = node.type === "method_declaration";
     const enclosing = isMethod ? nearestScope(node, TYPE_KIND) : null;
@@ -153,7 +161,7 @@ export function extractCsharpClassMembers(root: TreeNode, source: string, siteOf
       result.tooMany = true;
       break;
     }
-    const row = isMethod ? methodRow(node, siteOf, classes.get(enclosing?.id ?? -1) as ClassInfo, result) : classRow(node, source, siteOf, classes, result);
+    const row = isMethod ? methodRow(node, siteOf, classes.get(enclosing?.id ?? -1) as ClassInfo, result) : classRow(node, source, siteOf, classes, result, usings);
     if (row) result.members.push({ ordinal: result.members.length, ...row });
   }
   return result;
@@ -161,7 +169,7 @@ export function extractCsharpClassMembers(root: TreeNode, source: string, siteOf
 
 type RowBody = Omit<ClassMemberRow, "ordinal">;
 
-function classRow(node: TreeNode, source: string, siteOf: SiteOf, classes: Map<number, ClassInfo>, result: ClassMemberExtraction): RowBody | null {
+function classRow(node: TreeNode, source: string, siteOf: SiteOf, classes: Map<number, ClassInfo>, result: ClassMemberExtraction, usings: ReadonlySet<string>): RowBody | null {
   const container = csharpContainer(node);
   if (!containerFits(container)) {
     result.tooDeep = true;
@@ -174,9 +182,10 @@ function classRow(node: TreeNode, source: string, siteOf: SiteOf, classes: Map<n
   const arity = arityOf(node);
   classes.set(node.id, { container, arity });
   const partialKey = site.modifiers.includes("partial") ? JSON.stringify([container, site.declaration, arity]) : undefined;
+  const usingNs = usingNamespaceOf(container, usings);
   return {
     kind: "class", name: site.declaration, className: null, ...visibilityFields(site.visibility), line: site.at.row + 1, col: site.at.column + 1,
-    classLine: null, classCol: null, container, arity, ...(partialKey === undefined ? {} : { partialKey }), ...(bases ? { bases } : {}),
+    classLine: null, classCol: null, container, arity, ...(usingNs === null ? {} : { usingNs }), ...(partialKey === undefined ? {} : { partialKey }), ...(bases ? { bases } : {}),
   };
 }
 

@@ -79,12 +79,14 @@ describe("inherited attributes of workspace bases (IF14, U21, U41-U44)", () => {
     expect(incomplete(result)).toEqual(["D:base-class"]);
   });
 
-  it("U56: a namespace-scoped `using` is not read: the nearest namespace class wins (documented limit)", async () => {
+  it("U56: a namespace-scoped `using` is read (#925 U1): the nearest namespace class no longer wins, C is incomplete", async () => {
     const { check } = await run({
       "b.cs": "namespace A { public class Base {} }\nnamespace X { [Q] public class Base {} }\n",
       "c.cs": "namespace A.B { using X; public class C : Base {} }\n",
     });
-    expect(missing(check({ require: "Q", target: "class" }))).toContain("C");
+    const result = check({ require: "Q", target: "class" });
+    expect(missing(result)).not.toContain("C");
+    expect(incomplete(result)).toContain("C:base-class@X.Base");
   });
 
   it("U58: an interface-looking first entry with no workspace class is not external; any other unknown one is", async () => {
