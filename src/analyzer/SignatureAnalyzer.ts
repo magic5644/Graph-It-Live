@@ -103,6 +103,7 @@ export interface TypeAliasInfo {
 
 export type { BreakingChange, BreakingChangeType, SignatureComparisonResult } from './utils/signatureTypes';
 import type { BreakingChange, BreakingChangeType, SignatureComparisonResult } from './utils/signatureTypes';
+import { descendantsOfKind } from "./utils/descendants";
 
 /** A module a re-export points to, loaded by the caller (it owns resolution, workspace bounds and the ref read). */
 export interface ReexportedModule {
@@ -1132,7 +1133,7 @@ export class SignatureAnalyzer {
   /** Identifiers a declaration binds: one name, or every element of a destructuring pattern. */
   private boundNames(nameNode: Node): string[] {
     if (Node.isIdentifier(nameNode)) return [nameNode.getText()];
-    return nameNode.getDescendantsOfKind(SyntaxKind.BindingElement)
+    return descendantsOfKind(nameNode, SyntaxKind.BindingElement)
       .map((element) => element.getNameNode())
       .filter((node) => Node.isIdentifier(node))
       .map((node) => node.getText());
@@ -1289,7 +1290,7 @@ export class SignatureAnalyzer {
 
   private extractVueProps(filePath: string, content: string): InterfaceMemberInfo[] {
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
-    const defineProps = sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)
+    const defineProps = descendantsOfKind(sourceFile, SyntaxKind.CallExpression)
       .find(call => call.getExpression().getText() === 'defineProps');
     if (!defineProps) return this.extractDecoratedVueProps(sourceFile);
 
@@ -1764,17 +1765,17 @@ function hiddenFromPythonStar(target: ReexportedModule, name: string): boolean {
 /** Specifiers of `import()` calls and types, `require()` calls and `import x = require()`. */
 function dynamicSpecifiers(sourceFile: SourceFile): string[] {
   const specifiers: string[] = [];
-  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+  for (const call of descendantsOfKind(sourceFile, SyntaxKind.CallExpression)) {
     const callee = call.getExpression();
     const [argument] = call.getArguments();
     const isLoader = callee.getKind() === SyntaxKind.ImportKeyword || callee.getText() === 'require';
     if (isLoader && Node.isStringLiteral(argument)) specifiers.push(argument.getLiteralValue());
   }
-  for (const importType of sourceFile.getDescendantsOfKind(SyntaxKind.ImportType)) {
+  for (const importType of descendantsOfKind(sourceFile, SyntaxKind.ImportType)) {
     const literal = importType.getArgument().getFirstDescendantByKind(SyntaxKind.StringLiteral);
     if (literal) specifiers.push(literal.getLiteralValue());
   }
-  for (const reference of sourceFile.getDescendantsOfKind(SyntaxKind.ExternalModuleReference)) {
+  for (const reference of descendantsOfKind(sourceFile, SyntaxKind.ExternalModuleReference)) {
     const expression = reference.getExpression();
     if (Node.isStringLiteral(expression)) specifiers.push(expression.getLiteralValue());
   }
