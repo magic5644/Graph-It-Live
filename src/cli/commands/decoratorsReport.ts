@@ -115,7 +115,8 @@ function declarationLine(entry: CheckedDeclaration | IncompleteDeclaration): str
   const name = qualifiedName(entry);
   const decorators = "reason" in entry ? entry.decorators.map((value) => code("@" + value)).join(", ") : "";
   const via = "via" in entry && entry.via !== undefined ? `, via ${code(entry.via)}` : "";
-  const reason = "reason" in entry ? `  (${entry.reason}: ${decorators}${via})` : "";
+  const detail = decorators === "" ? "" : `: ${decorators}`;
+  const reason = "reason" in entry ? `  (${entry.reason}${detail}${via})` : "";
   const location = `${entry.line}:${entry.column}`;
   return `  ${location.padEnd(8)} ${entry.target} ${code(name)}${reason}`;
 }
