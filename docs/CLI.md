@@ -1132,7 +1132,7 @@ The VS Code Architecture view and the [`check_architecture`](#check_architecture
 
 ### decorators
 
-Lists the TypeScript and JavaScript **decorator applications** on classes and methods (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) and the **C# attribute applications** (`.cs`, on any of 11 targets, with named arguments and `resolvedType`), read from the call graph index. `--require` does not read C# yet (#925): a scope holding a `.cs` file exits 1 with an error; narrow `--scope` to TS/JS files. Details and limits: [decorators guide](decorators.md).
+Lists the TypeScript and JavaScript **decorator applications** on classes and methods (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) and the **C# attribute applications** (`.cs`, on any of 11 targets, with named arguments and `resolvedType`), read from the call graph index. `--require` also checks C# classes and methods (#925). Details and limits: [decorators guide](decorators.md).
 
 ```bash
 graph-it decorators [--decorator <name>] [--module <path|package>] [--scope <file|dir|glob>] [--target class|method] [--limit N] [--offset N] [--format text|json|toon|markdown]
@@ -1166,7 +1166,7 @@ graph-it decorators --decorator Get --module @nestjs/common --target method
 graph-it decorators --scope "src/**/*.controller.ts" --limit 50 --offset 50
 ```
 
-**Check mode** (`--require`): every eligible class or method of `--scope` must carry the decorator; a CI gate. Declared members only, no inheritance. Verdicts, eligibility and limits: [decorators.md](decorators.md#missing-decorator-check).
+**Check mode** (`--require`): every eligible class or method of `--scope` must carry the decorator; a CI gate. TS/JS: declared members only, no inheritance. C#: classes (records included) and methods; an attribute counts on the declaration or any part of a partial class, and attributes inherited from a base class in the workspace are read ([details](decorators.md#c-check)). `--require` takes a name or a prefix wildcard with `*` as its last character (`Http*`, TS/JS too); `--inClassDecorator` takes one name, no wildcard; `--publicOnly` also leaves out non-public C# classes. Verdicts, eligibility and limits: [decorators.md](decorators.md#missing-decorator-check).
 
 ```bash
 graph-it decorators --require <name> --scope <file|dir|glob> --target class|method [--requireModule <path|package>] [--inClassDecorator <name> [--inClassDecoratorModule <path|package>]] [--classSatisfies] [--publicOnly] [--excludeName <name|Class.method>]... [--limit N] [--offset N] [--format text|json|toon|markdown]
@@ -1184,7 +1184,7 @@ graph-it decorators --require <name> --scope <file|dir|glob> --target class|meth
 | `--classSatisfies` with `--target class` | 1 | `--classSatisfies applies to --target method only.` |
 | Scope outside the workspace | 5 | as above |
 
-JSON fields: `status` (`pass` or `fail`), `counts` (`checked`, `satisfied`, `satisfiedByClass`, `missing`, `incomplete`), `total`, `returned`, `truncated`, `nextOffset` (one list: `missing` then `incomplete`), `missing[]` and `incomplete[]` (`file`, `target`, `name`, `className`, `line`, `column`; `incomplete` adds `reason` and `decorators`), `incompleteFiles` (`parse-error` or `file-not-indexed`), `skippedFiles`, `satisfiedByClass` (count and first 20), `unusedExclusions`.
+JSON fields: `status` (`pass` or `fail`), `counts` (`checked`, `satisfied`, `satisfiedByClass`, `missing`, `incomplete`), `total`, `returned`, `truncated`, `nextOffset` (one list: `missing` then `incomplete`), `missing[]` and `incomplete[]` (`file`, `target`, `name`, `className`, `line`, `column`; `incomplete` adds `reason` and `decorators`), `incompleteFiles` (`parse-error` or `file-not-indexed`), `limitations` (C# only, when a limit applies), `skippedFiles`, `satisfiedByClass` (count and first 20), `unusedExclusions`.
 
 ```bash
 graph-it decorators --require Injectable --scope "src/**" --target class --excludeName AppModule
@@ -2817,7 +2817,7 @@ graph-it tool explore_architecture --folder='analyzer' --group='analyzer/communi
 
 #### `find_decorators`
 
-**What it returns:** what [`decorators`](#decorators) reports in `json` (C# attributes included; `require` refuses a scope holding `.cs` files): the applications of the page and the summary of the whole filtered scope; with `--require`, the check result (`status`, `counts`, `missing`, `incomplete`, …).
+**What it returns:** what [`decorators`](#decorators) reports in `json` (C# attributes included; `require` checks C# classes and methods too): the applications of the page and the summary of the whole filtered scope; with `--require`, the check result (`status`, `counts`, `missing`, `incomplete`, …).
 
 ```bash
 graph-it tool find_decorators --require=Injectable --scope="src/**" --target=class

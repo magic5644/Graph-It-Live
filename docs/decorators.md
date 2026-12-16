@@ -32,7 +32,7 @@ In `.cs` files every attribute application is listed, one row each, in the same 
 - **Arguments.** Positional ones as written; named ones carry `name` and `nameKind` (`Obsolete("x", error = true)`), and static values are read as for TS/JS.
 - **Identity.** `local` (declared in the file), `imported` (a `using`, a `using static` or an alias that reaches a workspace type; `resolvedType` is the full type name when the workspace proves it), `global` (found through a `global using`, typically a framework attribute whose type is not in the workspace) or `unresolved`, with a `reason`. A `using static T` adds the nested types of `T` to the lookup when `T` is a workspace type.
 - **Limits.** Identity is the workspace's, not a project's: the reason says `project scope not checked`, so an unreferenced project's type in the same namespace can be taken. Generic arity is ignored; `extern alias` is not read; Razor and XAML files are not read. An attribute in an inactive `#if` branch is not listed; the file is flagged in `incompleteFiles` only when it has a `#define` or `#undef` that skipped a branch. A `#if` inside one attribute list is a parser syntax error: the first attribute is listed and the file is in `incompleteFiles`.
-- **Check mode.** `--require` does not read C# yet (#925): a scope holding any `.cs` file exits 1 with an error; narrow `--scope` to TS/JS files.
+- **Check mode.** `--require` checks C# classes and methods: see [C# check](#c-check).
 
 ## Locations
 
@@ -107,4 +107,17 @@ graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --targe
 
 A name with no application, import or function, class or function-valued constant of that name in the workspace is read as a typo and names the closest ones; a decorator declared as `const Roles = createDecorator()` and never applied reads as one too.
 
-The index format changed in 1.27.0 (schema 22, 23 for the check, 24 for C# attributes): the first run after the update rebuilds the index once.
+The index format changed in 1.27.0 (schema 22, 23 for the check, 24 for C# attributes, 25 for the C# check): the first run after the update rebuilds the index once.
+
+### C# check
+
+`--require` reads `.cs` files too, with the same verdicts, options and exit codes.
+
+- **Eligible.** Classes (records included) and methods. The attribute counts on the declaration or on any part of a partial class; a partial class is public if any part is.
+- **Name.** `Authorize` and `AuthorizeAttribute` are one name; `Ns.Name` pins the namespace. `--require` also takes a prefix wildcard, `*` as the last character only (`Http*`, matched on the simple name; TS/JS too). `--inClassDecorator` takes one name, no wildcard. A bad name exits 1 with the reason (`?`, `[` or a misplaced `*` are refused).
+- **Framework attributes.** `ApiController`, `HttpGet` and the like are matched by name, since their assembly is not in the workspace. Add `--requireModule <workspace path>` to gate on a workspace attribute; an attribute from a referenced assembly cannot be proved to come from it and is `incomplete`.
+- **Inheritance.** Attributes of a workspace base class are read when the base is unique and certain. A workspace base carrying `ApiController`, `Authorize`, `AllowAnonymous`, `Route`, `Produces`, `ProducesResponseType` or `ProducesErrorResponseType` (inherited by the framework) passes it on to its derived classes. A guessed, ambiguous or unlisted external base makes the declaration `incomplete` with reason `base-class` and, when known, the base in `via`. The framework bases `ControllerBase`, `Controller`, `PageModel`, `ComponentBase` and `object` are known: they do not make a declaration `incomplete`.
+- **Other `incomplete` reasons.** `unresolved-identity` (as in TS/JS), `partial-part-unread` (a part of a partial class could not be read) and `assembly-attribute` (an `[assembly: X]` attribute in `via` could apply). `--publicOnly` also leaves out non-public classes.
+- **Limitations.** When they apply, the report prints `Limitations` (`limitations` in `json`): a base class outside the workspace is not read; classes left out of the `--inClassDecorator` selection may carry it through a base or an assembly attribute; a C# class index over its read limit.
+- **Known limits.** A `using` inside a namespace body makes a base class of the outer namespace `incomplete` (over-caution: 0 of 1,404 files in 7 open-source repositories). A file with more than 256 `using` directives is not read (fail closed). A partial class split across projects is merged.
+- **CI gate.** Exit 0 also covers results that are only `incomplete`. A gate that must not be bypassed also fails on `counts.incomplete > 0`, on `incompleteFiles.count > 0` or on a limitation (read them with `--format json`).
