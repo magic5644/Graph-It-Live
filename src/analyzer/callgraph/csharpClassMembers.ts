@@ -55,9 +55,9 @@ function baseOf(node: TreeNode, source: string): CsharpBaseRef | "too-long" | nu
   if (node.endIndex - node.startIndex > MAX_CSHARP_NAME_SPAN) return "too-long";
   const type = node.type === "primary_constructor_base_type" ? node.childForFieldName("type") ?? node.namedChild(0) : node;
   const chain = type ? flattenChain(type) : null;
-  if (!type || !chain) return { qualifier: null, name: source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + MAX_CSHARP_NAME_CHARS)), arity: 0 };
+  const last = chain?.segs.at(-1);
+  if (!type || !chain || !last) return { qualifier: null, name: source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + MAX_CSHARP_NAME_CHARS)), arity: 0 };
   if (chain.segs.length > MAX_CSHARP_NAME_SEGMENTS) return "too-long";
-  const last = chain.segs[chain.segs.length - 1];
   const name = stripAt(last.name);
   const prefix = chain.qualifier === null ? "" : `${chain.qualifier}::`;
   const qualifier = prefix + chain.segs.slice(0, -1).map((seg) => stripAt(seg.name)).join(".");
