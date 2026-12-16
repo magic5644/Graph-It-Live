@@ -242,7 +242,7 @@ All in `tests/scripts/complexityProbe.test.ts` unless noted. Real child runs onl
 | complexityProbe > main > `--json` prints one parseable `ComplexityReport` | AC1 |
 | complexityProbe > main > SIGINT handler registered then removed on return, returns 2 on abort | AC1 |
 | complexityProbe > templates > every `scripts/complexity/*.json` parses and passes R1-R3, the 6 languages are present, 19 shapes, every nest has `2 * n <= 784` (R3) | AC1 |
-| complexityProbe > real build > `typescript/repeat-distinct` passes at `--n 100`; `netN` of the best script of every shipped shape at default n is >= 1_000_000 (skipped without dist; one `it` per language, each with an explicit timeout of 150_000 ms, never a global timeout change) | AC1 |
+| complexityProbe > real build > (V8 verdict only: a `cause: 'cpu'` fail is ignored here, the CPU criterion is judged by the prepush check where the probe runs alone; CI runners failed go/nest and rust/repeat-distinct on CPU only, decided with the human) `typescript/repeat-distinct` passes at `--n 100`; `netN` of the best script of every shipped shape at default n is >= 1_000_000 (skipped without dist; one `it` per language, each with an explicit timeout of 150_000 ms, never a global timeout change) | AC1 |
 | aiddPrepush > needsComplexity > true for `src/analyzer/x.ts` and `src/analyzer/queries/a.scm`; false for `src/mcp`, `scripts/`, `tests/analyzer` | AC2 |
 | aiddPrepush > complexityResult > ok report gives ok with count and max ratio; fail gives 3 shapes and the rerun command | AC2 |
 | aiddPrepush > staleBuild > src newer than `graph-it.js` is stale; newer than `astWorker.js` only is stale | AC2 |
