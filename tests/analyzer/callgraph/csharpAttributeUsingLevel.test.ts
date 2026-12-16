@@ -66,4 +66,13 @@ describe("namespace-body usings shadow outer levels (#925 U1)", () => {
     expect(verdict(result)).toBe("satisfied");
     expect(result.limitations?.length ?? 0).toBe(0);
   });
+
+  // A partial class keeps the deepest body-using namespace of any part, whichever part is read first.
+  it.each([
+    ["the first part", { "a.cs": "namespace Outer.In { using Ext; public partial class D : Base {} }\n", "z.cs": "namespace Outer.In { public partial class D {} }\n" }],
+    ["the last part", { "a.cs": "namespace Outer.In { public partial class D : Base {} }\n", "z.cs": "namespace Outer.In { using Ext; public partial class D {} }\n" }],
+  ])("U1-i: a body using on %s of a partial class shadows the outer Base: D is not satisfied", async (_where, files) => {
+    const { check } = await run({ "o.cs": OUTER, ...files });
+    expect(verdict(check({ require: "Authorize", target: "class" }))).not.toBe("satisfied");
+  });
 });
