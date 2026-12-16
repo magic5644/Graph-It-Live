@@ -14,6 +14,7 @@ import { analyzeReactIdentity } from "./ReactIdentity";
 import { isSfcFile, langOf, parseSfc, scriptKindOf, type ScriptLang } from "./sfc/sfcBlocks";
 import { analyzeVueTemplate } from "./sfc/vueTemplate";
 import { endLineOf, startLineOf } from "./utils/lineNumbers";
+import { descendantsOfKind } from "./utils/descendants";
 
 /** A symbol referenced from a declaration, with the line where it is used */
 type UsedSymbol = {
@@ -67,7 +68,7 @@ function isRuntimeReference(identifier: Node, jsx: boolean): boolean {
 function boundNames(name: Node | undefined): string[] {
   if (!name) return [];
   if (Node.isIdentifier(name)) return [name.getText()];
-  return name.getDescendantsOfKind(SyntaxKind.BindingElement).map((element) => element.getNameNode())
+  return descendantsOfKind(name, SyntaxKind.BindingElement).map((element) => element.getNameNode())
     .filter(Node.isIdentifier).map((id) => id.getText());
 }
 
@@ -697,7 +698,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     deps: Set<string>,
   ): void {
     for (const decl of declarations) {
-      const identifiers = decl.getDescendantsOfKind(SyntaxKind.Identifier);
+      const identifiers = descendantsOfKind(decl, SyntaxKind.Identifier);
 
       for (const identifier of identifiers) {
         const usedName = identifier.getText();
@@ -808,7 +809,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     const filePath = filePathOf(sourceFile);
 
     // Find all CallExpression nodes in this declaration
-    const callExpressions = node.getDescendantsOfKind(SyntaxKind.CallExpression);
+    const callExpressions = descendantsOfKind(node, SyntaxKind.CallExpression);
     const scopes: ThisScopes = { owners: new Map(), methods: new Map() };
 
     for (const callExpr of callExpressions) {
@@ -1042,7 +1043,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     this.extractDynamicImportDependencies(node, dependencies);
 
     // Inline import types: `import("./m").Name`; most declarations have none, skip the walk.
-    const importTypes = node.getText().includes("import(") ? node.getDescendantsOfKind(SyntaxKind.ImportType) : [];
+    const importTypes = node.getText().includes("import(") ? descendantsOfKind(node, SyntaxKind.ImportType) : [];
     for (const importType of importTypes) {
       const argument = importType.getArgument();
       const literal = Node.isLiteralTypeNode(argument) ? argument.getLiteral() : undefined;
@@ -1068,7 +1069,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     dependencies: Array<UsedSymbol>,
     localNames: Set<string>,
   ): void {
-    const identifiers = node.getDescendantsOfKind(SyntaxKind.Identifier);
+    const identifiers = descendantsOfKind(node, SyntaxKind.Identifier);
     // JSX only parses in .tsx/.jsx: elsewhere no identifier is a tag or an attribute value.
     const jsx = JSX_FILE.test(node.getSourceFile().getFilePath());
 
@@ -1113,9 +1114,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     node: Node,
     dependencies: Array<UsedSymbol>,
   ): void {
-    const callExpressions = node.getDescendantsOfKind(
-      SyntaxKind.CallExpression,
-    );
+    const callExpressions = descendantsOfKind(node, SyntaxKind.CallExpression);
 
     for (const callExpr of callExpressions) {
       const importPath = this.extractDynamicImportPath(callExpr);
@@ -1372,7 +1371,7 @@ function requireBindings(callExpr: Node): string[] {
 function namespaceMembersRead(binding: Node): string[] {
   const name = binding.getText();
   const members = new Set<string>();
-  for (const use of binding.getSourceFile().getDescendantsOfKind(SyntaxKind.Identifier)) {
+  for (const use of descendantsOfKind(binding.getSourceFile(), SyntaxKind.Identifier)) {
     if (use === binding || use.getText() !== name) continue;
     const parent = use.getParent();
     if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === use) members.add(parent.getName());

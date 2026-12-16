@@ -378,6 +378,12 @@ export default class { m() { return 1; } run() { return this.m(); } }
       expect(ratio((n) => workOf(chain(n), TsNode.prototype, 'getParent'))).toBeLessThanOrEqual(2.2);
     });
 
+    // Regression #943: ts-morph's recursive descendant generators overflowed the stack here.
+    it('analyzes an expression 20 000 deep without overflowing the stack', () => {
+      const content = `export class A {\n m() { return 1; }\n run() { return ${Array(20_000).fill('this.m()').join(' + ')}; }\n}\n`;
+      expect(targetsOf(content, 'A')).toContain('/calls.ts:A.m');
+    });
+
     it('lists the class methods once for this.method() calls to many methods', () => {
       const calls = (n: number) => {
         const ids = Array.from({ length: n }, (_, i) => i);
