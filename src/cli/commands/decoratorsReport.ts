@@ -114,7 +114,8 @@ function qualifiedName(entry: CheckedDeclaration): string {
 function declarationLine(entry: CheckedDeclaration | IncompleteDeclaration): string {
   const name = qualifiedName(entry);
   const decorators = "reason" in entry ? entry.decorators.map((value) => code("@" + value)).join(", ") : "";
-  const reason = "reason" in entry ? `  (${entry.reason}: ${decorators})` : "";
+  const via = "via" in entry && entry.via !== undefined ? `, via ${code(entry.via)}` : "";
+  const reason = "reason" in entry ? `  (${entry.reason}: ${decorators}${via})` : "";
   const location = `${entry.line}:${entry.column}`;
   return `  ${location.padEnd(8)} ${entry.target} ${code(name)}${reason}`;
 }
@@ -147,13 +148,14 @@ export function renderCheckText(result: CheckDecoratorsResult): string {
   const byClassMore = satisfiedByClass.count > satisfiedByClass.first.length ? `, and ${satisfiedByClass.count - satisfiedByClass.first.length} more` : "";
   const lines = [
     `${result.status.toUpperCase()}: ${count(counts.missing, "declaration")} missing the decorator, ${counts.checked.toLocaleString("en-US")} checked (satisfied ${counts.satisfied}, satisfied by class ${counts.satisfiedByClass}, incomplete ${counts.incomplete}).`,
-    "Declared members only, no inheritance.",
+    result.csharp ? "Declared members; C# base classes are read inside the workspace only." : "Declared members only, no inheritance.",
     ...(incompleteFiles.count === 0 ? [] : [`Files not checked: ${incompleteFiles.count}: ${files}${filesMore}`]),
     ...(satisfiedByClass.count === 0 ? [] : [`Satisfied by class: ${satisfiedByClass.count}: ${byClass}${byClassMore}`]),
     ...(result.unusedExclusions.length === 0 ? [] : [`Exclusions that matched nothing: ${result.unusedExclusions.map(code).join(", ")}`]),
     ...(skippedFiles.count === 0 ? [] : [`Files of other languages, not checked: ${skippedFiles.count} (${skipped}).`]),
     ...groupedDeclarations(`Missing (${counts.missing}):`, result.missing),
     ...groupedDeclarations(`Incomplete (${counts.incomplete}):`, result.incomplete),
+    ...(result.limitations === undefined || result.limitations.length === 0 ? [] : ["", ...result.limitations.map((line) => `Limitation: ${line}`)]),
   ];
   if (result.nextOffset !== null) {
     lines.push("", `Showing ${result.returned.toLocaleString("en-US")} of ${count(result.total, "listed declaration")}. Next: --offset ${result.nextOffset} (or --scope to narrow).`);

@@ -111,7 +111,7 @@ function readGlobals(db: Database): GlobalFacts {
   const usings = new Map<string, string>();
   const aliases = new Map<string, { alias: string; target: string; path: string }>();
   const statics = new Map<string, string>();
-  let unreadFiles = Number(db.exec("SELECT COUNT(*) FROM file_index WHERE lang = 'csharp' AND index_error IS NOT NULL")[0]?.values[0][0] ?? 0);
+  let unreadFiles = Number(db.exec("SELECT COUNT(*) FROM file_index WHERE lang = 'csharp' AND index_error IS NOT NULL AND csharp_global IS NULL")[0]?.values[0][0] ?? 0);
   const rows = db.exec(
     `SELECT path, length(csharp_global), CASE WHEN length(csharp_global) <= ${MAX_CSHARP_DIRECTIVES_BYTES} THEN csharp_global END
      FROM file_index WHERE csharp_global IS NOT NULL ORDER BY path`,

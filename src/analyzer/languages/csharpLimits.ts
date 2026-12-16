@@ -25,6 +25,8 @@ export const MAX_CSHARP_USINGS_PER_FILE = 256;
 export const MAX_CSHARP_NAMESPACE_BLOCKS = 64;
 /** Distinct `global using` facts of the workspace (not `MAX_CSHARP_IMPORTS`: that is the signature path's per-file count). */
 export const MAX_CSHARP_GLOBAL_USINGS = 2000;
+/** Bytes read from the head of a not-indexed C# file to find its `global using` directives (#925). */
+export const MAX_CSHARP_GLOBAL_PREFIX_BYTES = 65_536;
 /** Argument JSON of one file. */
 export const MAX_CSHARP_ATTRIBUTE_ARG_BYTES = 262_144;
 /** One `using` text. */

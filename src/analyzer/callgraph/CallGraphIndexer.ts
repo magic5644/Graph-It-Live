@@ -13,6 +13,7 @@
  * SCHEMA: specs/001-live-call-graph/contracts/db-schema.sql
  */
 
+import { readGlobalUsingsPrefix } from "./csharpGlobalPrefix";
 import type { RelationType, SupportedLang, SymbolType } from "@/shared/callgraph-types";
 import { isFramework } from "@/shared/constants";
 import type { Framework } from "@/shared/graph-types";
@@ -231,7 +232,20 @@ CREATE TABLE IF NOT EXISTS class_members (
     col         INTEGER NOT NULL,
     class_line  INTEGER,
     class_col   INTEGER,
+    container   TEXT,                        -- C# class: csharpContainer; NULL for TS rows and methods
+    arity       INTEGER,                     -- C# class: type parameter count
+    partial_key TEXT,                        -- C# partial class or method; NULL otherwise
+    is_override INTEGER NOT NULL DEFAULT 0,  -- C# method with the override modifier
     PRIMARY KEY (path, ordinal),
+    FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_class_members_csclass ON class_members(path) WHERE kind = 'class' AND container IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_class_members_partial ON class_members(partial_key) WHERE partial_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS class_bases (
+    path TEXT NOT NULL, class_ordinal INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+    qualifier TEXT, name TEXT NOT NULL, arity INTEGER NOT NULL,
+    PRIMARY KEY (path, class_ordinal, ordinal),
     FOREIGN KEY (path) REFERENCES file_index(path) ON DELETE CASCADE
 );
 
@@ -269,8 +283,9 @@ CREATE TABLE IF NOT EXISTS metadata (
  * v22: TS/JS decorator applications and parse/index errors are stored per file (#414).
  * v23: TS/JS class and method declarations are stored per file for the decorator check (#868).
  * v24: C# attribute applications are stored per file with their using directives; identities are resolved after each pass (#924).
+ * v25: C# class and method declarations and class base lists are stored per file for the attribute check (#925).
  */
-const CURRENT_SCHEMA_VERSION = 24;
+const CURRENT_SCHEMA_VERSION = 25;
 
 /**
  * Optional FTS5 schema for fast symbol name search.
@@ -586,16 +601,23 @@ export class CallGraphIndexer {
 
   private writeMembers(filePath: string, members: readonly ClassMemberRow[]): void {
     if (members.length === 0) return;
-    const stmt = this.getDb().prepare(
-      `INSERT INTO class_members (path, ordinal, kind, name, class_name, visibility, line, col, class_line, class_col)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    const db = this.getDb();
+    const stmt = db.prepare(
+      `INSERT INTO class_members (path, ordinal, kind, name, class_name, visibility, line, col, class_line, class_col, container, arity, partial_key, is_override)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const baseStmt = db.prepare("INSERT INTO class_bases (path, class_ordinal, ordinal, qualifier, name, arity) VALUES (?, ?, ?, ?, ?, ?)");
     try {
       for (const row of members) {
-        stmt.run([filePath, row.ordinal, row.kind, row.name, row.className, row.visibility, row.line, row.col, row.classLine, row.classCol]);
+        stmt.run([
+          filePath, row.ordinal, row.kind, row.name, row.className, row.csharpVisibility ?? row.visibility, row.line, row.col, row.classLine, row.classCol,
+          row.container ?? null, row.arity ?? null, row.partialKey ?? null, row.override ? 1 : 0,
+        ]);
+        row.bases?.forEach((base, index) => baseStmt.run([filePath, row.ordinal, index, base.qualifier, base.name, base.arity]));
       }
     } finally {
       stmt.free();
+      baseStmt.free();
     }
   }
 
@@ -631,14 +653,20 @@ export class CallGraphIndexer {
    * `reason` (a fixed word, never an error message). `last_modified = -1` makes every later pass retry it.
    */
   markNotIndexed(filePath: string, lang: SupportedLang, reason: IndexErrorReason): void {
+    // A bound refused the file, but its `global using` directives sit in a bounded prefix other files still need (#925).
+    const prefix = lang === "csharp" && (reason === "limit exceeded" || reason === "file too large") ? readGlobalUsingsPrefix(filePath) : null;
+    const globalFacts = prefix ? JSON.stringify(prefix) : null;
     this.inFileSavepoint(() => {
-      // A C# file that fails the same way on every pass changes nothing; any other marker change shifts the unread count.
-      if (lang === "csharp" && this.csharpFileState(filePath).marker !== reason) markAllDirty(this.getDb());
+      // A C# file that fails the same way on every pass changes nothing; any other marker or global-facts change shifts the unread count.
+      if (lang === "csharp") {
+        const state = this.csharpFileState(filePath);
+        if (state.marker !== reason || state.global !== globalFacts) markAllDirty(this.getDb());
+      }
       this.removeFile(filePath);
       this.getDb().run(
-        `INSERT INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error)
-         VALUES (?, ?, -1, ?, NULL, ?)`,
-        [filePath, lang, Date.now(), reason],
+        `INSERT INTO file_index (path, lang, last_modified, indexed_at, parse_error, index_error, csharp_global)
+         VALUES (?, ?, -1, ?, NULL, ?, ?)`,
+        [filePath, lang, Date.now(), reason, globalFacts],
       );
     });
   }

@@ -2,7 +2,8 @@
  * Missing-decorator check over the call graph index (#868, ADR-414 addendum A4): one computation for the CLI,
  * the MCP tool and the VS Code language model tool. Reads SQLite only; never reads a source file.
  * Every eligible declaration ends `satisfied`, `satisfiedByClass`, `missing` (proven absent) or `incomplete`
- * (could not be proven); a file that failed to index or parse is listed, never read as checked.
+ * (could not be proven); a file that failed to index or parse is listed, never read as checked. TS/JS and C# (#925):
+ * the verdicts are `decoratorJudge.ts`, the name rule `decoratorRequirement.ts`.
  */
 import path from "node:path";
 import type { Database } from "sql.js";
@@ -10,7 +11,7 @@ import { compileFileScope } from "@/analyzer/graph-context/FileScopeMatcher";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { closestNames } from "@/analyzer/utils/SymbolLookup";
 import { normalizePath } from "@/shared/path";
-import { NOT_A_NAME } from "./decoratorApplications";
+import { ARGUMENTS_OVER_BUDGET } from "./csharpAttributes";
 import {
   closestDecorators,
   compareText,
@@ -20,6 +21,7 @@ import {
   indexedFiles,
   indexHolds,
   isRelativeSpecifier,
+  isSourceFile,
   LISTED_FILES,
   loadScope,
   matchesModule,
@@ -37,6 +39,10 @@ import {
   type StoredMember,
   type StoredRow,
 } from "./decoratorQuery";
+import { Judge, type CheckStats, type IncompleteReason, type Judged, type Selection, type Verdict } from "./decoratorJudge";
+import {
+  isUnprovableGlobal, requirementOf, rowNameMatches, rowSpellingMatches, validateRequiredName, type Requirement,
+} from "./decoratorRequirement";
 import { CSHARP_ATTRIBUTE_FILE, DECORATOR_FILE } from "./decoratorTypes";
 
 export interface CheckedDeclaration {
@@ -49,9 +55,14 @@ export interface CheckedDeclaration {
 }
 
 export interface IncompleteDeclaration extends CheckedDeclaration {
-  reason: "unresolved-identity";
+  reason: IncompleteReason;
   /** Decorators that could be the required one, as written. */
   decorators: string[];
+  /**
+   * `base-class`: the workspace base class that carries a candidate, "Ns.Base" (omitted when the chain is cut or an override's
+   * base is outside the workspace). `assembly-attribute`: the workspace-relative file of the `[assembly: X]` application.
+   */
+  via?: string;
 }
 
 export interface CheckDecoratorsResult {
@@ -69,13 +80,15 @@ export interface CheckDecoratorsResult {
   skippedFiles: FindDecoratorsResult["skippedFiles"];
   satisfiedByClass: { count: number; first: CheckedDeclaration[] };
   unusedExclusions: string[];
+  /** Omitted when empty. The fixed sentences LIM1 to LIM4 (counts only). */
+  limitations?: string[];
+  /** Present (true) only when the scope holds C# files: the report then says base classes are read. */
+  csharp?: true;
 }
 
 const MAX_LISTED_MODULES = 5;
 /** A package specifier: `name` or `@scope/name`, no further segment, no TS/JS extension. */
 const PACKAGE_SPECIFIER = /^(@[^/]+\/)?[^/]+$/;
-
-type Verdict = "satisfied" | "satisfiedByClass" | "missing" | "incomplete";
 
 // ---------------------------------------------------------------------------
 // Validation (addendum A4 step 1)
@@ -105,6 +118,8 @@ function validateCheck(query: DecoratorQuery, style: QueryStyle): void {
       throw new Error(`Module "${escapeInvisible(module)}" is a relative specifier; pass the workspace-relative path (e.g. src/auth.ts).`);
     }
   }
+  if (query.require !== undefined) validateRequiredName(query.require, "require", style);
+  if (query.inClassDecorator !== undefined) validateRequiredName(query.inClassDecorator, "inClassDecorator", style);
 }
 
 // ---------------------------------------------------------------------------
@@ -130,53 +145,64 @@ function readModule(workspace: Workspace, input: string, option: string): KnownM
   const { db, root, rows, style } = workspace;
   if (rows.some((row) => matchesModule(row, module, root))) return { module, isPackage: rows.some((row) => row.moduleIsPackage && row.module === module) };
   if (indexHolds(db, normalizePath(path.posix.join(root, module)))) return { module, isPackage: false };
-  if (PACKAGE_SPECIFIER.test(module) && !DECORATOR_FILE.test(module)) return { module, isPackage: true };
+  if (PACKAGE_SPECIFIER.test(module) && !isSourceFile(module)) return { module, isPackage: true };
   const candidates = indexedFiles(db, style).flatMap((file) => {
     const relative = relativePath(file.path, root);
-    return relative && DECORATOR_FILE.test(relative) ? [relative] : [];
+    return relative && isSourceFile(relative) ? [relative] : [];
   });
   const closest = closestNames(candidates, module).filter((candidate) => HINT_PATH.test(candidate) && !candidate.startsWith("-"));
   const hint = closest.length > 0 ? ` Closest: ${closest.join(", ")}.` : "";
   throw new Error(`Module "${escapeInvisible(input)}" of ${style.option(option)} matches no indexed file or applied module.${hint} Next: check the path.`);
 }
 
-/** Whether a function, class or function-valued constant of that name exists (in `module` when it is a file). */
-function isDeclared(workspace: Workspace, name: string, module: string | null): boolean {
+/** Whether a function, class or function-valued constant with one of `names` exists (in `module` when it is a file). */
+function isDeclared(workspace: Workspace, names: readonly string[], module: string | null): boolean {
   try {
+    const marks = names.map(() => "?").join(", ");
+    const where = names.length === 1 ? "name = ?" : `name IN (${marks})`;
     const values = module === null
-      ? workspace.db.exec("SELECT 1 FROM nodes WHERE name = ? LIMIT 1", [name])
-      : workspace.db.exec("SELECT 1 FROM nodes WHERE name = ? AND path = ? LIMIT 1", [name, normalizePath(path.posix.join(workspace.root, module))]);
+      ? workspace.db.exec(`SELECT 1 FROM nodes WHERE ${where} LIMIT 1`, [...names])
+      : workspace.db.exec(`SELECT 1 FROM nodes WHERE ${where} AND path = ?`.concat(" LIMIT 1"), [...names, normalizePath(path.posix.join(workspace.root, module))]);
     return values[0] !== undefined;
   } catch {
     throw new Error(`The decorator index cannot be read; rebuild it with ${workspace.style.reindex}.`);
   }
 }
 
-/** Step 4 (B1.10): a name with no application, import or declaration anywhere is a typo. */
-function rejectTypo(workspace: Workspace, name: string, module: { module: string; isPackage: boolean } | undefined): void {
+/** The names a required one is declared under: C# also `N` and `NAttribute`. */
+function declaredNames(requirement: Requirement, csharp: boolean): string[] {
+  if (!csharp) return [requirement.name];
+  return [...new Set([requirement.name, requirement.csharp.name, `${requirement.csharp.name}Attribute`, requirement.csharp.last])];
+}
+
+/** Step 4 (B1.10): a name with no application, import or declaration anywhere is a typo. A wildcard needs one application with the prefix. */
+function rejectTypo(workspace: Workspace, input: string, requirement: Requirement, module: { module: string; isPackage: boolean } | undefined): void {
   if (module?.isPackage) return;
   const applied = workspace.rows.some((row) =>
-    (row.name === name || row.spelled === name) && (module === undefined || matchesModule(row, module.module, workspace.root)));
-  if (applied || isDeclared(workspace, name, module?.module ?? null)) return;
-  const closest = closestDecorators(workspace.rows, name).replace(" No close name found.", "");
+    rowSpellingMatches(row, requirement) && (module === undefined || matchesModule(row, module.module, workspace.root)));
+  const csharp = workspace.rows.some((row) => CSHARP_ATTRIBUTE_FILE.test(row.path));
+  if (applied || (requirement.prefix === null && isDeclared(workspace, declaredNames(requirement, csharp), module?.module ?? null))) return;
+  const closest = closestDecorators(workspace.rows, requirement.name).replace(" No close name found.", "");
   const from = module ? ` from module "${escapeInvisible(module.module)}"` : "";
-  throw new Error(`Decorator "${escapeInvisible(name)}"${from} has no application, import or declaration in the workspace.${closest} Next: check the spelling.`);
+  throw new Error(`Decorator "${escapeInvisible(input)}"${from} has no application, import or declaration in the workspace.${closest} Next: check the spelling.`);
 }
 
 const isResolved = (row: StoredRow) => row.kind === "local" || row.kind === "imported";
 
-/** Step 5 (B1.6): proven identities of one name from several declaring modules. */
-function rejectAmbiguity(rows: StoredRow[], name: string, moduleOption: string, root: string, style: QueryStyle): void {
-  const modules = new Map<string, string>();
+/** Step 5 (B1.6): proven identities of one name from several declaring modules, per language (a TS `Auth` and a C# `Auth` are not one). */
+function rejectAmbiguity(rows: StoredRow[], input: string, requirement: Requirement, moduleOption: string, root: string, style: QueryStyle): void {
+  if (requirement.prefix !== null) return;
+  const byLanguage = new Map<boolean, Map<string, string>>([[false, new Map()], [true, new Map()]]);
   for (const row of rows) {
-    if (!isResolved(row) || row.name !== name || row.reason !== null || row.module === null) continue;
-    modules.set(row.module, escapeInvisible(shownModule(row.module, row.moduleIsPackage, root) ?? row.module));
+    if (!isResolved(row) || row.reason !== null || row.module === null || !rowNameMatches(row, requirement)) continue;
+    byLanguage.get(CSHARP_ATTRIBUTE_FILE.test(row.path))?.set(row.module, escapeInvisible(shownModule(row.module, row.moduleIsPackage, root) ?? row.module));
   }
-  if (modules.size < 2) return;
+  const modules = [...byLanguage.values()].find((found) => found.size >= 2);
+  if (!modules) return;
   const shown = [...modules.values()].sort(compareText);
   const more = shown.length > MAX_LISTED_MODULES ? ` and ${shown.length - MAX_LISTED_MODULES} more` : "";
   throw new SpiderError(
-    `Decorator "${escapeInvisible(name)}" is exported by ${shown.length} modules in scope: ${shown.slice(0, MAX_LISTED_MODULES).join(", ")}${more}. Next: add ${style.option(moduleOption)} <module>.`,
+    `Decorator "${escapeInvisible(input)}" is exported by ${shown.length} modules in scope: ${shown.slice(0, MAX_LISTED_MODULES).join(", ")}${more}. Next: add ${style.option(moduleOption)} <module>.`,
     SpiderErrorCode.AMBIGUOUS_REFERENCE,
   );
 }
@@ -184,55 +210,6 @@ function rejectAmbiguity(rows: StoredRow[], name: string, moduleOption: string, 
 // ---------------------------------------------------------------------------
 // Verdicts (steps 6 to 8)
 // ---------------------------------------------------------------------------
-
-interface Requirement {
-  name: string;
-  module: string | undefined;
-}
-
-/** The required decorator, proven: a resolved identity of that name (and module). */
-function isMatch(row: StoredRow, required: Requirement, root: string): boolean {
-  return isResolved(row) && row.name === required.name && (required.module === undefined || matchesModule(row, required.module, root));
-}
-
-/** Could be the required decorator, not proven: unresolved or global spelling, a nameless expression, an approximate module. */
-function isCandidate(row: StoredRow, required: Requirement, root: string): boolean {
-  if (isMatch(row, required, root)) return false;
-  if ((row.kind === "global" || row.kind === "unresolved") && (row.spelled === required.name || row.name === required.name)) return true;
-  if (row.kind === "unresolved" && row.reason === NOT_A_NAME) return true;
-  return row.kind === "imported" && row.reason !== null && row.name === required.name;
-}
-
-const positionKey = (filePath: string, line: number, col: number) => `${filePath}\0${line}\0${col}`;
-
-/** Class and method applications by declaration position. */
-function applicationsByPosition(rows: StoredRow[]): Map<string, StoredRow[]> {
-  const byPosition = new Map<string, StoredRow[]>();
-  for (const row of rows) {
-    if ((row.target !== "class" && row.target !== "method") || row.declarationLine === null || row.declarationCol === null) continue;
-    const key = positionKey(row.path, row.declarationLine, row.declarationCol);
-    byPosition.set(key, [...(byPosition.get(key) ?? []), row]);
-  }
-  return byPosition;
-}
-
-/** Applications on the member and on its class (methods only). */
-function applicationsOf(member: StoredMember, byPosition: Map<string, StoredRow[]>): { own: StoredRow[]; ofClass: StoredRow[] } {
-  const own = (byPosition.get(positionKey(member.path, member.line, member.col)) ?? []).filter((row) => row.target === member.kind);
-  const ofClass = member.kind === "method" && member.classLine !== null && member.classCol !== null
-    ? (byPosition.get(positionKey(member.path, member.classLine, member.classCol)) ?? []).filter((row) => row.target === "class")
-    : [];
-  return { own, ofClass };
-}
-
-/** Values of `excludeName` that drop a member: the whole name first, then `Class.method`. */
-function excludedBy(member: StoredMember, exclusions: readonly string[]): string[] {
-  return exclusions.filter((value) => {
-    if (member.name === value) return true;
-    const dot = value.indexOf(".");
-    return member.kind === "method" && dot > 0 && member.className === value.slice(0, dot) && member.name === value.slice(dot + 1);
-  });
-}
 
 function toDeclaration(member: StoredMember, root: string): CheckedDeclaration {
   return {
@@ -249,8 +226,9 @@ function toDeclaration(member: StoredMember, root: string): CheckedDeclaration {
 function toIncomplete(entry: Judged, root: string): IncompleteDeclaration {
   return {
     ...toDeclaration(entry.member, root),
-    reason: "unresolved-identity",
+    reason: entry.reason ?? "unresolved-identity",
     decorators: [...new Set(entry.candidates.map((row) => escapeInvisible(row.spelled)))],
+    ...(entry.via === undefined ? {} : { via: entry.via }),
   };
 }
 
@@ -259,66 +237,16 @@ function toEntry(entry: Judged, root: string): CheckedDeclaration | IncompleteDe
   return entry.verdict === "incomplete" ? toIncomplete(entry, root) : toDeclaration(entry.member, root);
 }
 
-interface Judged {
-  member: StoredMember;
-  verdict: Verdict;
-  candidates: StoredRow[];
-}
-
-/** One verdict, from the applications on the declaration and, under `classSatisfies`, on its class (step 8). */
-function judge(member: StoredMember, applied: { own: StoredRow[]; ofClass: StoredRow[] }, required: Requirement, classSatisfies: boolean, classCandidates: StoredRow[], root: string): Judged {
-  if (applied.own.some((row) => isMatch(row, required, root))) return { member, verdict: "satisfied", candidates: [] };
-  if (classSatisfies && applied.ofClass.some((row) => isMatch(row, required, root))) return { member, verdict: "satisfiedByClass", candidates: [] };
-  const candidates = [
-    ...applied.own.filter((row) => isCandidate(row, required, root)),
-    ...(classSatisfies ? applied.ofClass.filter((row) => isCandidate(row, required, root)) : []),
-    ...classCandidates,
-  ];
-  return { member, verdict: candidates.length > 0 ? "incomplete" : "missing", candidates };
-}
-
 type IncompleteFile = { path: string; reason: "parse-error" | "file-not-indexed"; detail: string };
 
-/** Step 6: TS/JS files that failed to index or parse; their declarations get no verdict. */
-function uncheckableFiles(files: IndexedFile[]): IncompleteFile[] {
-  return files.filter((file) => DECORATOR_FILE.test(file.path)).flatMap((file): IncompleteFile[] => {
+/** Step 6: TS/JS and C# files that failed to index or parse, or whose member rows cannot be read; their declarations get no verdict. */
+function uncheckableFiles(files: IndexedFile[], unreadable: ReadonlySet<string>, reindex: string): IncompleteFile[] {
+  return files.filter((file) => isSourceFile(file.path)).flatMap((file): IncompleteFile[] => {
     if (file.indexError !== null) return [{ path: file.path, reason: "file-not-indexed", detail: file.indexError }];
-    return file.parseError === null ? [] : [{ path: file.path, reason: "parse-error", detail: file.parseError }];
+    // Arguments over budget only drop argument values: names, targets and positions are intact (#925).
+    if (file.parseError !== null && file.parseError !== ARGUMENTS_OVER_BUDGET) return [{ path: file.path, reason: "parse-error", detail: file.parseError }];
+    return unreadable.has(file.path) ? [{ path: file.path, reason: "parse-error", detail: `index cannot be read; rebuild with ${reindex}` }] : [];
   });
-}
-
-interface Selection {
-  target: "class" | "method";
-  required: Requirement;
-  inClass: Requirement | undefined;
-  publicOnly: boolean;
-  classSatisfies: boolean;
-  exclusions: readonly string[];
-}
-
-/** Class decorators that could be `inClassDecorator` when none is proven; null when the member is out of the selection. */
-function inClassCandidates(selector: StoredRow[], inClass: Requirement | undefined, root: string): StoredRow[] | null {
-  if (!inClass || selector.some((row) => isMatch(row, inClass, root))) return [];
-  const candidates = selector.filter((row) => isCandidate(row, inClass, root));
-  return candidates.length > 0 ? candidates : null;
-}
-
-/** Step 7 and 8: the eligible members of clean files with their verdicts, and the exclusions that left one out. */
-function judgeAll(members: StoredMember[], rows: StoredRow[], selection: Selection, root: string): { judged: Judged[]; usedExclusions: Set<string> } {
-  const byPosition = applicationsByPosition(rows);
-  const usedExclusions = new Set<string>();
-  const judged: Judged[] = [];
-  for (const member of members) {
-    if (member.kind !== selection.target) continue;
-    // An exclusion is used when it names a declaration of the target, even one the other filters leave out.
-    const excluded = excludedBy(member, selection.exclusions);
-    for (const value of excluded) usedExclusions.add(value);
-    if (excluded.length > 0 || (selection.publicOnly && member.kind === "method" && member.visibility !== "public")) continue;
-    const applied = applicationsOf(member, byPosition);
-    const classCandidates = inClassCandidates(selection.target === "class" ? applied.own : applied.ofClass, selection.inClass, root);
-    if (classCandidates !== null) judged.push(judge(member, applied, selection.required, selection.classSatisfies, classCandidates, root));
-  }
-  return { judged, usedExclusions };
 }
 
 /** Steps 3 to 5: modules, typos and ambiguity of `require` and `inClassDecorator`. */
@@ -326,11 +254,13 @@ function validateNames(workspace: Workspace, scopeRows: StoredRow[], query: Deco
   const { root, style } = workspace;
   const requireModule = query.requireModule === undefined ? undefined : readModule(workspace, query.requireModule, "requireModule");
   const classModule = query.inClassDecoratorModule === undefined ? undefined : readModule(workspace, query.inClassDecoratorModule, "inClassDecoratorModule");
-  rejectTypo(workspace, query.require, requireModule);
-  if (requireModule === undefined) rejectAmbiguity(scopeRows, query.require, "requireModule", root, style);
+  const required = requirementOf(query.require, undefined);
+  rejectTypo(workspace, query.require, required, requireModule);
+  if (requireModule === undefined) rejectAmbiguity(scopeRows, query.require, required, "requireModule", root, style);
   if (query.inClassDecorator !== undefined) {
-    rejectTypo(workspace, query.inClassDecorator, classModule);
-    if (classModule === undefined) rejectAmbiguity(scopeRows, query.inClassDecorator, "inClassDecoratorModule", root, style);
+    const selector = requirementOf(query.inClassDecorator, undefined);
+    rejectTypo(workspace, query.inClassDecorator, selector, classModule);
+    if (classModule === undefined) rejectAmbiguity(scopeRows, query.inClassDecorator, selector, "inClassDecoratorModule", root, style);
   }
   return { requireModule, classModule };
 }
@@ -365,34 +295,59 @@ function pageOf(judged: Judged[], offset: number, limit: number, root: string): 
   return page;
 }
 
+/** The fixed sentences LIM1 to LIM4 (spec section 5), counts only, in that order; empty when nothing applies. */
+function limitationsOf(counts: { externalMissing: number; leftOut: number; unprovable: number; indexOver: boolean }, query: DecoratorQuery & { require: string }, style: QueryStyle): string[] {
+  const lines: string[] = [];
+  if (counts.externalMissing > 0) lines.push(`${counts.externalMissing} missing C# declarations may have a base class outside the workspace or matched by simple name only; attributes inherited from it are not read.`);
+  if (counts.leftOut > 0) {
+    const name = escapeInvisible((query.inClassDecorator ?? "").slice(0, 256));
+    lines.push(`${counts.leftOut} C# classes were left out of the selection of ${style.option("inClassDecorator")} ${name} and may carry it through a base class outside the workspace or an [assembly: ${name}] attribute.`);
+  }
+  if (counts.unprovable > 0) {
+    const module = escapeInvisible((query.requireModule ?? query.require).slice(0, 256));
+    lines.push(`${counts.unprovable} declarations are incomplete because an attribute from a referenced assembly cannot be proved to come from "${module}"; match it by name without ${style.option("requireModule")} or a qualifier.`);
+  }
+  if (counts.indexOver) lines.push("C# class index over its read limit; inheritance or partial parts not read for some declarations.");
+  return lines;
+}
+
+/** Test seam: `maxEdgeVisits` lowers `MAX_BASE_EDGE_VISITS`; no surface passes it. */
+export interface CheckOptions {
+  maxEdgeVisits?: number;
+  /** Filled with the work counters of the call. */
+  stats?: CheckStats;
+}
+
 /**
  * Checks that every eligible class or method in `query.scope` carries `query.require` (B1–B4). Throws a one-line
  * error for an invalid query, a scope or module that matches nothing, a typo, a selector with nothing to check or
  * an offset past the end; a `SpiderError` with code `AMBIGUOUS_REFERENCE` when the name has several modules.
  */
-export function checkDecoratorsInDb(db: Database, workspaceRoot: string, query: DecoratorQuery & { require: string }, style: QueryStyle): CheckDecoratorsResult {
+export function checkDecoratorsInDb(db: Database, workspaceRoot: string, query: DecoratorQuery & { require: string }, style: QueryStyle, options: CheckOptions = {}): CheckDecoratorsResult {
   validateCheck(query, style);
   const root = normalizePath(workspaceRoot);
   const target = query.target as "class" | "method";
   const { scope, data } = loadScope(db, root, query.scope, style, true);
-  // The check reads TS/JS only (#925 reads C#): never a pass that skipped C# classes.
-  const csharpFiles = data.files.filter((file) => CSHARP_ATTRIBUTE_FILE.test(file.path)).length;
-  if (csharpFiles > 0) {
-    throw new Error(`The decorator check does not read C# files yet (${csharpFiles} in ${scope.label}); narrow ${style.option("scope")} to TS/JS files, or list C# attributes without ${style.option("require")}.`);
-  }
-  const workspaceRows = readScope(db, compileFileScope(root, "**"), style).rows.filter((row) => DECORATOR_FILE.test(row.path));
+  // Typo, hints and ambiguity read the rows of the languages the scope holds: a TS-only scope of a mixed workspace sees no C# name.
+  const hasCsharp = data.files.some((file) => CSHARP_ATTRIBUTE_FILE.test(file.path));
+  const hasTs = data.files.some((file) => DECORATOR_FILE.test(file.path)) || !hasCsharp;
+  const workspaceRows = readScope(db, compileFileScope(root, "**"), style).rows
+    .filter((row) => (hasTs && DECORATOR_FILE.test(row.path)) || (hasCsharp && CSHARP_ATTRIBUTE_FILE.test(row.path)));
   const workspace: Workspace = { db, root, style, rows: workspaceRows };
   const { requireModule, classModule } = validateNames(workspace, data.rows, query);
 
-  const incompleteFiles = uncheckableFiles(data.files);
+  const incompleteFiles = uncheckableFiles(data.files, data.unreadableMembers, style.reindex);
   const unclean = new Set(incompleteFiles.map((file) => file.path));
-  const inClass: Requirement | undefined = query.inClassDecorator === undefined ? undefined : { name: query.inClassDecorator, module: classModule?.module };
   const selection: Selection = {
-    target, inClass, publicOnly: query.publicOnly === true, classSatisfies: query.classSatisfies === true, exclusions: query.excludeName ?? [],
-    required: { name: query.require, module: requireModule?.module },
+    target, publicOnly: query.publicOnly === true, classSatisfies: query.classSatisfies === true, exclusions: query.excludeName ?? [],
+    inClass: query.inClassDecorator === undefined ? undefined : requirementOf(query.inClassDecorator, classModule?.module),
+    required: requirementOf(query.require, requireModule?.module),
   };
-  const { judged, usedExclusions } = judgeAll(data.members.filter((member) => !unclean.has(member.path)), data.rows, selection, root);
-  const sourceFiles = data.files.filter((file) => DECORATOR_FILE.test(file.path));
+  const result = new Judge({
+    db, root, style, members: data.members, rows: workspaceRows, scopeFiles: data.files, unclean, selection, maxEdgeVisits: options.maxEdgeVisits, stats: options.stats,
+  }).judgeAll();
+  const { judged, usedExclusions } = result;
+  const sourceFiles = data.files.filter((file) => isSourceFile(file.path));
 
   if (judged.length === 0) throw nothingToCheck(data, incompleteFiles.length, sourceFiles.length, selection, scope.label, style);
 
@@ -408,6 +363,8 @@ export function checkDecoratorsInDb(db: Database, workspaceRoot: string, query: 
   const end = offset + page.length;
   const byClass = judged.filter((entry) => entry.verdict === "satisfiedByClass");
   const missing = count("missing");
+  const unprovable = judged.filter((entry) => entry.reason === "unresolved-identity" && entry.candidates.some((row) => isUnprovableGlobal(row, selection.required))).length;
+  const limitations = limitationsOf({ externalMissing: result.externalMissing, leftOut: result.leftOut, unprovable, indexOver: result.indexOver }, query, style);
   return {
     status: missing > 0 ? "fail" : "pass",
     counts: { checked: judged.length, satisfied: count("satisfied"), satisfiedByClass: byClass.length, missing, incomplete: count("incomplete") },
@@ -426,6 +383,8 @@ export function checkDecoratorsInDb(db: Database, workspaceRoot: string, query: 
     skippedFiles: skippedFiles(data.files),
     satisfiedByClass: { count: byClass.length, first: byClass.slice(0, LISTED_FILES).map((entry) => toDeclaration(entry.member, root)) },
     unusedExclusions: selection.exclusions.filter((value) => !usedExclusions.has(value)).map((value) => escapeInvisible(value)),
+    ...(limitations.length > 0 ? { limitations } : {}),
+    ...(hasCsharp ? { csharp: true as const } : {}),
   };
 }
 

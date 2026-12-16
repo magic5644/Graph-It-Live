@@ -251,14 +251,32 @@ and resolvedType, the full type name when the workspace proves it. Authorize and
 AuthorizeAttribute are one name. Identity is the workspace's, not a project's: a workspace
 type from another file is "imported" and its reason says project scope not checked; a type
 found only through a global using (a framework type) is "global", with no resolvedType.
-Check mode does not read C# yet: --require on a scope holding .cs files exits 1; narrow
---scope to TS/JS files.
+C# check (--require): classes (records included) and methods are eligible; the attribute
+counts on the declaration or on any part of a partial class. --require takes a name
+(Authorize and AuthorizeAttribute are one name; Ns.Name pins the namespace) or a prefix
+wildcard with * as last character (Http*, also in TS/JS). Framework attributes (ApiController,
+HttpGet) are matched by name: add --requireModule with a workspace path to gate on a
+workspace attribute. --publicOnly also leaves out non-public C# classes. An attribute
+inherited from a base class in the workspace is listed as incomplete (base-class, with the
+base in via), never satisfied or missing, except ApiController, Authorize, AllowAnonymous,
+Route, Produces, ProducesResponseType and ProducesErrorResponseType (verified inherited): a
+workspace base carrying one of them counts for its derived classes; partial-part-unread and assembly-attribute are
+incomplete too. Limits (printed as "Limitations" when they apply): a base class outside the
+workspace is not read; classes left out of the --inClassDecorator selection may carry it
+through a base or an [assembly: X] attribute; an attribute from a referenced assembly cannot be
+proved to come from --requireModule; a C# class index over its read limit.
 
 Check mode (--require): every eligible class or method in --scope must carry the decorator.
 Each one is satisfied, satisfied by class, missing (proven absent) or incomplete (identity
 not proven); files that failed to index or parse are listed, never read as checked.
-Declared members only, no inheritance. Exit 1 when one is missing (report on stdout), 0
+Declared members only, no inheritance for TS/JS; C# base classes are read inside the
+workspace. Exit 1 when one is missing (report on stdout), 0
 otherwise, even with incomplete ones; exit 2 when the name has several modules in scope.
+CI gate: a file that cannot be checked (parse error, attribute written in an inactive #if,
+over the size or attribute limits) is listed in incompleteFiles and does not change the exit
+code. A gate that must not be bypassed also fails on counts.incomplete > 0, on
+incompleteFiles.count > 0 or on a limitation about the left-out classes or the index read
+limit (read them with --format json).
 
 Options:
   --decorator NAME   Decorator name; an alias import matches by its imported name
@@ -276,12 +294,12 @@ Options:
   --help, -h         Show this help
 
 Check options (need --require, --scope and --target):
-  --require NAME                 Decorator every eligible declaration must carry
+  --require NAME                 Decorator every eligible declaration must carry (prefix wildcard Http*)
   --requireModule MODULE         Module of --require (path or package specifier)
   --inClassDecorator NAME        Only classes carrying NAME, or the methods of those classes
   --inClassDecoratorModule MODULE  Module of --inClassDecorator
   --classSatisfies               --target method: the decorator on the class satisfies its methods
-  --publicOnly                   Leave out private, protected and #name methods (no effect on classes)
+  --publicOnly                   Leave out private, protected and #name methods; C#: non-public classes too
   --excludeName NAME             Class, method or Class.method to leave out; repeatable
 
 Examples:

@@ -1731,7 +1731,151 @@
   ],
   "decorators": {
    "applications": [],
-   "members": [],
+   "members": [
+    {
+     "ordinal": 0,
+     "kind": "class",
+     "name": "A",
+     "className": null,
+     "visibility": "public",
+     "csharpVisibility": "public",
+     "line": 2,
+     "col": 16,
+     "classLine": null,
+     "classCol": null,
+     "container": "N",
+     "arity": 0,
+     "bases": [
+      {
+       "qualifier": null,
+       "name": "B",
+       "arity": 0
+      },
+      {
+       "qualifier": null,
+       "name": "IC",
+       "arity": 0
+      }
+     ]
+    },
+    {
+     "ordinal": 1,
+     "kind": "class",
+     "name": "Inner",
+     "className": null,
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 4,
+     "col": 11,
+     "classLine": null,
+     "classCol": null,
+     "container": "N.A",
+     "arity": 0,
+     "bases": []
+    },
+    {
+     "ordinal": 2,
+     "kind": "method",
+     "name": "Q",
+     "className": "Inner",
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 4,
+     "col": 24,
+     "classLine": 4,
+     "classCol": 11
+    },
+    {
+     "ordinal": 3,
+     "kind": "method",
+     "name": "M",
+     "className": "A",
+     "visibility": "public",
+     "csharpVisibility": "public",
+     "line": 5,
+     "col": 17,
+     "classLine": 2,
+     "classCol": 16
+    },
+    {
+     "ordinal": 4,
+     "kind": "method",
+     "name": "Helper",
+     "className": "A",
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 6,
+     "col": 10,
+     "classLine": 2,
+     "classCol": 16
+    },
+    {
+     "ordinal": 5,
+     "kind": "method",
+     "name": "Helper2",
+     "className": "A",
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 8,
+     "col": 17,
+     "classLine": 2,
+     "classCol": 16
+    },
+    {
+     "ordinal": 6,
+     "kind": "method",
+     "name": "Helper3",
+     "className": "A",
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 9,
+     "col": 9,
+     "classLine": 2,
+     "classCol": 16
+    },
+    {
+     "ordinal": 7,
+     "kind": "class",
+     "name": "B",
+     "className": null,
+     "visibility": null,
+     "csharpVisibility": "internal",
+     "line": 11,
+     "col": 9,
+     "classLine": null,
+     "classCol": null,
+     "container": "N",
+     "arity": 0,
+     "bases": []
+    },
+    {
+     "ordinal": 8,
+     "kind": "class",
+     "name": "R",
+     "className": null,
+     "visibility": null,
+     "csharpVisibility": "internal",
+     "line": 14,
+     "col": 10,
+     "classLine": null,
+     "classCol": null,
+     "container": "N",
+     "arity": 0,
+     "bases": []
+    },
+    {
+     "ordinal": 9,
+     "kind": "method",
+     "name": "Y",
+     "className": "R",
+     "visibility": "private",
+     "csharpVisibility": "private",
+     "line": 14,
+     "col": 25,
+     "classLine": 14,
+     "classCol": 10
+    }
+   ],
    "parseError": null,
    "csharp": {
     "blocks": [],

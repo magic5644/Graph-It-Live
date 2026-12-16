@@ -219,6 +219,20 @@ describe("find_decorators check markdown view (#868)", () => {
     expect(markdown.split("\n").at(-1)).toBe("1 declaration and 1 file could not be checked (see incomplete).");
   });
 
+  it("#925: shows the base class or file an incomplete C# declaration depends on, and the limitations", () => {
+    const markdown = check({
+      incomplete: [{ ...declaration, name: "go", reason: "base-class", via: "App.Base", decorators: [] }],
+      limitations: ["2 missing C# declarations may have a base class outside the workspace."],
+    });
+
+    expect(markdown).toContain("| base-class (via `App.Base`) |");
+    expect(markdown).toContain("## Limitations\n\n- 2 missing C# declarations may have a base class outside the workspace.");
+  });
+
+  it("#925: renders no limitations section when there is none", () => {
+    expect(check()).not.toContain("## Limitations");
+  });
+
   it("names the next page and drops empty sections", () => {
     const markdown = check({ status: "pass", missing: [], incomplete: [], nextOffset: 2, satisfiedByClass: { count: 0, first: [] }, incompleteFiles: { count: 0, first: [] } });
 

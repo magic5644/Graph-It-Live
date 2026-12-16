@@ -254,7 +254,9 @@ export function readPeakRss(dir) {
 async function runCli(args, scratch) {
   const rssDir = freshRssDir(scratch);
   const started = performance.now();
-  const { stdout } = await execFileAsync(process.execPath, [ENTRY, ...args], { maxBuffer: 256 * 1024 * 1024 });
+  // A check verdict of "fail" exits 1 with its report on stdout: that is a measured run, not a crash.
+  const { stdout } = await execFileAsync(process.execPath, [ENTRY, ...args], { maxBuffer: 256 * 1024 * 1024 })
+    .catch((error) => (args.includes('--require') && error.code === 1 && error.stdout ? error : Promise.reject(error)));
   return { wallMs: performance.now() - started, rssMB: readPeakRss(rssDir), stdout };
 }
 
@@ -288,6 +290,19 @@ async function optionalMetric(name, runs, measure) {
   return { [name]: await sample(runs, measure) };
 }
 
+/** `decorators --require <most applied name> --target class`, or null when the corpus lists no application. */
+async function checkDecoratorsCall(cli, decorators) {
+  let name = null;
+  try {
+    const counts = new Map();
+    for (const row of JSON.parse((await decorators()).stdout).applications ?? []) counts.set(row.decorator, (counts.get(row.decorator) ?? 0) + 1);
+    name = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  } catch {
+    return null;
+  }
+  return name ? cli('decorators', '--require', name, '--scope', '**', '--target', 'class', '--limit', '1000') : null;
+}
+
 async function measureCli(workspace, target, runs, scratch) {
   const cli = (...args) => () => runCli([...args, '--workspace', workspace, '--format', 'json'], scratch);
   const scan = cli('scan');
@@ -299,6 +314,8 @@ async function measureCli(workspace, target, runs, scratch) {
   const check = cli('check');
   // #924: every decorator or attribute row of the scope, one page of the largest size (warm; skipped where the build lists none, as main does on C#).
   const decorators = cli('decorators', '--limit', '1000');
+  // #925: the missing-decorator check over the most applied name of the corpus (warm; absent where no name is found or the build refuses).
+  const checkDecorators = await checkDecoratorsCall(cli, decorators);
   // #913: the symbol-level tools on the same file (codemap) and on one member (trace, impact).
   const member = target.memberSymbol ?? target.symbol;
   const codemap = cli('tool', 'generate_codemap', '--filePath', target.file);
@@ -320,6 +337,7 @@ async function measureCli(workspace, target, runs, scratch) {
     'check.cold': await sample(runs, check, dropSymbols),
     'check.warm': await sample(runs, check),
     ...(await optionalMetric('find_decorators.warm', runs, decorators)),
+    ...(checkDecorators ? await optionalMetric('check_decorators.warm', runs, checkDecorators) : {}),
     'codemap.cold': await sample(runs, codemap, dropSymbols),
     'codemap.warm': await sample(runs, codemap),
     'trace.warm': await sample(runs, trace),

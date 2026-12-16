@@ -1,0 +1,707 @@
+{
+ "authMethods": {
+  "status": "fail",
+  "counts": {
+   "checked": 7,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 6,
+   "incomplete": 0
+  },
+  "total": 6,
+  "returned": 6,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "open",
+    "className": "B",
+    "line": 12,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "mystery",
+    "className": "B",
+    "line": 13,
+    "column": 21
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "one",
+    "className": "Plain",
+    "line": 16,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "logClasses": {
+  "status": "fail",
+  "counts": {
+   "checked": 3,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 2,
+   "incomplete": 0
+  },
+  "total": 2,
+  "returned": 2,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "class",
+    "name": "A",
+    "className": null,
+    "line": 4,
+    "column": 14
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "class",
+    "name": "Plain",
+    "className": null,
+    "line": 15,
+    "column": 14
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "injectableSatisfies": {
+  "status": "fail",
+  "counts": {
+   "checked": 4,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 3,
+   "incomplete": 0
+  },
+  "total": 3,
+  "returned": 3,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "injectableSelector": {
+  "status": "fail",
+  "counts": {
+   "checked": 4,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 3,
+   "incomplete": 0
+  },
+  "total": 3,
+  "returned": 3,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "run",
+    "className": "A",
+    "line": 5,
+    "column": 18
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "publicOnly": {
+  "status": "fail",
+  "counts": {
+   "checked": 6,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 5,
+   "incomplete": 0
+  },
+  "total": 5,
+  "returned": 5,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "open",
+    "className": "B",
+    "line": 12,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "mystery",
+    "className": "B",
+    "line": 13,
+    "column": 21
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "one",
+    "className": "Plain",
+    "line": 16,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "excluded": {
+  "status": "fail",
+  "counts": {
+   "checked": 6,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 5,
+   "incomplete": 0
+  },
+  "total": 5,
+  "returned": 5,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "open",
+    "className": "B",
+    "line": 12,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "mystery",
+    "className": "B",
+    "line": 13,
+    "column": 21
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "one",
+    "className": "Plain",
+    "line": 16,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": [
+   "nothing"
+  ]
+ },
+ "paged": {
+  "status": "fail",
+  "counts": {
+   "checked": 7,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 6,
+   "incomplete": 0
+  },
+  "total": 6,
+  "returned": 1,
+  "truncated": true,
+  "nextOffset": 1,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "pagedNext": {
+  "status": "fail",
+  "counts": {
+   "checked": 7,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 6,
+   "incomplete": 0
+  },
+  "total": 6,
+  "returned": 1,
+  "truncated": true,
+  "nextOffset": 2,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "wholeWorkspace": {
+  "status": "fail",
+  "counts": {
+   "checked": 4,
+   "satisfied": 0,
+   "satisfiedByClass": 0,
+   "missing": 4,
+   "incomplete": 0
+  },
+  "total": 4,
+  "returned": 4,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/dups.ts",
+    "target": "class",
+    "name": "D",
+    "className": null,
+    "line": 3,
+    "column": 14
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "class",
+    "name": "A",
+    "className": null,
+    "line": 4,
+    "column": 14
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "class",
+    "name": "B",
+    "className": null,
+    "line": 11,
+    "column": 14
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "class",
+    "name": "Plain",
+    "className": null,
+    "line": 15,
+    "column": 14
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 1,
+   "first": [
+    {
+     "path": "src/broken.ts",
+     "reason": "parse-error",
+     "detail": "syntax error at line 1"
+    }
+   ]
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "typo": {
+  "error": "Decorator \"Authh\" has no application, import or declaration in the workspace. Closest names found: Auth (1). Next: check the spelling."
+ },
+ "ambiguous": {
+  "error": "Decorator \"Dup\" is exported by 2 modules in scope: src/auth.ts, src/other.ts. Next: add --requireModule <module>."
+ },
+ "moduleTypo": {
+  "error": "Module \"src/auths.ts\" of --requireModule matches no indexed file or applied module. Closest: src/auth.ts, src/dups.ts, src/other.ts. Next: check the path."
+ },
+ "module": {
+  "status": "fail",
+  "counts": {
+   "checked": 7,
+   "satisfied": 1,
+   "satisfiedByClass": 0,
+   "missing": 6,
+   "incomplete": 0
+  },
+  "total": 6,
+  "returned": 6,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "open",
+    "className": "B",
+    "line": 12,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "mystery",
+    "className": "B",
+    "line": 13,
+    "column": 21
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "one",
+    "className": "Plain",
+    "line": 16,
+    "column": 10
+   }
+  ],
+  "incomplete": [],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "nothing": {
+  "error": "No eligible class in \"src/auth.ts\" (1 file, 0 classes). Next: widen --scope."
+ },
+ "unresolved": {
+  "status": "fail",
+  "counts": {
+   "checked": 7,
+   "satisfied": 0,
+   "satisfiedByClass": 0,
+   "missing": 6,
+   "incomplete": 1
+  },
+  "total": 7,
+  "returned": 7,
+  "truncated": false,
+  "nextOffset": null,
+  "missing": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "run",
+    "className": "A",
+    "line": 5,
+    "column": 18
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "walk",
+    "className": "A",
+    "line": 6,
+    "column": 17
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "hidden",
+    "className": "A",
+    "line": 7,
+    "column": 11
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "bare",
+    "className": "A",
+    "line": 8,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "open",
+    "className": "B",
+    "line": 12,
+    "column": 10
+   },
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "one",
+    "className": "Plain",
+    "line": 16,
+    "column": 10
+   }
+  ],
+  "incomplete": [
+   {
+    "file": "src/svc.ts",
+    "target": "method",
+    "name": "mystery",
+    "className": "B",
+    "line": 13,
+    "column": 21,
+    "reason": "unresolved-identity",
+    "decorators": [
+     "Unknown"
+    ]
+   }
+  ],
+  "incompleteFiles": {
+   "count": 0,
+   "first": []
+  },
+  "skippedFiles": {
+   "count": 0,
+   "byExtension": []
+  },
+  "satisfiedByClass": {
+   "count": 0,
+   "first": []
+  },
+  "unusedExclusions": []
+ },
+ "unresolvedBySelector": {
+  "error": "No eligible method in \"src/svc.ts\" (1 file, 3 classes). Next: widen --scope or change --inClassDecorator."
+ },
+ "badOffset": {
+  "error": "Offset 99 is beyond the 6 listed declarations; use --offset 0 to 5."
+ }
+}

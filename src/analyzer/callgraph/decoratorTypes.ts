@@ -80,6 +80,16 @@ export interface DecoratorApplicationRow {
  * declarations the missing-decorator check can find eligible. Positions follow `declarationLine`/`declarationCol`,
  * so a member joins its applications by position, and a method joins its class by `classLine`/`classCol`.
  */
+/** One base type of a C# class as written (#925): resolved at check time, never stored resolved. */
+export interface CsharpBaseRef {
+  /** Written qualifier without the simple name: "A.B", "global::A.B" (rooted), "M::" (alias); null when none. <= 512 chars. */
+  qualifier: string | null;
+  /** Simple name as written, `@` removed. <= 512 chars. */
+  name: string;
+  /** Type argument count: `Entity<TId>` is 1. */
+  arity: number;
+}
+
 export interface ClassMemberRow {
   ordinal: number;
   kind: "class" | "method";
@@ -88,11 +98,23 @@ export interface ClassMemberRow {
   className: string | null;
   /** Method only. */
   visibility: "public" | "private" | "protected" | "#" | null;
+  /** C# only: the written visibility, every word (`internal`, class rows too); stored in the `visibility` column. */
+  csharpVisibility?: DecoratorApplicationRow["visibility"];
   line: number;
   col: number;
   /** Method: position of its class; null for a class. */
   classLine: number | null;
   classCol: number | null;
+  /** C# class only: `csharpContainer(node)`, equals `nodes.owner`; "" = none. */
+  container?: string;
+  /** C# class only: type parameter count. */
+  arity?: number;
+  /** C# partial class or method: JSON key, see `csharpClassMembers.ts`. <= 2048 chars. */
+  partialKey?: string;
+  /** C# method with the `override` modifier. */
+  override?: true;
+  /** C# class only: source order, at most `MAX_CSHARP_BASES_PER_TYPE`. */
+  bases?: readonly CsharpBaseRef[];
 }
 
 /** Null on `ExtractionResult`/`indexFile` = language without decorators (non TS/JS, Vue/Svelte SFC). */
