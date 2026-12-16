@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runProbe } from './complexity-probe.mjs';
+import { DEFAULT_MAX_RATIO, runProbe } from './complexity-probe.mjs';
 import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -450,7 +450,7 @@ export async function checkComplexity(files, deps = {}) {
   const stale = staleBuild(newest(path.join(ROOT, 'src')), { graphIt: mtime(path.join(ROOT, 'dist', 'graph-it.js')), astWorker: mtime(path.join(ROOT, 'dist', 'astWorker.js')) });
   if (!stale.ok) return stale;
   try {
-    return complexityResult(await run({ maxRatio: 2.2, cli: path.join(ROOT, 'dist', 'graph-it.js') }));
+    return complexityResult(await run({ maxRatio: DEFAULT_MAX_RATIO, cli: path.join(ROOT, 'dist', 'graph-it.js') }));
   } catch (error) {
     return { ok: false, detail: error.message };
   }
