@@ -32,18 +32,20 @@ describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
       const stats = resolveCsharpAttributeIdentitiesInDb(db);
       return { stats, elapsed: performance.now() - started };
     };
-    const baseline = timeResolve();
-    const insert = db.prepare("INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, owner, indexed_at) VALUES (?, 'Foo', 'class', 'csharp', ?, '', 1, 1, 0, ?, 0)");
+    // Both runs load the same 50k extra class rows (a full resolve reads every C# class), so the ratio isolates the lookup.
+    const insert = db.prepare("INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, owner, indexed_at) VALUES (?, 'Bar', 'class', 'csharp', ?, '', 1, 1, 0, ?, 0)");
     const path = `${root()}/foo.cs`;
     db.run("BEGIN");
     for (let i = 0; i < 50_000; i++) insert.run([`foo#${i}`, path, `Many.Z${i}`]);
     db.run("COMMIT");
     insert.free();
+    const baseline = timeResolve();
+    db.run("UPDATE nodes SET name = 'Foo' WHERE id LIKE 'foo#%'");
     const { stats, elapsed } = timeResolve();
     expect(stats.rows).toBe(5000);
     expect(rows("f0.cs")).toHaveLength(500);
-    // A per-name scan made this ~9x the baseline (2.75 s); the keyed lookup only pays for loading the 50k rows.
-    expect(elapsed / Math.max(baseline.elapsed, 50)).toBeLessThan(4);
+    // A per-name scan compares every lookup with the 50k same-named classes; the keyed lookup costs what `Bar` cost.
+    expect(elapsed / Math.max(baseline.elapsed, 50)).toBeLessThan(2);
   }, 120_000);
 
   it("gives the same resolutions as a scan over every class of the name (mixed owners, duplicates, a static type)", () => {
