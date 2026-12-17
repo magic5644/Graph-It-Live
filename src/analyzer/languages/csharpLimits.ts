@@ -78,12 +78,13 @@ export function limitError(what: string, count: number, cap: number, filePath: s
 /** Sum of `string.length` of every string one comparison builds (keys, identities, types, names, descriptions, notes). */
 export class OutputBudget {
   private used = 0;
-  constructor(private readonly filePath: string, private readonly rootDir: string | undefined) {}
+  /** `cap` is a test parameter. */
+  constructor(private readonly filePath: string, private readonly rootDir: string | undefined, private readonly cap = MAX_CSHARP_OUTPUT_BYTES) {}
 
   /** Charges `text` as emitted and returns it; overflow is an error, never a truncated list. */
   charge(text: string): string {
     this.used += text.length;
-    if (this.used > MAX_CSHARP_OUTPUT_BYTES) throw limitError("output size", this.used, MAX_CSHARP_OUTPUT_BYTES, this.filePath, this.rootDir);
+    if (this.used > this.cap) throw limitError("output size", this.used, this.cap, this.filePath, this.rootDir);
     return text;
   }
 }

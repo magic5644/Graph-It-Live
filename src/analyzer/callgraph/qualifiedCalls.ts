@@ -2,8 +2,9 @@ import { normalizePath } from "@/shared/path";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Node as TreeNode, Tree } from "web-tree-sitter";
-import { MAX_CSHARP_USINGS_PER_FILE } from "../languages/csharpLimits";
+import { MAX_CSHARP_USING_CHARS, MAX_CSHARP_USINGS_PER_FILE, type OutputBudget } from "../languages/csharpLimits";
 import { namespaceName } from "../languages/csharpSyntax";
+import { assertContainerFits, extractLimitError } from "./extractLimits";
 import { parentOf } from "./parentOf";
 import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
@@ -153,17 +154,25 @@ interface CsharpAlias { name: string; owners: string[] }
 /**
  * `using M = Bench.MathUtil;` -> `M` = `MathUtil` declared in `Bench`. Inside `namespace X.Y`, the written
  * namespace is read from `X.Y`, then `X`, then the global namespace (`global::` pins it to the global one).
+ * Each alias is repeated in every stub that uses it, once per enclosing scope: past `MAX_CSHARP_USINGS_PER_FILE`
+ * aliases, a qualifier over `MAX_CSHARP_USING_CHARS` or a container over its caps, the file is refused.
+ * Plain `using A;` directives are not counted: they never reach this reader.
  */
-function csharpUsingAliases(root: TreeNode): Map<string, CsharpAlias> {
+function csharpUsingAliases(root: TreeNode, filePath: string, rootDir: string): Map<string, CsharpAlias> {
   const aliases = new Map<string, CsharpAlias>();
-  for (const using of csharpUsingNodes(root)) {
+  const directives = csharpUsingNodes(root).filter(using => using.childForFieldName("name"));
+  if (directives.length > MAX_CSHARP_USINGS_PER_FILE) throw extractLimitError("C# using aliases", directives.length, MAX_CSHARP_USINGS_PER_FILE, "", filePath, rootDir);
+  for (const using of directives) {
     const alias = using.childForFieldName("name");
     const type = using.namedChildren.findLast(child => child.id !== alias?.id);
     const original = type?.type === "qualified_name" || type?.type === "alias_qualified_name" ? type.lastNamedChild : type;
     if (!alias || original?.type !== "identifier" || !type) continue;
     const written = type.text.replaceAll(/\s/g, "");
     const qualifier = written.replace(/^global::/, "").slice(0, -original.text.length).replace(/\.$/, "");
-    const enclosing = written.startsWith("global::") ? [] : csharpContainer(using).split(".").filter(Boolean);
+    if (qualifier.length > MAX_CSHARP_USING_CHARS) throw extractLimitError("C# using alias qualifier", qualifier.length, MAX_CSHARP_USING_CHARS, " chars", filePath, rootDir);
+    const container = written.startsWith("global::") ? "" : csharpContainer(using);
+    assertContainerFits(container, filePath, rootDir);
+    const enclosing = container.split(".").filter(Boolean);
     const scopes = [...enclosing.map((_, i) => enclosing.slice(0, enclosing.length - i).join(".")), ""];
     aliases.set(alias.text, { name: original.text, owners: scopes.map(scope => [scope, qualifier].filter(Boolean).join(".")) });
   }
@@ -194,6 +203,8 @@ interface TypeContext {
   aliases: Map<string, CsharpAlias>;
   declarations: ScopeTypes;
   local: () => Set<string>;
+  /** C#: the file's text budget, charged with each stub as built. */
+  budget?: OutputBudget;
 }
 
 /**
@@ -214,7 +225,8 @@ function typeCallTarget(call: TreeNode, context: TypeContext): string | null | u
   if (!qualifier || !TYPE_NAME.test(qualifier)) return undefined;
   if (type === undefined && declared.has(qualifier)) return null;
   const alias = aliases.get(qualifier);
-  return stub("type", alias?.name ?? qualifier, call.text, alias?.owners);
+  const target = stub("type", alias?.name ?? qualifier, call.text, alias?.owners);
+  return context.budget ? context.budget.charge(target) : target;
 }
 
 /**
@@ -226,7 +238,7 @@ function typeCallTarget(call: TreeNode, context: TypeContext): string | null | u
  * shortcut: a receiver this file does not declare (an inherited field, an untyped lambda parameter) keeps the
  * by-name match, and a type name declared in two Java packages reaches the nearer one; upgrade with imports.
  */
-function typeTargets(root: TreeNode, calls: TreeNode[], lang: "java" | "csharp"): Map<number, string | null> {
+function typeTargets(root: TreeNode, calls: TreeNode[], lang: "java" | "csharp", filePath: string, workspaceRoot: string, budget?: OutputBudget): Map<number, string | null> {
   const java = lang === "java";
   const declared = declaredNames(
     root,
@@ -239,8 +251,9 @@ function typeTargets(root: TreeNode, calls: TreeNode[], lang: "java" | "csharp")
   const context: TypeContext = {
     java,
     declared,
-    aliases: java ? new Map() : csharpUsingAliases(root),
+    aliases: java ? new Map() : csharpUsingAliases(root, filePath, workspaceRoot),
     declarations: {},
+    budget,
     local: () => localTypes ??= declaredTypeNames(root, java
       ? ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration"]
       : ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "struct_declaration", "record_struct_declaration"]),
@@ -471,13 +484,14 @@ export async function resolveQualifiedCalls(
   lang: string,
   filePath: string,
   workspaceRoot: string,
+  budget?: OutputBudget,
 ): Promise<Map<number, string | null>> {
   if (calls.length === 0) return new Map();
   switch (lang) {
     case "go": return goTargets(root, calls, filePath, workspaceRoot);
     case "rust": return rustTargets(root, calls);
     case "java":
-    case "csharp": return typeTargets(root, calls, lang);
+    case "csharp": return typeTargets(root, calls, lang, filePath, workspaceRoot, budget);
     default: return new Map();
   }
 }
