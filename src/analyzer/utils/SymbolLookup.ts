@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { normalizePath } from "../../shared/path";
+import { visibleText } from "./skippedFiles";
 import { shouldSkipDirectory } from "../SourceFileFilters";
-import type { SymbolInfo } from "../types";
+import { SpiderError, SpiderErrorCode, type SymbolInfo } from "../types";
 
 export type SymbolCheck =
   | { status: "found" }
@@ -13,7 +14,8 @@ export type SymbolCheck =
 /**
  * Checks that `symbolName` is declared in `filePath`, so that "no dependents"
  * is never reported for a symbol that does not exist. A method matches by its
- * full name (`Class.method`) or by its member name (`method`).
+ * full name (`Class.method`) or by its member name (`method`). Rethrows an
+ * `ANALYSIS_LIMIT_EXCEEDED` refusal so the file's limit message reaches the user.
  */
 export async function checkSymbolInFile(
   spider: { getSymbolGraph(filePath: string): Promise<{ symbols: SymbolInfo[] }> },
@@ -23,7 +25,9 @@ export async function checkSymbolInFile(
   let symbols: SymbolInfo[];
   try {
     ({ symbols } = await spider.getSymbolGraph(filePath));
-  } catch {
+  } catch (error) {
+    // A refused file is not an unreadable one: "unverified" would let callers report an empty success.
+    if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) throw error;
     return { status: "unverified" };
   }
   if (symbols.length === 0) return { status: "unverified" };
@@ -40,7 +44,7 @@ export function symbolNotFoundMessage(symbolName: string, fileLabel: string, sug
   const hint = suggestions.length > 0
     ? ` Did you mean: ${suggestions.join(", ")}?`
     : " No symbol with a similar name is declared in this file.";
-  return `${kind} '${symbolName}' not found in ${fileLabel}.${hint}`;
+  return `${kind} '${visibleText(symbolName)}' not found in ${fileLabel}.${hint}`;
 }
 
 /** The suggestion pass is quadratic in name length: past these sizes it offers nothing (the error stays an error). */

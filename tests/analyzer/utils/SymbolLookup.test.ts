@@ -9,7 +9,7 @@ import {
   closestPathsHint,
   symbolNotFoundMessage,
 } from "../../../src/analyzer/utils/SymbolLookup";
-import type { SymbolInfo } from "../../../src/analyzer/types";
+import { SpiderError, SpiderErrorCode, type SymbolInfo } from "../../../src/analyzer/types";
 
 const symbol = (name: string): SymbolInfo => ({
   name,
@@ -59,6 +59,27 @@ describe("checkSymbolInFile", () => {
   it("cannot verify a file whose symbols fail to load", async () => {
     const spider = { getSymbolGraph: vi.fn(async () => { throw new Error("parse error"); }) };
     await expect(checkSymbolInFile(spider, "/ws/a.ts", "x")).resolves.toEqual({ status: "unverified" });
+  });
+});
+
+describe("checkSymbolInFile on a refused file", () => {
+  it("rethrows an ANALYSIS_LIMIT_EXCEEDED refusal instead of reporting unverified", async () => {
+    const refusal = new SpiderError("TypeScript source nested too deep", SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+    const spider = { getSymbolGraph: vi.fn(async () => { throw refusal; }) };
+    await expect(checkSymbolInFile(spider, "/ws/a.ts", "x")).rejects.toBe(refusal);
+  });
+
+  it("still reports unverified for a recoverable SpiderError", async () => {
+    const spider = { getSymbolGraph: vi.fn(async () => { throw new SpiderError("bad", SpiderErrorCode.PARSE_ERROR); }) };
+    await expect(checkSymbolInFile(spider, "/ws/a.ts", "x")).resolves.toEqual({ status: "unverified" });
+  });
+});
+
+describe("symbolNotFoundMessage control characters", () => {
+  it("writes ESC and a bidi override of the symbol name visibly", () => {
+    const message = symbolNotFoundMessage("a\u001Bb\u202Ec", "a.ts", []);
+    expect(message).toContain(String.raw`'a\u{1B}b\u{202E}c'`);
+    expect(message).not.toMatch(/[\u001B\u202E]/);
   });
 });
 
