@@ -111,7 +111,8 @@ function formatText(data: unknown, command: string): string {
   }
 
   if (command === "trace" && typeof data === "object" && data !== null && !Array.isArray(data)) {
-    return formatTrace(data as Record<string, unknown>);
+    const { rest, notes } = splitCsharpNotes(data as Record<string, unknown>, false);
+    return [formatTrace(rest), ...notes].join("\n");
   }
 
   if (command === "architecture" && typeof data === "object" && data !== null && !Array.isArray(data)) {
@@ -338,7 +339,7 @@ function formatMarkdown(data: unknown, command: string, workspaceRoot?: string):
   const record = toRecord(data);
   if (Array.isArray(record?.["unreferencedFiles"])) return formatUnreferencedFilesMarkdown(record, command);
   // The json fence below stays raw data (absolute ids); only the candidates table is workspace-relative.
-  const notes = command === "tool" && record ? splitCsharpNotes(record, true).notes : [];
+  const notes = (command === "tool" || command === "trace") && record ? splitCsharpNotes(record, true).notes : [];
   const noteBlock = notes.map((note) => note + "\n\n").join("");
   const header = `## graph-it ${command}\n\n${formatCandidates(data, workspaceRoot)}${noteBlock}`;
 
@@ -844,11 +845,11 @@ function buildMermaidFromDependencyCheck(data: DependencyCheckLike): string | nu
  */
 export function renderCliOutput(
   output: string,
-  format: CliOutputFormat,
+  _format: CliOutputFormat, // every format is relativized; kept so the entry point's call sites stay as they are
   workspaceRoot: string,
 ): string {
   // Workspace-relative paths, as the MCP tools return them (#769): the root
   // repeated on every row is noise, and one path form serves both surfaces.
-  const rendered = format === "toon" || format === "json" ? relativizeWorkspacePaths(output, workspaceRoot) : output;
+  const rendered = relativizeWorkspacePaths(output, workspaceRoot);
   return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
 }

@@ -7,6 +7,7 @@
  */
 
 import { executeTraceFunctionExecution } from "../../mcp/tools";
+import { callGraphNotIndexedField } from "../../mcp/tools/workspace";
 import { CliError, ExitCode } from "../errors";
 import { readIntegerOption } from "../options";
 import type { CliOutputFormat } from "../formatter";
@@ -44,5 +45,8 @@ export async function run(
     maxDepth,
   });
 
-  return formatOutput(result, format, "trace", runtime.workspaceRoot);
+  // The trace builds the call graph: a file it refused (limit exceeded) is listed, never silently absent.
+  const notIndexed = callGraphNotIndexedField();
+  const shown = notIndexed ? { ...result, callGraph: { notIndexed } } : result;
+  return formatOutput(shown, format, "trace", runtime.workspaceRoot);
 }

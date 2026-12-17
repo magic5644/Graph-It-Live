@@ -285,6 +285,19 @@ describe("impact tools", () => {
       expect(result.affectedFiles).toEqual([consumerFile]);
     });
 
+    it("shows a source-derived symbol name made visible, and refuses one over the name cap", async () => {
+      const filePath = await createTempFile(tempDir, "utils.ts", "");
+      setupWorkerState({ getSymbolDependents: vi.fn(async () => []) });
+
+      const odd = await executeGetImpactAnalysis({ filePath, symbolName: "gre\u202Eet\nx" });
+      expect(odd.targetSymbol.symbolName).not.toMatch(/[\u202E\n]/);
+      expect(odd.summary).not.toMatch(/[\u202E\n]/);
+
+      const atCap = "a".repeat(256);
+      expect((await executeGetImpactAnalysis({ filePath, symbolName: atCap })).targetSymbol.symbolName).toBe(atCap);
+      await expect(executeGetImpactAnalysis({ filePath, symbolName: atCap + "a" })).rejects.toThrow(/name length \(257 > 256\)/);
+    });
+
     it("keeps a module-level (file) caller as an impacted item, as the LM callers tool does (#526)", async () => {
       const filePath = await createTempFile(tempDir, "utils.ts", "");
       const consumerFile = path.join(tempDir, "script.py");

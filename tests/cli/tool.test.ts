@@ -3,6 +3,7 @@
  *
  * MCP tool functions are mocked so no WASM / AST is loaded.
  */
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -27,7 +28,7 @@ vi.mock("../../src/cli/formatter", () => ({
   formatOutput: (result: unknown) => JSON.stringify(result),
 }));
 
-const { run } = await import("../../src/cli/commands/tool.js");
+const { run, parseToolArgs } = await import("../../src/cli/commands/tool.js");
 
 describe("tool command dispatch", () => {
   let root: string;
@@ -35,6 +36,7 @@ describe("tool command dispatch", () => {
   const runtimeStub = {
     ensureIndexed: vi.fn(),
   } as unknown as import("../../src/cli/runtime").CliRuntime;
+  const CAP = 256 * 1024;
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-tool-"));
@@ -48,6 +50,85 @@ describe("tool command dispatch", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  describe("--args size guard and --args-file", () => {
+    const json = (bytes: number) => JSON.stringify({ filePath: "x", pad: "a".repeat(bytes) });
+    const withFile = (name: string, content: string | Buffer) => {
+      const p = path.join(root, name);
+      fs.writeFileSync(p, content);
+      return p;
+    };
+
+    it("accepts an argument at the cap and refuses cap+1 naming --args-file", () => {
+      const at = json(CAP - 30);
+      expect(Buffer.byteLength(at)).toBeLessThanOrEqual(CAP);
+      expect(parseToolArgs(["--args", at], new Set(), root)).toMatchObject({ filePath: "x" });
+      expect(() => parseToolArgs(["--args", "a".repeat(CAP + 1)], new Set(), root)).toThrow(/--args-file <path>/);
+      expect(() => parseToolArgs(["--filePath=" + "a".repeat(CAP + 1)], new Set(), root)).toThrow(/over the 262144 byte limit/);
+    });
+
+    it("reads a JSON object from a workspace file; flags override it", () => {
+      withFile("p.json", '{"filePath":"a.ts","depth":1}');
+      expect(parseToolArgs(["--args-file", "p.json", "--depth=2"], new Set(), root)).toEqual({ filePath: "a.ts", depth: 2 });
+    });
+
+    it("refuses --args with --args-file, a missing path, and a missing file", () => {
+      withFile("p.json", "{}");
+      expect(() => parseToolArgs(["--args", "{}", "--args-file", "p.json"], new Set(), root)).toThrow(/mutually exclusive/);
+      expect(() => parseToolArgs(["--args-file"], new Set(), root)).toThrow(/needs a path/);
+      expect(() => parseToolArgs(["--args-file", "nope.json"], new Set(), root)).toThrow(/cannot be opened/);
+    });
+
+    it("accepts a file of exactly the cap and refuses cap+1", () => {
+      const exact = json(CAP - 30).padEnd(CAP, " ");
+      withFile("at.json", exact);
+      expect(parseToolArgs(["--args-file", "at.json"], new Set(), root)).toMatchObject({ filePath: "x" });
+      withFile("over.json", exact + " ");
+      expect(() => parseToolArgs(["--args-file", "over.json"], new Set(), root)).toThrow(/over the 262144 byte limit/);
+    });
+
+    it("refuses a directory and a FIFO as not regular files", () => {
+      fs.mkdirSync(path.join(root, "d"));
+      expect(() => parseToolArgs(["--args-file", "d"], new Set(), root)).toThrow(/not a regular file/);
+      if (process.platform !== "win32") {
+        const fifo = path.join(root, "f");
+        execFileSync("mkfifo", [fifo]);
+        expect(() => parseToolArgs(["--args-file", "f"], new Set(), root)).toThrow(/not a regular file/);
+      }
+    });
+
+    it("exits 5 for a path or symlink outside the workspace, with relative paths in the message", () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-out-"));
+      try {
+        fs.writeFileSync(path.join(outside, "o.json"), "{}");
+        const attempt = (target: string) => {
+          try {
+            parseToolArgs(["--args-file", target], new Set(), root);
+          } catch (error) {
+            return error as { exitCode: number; message: string };
+          }
+          throw new Error("no refusal");
+        };
+        expect(attempt(path.join(outside, "o.json")).exitCode).toBe(5);
+        if (process.platform !== "win32") {
+          fs.symlinkSync(path.join(outside, "o.json"), path.join(root, "link.json"));
+          const refused = attempt("link.json");
+          expect(refused.exitCode).toBe(5);
+          expect(refused.message).toContain("link.json");
+          expect(refused.message).not.toContain(root);
+        }
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it("rejects invalid JSON and non-objects from a file", () => {
+      withFile("bad.json", "{");
+      expect(() => parseToolArgs(["--args-file", "bad.json"], new Set(), root)).toThrow(/Invalid JSON/);
+      withFile("arr.json", "[]");
+      expect(() => parseToolArgs(["--args-file", "arr.json"], new Set(), root)).toThrow(/must be a JSON object/);
+    });
   });
 
   it("rejects an unknown tool name", async () => {

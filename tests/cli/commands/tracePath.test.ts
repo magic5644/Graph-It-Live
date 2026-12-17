@@ -17,6 +17,7 @@ vi.mock("../../../src/mcp/tools", () => ({
   executeCrawlDependencyGraph: mocks.executeCrawlDependencyGraph,
 }));
 
+import { workerState } from "../../../src/mcp/shared/state";
 import { run as runPath } from "../../../src/cli/commands/path.js";
 import { run as runTrace } from "../../../src/cli/commands/trace.js";
 
@@ -73,6 +74,28 @@ describe("trace and path commands", () => {
       expect(out).toContain('S0["run · a.ts"]');
       expect(out).toContain('S1["end · b.ts"]');
       expect(out).not.toContain(root);
+    });
+
+    it("lists the files the call graph refused, with reason, in every format", async () => {
+      const refused = { path: path.join(root, "big.ts"), reason: "limit exceeded" };
+      const spy = vi.spyOn(workerState, "callGraphIndexer", "get").mockReturnValue({ getNotIndexedFiles: () => [refused] } as never);
+      vi.spyOn(workerState, "getConfig").mockReturnValue({ rootDir: root } as never);
+      try {
+        const text = await runTrace(["a.ts#run"], runtime(), "text");
+        expect(text).toContain("Call graph, files not indexed: 1: big.ts (limit exceeded)");
+        expect(text).not.toContain(root);
+        expect(await runTrace(["a.ts#run"], runtime(), "markdown")).toContain("files not indexed:");
+        expect(JSON.parse(await runTrace(["a.ts#run"], runtime(), "json")).callGraph.notIndexed).toEqual({
+          count: 1,
+          files: [{ file: "big.ts", reason: "limit exceeded" }],
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("adds nothing when every file is indexed", async () => {
+      expect(await runTrace(["a.ts#run"], runtime(), "json")).not.toContain("notIndexed");
     });
 
     it("requires a symbol reference", async () => {
