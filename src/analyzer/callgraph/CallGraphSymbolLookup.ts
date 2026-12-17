@@ -114,3 +114,15 @@ export function symbolNamesInFile(db: Database, filePath: string): string[] {
   const rows = db.exec("SELECT DISTINCT name FROM nodes WHERE path = ? ORDER BY name", [normalizePath(filePath)]);
   return (rows[0]?.values ?? []).map((row) => row[0] as string);
 }
+
+/** Why the call graph refused a file (marker row), or undefined when it is indexed or unknown. */
+export function notIndexedReason(db: Database, filePath: string): string | undefined {
+  const rows = db.exec("SELECT index_error FROM file_index WHERE path = ? AND index_error IS NOT NULL", [normalizePath(filePath)]);
+  const reason = rows[0]?.values[0]?.[0];
+  return typeof reason === "string" ? reason : undefined;
+}
+
+/** A refused file has no symbols: say so, not "Symbol not found". The label is already workspace-relative. */
+export function notIndexedMessage(label: string, reason: string): string {
+  return `${label} is not indexed in the call graph (${reason}). Its symbols and calls are not available.`;
+}

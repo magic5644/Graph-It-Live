@@ -311,7 +311,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
       `WHEN: "who calls X" (direction=callers, depth=1), "what does X call" (direction=callees), multi-hop traversal ("three levels deep"), or cycle detection across modules.`,
       "WHY: built from tree-sitter AST analysis, so it holds real call edges (CALLS, INHERITS, IMPLEMENTS) and runtime references (REFERENCES) rather than import edges. Type-only references (USES) are added with includeTypeOnly.",
       REACT_BASELINE,
-      "RETURNS: the matched symbol, its callers and callees with file and call-site line, relation type, and a cyclic flag per edge. Defaults: direction=both, depth=2. A symbol missing from the file is an error naming the closest ones.",
+      "RETURNS: the matched symbol, its callers and callees with file and call-site line, relation type, and a cyclic flag per edge. Defaults: direction=both, depth=2. A symbol missing from the file is an error naming the closest ones; a file the call graph refused (too large, limit exceeded, parse failed) is an error \"<file> is not indexed in the call graph (<reason>)\".",
       "SELECTING: two same-name methods in one file return reason=ambiguous with candidates; pass one candidate's symbolId or startLine to select it exactly. Every line (startLine, endLine, sourceLine) is 1-based, the editor line. A stale selector returns reason=stale_selector (ids embed the line and change after edits; treat them as opaque); 'Class.method' names are not supported.",
       "NOT THIS TOOL: for every file that imports a file, use graphitlive_find_referencing_files.",
       {
