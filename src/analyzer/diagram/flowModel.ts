@@ -11,7 +11,7 @@ import fsSync from "node:fs";
 import path from "node:path";
 import type { Database, Statement } from "sql.js";
 import type { Node as TreeNode, Tree } from "web-tree-sitter";
-import { lookupCallGraphSymbol, symbolNamesInFile, type CallGraphSymbol } from "@/analyzer/callgraph/CallGraphSymbolLookup";
+import { lookupCallGraphSymbol, notIndexedMessage, notIndexedReason, symbolNamesInFile, type CallGraphSymbol } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import type { GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
 import { closestNames, closestPathsHint, symbolNotFoundMessage } from "@/analyzer/utils/SymbolLookup";
 import type { SupportedLang } from "@/shared/callgraph-types";
@@ -178,6 +178,8 @@ export function findEntry(db: Database, request: FlowModelRequest, rootDir: stri
   if (lookup.reason === "stale_selector") {
     throw new Error(`No symbol '${request.symbolName}' starts at line ${request.startLine} in ${label}. Candidates: ${candidates}. Pass startLine to select one.`);
   }
+  const refused = notIndexedReason(db, request.filePath);
+  if (refused) throw new Error(notIndexedMessage(label, refused));
   const names = closestNames(symbolNamesInFile(db, request.filePath), request.symbolName);
   throw new Error(symbolNotFoundMessage(request.symbolName, label, names));
 }

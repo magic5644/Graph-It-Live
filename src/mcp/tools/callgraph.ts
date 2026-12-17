@@ -22,6 +22,8 @@ import {
 } from "@/analyzer/callgraph/GraphExtractor";
 import {
   lookupCallGraphSymbol,
+  notIndexedMessage,
+  notIndexedReason,
   symbolNamesInFile,
   type CallGraphSymbol,
   type CallGraphSymbolMiss,
@@ -545,8 +547,10 @@ export function queryCallGraphInDb(
   });
   if (lookup.symbol === null && lookup.reason === "not_found") {
     // A missing symbol is an error with the closest names, like trace and impact.
-    const names = symbolNamesInFile(db, params.filePath);
     const label = normalizePath(path.relative(rootDir, params.filePath));
+    const refused = notIndexedReason(db, params.filePath);
+    if (refused) throw new Error(notIndexedMessage(label, refused));
+    const names = symbolNamesInFile(db, params.filePath);
     throw new Error(symbolNotFoundMessage(params.symbolName, label, closestNames(names, params.symbolName)));
   }
   if (lookup.symbol === null) {

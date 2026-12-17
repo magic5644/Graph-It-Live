@@ -16,6 +16,8 @@ import { visibleText } from "../utils/skippedFiles";
 import { bfsRelations, toIndexedSymbolId, type CallGraphRelation } from "./CallGraphRelations";
 import {
   lookupCallGraphSymbol,
+  notIndexedMessage,
+  notIndexedReason,
   symbolNamesInFile,
   type CallGraphSymbol,
   type CallGraphSymbolSelector,
@@ -168,6 +170,8 @@ export function pickCallGraphSymbol(db: Database, rootDir: string, selector: Cal
   const label = visibleText(toWorkspaceRelativePath(selector.filePath, rootDir));
   const name = shownText(selector.symbolName);
   if (lookup.reason === "not_found") {
+    const refused = notIndexedReason(db, selector.filePath);
+    if (refused) return { ok: false, code: "not_found", message: notIndexedMessage(label, refused), candidates: [] };
     const suggestions = closestNames(symbolNamesInFile(db, selector.filePath), selector.symbolName).map((close) => shownText(close));
     return { ok: false, code: "not_found", message: symbolNotFoundMessage(name, label, suggestions), candidates: [] };
   }
