@@ -58,11 +58,11 @@ describe("extraction bounds (U31, B1, B2, B6, B12, B13, U46, U52)", () => {
     expect(exact.check({ require: "A" }).incompleteFiles.count).toBe(0);
   });
 
-  it("B6: a container over 64 segments leaves the file incomplete without a row or a throw", async () => {
+  it("B6: a container over 64 segments leaves the file incomplete (not indexed) without a row or a throw", async () => {
     const nest = (depth: number) => `${Array.from({ length: depth }, (_, i) => `namespace N${i} {`).join(" ")} public class C { public void M() {} } ${"}".repeat(depth)}\n`;
     const deep = await run({ "d.cs": nest(70), "t.cs": "[A] public class T {}\n" });
     const result = deep.check({ require: "A", target: "class" });
-    expect(result.incompleteFiles.first[0]).toMatchObject({ path: "d.cs", detail: "type nested too deep; not checked" });
+    expect(result.incompleteFiles.first[0]).toMatchObject({ path: "d.cs", reason: "file-not-indexed" });
     expect(missing(result)).toEqual([]);
     const shallow = await run({ "d.cs": nest(60), "t.cs": "[A] public class T {}\n" });
     expect(missing(shallow.check({ require: "A", target: "class" }))).toEqual(["C"]);

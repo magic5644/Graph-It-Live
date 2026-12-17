@@ -62,6 +62,17 @@
       "n": 1000,
       "unit": "class T{i} { public static void Create() { } }\n",
       "peer": "class C{i} { void M() { T{i}.Create(); } }\n"
+    },
+    {
+      "name": "owner-guarded",
+      "kind": "repeat",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 2000,
+      "head": "namespace S0abcdefghijklm.S1abcdefghijklm.S2abcdefghijklm.S3abcdefghijklm.S4abcdefghijklm.S5abcdefghijklm.S6abcdefghijklm.S7abcdefghijklm.S8abcdefghijklm.S9abcdefghijklm.S10abcdefghijklm.S11abcdefghijklm.S12abcdefghijklm.S13abcdefghijklm.S14abcdefghijklm.S15abcdefghijklm.S16abcdefghijklm.S17abcdefghijklm.S18abcdefghijklm.S19abcdefghijklm.S20abcdefghijklm.S21abcdefghijklm.S22abcdefghijklm.S23abcdefghijklm.S24abcdefghijklm.S25abcdefghijklm.S26abcdefghijklm.S27abcdefghijklm.S28abcdefghijklm.S29abcdefghijklm.S30abcdefghijklm.S31abcdefghijklm.S32abcdefghijklm.S33abcdefghijklm.S34abcdefghijklm.S35abcdefghijklm.S36abcdefghijklm.S37abcdefghijklm.S38abcdefghijklm.S39abcdefghijklm.S40abcdefghijklm.S41abcdefghijklm.S42abcdefghijklm.S43abcdefghijklm.S44abcdefghijklm.S45abcdefghijklm.S46abcdefghijklm.S47abcdefghijklm.S48abcdefghijklm.S49abcdefghijklm.S50abcdefghijklm.S51abcdefghijklm.S52abcdefghijklm.S53abcdefghijklm.S54abcdefghijklm.S55abcdefghijklm.S56abcdefghijklm.S57abcdefghijklm.S58abcdefghijklm.S59abcdefghijklm { class C { void run() {}\n",
+      "tail": "\n} }\n",
+      "unit": " void f{i}() {}",
+      "separator": "\n"
     }
   ]
 }

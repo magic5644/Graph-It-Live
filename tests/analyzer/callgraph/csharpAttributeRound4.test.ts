@@ -89,25 +89,27 @@ describe("R4-2: className is capped", () => {
 });
 
 describe("R4-3: nested namespace blocks are bounded at write (B8/B16)", () => {
-  it("64 nested namespaces of 15 KB refuse the facts with a reason, and the DB stays small", async () => {
+  it("64 nested namespaces of 15 KB refuse the file (not indexed, no row), and the DB stays small", async () => {
     // The attribute sits outside the nesting: only the block table can carry the 15 KB names, once per level.
     const nested = Array.from({ length: 64 }, (_, i) => `namespace ${"N".repeat(15_000)}${i} {`).join("\n");
     const { indexer, rows } = await run({ "deep.cs": `[Foo] class Top {}\n${nested}\nusing System;\nclass C {}\n${"}".repeat(64)}\n` });
     const [stored] = indexer.getDb().exec("SELECT length(csharp_directives), length(csharp_global) FROM file_index WHERE path = ?", [`${root()}/deep.cs`])[0].values;
     expect(Number(stored[0] ?? 0)).toBeLessThan(10_000);
-    expect(rows("deep.cs")[0].reason).toContain("nested too deep");
+    // The class container is over the char cap: the extractor refuses the whole file, which is marked, never empty.
+    expect(rows("deep.cs")).toEqual([]);
+    expect(indexer.getNotIndexedFiles().map((file) => [file.path, file.reason])).toEqual([[`${root()}/deep.cs`, "limit exceeded"]]);
   }, 60_000);
 
-  it("facts refuse a block namespace over the char cap and over 64 segments, and keeps sequential namespaces", async () => {
+  it("the extractor refuses a block namespace over the char cap and over 64 segments, and keeps sequential namespaces", async () => {
     const parse = async (code: string) => {
       const ex = await harness.extractor.extractSource(`${root()}/p.cs`, "csharp", code);
       return ex.decorators;
     };
-    const long = await parse(`namespace ${"A".repeat(600)} { namespace ${"B".repeat(600)} { using System; [Foo] class C {} } }\n`);
-    expect(JSON.stringify(long)).toContain("nested too deep");
+    await expect(parse(`namespace ${"A".repeat(600)} { namespace ${"B".repeat(600)} { using System; [Foo] class C {} } }\n`))
+      .rejects.toThrow("Analysis limit exceeded: C# container (1201 > 1024 chars) in p.cs");
     const segs = Array.from({ length: 65 }, (_, i) => `S${i}`);
-    const many = await parse(`${segs.map((s) => `namespace ${s} {`).join(" ")} using System; [Foo] class C {} ${"}".repeat(65)}\n`);
-    expect(JSON.stringify(many)).toContain("nested too deep");
+    await expect(parse(`${segs.map((s) => `namespace ${s} {`).join(" ")} using System; [Foo] class C {} ${"}".repeat(65)}\n`))
+      .rejects.toThrow("Analysis limit exceeded: C# container (65 > 64 segments) in p.cs");
     const sequential = await parse(`namespace ${"A".repeat(500)} { using System; [Foo] class C {} }\nnamespace ${"B".repeat(500)} { using System; [Bar] class D {} }\n`);
     expect(JSON.stringify(sequential)).not.toContain("nested too deep");
   });

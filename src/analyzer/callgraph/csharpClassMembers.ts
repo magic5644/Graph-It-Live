@@ -6,7 +6,7 @@
 import type { Node as TreeNode } from "web-tree-sitter";
 import { TYPE_DECLARATIONS } from "../languages/csharpDeclarations";
 import {
-  MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_NAME_SEGMENTS, MAX_CSHARP_NAME_SPAN,
+  containerFits, MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_NAME_CHARS, MAX_CSHARP_NAME_SEGMENTS, MAX_CSHARP_NAME_SPAN,
 } from "../languages/csharpLimits";
 import { flattenChain, leafText } from "../languages/csharpSyntax";
 import { MAX_MEMBERS_PER_FILE } from "./decoratorApplications";
@@ -131,10 +131,6 @@ function usingNamespaceOf(container: string, usings: ReadonlySet<string> | null)
   if (usings.size === 0) return null;
   for (let level = container; level !== ""; level = level.includes(".") ? level.slice(0, level.lastIndexOf(".")) : "") if (usings.has(level)) return level;
   return null;
-}
-
-function containerFits(container: string): boolean {
-  return container.length <= MAX_CSHARP_CONTAINER_CHARS && container.split(".").length <= MAX_CSHARP_CONTAINER_SEGMENTS && !container.includes("/");
 }
 
 /** Nearest enclosing type first, eligibility second: a method of a struct nested in a class is never the class's. */

@@ -76,15 +76,22 @@ describe("namespace-body usings shadow outer levels (#925 U1)", () => {
     expect(verdict(under({ require: "Authorize", target: "class" }))).toBe("satisfied");
   });
 
-  it("U1-k: 20,000 usings cost the same at namespace depth 25 and 200 (time ratio; the uncapped walk was ~5x)", async () => {
+  it("U1-k: 20,000 usings cost the same at namespace depth 8 and 64 (time ratio; the uncapped walk was ~5x at 8x the depth)", async () => {
     const file = (depth: number) => `${Array.from({ length: depth }, (_, i) => `namespace N${i} {`).join("")}\n${"using A;\n".repeat(20_000)}public class D : Base {}\n${"}".repeat(depth)}\n`;
-    const timed = async (depth: number) => {
+    const once = async (depth: number) => {
       const started = performance.now();
       await run({ "a.cs": file(depth) });
       return performance.now() - started;
     };
-    const shallow = await timed(25);
-    const deep = await timed(200);
+    // 64 is the container segment cap: a deeper file is refused by the extractor, so it measures nothing here.
+    // Fastest of 3 interleaved pairs after a warm-up: a load burst on a busy runner hits both depths alike.
+    await once(8);
+    let shallow = Infinity;
+    let deep = Infinity;
+    for (let pair = 0; pair < 3; pair++) {
+      shallow = Math.min(shallow, await once(8)); // NOSONAR: sequential on purpose, timed runs
+      deep = Math.min(deep, await once(64)); // NOSONAR
+    }
     expect(deep / Math.max(shallow, 50)).toBeLessThan(2);
   }, 120_000);
 

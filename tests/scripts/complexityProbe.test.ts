@@ -716,9 +716,9 @@ describe('templates', () => {
   const files = readdirSync(TEMPLATES).filter((name) => name.endsWith('.json')).sort();
   const loaded = files.map((name) => loadTemplate(path.join(TEMPLATES, name)));
 
-  it('ships the six languages, 23 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
+  it('ships the six languages, 24 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
     expect(loaded.map((t) => t.language)).toEqual(['csharp', 'go', 'java', 'python', 'rust', 'typescript']);
-    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(23);
+    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(24);
     for (const t of loaded) {
       for (const s of t.shapes) {
         expect(() => checkInputSize({ ...s, language: t.language }), `${t.language}/${s.name}`).not.toThrow();
