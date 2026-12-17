@@ -55,6 +55,58 @@
       "n": 1000,
       "unit": "function run() { }\n",
       "peer": "function c{i}() { run(); }\n"
+    },
+    {
+      "name": "rp-nested",
+      "kind": "nest",
+      "n": 800,
+      "head": "export const r = ",
+      "tail": ";\n",
+      "unit": "foo(",
+      "core": "1",
+      "close": ")",
+      "command": "review-pr",
+      "libBefore": "export function foo(a: number, b?: number) { }",
+      "libAfter": "export function foo(a: number) { }",
+      "importLine": "import { foo } from \"./lib\";\n"
+    },
+    {
+      "name": "rp-spaces",
+      "kind": "repeat",
+      "n": 4000,
+      "head": "\n foo",
+      "tail": "x\n",
+      "unit": "                ",
+      "command": "review-pr",
+      "libBefore": "export function foo(a: number, b?: number) { }",
+      "libAfter": "export function foo(a: number) { }",
+      "importLine": "import { foo } from \"./lib\";\n"
+    },
+    {
+      "name": "rp-lt",
+      "kind": "repeat",
+      "n": 8000,
+      "head": "\n",
+      "tail": "\n",
+      "unit": " foo<; foo<; foo<; foo<;",
+      "command": "review-pr",
+      "libBefore": "export function foo(a: number, b?: number) { }",
+      "libAfter": "export function foo(a: number) { }",
+      "importLine": "import { foo } from \"./lib\";\n"
+    },
+    {
+      "name": "rp-many",
+      "kind": "nest",
+      "n": 60,
+      "head": "export const r = ",
+      "tail": ";\n",
+      "unit": "L.foo0(L.foo1(L.foo2(L.foo3(L.foo4(L.foo5(L.foo6(L.foo7(L.foo8(L.foo9(L.foo10(L.foo11(L.foo12(L.foo13(L.foo14(L.foo15(",
+      "core": "1",
+      "close": "))))))))))))))))",
+      "command": "review-pr",
+      "libBefore": "export function foo0(a: number, b?: number) { }\nexport function foo1(a: number, b?: number) { }\nexport function foo2(a: number, b?: number) { }\nexport function foo3(a: number, b?: number) { }\nexport function foo4(a: number, b?: number) { }\nexport function foo5(a: number, b?: number) { }\nexport function foo6(a: number, b?: number) { }\nexport function foo7(a: number, b?: number) { }\nexport function foo8(a: number, b?: number) { }\nexport function foo9(a: number, b?: number) { }\nexport function foo10(a: number, b?: number) { }\nexport function foo11(a: number, b?: number) { }\nexport function foo12(a: number, b?: number) { }\nexport function foo13(a: number, b?: number) { }\nexport function foo14(a: number, b?: number) { }\nexport function foo15(a: number, b?: number) { }",
+      "libAfter": "export function foo0(a: number) { }\nexport function foo1(a: number) { }\nexport function foo2(a: number) { }\nexport function foo3(a: number) { }\nexport function foo4(a: number) { }\nexport function foo5(a: number) { }\nexport function foo6(a: number) { }\nexport function foo7(a: number) { }\nexport function foo8(a: number) { }\nexport function foo9(a: number) { }\nexport function foo10(a: number) { }\nexport function foo11(a: number) { }\nexport function foo12(a: number) { }\nexport function foo13(a: number) { }\nexport function foo14(a: number) { }\nexport function foo15(a: number) { }",
+      "importLine": "import * as L from \"./lib\";\n"
     }
   ]
 }

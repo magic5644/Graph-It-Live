@@ -7,7 +7,7 @@
 import path from "node:path";
 import type { Database, SqlValue } from "sql.js";
 import { compileFileScope, type CompiledFileScope } from "@/analyzer/graph-context/FileScopeMatcher";
-import { closestNames } from "@/analyzer/utils/SymbolLookup";
+import { closestNames, MAX_SUGGESTION_CANDIDATES } from "@/analyzer/utils/SymbolLookup";
 import { MAX_CSHARP_CONTAINER_CHARS } from "@/analyzer/languages/csharpLimits";
 import { csharpAttributeLastSegment, csharpAttributeName, csharpAttributeQualifier } from "@/analyzer/languages/csharpSyntax";
 import { normalizePath } from "@/shared/path";
@@ -757,6 +757,7 @@ export function closestDecorators(rows: StoredRow[], decorator: string): string 
     const name = row.name ?? row.spelled;
     if (HINT_NAME.test(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  if (counts.size > MAX_SUGGESTION_CANDIDATES) return ` Too many decorator names (over ${MAX_SUGGESTION_CANDIDATES}) to suggest a close one.`;
   const close = closestNames([...counts.keys()], decorator);
   if (close.length === 0) return " No close name found.";
   const listed = close.map((name) => name + " (" + String(counts.get(name) ?? 0) + ")");

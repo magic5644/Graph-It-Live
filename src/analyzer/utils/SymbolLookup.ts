@@ -44,7 +44,7 @@ export function symbolNotFoundMessage(symbolName: string, fileLabel: string, sug
 }
 
 /** The suggestion pass is quadratic in name length: past these sizes it offers nothing (the error stays an error). */
-const MAX_SUGGESTION_CANDIDATES = 2000;
+export const MAX_SUGGESTION_CANDIDATES = 2000;
 const MAX_SUGGESTION_CHARS = 256;
 
 /** Up to `limit` names within a small edit distance of `target`, closest first (case-insensitive); none for an input too large to rank in bounded time. */
