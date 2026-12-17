@@ -9,8 +9,7 @@ interface CompilerNodeWrapper {
  * `node.getDescendantsOfKind(kind)` without its nested generators: ts-morph yields every
  * descendant through one `yield*` per level, so each costs O(depth) and an expression
  * N deep costs O(N²) (#943). Same nodes, same pre-order, one explicit stack: node kinds
- * come from the parse tree (`forEachChild`), token kinds such as `Identifier` and any
- * `SyntaxList` from `getChildren()` (JSDoc included), as ts-morph chooses.
+ * come from the parse tree (`forEachChild`); token and JSDoc kinds go through `tokenDescendants`.
  */
 export function descendantsOfKind<K extends SyntaxKind>(node: Node, kind: K): Array<KindToNodeMappings[K]> {
   if (kind < SyntaxKind.FirstNode || kind >= SyntaxKind.FirstJSDocNode || node.getKind() === SyntaxKind.SyntaxList) {
@@ -50,18 +49,21 @@ export function descendantsOfKind<K extends SyntaxKind>(node: Node, kind: K): Ar
 }
 
 /**
- * Token kinds (`Identifier`) and `SyntaxList` roots walk ts-morph's own `getChildren()`: the
- * compiler's `getChildren()` called first corrupts ts-morph's comment-merged children cache, and
- * its later searches then miss nodes. shortcut: wraps every visited node (about 140 B each,
- * linear, file size capped); walk ts-morph's children cache instead if a large file runs out of heap.
+ * Token kinds (`Identifier`) and JSDoc kinds walk the parse tree with `forEachChildAsArray()` and the
+ * `compilerNode.jsDoc` entries of each node, pushed first as `getChildren()` orders them. `getChildren()`
+ * itself is O(children) per call and a one-line file of N statements made it O(N^2) (also inside a JSDoc
+ * with N tags), so it is called only for a `SyntaxList` root. shortcut: wraps every visited node (about
+ * 140 B each, linear, file size capped); walk the compiler nodes and wrap matches only if a large file runs out of heap.
  */
 function tokenDescendants(node: Node, kind: SyntaxKind): Node[] {
-  const childrenOf = (parent: Node): Node[] =>
-    parent.getKind() === SyntaxKind.SyntaxList || kind < SyntaxKind.FirstNode || kind >= SyntaxKind.FirstJSDocNode
-      ? parent.getChildren()
-      : parent.forEachChildAsArray();
+  const factory = node as unknown as CompilerNodeWrapper;
+  const childrenOf = (parent: Node): Node[] => {
+    const docs = (parent.compilerNode as { jsDoc?: ts.Node[] }).jsDoc;
+    const children = parent.forEachChildAsArray();
+    return docs ? [...docs.map((doc) => factory._getNodeFromCompilerNode(doc)), ...children] : children;
+  };
   const found: Node[] = [];
-  const stack = childrenOf(node).reverse();
+  const stack = (node.getKind() === SyntaxKind.SyntaxList ? node.getChildren() : childrenOf(node)).reverse();
   for (let next = stack.pop(); next; next = stack.pop()) {
     if (next.getKind() === kind) found.push(next);
     const children = childrenOf(next);

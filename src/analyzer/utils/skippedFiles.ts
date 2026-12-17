@@ -37,7 +37,7 @@ export function skipReason(error: unknown, filePath: string): string {
   const { code, message } = SpiderError.fromError(error);
   if (code === SpiderErrorCode.FILE_NOT_FOUND && isGone(filePath)) return MISSING_FILE;
   if (code === SpiderErrorCode.FILE_TOO_LARGE) return 'too large';
-  if (code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) return 'limit exceeded';
+  if (code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) return message.includes('nested too deep') ? 'nested too deep' : 'limit exceeded';
   if (code !== SpiderErrorCode.PARSE_ERROR) return 'unreadable';
   if (message.includes('(NUL bytes)')) return 'binary (NUL bytes)';
   return message.includes('nested too deep') ? 'nested too deep' : 'parse error';

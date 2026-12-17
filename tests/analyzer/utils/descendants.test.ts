@@ -80,4 +80,23 @@ describe("descendantsOfKind", () => {
       expect(descendantsOfKind(sourceFile, kind)).toHaveLength(kind === SyntaxKind.CallExpression ? 20_000 : 20_001);
     },
   );
+
+  // sec127 C6b: one `getChildren()` per node made a one-line file of N statements O(N²), JSDoc tags included.
+  it("finds the identifiers of JSDoc tags and links, in ts-morph's order, without getChildren below the root", () => {
+    const sourceFile = parse(`/** See {@link Alpha} and {@link Beta.gamma}.\n * @param value {@link Delta} */\nexport function run(value: number) { return value; }\n`);
+    const expected = sourceFile.getDescendantsOfKind(SyntaxKind.Identifier).map((n) => `${n.getPos()}:${n.getText()}`);
+    expect(expected).toContain(`${expected.find((e) => e.endsWith(":Alpha"))}`);
+    expect(descendantsOfKind(sourceFile, SyntaxKind.Identifier).map((n) => `${n.getPos()}:${n.getText()}`)).toEqual(expected);
+  });
+
+  it("walks a SyntaxList root through its own children", () => {
+    const sourceFile = parse("a(); b(); c;\n");
+    const list = sourceFile.getChildSyntaxListOrThrow();
+    expect(descendantsOfKind(list, SyntaxKind.Identifier).map((n) => n.getText())).toEqual(["a", "b", "c"]);
+  });
+
+  it("walks a one-line file of many statements and many JSDoc links", () => {
+    const sourceFile = parse(`/** ${Array.from({ length: 3000 }, (_, i) => `{@link L${i}}`).join(" ")} */ const m = 1;${"m.x();".repeat(3000)}`);
+    expect(descendantsOfKind(sourceFile, SyntaxKind.Identifier)).toHaveLength(3000 + 1 + 3000 * 2);
+  });
 });

@@ -1023,7 +1023,7 @@ export class ReviewGateAnalyzer {
     const declaringPath = comparison.movedTo ? this.toAbsolute(comparison.movedTo) : absolutePath;
     const contractImpact = this.isVuePropsSymbol(comparison.symbolName)
       ? await this.getVuePropsImpact(absolutePath)
-      : await this.getTypeImpact(declaringPath, comparison.symbolName, effectiveMaxDepth, fileEvidence.functions, ref);
+      : await this.getTypeImpactOrPartial(declaringPath, comparison.symbolName, effectiveMaxDepth, fileEvidence, ref);
     const calls = await this.keepCallsThatBreak(directCallersOnly(contractImpact, errorBreakingChanges), comparison.symbolName, errorBreakingChanges, ref);
     // A parent passes Vue props as template attributes (kebab-case, no type name): not matched by text.
     const impact = this.isVuePropsSymbol(comparison.symbolName)
@@ -1423,6 +1423,17 @@ export class ReviewGateAnalyzer {
    * the dependent index links it to the factory only. Without this, such a consumer
    * is invisible: the gate reported no consumer at all, even one updated in the diff.
    */
+  /** A consumer the analysis refuses (nested too deep) is a partial impact with a limitation, never an aborted review. */
+  private async getTypeImpactOrPartial(filePath: string, symbolName: string, maxDepth: number, fileEvidence: FileEvidence, ref: ReviewRef): Promise<SymbolImpact> {
+    try {
+      return await this.getTypeImpact(filePath, symbolName, maxDepth, fileEvidence.functions, ref);
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      addLimitation(fileEvidence.limitations, `${this.toWorkspaceRelative(filePath)}: consumers of '${shown(symbolName)}' not listed (${limitationReason(error)}); use find_referencing_files`);
+      return { ...EMPTY_IMPACT, partial: true };
+    }
+  }
+
   private async getTypeImpact(
     filePath: string,
     symbolName: string,

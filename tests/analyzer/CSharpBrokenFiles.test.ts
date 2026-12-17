@@ -171,6 +171,12 @@ describe("skipped files report", () => {
     expect(manager.getSkippedFiles()).toEqual([]);
   });
 
+  it("skipReason names a limit error about nesting 'nested too deep', any other limit 'limit exceeded'", () => {
+    const limit = (message: string) => new SpiderError(message, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+    expect(skipReason(limit("TypeScript source nested too deep (more than 256 levels of brackets)"), __filename)).toBe("nested too deep");
+    expect(skipReason(limit("C# analysis limit exceeded: members"), __filename)).toBe("limit exceeded");
+  });
+
   it("skipReason keeps a dangling symlink listed: only a path with no entry at all is missing", (ctx) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-dangling-"));
     try {
