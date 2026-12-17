@@ -35,6 +35,33 @@
       "coreHead": "this.m(",
       "coreTail": ")",
       "close": ")"
+    },
+    {
+      "name": "homonym-attr",
+      "kind": "files",
+      "command": "call-graph",
+      "entry": "B",
+      "n": 1000,
+      "unit": "namespace N{i} { class B { } }\n",
+      "peer": "[B] class D{i} : B { }\n"
+    },
+    {
+      "name": "qualified-homonyms",
+      "kind": "files",
+      "command": "call-graph",
+      "entry": "F0",
+      "n": 1000,
+      "unit": "namespace N{i} { class T { public static void F{i}() { } } }\n",
+      "peer": "class C{i} { void M() { T.F{i}(); } }\n"
+    },
+    {
+      "name": "qualified-fanout",
+      "kind": "files",
+      "command": "call-graph",
+      "entry": "Create",
+      "n": 1000,
+      "unit": "class T{i} { public static void Create() { } }\n",
+      "peer": "class C{i} { void M() { T{i}.Create(); } }\n"
     }
   ]
 }

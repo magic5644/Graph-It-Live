@@ -27,7 +27,8 @@ import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import { resolveCsharpAttributeIdentitiesInDb, type ResolveStats } from "./csharpAttributeResolve";
 import { markAllDirty, markFileDirty, markNamesDirty, readResolveState } from "./csharpResolveState";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
-import { type FileDeclaration, ownedMethod, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember } from "./qualifiedCalls";
+import { nearestCandidatePicker } from "./nearestCandidate";
+import { type FileDeclaration, ownedMethod, parseQualifiedTarget, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember, type QualifiedType } from "./qualifiedCalls";
 
 const log = getLogger("CallGraphIndexer");
 
@@ -844,9 +845,8 @@ export class CallGraphIndexer {
 
     // Fetch all candidate target nodes that could satisfy any stub.
     // Include lang so we can restrict resolution to same-language candidates only.
-    // ORDER BY id keeps the candidate order stable: without it SQLite is free to
-    // return rows in any order, and pickBestCandidate's first-wins tie handling
-    // would resolve the same workspace differently from one run to the next.
+    // ORDER BY id keeps the candidate order stable from one run to the next; the
+    // picker breaks ties by id, so the same workspace always resolves the same way.
     const candidateRows = db.exec(`
       SELECT name, id, path, is_exported, lang, type
       FROM nodes
@@ -875,15 +875,25 @@ export class CallGraphIndexer {
 
     // Apply best-match updates: for each stub, pick the same-language candidate
     // whose file shares the most leading path segments with the caller's file.
+    // One picker per candidate list (and GraphQL namespace), built once: many stubs share a name.
+    const pickers = new Map<string, ((sourcePath: string) => NodeCandidate) | null>();
+    const pickerOf = (lang: string, name: string, relation: string) => {
+      const calls = lang === "graphql" && relation === "CALLS";
+      const key = `${lang}\0${name}\0${calls}`;
+      if (!pickers.has(key)) {
+        const candidates = candidateMap.get(`${lang}\0${name}`)?.filter((c) => inGraphQLNamespace(lang, relation, c.type)) ?? [];
+        pickers.set(key, candidates.length === 0 ? null : nearestCandidatePicker(candidates));
+      }
+      return pickers.get(key);
+    };
     const updateStmt = db.prepare("UPDATE OR IGNORE edges SET target_id = ? WHERE rowid = ?");
     let resolved = 0;
     if (stubRows[0]) {
       for (const row of stubRows[0].values as [number, string, string, string, string][]) {
         const [rowid, sourcePath, sourceLang, symName, relation] = row;
-        const candidates = candidateMap.get(`${sourceLang}\0${symName}`)
-          ?.filter((c) => inGraphQLNamespace(sourceLang, relation, c.type));
-        if (!candidates || candidates.length === 0) { continue; }
-        const best = pickBestCandidate(sourcePath, candidates);
+        const pick = pickerOf(sourceLang, symName, relation);
+        if (!pick) { continue; }
+        const best = pick(sourcePath);
         updateStmt.run([best.id, rowid]);
         resolved++;
       }
@@ -979,58 +989,57 @@ export class CallGraphIndexer {
       WHERE e.target_id LIKE '${QUALIFIED_PREFIX}%'
     `)[0]?.values as [number, string, string, string][] | undefined;
     if (!rows) return { before: 0, resolved: 0, deleted: 0 };
-    const memberStmt = db.prepare(
-      "SELECT id, path, folder, start_line, end_line, is_exported, owner FROM nodes WHERE name = ? AND lang = ? AND type IN ('function','method','variable') ORDER BY id",
-    );
-    const typeStmt = db.prepare(
-      "SELECT path, start_line, end_line, owner FROM nodes WHERE name = ? AND lang = ? AND type IN ('class','interface','type')",
-    );
-    const update = db.prepare("UPDATE OR IGNORE edges SET target_id = ? WHERE rowid = ?");
-    // `nodes.name` is not indexed: read each (statement, name, language) once.
-    const reads = new Map<string, Array<Array<string | number>>>();
-    const all = (stmt: ReturnType<typeof db.prepare>, name: string, lang: string) => {
-      const key = `${name}\0${lang}\0${stmt === memberStmt}`;
-      let found = reads.get(key);
-      if (!found) {
-        found = [];
-        stmt.bind([name, lang]);
-        while (stmt.step()) found.push(stmt.get() as Array<string | number>);
-        stmt.reset();
-        reads.set(key, found);
+    // The (language, name) pairs the distinct targets need, so each row kind is read in one pass.
+    const neededMembers = new Set<string>();
+    const neededTypes = new Set<string>();
+    for (const [lang, target] of new Map(rows.map(([, target, , lang]) => [`${lang}\0${target}`, [lang, target]])).values()) {
+      const { mode, key, name } = parseQualifiedTarget(target);
+      neededMembers.add(`${lang}\0${name}`);
+      if (mode === "type") neededTypes.add(`${lang}\0${key}`);
+    }
+    // `nodes.name` is not indexed: one scan per name would be quadratic, so each kind is one ordered pass kept to the needed names.
+    const readNeeded = <T>(types: string, columns: string, needed: Set<string>, build: (row: Array<string | number>) => T) => {
+      const found = new Map<string, T[]>();
+      if (needed.size === 0) return found;
+      const stmt = db.prepare(`SELECT lang || char(0) || name, ${columns} FROM nodes WHERE type IN (${types}) ORDER BY id`);
+      try {
+        while (stmt.step()) {
+          const [key, ...row] = stmt.get() as Array<string | number>;
+          if (!needed.has(String(key))) continue;
+          const list = found.get(String(key));
+          if (list) list.push(build(row));
+          else found.set(String(key), [build(row)]);
+        }
+      } finally {
+        stmt.free();
       }
       return found;
     };
-    // Every declared type name, read at once: a stub on a type the workspace lacks (`String`, `List`) needs no scan.
-    const typeNames = new Set((db.exec("SELECT DISTINCT name || char(0) || lang FROM nodes WHERE type IN ('class','interface','type')")[0]?.values ?? [])
-      .map(([key]) => String(key)));
-    // Many calls share one stub (`Util.add` from every caller): look each up once.
-    const known = new Map<string, QualifiedMember[]>();
-    const candidatesOf = (target: string, lang: string) => {
+    const memberRows = readNeeded("'function','method','variable'", "id, path, folder, start_line, end_line, is_exported, owner", neededMembers,
+      ([id, file, folder, startLine, endLine, isExported, owner]): QualifiedMember =>
+        ({ id: String(id), path: String(file), folder: String(folder), startLine: Number(startLine), endLine: Number(endLine), isExported: Number(isExported), owner: String(owner) }));
+    const typeRows = readNeeded("'class','interface','type'", "path, start_line, end_line, owner", neededTypes,
+      ([file, startLine, endLine, owner]): QualifiedType => ({ path: String(file), startLine: Number(startLine), endLine: Number(endLine), owner: String(owner) }));
+    const update = db.prepare("UPDATE OR IGNORE edges SET target_id = ? WHERE rowid = ?");
+    // Many calls share one stub (`Util.add` from every caller): look each up, and build its picker, once.
+    const known = new Map<string, ((sourcePath: string) => QualifiedMember) | null>();
+    const pickerOf = (target: string, lang: string) => {
       const key = `${lang}\0${target}`;
-      let found = known.get(key);
-      if (!found) {
-        found = qualifiedCandidates(
-          target,
-          (name) => all(memberStmt, name, lang).map(([id, path, folder, startLine, endLine, isExported, owner]) =>
-            ({ id: String(id), path: String(path), folder: String(folder), startLine: Number(startLine), endLine: Number(endLine), isExported: Number(isExported), owner: String(owner) })),
-          (name) => (typeNames.has(`${name}\0${lang}`) ? all(typeStmt, name, lang) : []).map(([path, startLine, endLine, owner]) =>
-            ({ path: String(path), startLine: Number(startLine), endLine: Number(endLine), owner: String(owner) })),
-        );
-        known.set(key, found);
+      if (!known.has(key)) {
+        const candidates = qualifiedCandidates(target, (name) => memberRows.get(`${lang}\0${name}`) ?? [], (name) => typeRows.get(`${lang}\0${name}`) ?? []);
+        known.set(key, candidates.length === 0 ? null : nearestCandidatePicker(candidates));
       }
-      return found;
+      return known.get(key);
     };
     let resolved = 0;
     try {
       for (const [rowid, target, sourcePath, lang] of rows) {
-        const candidates = candidatesOf(target, lang);
-        if (candidates.length === 0) continue;
-        update.run([pickBestCandidate(sourcePath, candidates).id, rowid]);
+        const pick = pickerOf(target, lang);
+        if (!pick) continue;
+        update.run([pick(sourcePath).id, rowid]);
         resolved += db.getRowsModified();
       }
     } finally {
-      memberStmt.free();
-      typeStmt.free();
       update.free();
     }
     db.run(`DELETE FROM edges WHERE target_id LIKE '${QUALIFIED_PREFIX}%'`);
@@ -1360,51 +1369,4 @@ type NodeCandidate = { id: string; path: string; isExported: number; type: strin
 export function inGraphQLNamespace(sourceLang: string, relation: string, candidateType: string): boolean {
   if (sourceLang !== "graphql") return true;
   return (relation === "CALLS") === (candidateType === "function");
-}
-
-/**
- * Count the number of leading directory segments two file paths share.
- * Directories are compared case-sensitively (paths are already normalised).
- * Example: sharedPathSegments('/a/b/c.ts', '/a/b/d.ts') → 2
- */
-function sharedPathSegments(pathA: string, pathB: string): number {
-  const dirA = pathA.split("/").slice(0, -1);
-  const dirB = pathB.split("/").slice(0, -1);
-  const len = Math.min(dirA.length, dirB.length);
-  let count = 0;
-  for (let i = 0; i < len; i++) {
-    if (dirA[i] === dirB[i]) { count++; } else { break; }
-  }
-  return count;
-}
-
-/**
- * From a list of candidate nodes, return the one whose path best matches
- * the caller's source path. Tie-breaking: exported > lowest node id.
- *
- * The final tie-break used to be `indexed_at`, which is a wall-clock stamp taken
- * once per indexed file. Which files land in the same millisecond varies between
- * runs, so the same unchanged workspace resolved homonymous symbols differently
- * from one indexing run to the next — enough to change the graph-context index
- * revision and invalidate pagination cursors across CLI processes.
- *
- * Recency carried no signal about which homonym is the real target anyway: it is
- * an arbitrary choice either way, so the id is used instead because it is stable.
- */
-function pickBestCandidate<T extends Omit<NodeCandidate, "type">>(sourcePath: string, candidates: T[]): T {
-  let best = candidates[0];
-  let bestSim = sharedPathSegments(sourcePath, best.path);
-  for (let i = 1; i < candidates.length; i++) {
-    const c = candidates[i];
-    const sim = sharedPathSegments(sourcePath, c.path);
-    const betterSim = sim > bestSim;
-    const sameSim = sim === bestSim;
-    const betterExport = sameSim && c.isExported > best.isExported;
-    const lowerId = sameSim && c.isExported === best.isExported && c.id < best.id;
-    if (betterSim || betterExport || lowerId) {
-      best = c;
-      bestSim = sim;
-    }
-  }
-  return best;
 }

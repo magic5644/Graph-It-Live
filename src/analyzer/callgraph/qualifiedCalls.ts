@@ -495,26 +495,144 @@ function rustModuleName(filePath: string): string {
   return stem === "mod" ? path.posix.basename(path.posix.dirname(filePath)) : stem;
 }
 
-/** Members a `@@qualified:` stub can reach: those declared by its container; empty when none does. */
+/** The parts of a `@@qualified:` target: lookup mode, container key, member name and C# enclosing scopes. */
+export function parseQualifiedTarget(target: string): { mode: Mode; key: string; name: string; owners?: string[] } {
+  const [mode, key, name, owners] = JSON.parse(target.slice(QUALIFIED_PREFIX.length)) as [Mode, string, string, string[]?];
+  return { mode, key, name, owners };
+}
+
+/** Declared types of one file, sorted by start line: a prefix maximum of their ends, and their merged line spans. */
+interface FileSpans { starts: number[]; prefixMaxEnd: number[]; merged: Array<[number, number]> }
+interface SpanIndex { files: Map<string, FileSpans>; count: number }
+interface TypeIndex { all: SpanIndex; byOwner: Map<string, SpanIndex> }
+interface MemberGroups { byFolder?: Map<string, QualifiedMember[]>; byModule?: Map<string, QualifiedMember[]>; byPath?: Map<string, number[]> }
+
+// Built once per list: the index reads each (language, name) list once and passes the same array to every stub.
+const memberGroups = new WeakMap<readonly QualifiedMember[], MemberGroups>();
+const typeIndexes = new WeakMap<readonly QualifiedType[], TypeIndex>();
+
+function groupsOf(members: readonly QualifiedMember[]): MemberGroups {
+  let groups = memberGroups.get(members);
+  if (!groups) {
+    groups = {};
+    memberGroups.set(members, groups);
+  }
+  return groups;
+}
+
+function groupBy<T>(items: readonly T[], keysOf: (item: T) => Iterable<string>): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    for (const key of keysOf(item)) {
+      const group = groups.get(key);
+      if (group) group.push(item);
+      else groups.set(key, [item]);
+    }
+  }
+  return groups;
+}
+
+function spanIndex(types: readonly QualifiedType[]): SpanIndex {
+  const files = new Map<string, FileSpans>();
+  for (const [file, group] of groupBy(types, type => [type.path])) {
+    const sorted = [...group].sort((a, b) => a.startLine - b.startLine);
+    const prefixMaxEnd: number[] = [];
+    const merged: Array<[number, number]> = [];
+    for (const type of sorted) {
+      prefixMaxEnd.push(Math.max(prefixMaxEnd.at(-1) ?? -Infinity, type.endLine));
+      const last = merged.at(-1);
+      if (last && type.startLine <= last[1]) last[1] = Math.max(last[1], type.endLine);
+      else merged.push([type.startLine, type.endLine]);
+    }
+    files.set(file, { starts: sorted.map(type => type.startLine), prefixMaxEnd, merged });
+  }
+  return { files, count: types.length };
+}
+
+function typeIndexOf(types: readonly QualifiedType[]): TypeIndex {
+  let index = typeIndexes.get(types);
+  if (!index) {
+    const byOwner = new Map([...groupBy(types, type => [type.owner])].map(([owner, group]) => [owner, spanIndex(group)]));
+    index = { all: spanIndex(types), byOwner };
+    typeIndexes.set(types, index);
+  }
+  return index;
+}
+
+/** First index whose value is at least `value` (`at` gives the sorted values). */
+function lowerBound(length: number, value: number, at: (index: number) => number): number {
+  let low = 0;
+  let high = length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (at(mid) < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** Whether one type of the file starts at or before the member and ends at or after it. */
+function inSpans(spans: FileSpans, member: QualifiedMember): boolean {
+  const last = lowerBound(spans.starts.length, member.startLine + 1, index => spans.starts[index]) - 1;
+  return last >= 0 && spans.prefixMaxEnd[last] >= member.endLine;
+}
+
+/**
+ * Candidates a declaring type contains, in their order, walking the smaller side: each candidate against its file's
+ * spans, or each merged span against the candidates of its file sorted by start line.
+ */
+function declaredIn(index: SpanIndex, candidates: readonly QualifiedMember[]): QualifiedMember[] {
+  if (candidates.length <= index.count) return candidates.filter(member => {
+    const spans = index.files.get(member.path);
+    return spans !== undefined && inSpans(spans, member);
+  });
+  const groups = groupsOf(candidates);
+  groups.byPath ??= new Map([...groupBy(candidates.map((_, i) => i), i => [candidates[i].path])]
+    .map(([file, positions]) => [file, positions.toSorted((a, b) => candidates[a].startLine - candidates[b].startLine || a - b)]));
+  const kept: number[] = [];
+  for (const [file, spans] of index.files) {
+    const positions = groups.byPath.get(file) ?? [];
+    for (const [start, end] of spans.merged) {
+      for (let i = lowerBound(positions.length, start, at => candidates[positions[at]].startLine); i < positions.length && candidates[positions[i]].startLine <= end; i++) {
+        if (inSpans(spans, candidates[positions[i]])) kept.push(positions[i]);
+      }
+    }
+  }
+  return kept.toSorted((a, b) => a - b).map(i => candidates[i]);
+}
+
+/**
+ * Members a `@@qualified:` stub can reach: those declared by its container; empty when none does.
+ * `members` and `types` should return the same array for the same name: their groupings are built once per array.
+ */
 export function qualifiedCandidates(
   target: string,
-  members: (name: string) => QualifiedMember[],
-  types: (name: string) => QualifiedType[],
+  members: (name: string) => readonly QualifiedMember[],
+  types: (name: string) => readonly QualifiedType[],
 ): QualifiedMember[] {
-  const [mode, key, name, owners] = JSON.parse(target.slice(QUALIFIED_PREFIX.length)) as [Mode, string, string, string[]?];
+  const { mode, key, name, owners } = parseQualifiedTarget(target);
   // A Go method belongs to its receiver type: a package call (no owner) reaches a function only.
-  if (mode === "folder") return members(name).filter(member => member.folder === key && member.owner === (owners?.[0] ?? ""));
+  if (mode === "folder") {
+    const all = members(name);
+    const groups = groupsOf(all);
+    groups.byFolder ??= groupBy(all, member => [`${member.folder}\0${member.owner}`]);
+    return groups.byFolder.get(`${key}\0${owners?.[0] ?? ""}`) ?? [];
+  }
   // A Rust method belongs to the type of its `impl` block, wherever that block is; a function, to its file's module.
-  if (mode === "module") return members(name).filter(member => member.owner ? member.owner.split(",").includes(key) : rustModuleName(member.path) === key);
+  if (mode === "module") {
+    const all = members(name);
+    const groups = groupsOf(all);
+    groups.byModule ??= groupBy(all, member => new Set(member.owner ? member.owner.split(",") : [rustModuleName(member.path)]));
+    return groups.byModule.get(key) ?? [];
+  }
   // A type the workspace does not declare (`String`, `List`) has no member: its members are not read.
   const named = types(key);
   if (named.length === 0) return [];
-  const candidates = members(name);
+  const index = typeIndexOf(named);
   // C# binds the qualifier in the innermost scope that declares it, never in an outer one too.
-  const owner = owners?.find(scope => named.some(type => type.owner === scope));
-  const declaring = owners ? named.filter(type => type.owner === owner) : named;
-  return candidates.filter(member => declaring.some(type => type.path === member.path &&
-    type.startLine <= member.startLine && member.endLine <= type.endLine));
+  const owner = owners?.find(scope => index.byOwner.has(scope));
+  const declaring = owners ? owner !== undefined && index.byOwner.get(owner) : index.all;
+  return declaring ? declaredIn(declaring, members(name)) : [];
 }
 
 /** A class, function or method of one file, as the index records it. */

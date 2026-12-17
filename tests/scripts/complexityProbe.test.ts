@@ -21,6 +21,7 @@ import {
   pairNets,
   parseArgs,
   parseTemplate,
+  renderFiles,
   renderShape,
   runProbe,
   sumCoverage,
@@ -136,6 +137,24 @@ describe('renderShape', () => {
 
   it('leaves other braces and $ untouched', () => {
     expect(renderShape(parse({ unit: '{x}${a}{i}' }), 2)).toBe('{x}${a}0{x}${a}1');
+  });
+  it('files: N unit files and N peer files named after the template extension, {i} in both', () => {
+    const files = parse({ kind: 'files', unit: 'u{i};', peer: 'p{i};' });
+    expect(files).toMatchObject({ head: '', tail: '' });
+    expect(renderFiles(files, 2, 'A.cs')).toEqual([['u0.cs', 'u0;'], ['p0.cs', 'p0;'], ['u1.cs', 'u1;'], ['p1.cs', 'p1;']]);
+    expect(renderShape(files, 2)).toBe('u0;p0;u1;p1;');
+  });
+
+  it('files: a peer is required, head and tail are not', () => {
+    expect(errorOf(() => parse({ kind: 'files', head: undefined, tail: undefined, unit: 'u' })).message).toMatch(/peer is required/);
+    expect(errorOf(() => parse({ kind: 'other' })).message).toMatch(/kind must be "repeat", "nest" or "files"/);
+  });
+
+  it('files: R3 judges the largest single file, so many small files stay under the analyzer cap', () => {
+    const files = { ...parse({ kind: 'files', unit: 'u{i}', peer: 'p' }), language: 'go' };
+    expect(() => checkInputSize(files, 8000)).not.toThrow();
+    const big = { ...parse({ kind: 'files', unit: 'u', peer: 'p' }), peer: 'x'.repeat(950 * 1024), language: 'go' };
+    expect(errorOf(() => checkInputSize(big, 100)).message).toMatch(/R3/);
   });
 });
 
@@ -351,6 +370,13 @@ describe('measureRun', () => {
     writeFileSync(cli, FIXTURE);
   });
 
+  it('writes every file of a files request into the workspace (real child)', async () => {
+    await withMode('ok', () => measureRun(request({ file: 'u0.go', text: 'ignored', files: [['u0.go', 'package u\n'], ['p0.go', 'package p\n']] })));
+    const ws = path.join(dir, 'ws-1');
+    expect(readFileSync(path.join(ws, 'u0.go'), 'utf8')).toBe('package u\n');
+    expect(readFileSync(path.join(ws, 'p0.go'), 'utf8')).toBe('package p\n');
+  }, 60_000);
+
   it('spawns without a shell, the argv of scan and call-graph, NODE_V8_COVERAGE set, returns counts and a positive CPU (real child)', async () => {
     const scan = (await withMode('ok', () => measureRun(request()))) as { counts: Record<string, number>; cpuMs: number };
     const seen = JSON.parse(readFileSync(out, 'utf8'));
@@ -466,6 +492,19 @@ describe('runProbe', () => {
   const useTemplate = (shapes: unknown[] = [shape({ unit: 'abc', n: 200 })], name = 'go') => writeFileSync(path.join(templates, `${name}.json`), GO(shapes));
   const linear = async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: 0 });
   const options = (over: Record<string, unknown> = {}) => ({ cli: 'cli.js', maxRatio: 2.2, templatesDir: templates, measure: linear, ...over });
+
+  it('a files shape passes its files, and its first unit file as the query file, to the measure', async () => {
+    useTemplate([shape({ kind: 'files', unit: 'unit{i}', peer: 'peer{i}', n: 100, command: 'call-graph', entry: 'run' })]);
+    const seen: Array<{ file: string; files: Array<[string, string]> }> = [];
+    const report = await runProbe(options({ measure: async (req: { text: string; file: string; files: Array<[string, string]> }) => {
+      seen.push({ file: req.file, files: req.files });
+      return linear(req);
+    } }));
+    expect(report.ok).toBe(true);
+    expect(seen.map(({ files }) => files.length)).toEqual([2, 200, 400]);
+    expect(seen[1].file).toBe('u0.go');
+    expect(seen[1].files[3]).toEqual(['p1.go', 'peer1']);
+  });
 
   it('a linear stub passes with ok true and one result per shape', async () => {
     useTemplate();
@@ -677,16 +716,16 @@ describe('templates', () => {
   const files = readdirSync(TEMPLATES).filter((name) => name.endsWith('.json')).sort();
   const loaded = files.map((name) => loadTemplate(path.join(TEMPLATES, name)));
 
-  it('ships the six languages, 19 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
+  it('ships the six languages, 23 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
     expect(loaded.map((t) => t.language)).toEqual(['csharp', 'go', 'java', 'python', 'rust', 'typescript']);
-    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(19);
+    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(23);
     for (const t of loaded) {
       for (const s of t.shapes) {
         expect(() => checkInputSize({ ...s, language: t.language }), `${t.language}/${s.name}`).not.toThrow();
         if (s.kind === 'nest') expect(2 * s.n).toBeLessThanOrEqual(784);
       }
     }
-    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain']);
+    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain', 'homonym-bare']);
   });
 
   it('keeps the shipped names fixed and file names path-free', () => {
