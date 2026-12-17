@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SpiderError, SpiderErrorCode } from "../../src/analyzer/types";
 import { ArchitectureReviewError, treeAnalyzer } from "../../src/analyzer/architecture/architectureReview";
 import type { ArchitectureStructureDiff } from "../../src/shared/architecture-model";
 import { addedFileCycles } from "../../src/analyzer/BranchWatchAnalyzer";
@@ -526,7 +527,7 @@ describe("ReviewGateAnalyzer", { timeout: GIT_TEST_TIMEOUT }, () => {
 
     expect(result.isPartial).toBe(true);
     expect(result.limitations).toEqual(expect.arrayContaining([
-      "Signature evidence unavailable for src/api.ts: parser failure.",
+      "Signature evidence unavailable for src/api.ts: internal error (Error).",
     ]));
   });
 });
@@ -2543,8 +2544,8 @@ describe("ReviewGateAnalyzer - unreadable changed files (#546)", { timeout: GIT_
       };
       vi.spyOn(reads, "assertCommit").mockResolvedValue();
       vi.spyOn(reads, "getChangedFiles").mockResolvedValue(["odd.ts"]);
-      vi.spyOn(reads, "gitShow").mockImplementation(() => failedRef === "base" ? Promise.reject(new Error("File is binary.")) : pending);
-      vi.spyOn(reads, "readHeadContent").mockImplementation(() => failedRef === "head" ? Promise.reject(new Error("File is binary.")) : pending);
+      vi.spyOn(reads, "gitShow").mockImplementation(() => failedRef === "base" ? Promise.reject(new SpiderError("File is binary.", SpiderErrorCode.PARSE_ERROR)) : pending);
+      vi.spyOn(reads, "readHeadContent").mockImplementation(() => failedRef === "head" ? Promise.reject(new SpiderError("File is binary.", SpiderErrorCode.PARSE_ERROR)) : pending);
       const review = analyzer.analyze({ baseRef: "main", fileCycles: false }).then((result) => {
         events.push("review returned");
         return result;
@@ -2644,7 +2645,7 @@ describe("ReviewGateAnalyzer architecture rules", { timeout: GIT_TEST_TIMEOUT },
     await expect(new ReviewGateAnalyzer(workspace, provider(invalid)).analyze({ baseRef: "main" })).rejects.toThrow("HEAD: graphit.architecture.json: $: not valid JSON");
     const other = vi.fn().mockRejectedValue(new Error("boom"));
     const result = await new ReviewGateAnalyzer(workspace, provider(other)).analyze({ baseRef: "main" });
-    expect(result.limitations).toContain("Architecture rules unavailable: boom");
+    expect(result.limitations).toContain("Architecture rules unavailable: internal error (Error)");
     expect(result).not.toHaveProperty("structure");
   });
 
@@ -2681,7 +2682,7 @@ describe("ReviewGateAnalyzer architecture rules", { timeout: GIT_TEST_TIMEOUT },
     const reviewArchitecture = vi.fn().mockRejectedValue(new Error("main: broken"));
     const result = await new ReviewGateAnalyzer(workspace, provider(reviewArchitecture)).analyze({ baseRef: "HEAD" });
     expect(reviewArchitecture).toHaveBeenCalledWith(["graphit.architecture.json"], "HEAD", "HEAD");
-    expect(result.limitations).toContain("Architecture rules unavailable: main: broken");
+    expect(result.limitations).toContain("Architecture rules unavailable: internal error (Error)");
     expect(result.isPartial).toBe(true);
   });
 });

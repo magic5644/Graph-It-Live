@@ -11,7 +11,7 @@ import { ArchitectureReviewError, renderArchitectureMarkdown, type ArchitectureR
 import { renderStructureMarkdown } from "./architecture/architectureStructure";
 import type { ArchitectureStructureDiff } from "../shared/architecture-model";
 import { isCSharpFile, SignatureAnalyzer, type BreakingChange, type ReexportedModule, type SignatureComparisonResult, type SignatureInfo } from "./SignatureAnalyzer";
-import { SpiderError, type SymbolDependency, type SymbolInfo } from "./types";
+import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } from "./types";
 import { initCSharpSignatures, INIT_FAILED } from "./languages/csharpSignatureParser";
 import { csharpDeclaredNames, csharpGraphParts, fileNoteKind, type CSharpApi } from "./utils/csharpSignatures";
 import {
@@ -22,6 +22,7 @@ import { compareVueContracts, readVueContract } from "./sfc/vueContract";
 import { PathResolver } from "./utils/PathResolver";
 import { maskNonCode } from "./utils/maskNonCode";
 import { findRemovedNameImporters } from "./utils/removedNameImporters";
+import { visibleText } from "./utils/skippedFiles";
 import { checkText, isMissingFile, MAX_TEXT_FILE_BYTES, readWorkspaceText } from "./utils/workspaceText";
 
 const execFileAsync = promisify(execFile);
@@ -275,6 +276,8 @@ interface MoveIndex {
   /** Exhaustive consumers per type and consumer set, and each consumer's masked code. */
   exhaustive: Map<string, Promise<string[]>>;
   code: Map<string, Promise<string | null>>;
+  /** Open-paren index to argument count, per consumer file; one linear pass per file for the whole review. */
+  parens: Map<string, Map<number, number>>;
   /** What the review learned about its C# files; reported once at the end. */
   csharp: CSharpReviewState;
   /** The C# comparison of each changed `.cs` file, made before the per-file analysis. */
@@ -358,7 +361,7 @@ export class ReviewGateAnalyzer {
     let targets: ReturnType<MoveIndex["targets"]> | undefined;
     const moves: MoveIndex = {
       sources, targets: () => (targets ??= this.collectMoveTargets(sources)), stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
-      walks: new Map(), exhaustive: new Map(), code: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
+      walks: new Map(), exhaustive: new Map(), code: new Map(), parens: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
     };
     await this.prepareCSharp(changedFiles, moves, headRef, limitations);
     // Each file gets its own limitations, merged in file order, so the report matches a sequential run.
@@ -448,7 +451,7 @@ export class ReviewGateAnalyzer {
       return await this.dependents.reviewArchitecture(changedFiles, baseRef, headRef);
     } catch (error) {
       if (error instanceof ArchitectureReviewError) return { limitations: [], fatal: error };
-      return { limitations: [`Architecture rules unavailable: ${error instanceof Error ? error.message : String(error)}`] };
+      return { limitations: [`Architecture rules unavailable: ${limitationReason(error)}`] };
     }
   }
 
@@ -484,7 +487,7 @@ export class ReviewGateAnalyzer {
         return { relativePath, absolutePath, oldContent: oldContent.value, newContent: newContent.value };
       } catch (error) {
         // An unreadable file is neither added nor deleted: the review goes on with the others, marked partial.
-        return { relativePath, absolutePath, oldContent: null, newContent: null, unreadable: error instanceof Error ? error.message : String(error) };
+        return { relativePath, absolutePath, oldContent: null, newContent: null, unreadable: limitationReason(error) };
       }
     });
     return new Map(loaded.map((source) => [source.relativePath, source]));
@@ -593,7 +596,7 @@ export class ReviewGateAnalyzer {
       const comparisons = nameCSharpSymbols(results, apis, relativePath, removed, limitations);
       return { comparisons, limitations, declared: csharpDeclaredNames(apis.now, true) };
     } catch (error) {
-      limitations.push(`Signature evidence unavailable for ${relativePath}: ${error instanceof Error ? error.message : "unknown parser error"}.`);
+      limitations.push(`Signature evidence unavailable for ${relativePath}: ${limitationReason(error)}.`);
       return { comparisons: [], limitations };
     }
   }
@@ -775,7 +778,7 @@ export class ReviewGateAnalyzer {
         removals.has(result) && !headExports.has(exportedNameOf(result.symbolName)) ? this.resolveMove(result, scope) : Promise.resolve(result)));
       return scope.deleted ? await this.withDeletedImporters(resolved, scope) : resolved;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "unknown parser error";
+      const detail = limitationReason(error);
       limitations.push(`Signature evidence unavailable for ${relativePath}: ${detail}.`);
       return [];
     }
@@ -1354,7 +1357,7 @@ export class ReviewGateAnalyzer {
   private resolveWorkspacePath(relativePath: string): string {
     const resolved = normalizePath(path.resolve(this.workspaceRoot, relativePath));
     if (resolved !== this.normalizedRoot && !resolved.startsWith(`${this.normalizedRoot}/`)) {
-      throw new Error(`Changed path resolves outside workspace: ${relativePath}`);
+      throw new SpiderError(`Changed path resolves outside workspace: ${relativePath}`, SpiderErrorCode.PERMISSION_DENIED);
     }
     return resolved;
   }
@@ -1366,7 +1369,7 @@ export class ReviewGateAnalyzer {
       ({ stdout } = await this.runGit(["show", `${ref}:${relativePath}`], MAX_TEXT_FILE_BYTES));
     } catch (error) {
       // Output past maxBuffer means the file exists: reading it as absent made a large file look added or deleted.
-      if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("File exceeds the 2 MiB size limit.", { cause: error });
+      if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new SpiderError("File exceeds the 2 MiB size limit.", SpiderErrorCode.FILE_TOO_LARGE, { cause: error as Error });
       return null;
     }
     return checkText(stdout);
@@ -1507,8 +1510,15 @@ export class ReviewGateAnalyzer {
     const minArgs = argumentsThatBreak(changes);
     if (minArgs === undefined || impact.count === 0) return impact;
     const calls = new RegExp(callPattern(symbolName), "g");
-    const narrowed = await this.keepConsumerFiles(impact, ref, (content) =>
-      [...content.matchAll(calls)].some((call) => countArguments(content, call.index + call[0].length) >= minArgs));
+    const narrowed = await this.keepConsumerFiles(impact, ref, (content, file) => {
+      let counts = ref.moves.parens.get(file);
+      if (!counts) ref.moves.parens.set(file, (counts = argumentCounts(content)));
+      // Lazy: stops at the first breaking call.
+      for (const call of content.matchAll(calls)) {
+        if ((counts.get(call.index + call[0].length - 1) ?? Infinity) >= minArgs) return true;
+      }
+      return false;
+    });
     // No call passes the removed argument, so nothing breaks.
     return narrowed.consumerFiles.length === 0 && narrowed.testDependents.length === 0 ? EMPTY_IMPACT : narrowed;
   }
@@ -2446,11 +2456,11 @@ function isConstructor(symbolName: string): boolean {
  * ponytail: textual, so an aliased import or a call through a variable is missed;
  * use the call graph's call sites if that ever matters.
  */
-function callPattern(symbolName: string): string {
+export function callPattern(symbolName: string): string {
   const callee = isConstructor(symbolName)
     ? String.raw`(?:\bnew\s+${escapeRegExp(symbolName.slice(0, symbolName.lastIndexOf(".")))}|\bsuper)`
     : String.raw`(?:^|[^\w$])${escapeRegExp(memberName(symbolName))}`;
-  return String.raw`${callee}\s*(?:<[^()]*>)?\s*\(`;
+  return String.raw`${callee}\s*(?:<[^()]{0,512}>\s*)?\(`;
 }
 
 /** Fewest arguments a breaking call passes, or undefined when some change breaks every call. */
@@ -2480,32 +2490,48 @@ function skipLiteral(text: string, index: number): number {
 }
 
 /**
- * Number of arguments of the call whose `(` ends just before `start`. A spread or
- * an unclosed call counts as Infinity: when unsure, the call is kept.
+ * Argument count of every `(` of the text, by the index of the `(`, in one linear pass. Any closing bracket pops the
+ * innermost open one (untyped), so a mismatch only moves counts towards Infinity. A spread counts as Infinity; a `(`
+ * left out (inside a string or comment from the start, or never closed) is read as Infinity: the call is kept.
  */
-function countArguments(text: string, start: number): number {
-  let depth = 0;
-  let commas = 0;
-  let empty = true;
-  let index = start;
+export function argumentCounts(text: string): Map<number, number> {
+  const counts = new Map<number, number>();
+  const stack: Array<{ open: number; paren: boolean; commas: number; empty: boolean; spread: boolean }> = [];
+  let index = 0;
   while (index < text.length) {
+    const top = stack.at(-1);
     const skipped = skipLiteral(text, index);
     if (skipped !== index) {
-      empty = false;
+      if (top) top.empty = false;
       index = skipped;
       continue;
     }
     const char = text[index];
-    if (depth === 0) {
-      if (")]}".includes(char)) return commas + Number(!empty);
-      if (text.startsWith("...", index)) return Infinity;
-      if (char === ",") commas++;
+    if (top && text.startsWith("...", index)) top.spread = true;
+    if (char === "(" || char === "[" || char === "{") {
+      if (top) top.empty = false;
+      stack.push({ open: index, paren: char === "(", commas: 0, empty: true, spread: false });
+    } else if (char === ")" || char === "]" || char === "}") {
+      const frame = stack.pop();
+      if (frame?.paren) counts.set(frame.open, frame.spread ? Infinity : frame.commas + Number(!frame.empty));
+      const parent = stack.at(-1);
+      if (parent) parent.empty = false;
+    } else if (top) {
+      if (char === ",") top.commas++;
+      top.empty &&= /\s/.test(char);
     }
-    depth += Number("([{".includes(char)) - Number(")]}".includes(char));
-    empty &&= /\s/.test(char);
     index++;
   }
-  return Infinity;
+  return counts;
+}
+
+/** What a limitation line may say about a failure: a bounded, visible reason, never a stack or an absolute path. */
+export function limitationReason(error: unknown): string {
+  if (error instanceof SpiderError) return visibleText(error.message).slice(0, 200);
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return `read failed (${code})`;
+  const name = error instanceof Error ? error.name : "";
+  return `internal error (${/^\w{1,40}$/.test(name) ? name : "Error"})`;
 }
 
 /** Union of two walks; the count is a sum, so a dependent reached through both counts twice. */

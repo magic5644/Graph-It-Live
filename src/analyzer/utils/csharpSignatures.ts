@@ -256,7 +256,7 @@ function readImports(ctx: ReadContext, root: Node, isInactive: (index: number) =
     const name = directive.namedChildren.find((child) => child.type === "identifier" || child.type === "qualified_name");
     if (!name) continue;
     imports.add(canonicalText(ctx, name));
-    if (imports.size > MAX_CSHARP_IMPORTS) throw limit(ctx, "using directives", imports.size, MAX_CSHARP_IMPORTS);
+    if (imports.size > MAX_CSHARP_IMPORTS) throw limit(ctx, "distinct using directives", imports.size, MAX_CSHARP_IMPORTS);
   }
   return [...imports];
 }

@@ -3,7 +3,7 @@
  * the work and CPU verdicts, the child run, the probe loop and its CLI, and the shipped templates.
  */
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,7 @@ import {
   parseArgs,
   parseTemplate,
   renderFiles,
+  renderLib,
   renderShape,
   runProbe,
   sumCoverage,
@@ -104,6 +105,15 @@ describe('parseTemplate', () => {
     expect(errorOf(() => parseTemplate(template({}, [shape({ kind: 'nest' })]), 'go')).message).toContain('nest needs a close');
     expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'call-graph' })]), 'go')).message).toContain('call-graph needs an entry');
     expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'call-graph', entry: 'x'.repeat(4097) })]), 'go')).message).toContain('entry must be a string');
+  });
+
+  it('rejects review-pr without a lib pair or with a files kind', () => {
+    const lib = { libBefore: 'export const a = 1;', libAfter: 'export const a = 2;' };
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'review-pr' })]), 'go')).message).toContain('review-pr needs libBefore and libAfter');
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'review-pr', libBefore: 'x' })]), 'go')).message).toContain('review-pr needs');
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'review-pr', kind: 'files', unit: 'u', peer: 'p', ...lib })]), 'go')).message).toContain('review-pr needs');
+    expect(parseTemplate(template({}, [shape({ command: 'review-pr', ...lib })]), 'go').shapes[0]).toMatchObject({ command: 'review-pr', ...lib });
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'merge' })]), 'go')).message).toContain('"review-pr"');
   });
 
   it('rejects invalid JSON and a file over 64 KiB (stat before read)', () => {
@@ -369,6 +379,19 @@ describe('measureRun', () => {
     out = path.join(dir, 'fixture-out.json');
     writeFileSync(cli, FIXTURE);
   });
+
+  it('review-pr: commits the base, then lib.ts after the change, and reviews HEAD~1..HEAD without the cache (real git, real child)', async () => {
+    const lib = renderLib({ libBefore: 'export function foo(a, b?) {}', libAfter: 'export function foo(a) {}' });
+    await withMode('ok', () => measureRun(request({ command: 'review-pr', file: 'a.ts', text: 'ignored', files: [['lib.ts', lib.before], ['a.ts', 'foo(1);\n']], libAfter: lib.after })));
+    const ws = path.join(dir, 'ws-1');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: ws, encoding: 'utf8' });
+    expect(git('log', '--format=%s').trim().split('\n')).toEqual(['head', 'base']);
+    expect(git('show', 'HEAD~1:lib.ts')).toBe(lib.before);
+    expect(git('show', 'HEAD:lib.ts')).toBe(lib.after);
+    expect(git('status', '--porcelain', '--', 'lib.ts', 'a.ts')).toBe('');
+    const { argv } = JSON.parse(readFileSync(out, 'utf8')) as { argv: string[] };
+    expect(argv.slice(0, 7)).toEqual(['review-pr', '--base', 'HEAD~1', '--head', 'HEAD', '--no-cache', '-w']);
+  }, 60_000);
 
   it('writes every file of a files request into the workspace (real child)', async () => {
     await withMode('ok', () => measureRun(request({ file: 'u0.go', text: 'ignored', files: [['u0.go', 'package u\n'], ['p0.go', 'package p\n']] })));
@@ -716,17 +739,18 @@ describe('templates', () => {
   const files = readdirSync(TEMPLATES).filter((name) => name.endsWith('.json')).sort();
   const loaded = files.map((name) => loadTemplate(path.join(TEMPLATES, name)));
 
-  it('ships the six languages, 29 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
+  it('ships the six languages, 33 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
     expect(loaded.map((t) => t.language)).toEqual(['csharp', 'go', 'java', 'python', 'rust', 'typescript']);
-    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(29);
+    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(33);
     for (const t of loaded) {
       for (const s of t.shapes) {
         expect(() => checkInputSize({ ...s, language: t.language }), `${t.language}/${s.name}`).not.toThrow();
         // A nest whose close is blank (C# `binder-dup`) repeats a header n times without nesting anything.
-        if (s.kind === 'nest' && (s.close ?? '').trim() !== '') expect(2 * s.n).toBeLessThanOrEqual(784);
+        // A review-pr nest is parsed by the TypeScript walker, whose own depth limit is far above the scan cap.
+        if (s.kind === 'nest' && s.command !== 'review-pr' && (s.close ?? '').trim() !== '') expect(2 * s.n).toBeLessThanOrEqual(784);
       }
     }
-    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain', 'homonym-bare']);
+    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain', 'homonym-bare', 'rp-nested', 'rp-spaces', 'rp-lt', 'rp-many']);
   });
 
   it('keeps the shipped names fixed and file names path-free', () => {

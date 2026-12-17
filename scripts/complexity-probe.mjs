@@ -3,7 +3,7 @@
 // N unit files and N peer files), runs the built CLI on each, and fails when the work of 2N is more than 2.2 times the work of N (V8 block coverage counts), or
 // when the CPU time grows more than 2.5 times above a 500 ms floor. Tooling only: nothing under src/.
 // Exit codes: 0 every shape passed, 1 a shape failed or did no work, 2 invalid use or a run that could not be measured.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,11 +50,11 @@ export class ProbeError extends Error {
  *   netN: number, net2N: number, cpuRatio: number | null, cpuNetN: number, cpuNet2N: number }} Verdict
  * @typedef {Verdict & { language: string, shape: string, n: number }} ShapeResult
  * @typedef {{ ok: boolean, maxRatio: number, cli: string, elapsedMs: number, shapes: ShapeResult[] }} ComplexityReport
- * @typedef {{ cli: string, command: 'scan' | 'call-graph', entry?: string, file: string, text: string, files?: Array<[string, string]>,
+ * @typedef {{ cli: string, command: 'scan' | 'call-graph' | 'review-pr', entry?: string, file: string, text: string, files?: Array<[string, string]>, libAfter?: string,
  *   root: string, k: number, timeoutMs: number, signal?: AbortSignal }} MeasureRequest
  */
 
-const SHAPE_STRINGS = ['head', 'tail', 'unit', 'peer', 'separator', 'core', 'coreHead', 'coreTail', 'close'];
+const SHAPE_STRINGS = ['head', 'tail', 'unit', 'peer', 'separator', 'core', 'coreHead', 'coreTail', 'close', 'libBefore', 'libAfter', 'importLine'];
 
 function fail(template, shape, message) {
   const where = shape ? `, shape ${shape}` : '';
@@ -81,8 +81,9 @@ function parseShape(raw, template, seen) {
   seen.add(name);
   if (!['repeat', 'nest', 'files'].includes(raw.kind)) fail(template, name, 'kind must be "repeat", "nest" or "files"');
   const command = raw.command ?? 'scan';
-  if (command !== 'scan' && command !== 'call-graph') fail(template, name, 'command must be "scan" or "call-graph"');
+  if (!['scan', 'call-graph', 'review-pr'].includes(command)) fail(template, name, 'command must be "scan", "call-graph" or "review-pr"');
   if (command === 'call-graph' && (typeof raw.entry !== 'string' || raw.entry === '')) fail(template, name, 'call-graph needs an entry symbol');
+  if (command === 'review-pr' && (raw.kind === 'files' || typeof raw.libBefore !== 'string' || typeof raw.libAfter !== 'string')) fail(template, name, 'review-pr needs libBefore and libAfter and a repeat or nest kind');
   if (raw.entry !== undefined && (typeof raw.entry !== 'string' || raw.entry.length > MAX_FIELD_CHARS)) fail(template, name, `entry must be a string of at most ${MAX_FIELD_CHARS} chars`);
   checkInt(raw.n, 50, 8000, 'n', template, name);
   const coreScale = raw.coreScale ?? 0;
@@ -122,6 +123,9 @@ export function renderFiles(shape, n, file) {
   const ext = path.extname(file);
   return Array.from({ length: n }, (_, i) => [[`u${i}${ext}`, withIndex(shape.unit, i)], [`p${i}${ext}`, withIndex(shape.peer, i)]]).flat();
 }
+
+/** `lib.ts` of a review-pr shape before and after the change; fixed size, so only the consumer grows. */
+export const renderLib = (shape) => ({ before: shape.libBefore + '\n', after: shape.libAfter + '\n' });
 
 /** Source text of a shape at size n (the only substitution is `{i}` in `unit` and `peer`); a `files` shape gives its files joined. */
 export function renderShape(shape, n) {
@@ -217,6 +221,16 @@ export function verdict(scripts, { maxRatio, cpu }) {
 
 const tail = (text, max) => (text.length > max ? text.slice(text.length - max) : text);
 
+/** Commits the workspace as the base, then commits `lib.ts` = `libAfter` as the head, so `--base HEAD~1` reviews that change. */
+function commitLibChange(ws, libAfter) {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: ws, stdio: 'ignore' });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  writeFileSync(path.join(ws, 'lib.ts'), libAfter);
+  git('commit', '-q', '-am', 'head');
+}
+
 /** Runs the CLI once on a generated file with V8 coverage and the CPU preload; resolves with the work counts and the CPU ms. */
 export function measureRun(req) {
   const ws = path.join(req.root, `ws-${req.k}`);
@@ -225,10 +239,11 @@ export function measureRun(req) {
   mkdirSync(ws, { recursive: true });
   writeFileSync(path.join(ws, 'package.json'), '{}');
   for (const [name, text] of req.files ?? [[req.file, req.text]]) writeFileSync(path.join(ws, name), text);
+  if (req.command === 'review-pr') commitLibChange(ws, req.libAfter);
   rmSync(cpuFile, { force: true });
-  const command = req.command === 'call-graph'
-    ? ['tool', 'query_call_graph', '--filePath', req.file, '--symbolName', req.entry, '--direction', 'callees', '--depth', '1', '-w', ws]
-    : ['scan', '-w', ws];
+  let command = ['scan', '-w', ws];
+  if (req.command === 'call-graph') command = ['tool', 'query_call_graph', '--filePath', req.file, '--symbolName', req.entry, '--direction', 'callees', '--depth', '1', '-w', ws];
+  if (req.command === 'review-pr') command = ['review-pr', '--base', 'HEAD~1', '--head', 'HEAD', '--no-cache', '-w', ws];
   return new Promise((resolve, reject) => {
     let stderr = '';
     let timedOut = false;
@@ -298,10 +313,18 @@ export async function runProbe(options) {
     const remaining = start + deadlineMs - Date.now();
     if (remaining <= 0) throw new ProbeError(`total time budget exceeded: ${results.length} of ${selected.length} shapes done`);
     k += 1;
-    const files = s.kind === 'files' ? renderFiles(s, size, template.file) : undefined;
+    let files = s.kind === 'files' ? renderFiles(s, size, template.file) : undefined;
+    let text = renderShape(s, size);
+    let libAfter;
+    if (s.command === 'review-pr') {
+      const lib = renderLib(s);
+      libAfter = lib.after;
+      text = (s.importLine || '') + text;
+      files = [['lib.ts', lib.before], [template.file, text]];
+    }
     // A `files` shape queries its entry in the first unit file.
     const file = files ? files[0][0] : template.file;
-    return measure({ cli, command: s.command, entry: s.entry, file, text: renderShape(s, size), files, root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
+    return measure({ cli, command: s.command, entry: s.entry, file, text, files, libAfter, root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
   };
   try {
     for (const { template, shape: s } of selected) {
