@@ -9,7 +9,8 @@ export function bracketDepth(text: string, cap: number): number {
   let depth = 0;
   let deepest = 0;
   const end = text.length;
-  for (let i = 0; i < end; i++) {
+  let i = 0;
+  while (i < end) {
     const code = text.codePointAt(i);
     if (code === 40 || code === 91 || code === 123) {
       depth++;
@@ -22,6 +23,7 @@ export function bracketDepth(text: string, cap: number): number {
     } else if (code === 47) {
       i = skipComment(text, i);
     }
+    i++;
   }
   return deepest;
 }
