@@ -9,12 +9,13 @@ import {
   type ts,
 } from "ts-morph";
 import { FileReader } from "./FileReader";
-import { ISymbolAnalyzer, SymbolDependency, SymbolInfo } from "./types";
+import { ISymbolAnalyzer, SpiderError, SpiderErrorCode, SymbolDependency, SymbolInfo } from "./types";
 import { defaultExportNameOf, isComponentFactory } from "./utils/declarations";
 import { analyzeReactIdentity } from "./ReactIdentity";
 import { isSfcFile, langOf, parseSfc, scriptKindOf, type ScriptLang } from "./sfc/sfcBlocks";
 import { analyzeVueTemplate } from "./sfc/vueTemplate";
 import { endLineOf, startLineOf } from "./utils/lineNumbers";
+import { bracketDepth } from "./utils/bracketDepth";
 import { descendantsOfKind } from "./utils/descendants";
 
 /** A symbol referenced from a declaration, with the line where it is used */
@@ -412,6 +413,22 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     dependencies: SymbolDependency[];
   } {
     this.maybeResetProject();
+    try {
+      return this.analyzeParsedContent(filePath, content);
+    } catch (error) {
+      // Nesting that is not made of brackets (`!!!…`, `a=b=…`) passes `refuseTooDeep`: refuse it the same way.
+      if (error instanceof Error && error.message.includes("call stack size")) throw tooDeepError();
+      throw error;
+    }
+  }
+
+  private analyzeParsedContent(
+    filePath: string,
+    content: string,
+  ): {
+    symbols: SymbolInfo[];
+    dependencies: SymbolDependency[];
+  } {
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
 
     const symbols: SymbolInfo[] = [];
@@ -451,6 +468,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
 
   /** A Vue/Svelte SFC is read through its same-length script view, so symbol lines are those of the SFC. */
   private upsertSourceFile(filePath: string, content: string): SourceFile {
+    refuseTooDeep(content);
     if (!isSfcFile(filePath)) {
       const sourceFile = this.project.getSourceFile(filePath);
       if (!sourceFile) return this.project.createSourceFile(filePath, content);
@@ -1117,11 +1135,15 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   ): void {
     const callExpressions = descendantsOfKind(node, SyntaxKind.CallExpression);
     const recorded = new Set(dependencies.map((d) => d.symbolId));
+    const boundNames = new Set<string>();
 
     for (const callExpr of callExpressions) {
       const importPath = this.extractDynamicImportPath(callExpr);
       const modulePath = importPath ?? requiredModulePath(callExpr);
       if (!modulePath) continue;
+      // A name bound to the same module twice already reads `*` (each declaration is a read), so the repeat adds no export (#943).
+      const boundName = namespaceBindingName(callExpr);
+      if (boundName !== undefined && !addOnce(boundNames, `${modulePath}\0${boundName}`)) continue;
 
       const importedNames = importPath ? this.extractDynamicImportBindings(callExpr) : requireBindings(callExpr);
       const symbolNames = importedNames.length > 0 ? importedNames : ["default"];
@@ -1366,6 +1388,36 @@ function requireBindings(callExpr: Node): string[] {
     .map((element) => (element.getDotDotDotToken() ? "*" : element.getPropertyNameNode()?.getText() ?? element.getName()));
 }
 
+/** Bracket nesting past which the TypeScript parser may overflow the stack (measured, see `bracketDepth`). */
+const MAX_BRACKET_DEPTH = 256;
+
+function tooDeepError(): SpiderError {
+  return new SpiderError(`TypeScript source nested too deep (more than ${MAX_BRACKET_DEPTH} levels of brackets)`, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+}
+
+function refuseTooDeep(content: string): void {
+  if (bracketDepth(content, MAX_BRACKET_DEPTH) > MAX_BRACKET_DEPTH) throw tooDeepError();
+}
+
+/** `m` in `const m = require("./x")` or `const m = await import("./x")`. */
+function namespaceBindingName(callExpr: Node): string | undefined {
+  const parent = callExpr.getParent();
+  const declaration = Node.isAwaitExpression(parent) ? parent.getParent() : parent;
+  if (!Node.isVariableDeclaration(declaration)) return undefined;
+  const name = declaration.getNameNode();
+  return Node.isIdentifier(name) ? name.getText() : undefined;
+}
+
+/** Adds `key`; false when it was already there. */
+function addOnce(set: Set<string>, key: string): boolean {
+  if (set.has(key)) return false;
+  set.add(key);
+  return true;
+}
+
+/** More distinct members than this read on one name: the module object may as well be read whole (`*`). */
+const MAX_NAMESPACE_MEMBERS = 256;
+
 /**
  * Members read on the module object a dynamic import binds (`const m = await import("./x"); m.run()`): `run`.
  * Any other use of the binding (passed on, spread, indexed) may read every member: `*`; an unused binding reads
@@ -1374,7 +1426,10 @@ function requireBindings(callExpr: Node): string[] {
 function namespaceMembersRead(binding: Node): string[] {
   // Every read but the binding's own, in the order of the first read left: the binding is skipped,
   // so a member it reads first is ordered by its second read, and dropped when it has none.
-  const members = memberReadsOf(binding.getSourceFile(), binding.getText())
+  const reads = memberReadsOf(binding.getSourceFile(), binding.getText());
+  // Tested on the cached list before the per-binding pass: k bindings of one name cost O(k × MAX), not O(k²).
+  if (reads.length > MAX_NAMESPACE_MEMBERS) return ["*"];
+  const members = reads
     .filter((read) => read.first !== binding || read.secondAt !== undefined)
     .map((read) => ({ member: read.member, at: read.first === binding ? (read.secondAt as number) : read.firstAt }))
     .sort((a, b) => a.at - b.at)

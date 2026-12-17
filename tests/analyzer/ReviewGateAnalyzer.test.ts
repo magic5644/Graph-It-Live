@@ -126,6 +126,17 @@ describe("ReviewGateAnalyzer", { timeout: GIT_TEST_TIMEOUT }, () => {
     expect(symbol?.consumers.unverified).toEqual(["src/Parent.vue"]);
   });
 
+  it("keeps a partial review with a limitation when a consumer is refused as nested too deep", async () => {
+    const workspace = await createGitWorkspace();
+    const refused = new SpiderError("TypeScript source nested too deep (more than 256 levels of brackets)", SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED);
+    const provider = { getSymbolDependents: async () => { throw refused; } };
+
+    const result = await new ReviewGateAnalyzer(workspace, provider).analyze({ baseRef: "main" });
+
+    expect(result.symbols[0]).toMatchObject({ name: "greet", risk: "high" });
+    expect(result.limitations.join("\n")).toMatch(/src\/api\.ts: consumers of 'greet' not listed \(TypeScript source nested too deep/);
+  });
+
   it("rejects invalid limits and renders hostile values as safe Markdown", async () => {
     const workspace = await createGitWorkspace();
     await expect(new ReviewGateAnalyzer(workspace).analyze({ baseRef: "main", maxFiles: 0 })).rejects.toThrow("maxFiles must be an integer of at least 1");

@@ -250,3 +250,51 @@ export async function idle() {
         });
     });
 });
+
+// sec127 C6a: bounded work per binding, and the over-deep guard.
+describe('SymbolAnalyzer - namespace members and nesting caps', () => {
+    const analyzer = new SymbolAnalyzer();
+    const required = (deps: Array<{ targetSymbolId: string }>) => deps.map((d) => d.targetSymbolId.split(':').pop()).sort((a, b) => String(a).localeCompare(String(b)));
+
+    it('lists the members read on a namespace binding', () => {
+        const { dependencies } = analyzer.analyzeFileContent('/t/a.ts', 'const m = require("./x");\nm.a(); m.b();\n');
+        expect(required(dependencies.filter((d) => d.targetFilePath === './x'))).toEqual(['a', 'b']);
+    });
+
+    it('collapses to * once the list (the binding own * included) passes 256, and keeps the exact list below', () => {
+        const reads = (n: number) => `const m = require("./x");\n${Array.from({ length: n }, (_, i) => `m.r${i}();`).join('\n')}\n`;
+        const at = analyzer.analyzeFileContent('/t/a.ts', reads(255)).dependencies.filter((d) => d.targetFilePath === './x');
+        expect(at).toHaveLength(255);
+        expect(at.some((d) => d.targetSymbolId.endsWith(':*'))).toBe(false);
+        const over = analyzer.analyzeFileContent('/t/a.ts', reads(256)).dependencies.filter((d) => d.targetFilePath === './x');
+        expect(required(over)).toEqual(['*']);
+    });
+
+    it('records a name bound twice to one module once, with the members of the first read', () => {
+        const source = 'function f() { const m = require("./a"); m.r0(); const g = () => { const m = require("./a"); m.r1(); }; }\n';
+        const deps = analyzer.analyzeFileContent('/t/a.ts', source).dependencies.filter((d) => d.targetFilePath === './a');
+        expect(required(deps)).toEqual(['*', 'r0', 'r1']);
+        expect(new Set(deps.map((d) => d.targetSymbolId)).size).toBe(deps.length);
+    });
+
+    it('still reads a single awaited import binding', () => {
+        const { dependencies } = analyzer.analyzeFileContent('/t/a.ts', 'async function f() { const m = await import("./x"); m.run(); }\n');
+        expect(required(dependencies.filter((d) => d.targetFilePath === './x'))).toEqual(['run']);
+    });
+
+    const deep = (n: number) => `import { foo } from "./lib";\nexport const r = ${'foo('.repeat(n)}1${')'.repeat(n)};\n`;
+
+    it('analyzes bracket nesting at the cap and refuses it one level past, as a limit error naming nesting', () => {
+        expect(() => analyzer.analyzeFileContent('/t/a.ts', deep(256))).not.toThrow();
+        expect(() => analyzer.analyzeFileContent('/t/a.ts', deep(257))).toThrow(/nested too deep \(more than 256 levels/);
+        try {
+            analyzer.analyzeFileContent('/t/a.ts', deep(257));
+        } catch (error) {
+            expect((error as { code?: string }).code).toBe('ANALYSIS_LIMIT_EXCEEDED');
+        }
+    });
+
+    it('refuses nesting that is not made of brackets when it overflows the stack', () => {
+        expect(() => analyzer.analyzeFileContent('/t/a.ts', `export const r = ${'!'.repeat(40_000)}a;\n`)).toThrow(/nested too deep/);
+    });
+});
