@@ -4,7 +4,7 @@ import { csharpLogicGraph } from "./csharpCallGraph";
 import { withExtractor } from "./csharpExtractor";
 import { getLogger } from "../../shared/logger";
 import type { IntraFileGraph } from "../../shared/types";
-import { convertSpiderToLspFormat, validateAnalysisInput } from "../shared/helpers";
+import { convertSpiderToLspFormat, getRelativePath, validateAnalysisInput } from "../shared/helpers";
 import { workerState } from "../shared/state";
 import type { AnalyzeFileLogicParams } from "../types";
 
@@ -84,11 +84,13 @@ export async function executeAnalyzeFileLogic(
 
     return result;
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    // The user never sees an absolute path: the target and any path the message repeats are shown workspace-relative.
+    const shownPath = getRelativePath(filePath, workerState.getConfig().rootDir);
+    const errorMessage = (error instanceof Error ? error.message : String(error)).replaceAll(filePath, shownPath);
 
     if (errorMessage.includes("ENOENT") || errorMessage.includes("no such file")) {
-      throw new Error(`File not found: ${filePath}`, { cause: error });
+      throw new Error(`File not found: ${shownPath}`, { cause: error });
     }
-    throw new Error(`Cannot analyze the logic of ${filePath}: ${errorMessage}`, { cause: error });
+    throw new Error(`Cannot analyze the logic of ${shownPath}: ${errorMessage}`, { cause: error });
   }
 }

@@ -198,7 +198,7 @@ describe("skipped files report", () => {
 
   it("describeSkippedFiles names at most five files, relative, and is null when none", () => {
     expect(describeSkippedFiles([])).toBeNull();
-    expect(describeSkippedFiles([{ file: "a.cs", reason: "binary" }])).toBe("1 file skipped, unreadable or binary: a.cs (binary). The other files are still indexed.");
+    expect(describeSkippedFiles([{ file: "a.cs", reason: "binary" }])).toBe("1 file skipped: a.cs (binary). The other files are still indexed.");
     const many = Array.from({ length: 7 }, (_, index) => ({ file: `f${index}.cs`, reason: "r" }));
     expect(describeSkippedFiles(many)).toContain("f4.cs (r), and 2 more.");
     expect(describeSkippedFiles(many)).not.toContain("f5.cs");

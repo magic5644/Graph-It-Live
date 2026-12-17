@@ -26,6 +26,7 @@ import { SpiderError, SpiderErrorCode } from "../types";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import { resolveCsharpAttributeIdentitiesInDb, type ResolveStats } from "./csharpAttributeResolve";
 import { markAllDirty, markFileDirty, markNamesDirty, readResolveState } from "./csharpResolveState";
+import type { INDEX_ERROR_REASONS } from "./CallGraphSymbolLookup";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { nearestCandidatePicker } from "./nearestCandidate";
 import { type FileDeclaration, ownedMethod, parseQualifiedTarget, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember, type QualifiedType } from "./qualifiedCalls";
@@ -80,7 +81,7 @@ export interface IndexedCallGraphFile {
 }
 
 /** Why a file is not indexed: a fixed vocabulary, never an error message (it may hold paths or source text). */
-export type IndexErrorReason = "read failed" | "parse failed" | "extraction failed" | "write failed" | "file too large" | "limit exceeded";
+export type IndexErrorReason = (typeof INDEX_ERROR_REASONS)[number];
 
 /**
  * Why an extraction failed: a bound of bounded work per file (source size, nesting, captures) is `limit exceeded`,

@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { GraphProvider } from '../../../src/extension/GraphProvider';
 import type { VsCodeLogger } from '../../../src/extension/extensionLogger';
 import { LmToolsService } from '../../../src/extension/services/LmToolsService';
+import { SpiderError, SpiderErrorCode } from '@/analyzer/types';
 
 // ─── Shared mock state (vi.hoisted ensures it's accessible inside vi.mock factories) ──
 
@@ -1211,6 +1212,31 @@ describe('LmToolsService', () => {
 
       expect(result).toMatchObject({ error: expect.stringContaining("Symbol 'helpr' not found in src/a.ts. Did you mean: helper?") });
       expect(getSymbolDependents).not.toHaveBeenCalled();
+    });
+
+    it('reports a refused TypeScript file as the limit error, never an empty impact (sec127)', async () => {
+      const getSymbolDependents = vi.fn().mockResolvedValue([]);
+      const getSymbolGraph = vi.fn().mockRejectedValue(new SpiderError('TypeScript source nested too deep (more than 256 levels of brackets)', SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED));
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents, getSymbolGraph } }), logger }).registerAll();
+
+      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'run' }) as Record<string, unknown>;
+
+      expect(result).toMatchObject({ error: expect.stringContaining('nested too deep') });
+      expect(result.impactedItems).toBeUndefined();
+      expect(getSymbolDependents).not.toHaveBeenCalled();
+    });
+
+    it('writes control characters of a suggested name visibly (sec127 N1)', async () => {
+      const getSymbolGraph = vi.fn().mockResolvedValue({
+        symbols: [{ name: 'helper\u001B', kind: 'Function', line: 1, isExported: true, id: 'helper', category: 'function' }],
+        dependencies: [],
+      });
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents: vi.fn(), getSymbolGraph } }), logger }).registerAll();
+
+      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helpr' }) as { error: string };
+
+      expect(result.error).toContain(String.raw`Did you mean: helper\u{1B}?`);
+      expect(result.error).not.toContain('\u001B');
     });
 
     it('keeps drive-letter paths intact when deriving the caller file', async () => {
