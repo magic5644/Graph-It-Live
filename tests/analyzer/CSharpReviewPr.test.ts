@@ -1,7 +1,10 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readReviewTrees, readTreeImports, treeAnalyzer } from "@/analyzer/architecture/architectureReview";
 import { BranchWatchAnalyzer } from "@/analyzer/BranchWatchAnalyzer";
+import { describeSkippedFiles } from "@/analyzer/utils/skippedFiles";
 import { fixturePath, removeCopies, repositoryOfTrees } from "./csharpHarness";
 
 /** review-pr on C# (#886 S21): each tree is resolved against its own files, the delta is a set of file pairs. */
@@ -16,6 +19,22 @@ const sideOf = async (root: string) => pairs((await readTreeImports(root, "tree"
 afterEach(removeCopies);
 
 describe("review-pr C# trees", { timeout: 60_000 }, () => {
+  it("names a consumer refused by the C# caps and why, workspace-relative, instead of a bare count", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-cs-refused-"));
+    try {
+      fs.writeFileSync(path.join(root, "App.csproj"), '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
+      fs.writeFileSync(path.join(root, "Thing.cs"), "namespace Lib { public class Thing { public static int Make() => 1; } }\n");
+      const usings = Array.from({ length: 300 }, (_, i) => `using N${i};`).join("\n");
+      fs.writeFileSync(path.join(root, "Use.cs"), `${usings}\nnamespace App { public class Use { public int Go() => Lib.Thing.Make(); } }\n`);
+      const limitations: string[] = [];
+      await readTreeImports(root, "HEAD", treeAnalyzer(root, process.cwd()), limitations);
+      expect(limitations).toEqual([`Import graph at HEAD: ${describeSkippedFiles([{ file: "Use.cs", reason: "limit exceeded" }])}`]);
+      expect(limitations.join("\n")).not.toContain(root);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("AC21.2 resolves the base tree against the base files and the head tree against the head files", async () => {
     expect(await sideOf(BASE)).toEqual(EXPECTED_BASE);
     expect(await sideOf(HEAD)).toEqual(EXPECTED_HEAD);

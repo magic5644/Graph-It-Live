@@ -14,6 +14,7 @@ import { LanguageService } from "../LanguageService";
 import { fileEdge } from "../spider/SpiderGraphCrawler";
 import { PathResolver } from "../utils/PathResolver";
 import { resolveFileImports } from "../utils/resolveFileImports";
+import { describeSkippedFiles, relativeSkippedFiles } from "../utils/skippedFiles";
 import { buildArchitectureGraph, type AnalyzeFile } from "./ArchitectureGraphBuilder";
 import {
   ARCHITECTURE_BASELINE_FILE,
@@ -219,7 +220,9 @@ export async function readTreeImports(root: string, ref: string, analyzeFile: An
     }
     return dependencies;
   });
-  if (graph.failedFiles.length > 0) limitations.push(`Import graph at ${ref}: ${graph.failedFiles.length} file(s) could not be analyzed.`);
+  // Name each refused file and why: a refused consumer is absent from the consumers, so the count alone hides it.
+  const skipped = describeSkippedFiles(relativeSkippedFiles(graph.failedFiles.map(({ filePath, skipReason }) => ({ file: filePath, reason: skipReason })), root));
+  if (skipped) limitations.push(`Import graph at ${ref}: ${skipped}`);
   const imports: GraphEdge[] = [...graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative })), ...containment];
   return { graph, imports };
 }

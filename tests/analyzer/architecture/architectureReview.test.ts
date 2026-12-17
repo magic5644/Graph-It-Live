@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { describeSkippedFiles } from "@/analyzer/utils/skippedFiles";
 import {
   ArchitectureReviewError,
   compareArchitecture,
@@ -321,7 +322,7 @@ describe("reviewArchitecture", { timeout: 60_000 }, () => {
       if (filePath.endsWith("app.ts")) throw new Error("parse error");
       return [];
     };
-    expect((await readReviewTrees({ ...base, analyzeFile }, "main", "HEAD")).limitations).toEqual(["Import graph at HEAD: 1 file(s) could not be analyzed."]);
+    expect((await readReviewTrees({ ...base, analyzeFile }, "main", "HEAD")).limitations).toEqual([`Import graph at HEAD: ${describeSkippedFiles([{ file: "frontend/app.ts", reason: "parse error" }])}`]);
     await expect(readReviewTrees({ ...base, withRefTree: async () => { throw new Error("no such ref"); } }, "main", "HEAD")).rejects.toThrow("no such ref");
   });
 
