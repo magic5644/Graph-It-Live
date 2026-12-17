@@ -831,10 +831,9 @@ describe("renderCliOutput", () => {
     expect(renderCliOutput('{"filePath":"/repo/src/a.ts","root":"/repo"}', "json", "/repo")).toBe('{"filePath":"src/a.ts","root":"."}\n');
   });
 
-  it("leaves the other formats untouched", () => {
-    for (const format of ["text", "markdown", "mermaid"] as const) {
-      expect(renderCliOutput("/repo/src/a.ts", format, "/repo")).toBe("/repo/src/a.ts\n");
-    }
+  it("relativizes text, markdown and mermaid too, backslash roots included", () => {
+    expect(renderCliOutput("/repo/src/a.ts `/repo/b.ts` | /repo", "markdown", "/repo")).toBe("src/a.ts `b.ts` | .\n");
+    expect(renderCliOutput("`C:\\repo\\src\\b.ts` in C:/repo/x", "mermaid", "C:\\repo")).toBe("`src/b.ts` in x\n");
   });
 
   it("appends a trailing newline only when one is missing", () => {

@@ -665,7 +665,9 @@ Arguments:
 Options:
   --list            List all available MCP tools with descriptions
   --args '<json>'   Pass parameters as a JSON object; named --<param> flags
-                    are merged in and override matching keys
+                    are merged in and override matching keys (max 256 KiB)
+  --args-file <path> Same JSON object read from a file inside the workspace
+                    (max 256 KiB); not combinable with --args
   --workspace, -w   Workspace root directory (default: auto-detected)
   --format, -f      Output format: text|json|toon|markdown|mermaid (default: text)
   --help, -h        Show this help

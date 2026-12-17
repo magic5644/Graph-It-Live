@@ -54,15 +54,12 @@ export async function executeGetIndexStatus(): Promise<GetIndexStatusResult> {
     callGraph: workerState.callGraphIndexer
       ? (() => {
           const counts = workerState.callGraphIndexer.getCounts();
-          const notIndexed = workerState.callGraphIndexer.getNotIndexedFiles();
+          const notIndexed = callGraphNotIndexedField();
           return {
             indexedFiles: counts.files,
             symbols: counts.symbols,
             relations: counts.relations,
-            ...(notIndexed.length > 0 ? { notIndexed: {
-              count: notIndexed.length,
-              files: notIndexed.slice(0, MAX_REPORTED_FILES).map(({ path: file, reason }) => ({ file: visibleText(normalizePath(path.relative(workerState.getConfig().rootDir, file))), reason })),
-            } } : {}),
+            ...(notIndexed ? { notIndexed } : {}),
             ...(workerState.callGraphAutoImports ? { autoImports: workerState.callGraphAutoImports } : {}),
           };
         })()
@@ -170,5 +167,16 @@ export async function executeRebuildIndex(
       targetFiles: 0,
       totalReferences: 0,
     },
+  };
+}
+
+/** Files the call graph refused (with reason), workspace-relative; undefined when none or no call graph. */
+export function callGraphNotIndexedField(): { count: number; files: Array<{ file: string; reason: string }> } | undefined {
+  const notIndexed = workerState.callGraphIndexer?.getNotIndexedFiles() ?? [];
+  if (notIndexed.length === 0) return undefined;
+  const rootDir = workerState.getConfig().rootDir;
+  return {
+    count: notIndexed.length,
+    files: notIndexed.slice(0, MAX_REPORTED_FILES).map(({ path: file, reason }) => ({ file: visibleText(normalizePath(path.relative(rootDir, file))), reason })),
   };
 }

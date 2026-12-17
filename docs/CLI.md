@@ -2262,7 +2262,8 @@ graph-it tool <name> --args '<json>'
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--<param>=<value>`, `--<param> <value>` | — | Pass individual parameters directly. Values are read as JSON when they parse (numbers, booleans, arrays), as text otherwise. A boolean parameter may stand alone (`--includeTypeOnly`). Any other token is a usage error |
-| `--args '<json>'` | — | Pass parameters as a JSON object. Named `--<param>` flags are merged in and override matching keys |
+| `--args '<json>'` | — | Pass parameters as a JSON object. Named `--<param>` flags are merged in and override matching keys. An argument over 256 KiB exits 1 (Node itself crashes on argv above about 1 MB): use `--args-file` |
+| `--args-file <path>` | — | Same JSON object, read from a regular file inside the workspace (max 256 KiB). A path outside the workspace exits 5, a directory, FIFO or oversized file exits 1. Not combinable with `--args` |
 | `--help, -h` | — | After `<name>`: list that tool's parameters (type, required/optional, description) and an example |
 | `--workspace, -w` | auto-detected | Project root |
 | `--format, -f` | `text` | Output format |

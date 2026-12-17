@@ -6,7 +6,10 @@
  * CRITICAL ARCHITECTURE RULE: This module is completely VS Code agnostic!
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { z } from "zod";
+import { relativizeWorkspacePaths } from "../../shared/path";
 import { workerState } from "../../mcp/shared/state";
 import { toolSummary } from "../../mcp/toolDescriptions";
 import {
@@ -132,7 +135,7 @@ export async function run(
   }
 
   // Parse --args JSON and --key=value / --key value flags from remaining args
-  const params = parseToolArgs(args.slice(1), booleanParams(toolName));
+  const params = parseToolArgs(args.slice(1), booleanParams(toolName), runtime.workspaceRoot);
   // The MCP schemas strip unknown keys: a misspelt parameter would run the tool without it.
   const known = Object.keys(toolInputSchema(toolName).properties ?? {});
   const unknown = Object.keys(params).find((key) => !known.includes(key));
@@ -168,15 +171,31 @@ export async function run(
 export function parseToolArgs(
   args: string[],
   booleanKeys: ReadonlySet<string> = new Set(),
+  workspaceRoot: string = process.cwd(),
 ): Record<string, unknown> {
+  // First check, before any parse: Node itself crashes on argv above about 1 MB.
+  const oversized = args.find((arg) => Buffer.byteLength(arg) > MAX_ARGS_BYTES);
+  if (oversized !== undefined) {
+    throw new CliError(
+      `An argument is ${Buffer.byteLength(oversized)} bytes, over the ${MAX_ARGS_BYTES} byte limit. Put the JSON in a file and pass --args-file <path>.`,
+      ExitCode.GENERAL_ERROR,
+    );
+  }
   let base: Record<string, unknown> = {};
+  let sourceFlag: string | undefined;
   const named: Record<string, unknown> = {};
   let i = 0;
   while (i < args.length) {
     const arg = args[i];
     const eqIdx = arg.indexOf("=");
-    if (arg === "--args") {
-      base = parseArgsJson(args[i + 1]);
+    if (arg === "--args" || arg === "--args-file") {
+      if (sourceFlag !== undefined) {
+        throw new CliError("--args and --args-file are mutually exclusive: pass one JSON source.", ExitCode.GENERAL_ERROR);
+      }
+      sourceFlag = arg;
+      const value = args[i + 1];
+      if (arg === "--args") base = parseArgsJson(value);
+      else base = parseArgsJson(readArgsFile(value, workspaceRoot));
       i += 2;
     } else if (!arg.startsWith("--")) {
       throw new CliError(
@@ -194,6 +213,55 @@ export function parseToolArgs(
     }
   }
   return { ...base, ...named };
+}
+
+/** Cap of one argument and of an `--args-file` (256 KiB). */
+const MAX_ARGS_BYTES = 256 * 1024;
+
+/**
+ * Text of `--args-file`: the path resolves inside the workspace, the descriptor is a regular file of
+ * at most the cap, and the realpath is the very file opened (a swap between open and check is refused).
+ */
+function readArgsFile(file: string | undefined, workspaceRoot: string): string {
+  if (file === undefined || file.startsWith("--")) {
+    throw new CliError("--args-file needs a path: --args-file <path>", ExitCode.GENERAL_ERROR);
+  }
+  const shown = (p: string) => relativizeWorkspacePaths(p, workspaceRoot);
+  const resolved = path.resolve(workspaceRoot, file);
+  const denied = () => new CliError(`--args-file ${shown(resolved)} is outside the workspace.`, ExitCode.SECURITY_VIOLATION);
+  let fd: number;
+  try {
+    fd = fs.openSync(resolved, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  } catch {
+    throw new CliError(`--args-file ${shown(resolved)} cannot be opened: check that the file exists and is readable.`, ExitCode.GENERAL_ERROR);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile()) {
+      throw new CliError(`--args-file ${shown(resolved)} is not a regular file.`, ExitCode.GENERAL_ERROR);
+    }
+    if (opened.size > MAX_ARGS_BYTES) {
+      throw new CliError(`--args-file ${shown(resolved)} is ${opened.size} bytes, over the ${MAX_ARGS_BYTES} byte limit.`, ExitCode.GENERAL_ERROR);
+    }
+    const real = fs.realpathSync(resolved);
+    const rel = path.relative(fs.realpathSync(workspaceRoot), real);
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw denied();
+    const onDisk = fs.statSync(real);
+    if (onDisk.dev !== opened.dev || onDisk.ino !== opened.ino) throw denied();
+    const buffer = Buffer.alloc(MAX_ARGS_BYTES + 1);
+    let length = 0;
+    while (length <= MAX_ARGS_BYTES) {
+      const read = fs.readSync(fd, buffer, length, MAX_ARGS_BYTES + 1 - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    if (length > MAX_ARGS_BYTES) {
+      throw new CliError(`--args-file ${shown(resolved)} is over the ${MAX_ARGS_BYTES} byte limit.`, ExitCode.GENERAL_ERROR);
+    }
+    return buffer.toString("utf8", 0, length);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function parseArgsJson(json: string | undefined): Record<string, unknown> {
@@ -267,7 +335,7 @@ export function getToolHelp(name: string): string | undefined {
   const example = ["graph-it tool", tool, ...required.map((key) => `--${key} <${key}>`)].join(" ");
   return `graph-it tool ${tool} — ${toolSummary(tool)}
 
-Usage: graph-it tool ${tool} [--<param> <value>...] [--args '<json>'] [options]
+Usage: graph-it tool ${tool} [--<param> <value>...] [--args '<json>' | --args-file <path>] [options]
 
 Parameters:
 ${params.length > 0 ? params.join("\n") : "  (none)"}

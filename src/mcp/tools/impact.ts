@@ -314,6 +314,9 @@ async function processTransitiveDependents(
   }
 }
 
+/** Longest symbol name echoed in an impact answer; a longer one is a limit error, never a cut. */
+const MAX_SHOWN_SYMBOL_CHARS = 256;
+
 /**
  * Generate human-readable impact summary
  */
@@ -481,8 +484,9 @@ export async function executeGetImpactAnalysis(
   );
 
   // Generate summary
+  const shownName = shownText(symbolName, MAX_SHOWN_SYMBOL_CHARS);
   let summary = generateImpactSummary(
-    symbolName,
+    shownName,
     impactedItems.length,
     metrics.runtimeCount,
     metrics.typeOnlyCount,
@@ -502,7 +506,7 @@ export async function executeGetImpactAnalysis(
       id: symbolId,
       filePath,
       relativePath: getRelativePath(filePath, config.rootDir),
-      symbolName,
+      symbolName: shownName,
     },
     impactLevel,
     totalImpactCount: impactedItems.length,

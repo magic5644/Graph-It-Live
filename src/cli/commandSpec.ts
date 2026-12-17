@@ -86,7 +86,7 @@ export const COMMAND_SPECS: Readonly<Record<string, CommandSpec>> = {
     maxPositionals: 0,
   },
   serve: { formats: ["text"], options: { "--no-skills": "flag" }, maxPositionals: 0 },
-  tool: { formats: GRAPH, options: { "--list": "flag", "--args": "value" }, maxPositionals: 1, passthrough: true },
+  tool: { formats: GRAPH, options: { "--list": "flag", "--args": "value", "--args-file": "value" }, maxPositionals: 1, passthrough: true },
   install: { formats: ["text"], options: {}, maxPositionals: 0 },
   update: { formats: ["text"], options: {}, maxPositionals: 0 },
   query: { formats: ["text", "json", "toon"], options: { "--depth": "value", "--token-budget": "value" }, maxPositionals: Infinity },
