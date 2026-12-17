@@ -179,7 +179,7 @@ describe('BackgroundIndexingManager', () => {
         await restore();
 
         const warning = logger.warn.mock.calls.map((call) => String(call[0])).find((text) => text.includes('skipped'));
-        expect(warning).toContain('1 file skipped, unreadable or binary: Models/Bin.cs');
+        expect(warning).toContain('1 file skipped: Models/Bin.cs');
         expect(vi.mocked(vscodeApi.window.createStatusBarItem).mock.results[0].value.tooltip).toBe(warning);
     });
 

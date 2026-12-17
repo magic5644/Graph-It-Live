@@ -61,7 +61,7 @@ export function describeSkippedFiles(skipped: ReadonlyArray<SkippedFile>): strin
   if (skipped.length === 0) return null;
   const named = skipped.slice(0, MAX_NAMED).map(({ file, reason }) => `${file} (${reason})`).join(', ');
   const more = skipped.length > MAX_NAMED ? `, and ${skipped.length - MAX_NAMED} more` : '';
-  return `${skipped.length} ${skipped.length === 1 ? 'file' : 'files'} skipped, unreadable or binary: ${named}${more}. The other files are still indexed.`;
+  return `${skipped.length} ${skipped.length === 1 ? 'file' : 'files'} skipped: ${named}${more}. The other files are still indexed.`;
 }
 
 /** The `skippedFiles` field of an index status (MCP and LM tool), absent when no file was skipped; `files` stops at 50, `count` and the warning say how many there are. */

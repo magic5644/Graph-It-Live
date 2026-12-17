@@ -1098,7 +1098,13 @@ export class SpiderSymbolService {
     keep: (dep: SymbolDependency) => boolean = () => true,
     request?: SymbolRequest
   ): Promise<SymbolDependency[]> {
-    const { dependencies } = await this.getSymbolGraph(sourcePath, request);
+    const { dependencies } = await this.getSymbolGraph(sourcePath, request).catch((error: unknown) => {
+      // A refusal names the consumer that caused it, so a partial answer can say which file was not read.
+      if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED && !error.filePath) {
+        throw new SpiderError(error.message, error.code, { filePath: sourcePath, cause: error });
+      }
+      throw error;
+    });
     const candidates = dependencies.filter(keep);
     const target = normalizePath(targetFilePath);
     // getSymbolGraph resolved every target it could: a specifier left is resolved again (memoized in a scan).

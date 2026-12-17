@@ -1429,7 +1429,8 @@ export class ReviewGateAnalyzer {
       return await this.getTypeImpact(filePath, symbolName, maxDepth, fileEvidence.functions, ref);
     } catch (error) {
       if (isAbort(error)) throw error;
-      addLimitation(fileEvidence.limitations, `${this.toWorkspaceRelative(filePath)}: consumers of '${shown(symbolName)}' not listed (${limitationReason(error)}); use find_referencing_files`);
+      const refused = error instanceof SpiderError && error.filePath ? `, refused file ${visibleText(this.toWorkspaceRelative(error.filePath))}` : "";
+      addLimitation(fileEvidence.limitations, `${this.toWorkspaceRelative(filePath)}: consumers of '${shown(symbolName)}' not listed (${limitationReason(error)}${refused}); use find_referencing_files`);
       return { ...EMPTY_IMPACT, partial: true };
     }
   }

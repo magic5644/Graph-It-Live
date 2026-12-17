@@ -44,6 +44,12 @@ describe("refused file in the call graph", () => {
     expect(() => findEntry(indexer.getDb(), { filePath: REFUSED, symbolName: "Run" } as never, ROOT)).toThrow("(file too large)");
   });
 
+  it("a stored reason outside the vocabulary reads unknown, never echoed (sec127 N2)", () => {
+    indexer.markNotIndexed(REFUSED, "csharp", "/Users/x/secret\u001B[31m" as IndexErrorReason);
+    expect(notIndexedReason(indexer.getDb(), REFUSED)).toBe("unknown");
+    expect(() => queryCallGraphInDb(indexer.getDb(), ROOT, { filePath: REFUSED, symbolName: "Run" })).toThrow("(unknown)");
+  });
+
   it("a missing symbol in an indexed file keeps the suggestions", () => {
     expect(() => queryCallGraphInDb(indexer.getDb(), ROOT, { filePath: INDEXED, symbolName: "rn" })).toThrow(/Symbol 'rn' not found/);
     expect(notIndexedReason(indexer.getDb(), INDEXED)).toBeUndefined();

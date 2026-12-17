@@ -180,6 +180,12 @@ describe("symbolNotFoundMessage", () => {
     );
   });
 
+  it("writes control characters of a suggested name visibly (sec127 N1)", () => {
+    const message = symbolNotFoundMessage("gret", "src/a.ts", ["gre\u001Bet", "gr\u202Eeet"]);
+    expect(message).toContain(String.raw`Did you mean: gre\u{1B}et, gr\u{202E}eet?`);
+    expect(message).not.toMatch(/[\u001B\u202E]/);
+  });
+
   it("says when nothing is close", () => {
     expect(symbolNotFoundMessage("zzz", "src/a.ts", [])).toBe(
       "Symbol 'zzz' not found in src/a.ts. No symbol with a similar name is declared in this file.",
