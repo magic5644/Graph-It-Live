@@ -58,6 +58,7 @@ export interface CheckStats {
   expansions: number;
   edgeVisits: number;
   partialGroups: number;
+  nameMerges?: number;
 }
 
 export interface JudgeResult {
@@ -381,7 +382,7 @@ export class Judge {
     }
     const indexOver = this.indexOver();
     const { stats } = this.input;
-    if (stats) Object.assign(stats, { expansions: this.index?.expansions ?? 0, edgeVisits: this.index?.edgeVisits ?? 0, partialGroups: this.partialClasses.size + this.partialMethods.size });
+    if (stats) Object.assign(stats, { expansions: this.index?.expansions ?? 0, edgeVisits: this.index?.edgeVisits ?? 0, nameMerges: this.index?.nameMerges ?? 0, partialGroups: this.partialClasses.size + this.partialMethods.size });
     return { judged, usedExclusions, externalMissing: this.externalMissing, leftOut: this.leftOutClasses.size, indexOver };
   }
 

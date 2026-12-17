@@ -1,7 +1,7 @@
 import { Node } from "web-tree-sitter";
 import { describe, expect, it, vi } from "vitest";
 import { readCSharpApi } from "@/analyzer/utils/csharpSignatures";
-import { bestOf3, breaking, compare, inClass, useCSharpGrammar } from "./csharpSignatureHarness";
+import { breaking, countArrayScans, compare, inClass, useCSharpGrammar } from "./csharpSignatureHarness";
 
 useCSharpGrammar();
 
@@ -186,22 +186,23 @@ describe("constraints (12.3)", () => {
 describe("6.5 duplicates and overload groups", () => {
   const dupes = (count: number, name = "M") => Array.from({ length: count }, () => `public void ${name}(int a) {}`).join("\n");
 
-  it("9_999 identical signatures, old vs new: no change, linear time, and the same list reversed", () => {
+  it("9_999 identical signatures, old vs new: no change, linear work, and the same list reversed", () => {
     const body = `public class C {\n${dupes(9_999)}\n}`;
-    const quarter = `public class C {\n${dupes(2_500)}\n}`;
+    const small = `public class C {\n${dupes(2_500)}\n}`;
+    const double = `public class C {\n${dupes(5_000)}\n}`;
     expect(compare(body, body)).toEqual([]);
-    // 4x the members: about 4x the time if linear, 16x if quadratic.
-    expect(bestOf3(() => compare(body, body)) / bestOf3(() => compare(quarter, quarter))).toBeLessThan(8);
+    // Doubling the members: about 2x the array work if linear, 4x if quadratic.
+    expect(countArrayScans(() => compare(double, double))).toBeLessThanOrEqual(2.5 * countArrayScans(() => compare(small, small)));
     const reordered = `public class C {\n${dupes(9_999).split("\n").toReversed().join("\n")}\n}`;
     expect(compare(body, reordered)).toEqual([]);
   });
 
-  it("9_999 overloads of one name removed are 9_999 removals without quadratic time", () => {
+  it("9_999 overloads of one name removed are 9_999 removals with linear work", () => {
     const removeAll = (count: number) => () => breaking(`public class C {\n${dupes(count)}\n}`, "public class C {}");
     expect(removeAll(9_999)()).toHaveLength(9_999);
-    // 4x the overloads: about 4x the time if linear, 16x if quadratic.
-    expect(bestOf3(removeAll(9_999)) / bestOf3(removeAll(2_500))).toBeLessThan(8);
-  }, 60_000);
+    // Doubling the overloads: about 2x the array work if linear, 4x if quadratic.
+    expect(countArrayScans(removeAll(5_000))).toBeLessThanOrEqual(2.5 * countArrayScans(removeAll(2_500)));
+  });
 });
 
 describe("6.6 output", () => {

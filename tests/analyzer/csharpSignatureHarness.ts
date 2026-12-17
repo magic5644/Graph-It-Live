@@ -48,3 +48,28 @@ export const bestOf3 = (run: () => unknown): number => {
   }
   return best;
 };
+
+const SCANNING = ["includes", "indexOf", "lastIndexOf", "find", "findIndex", "findLast", "some", "every", "filter", "map", "forEach", "flatMap", "reduce", "slice", "splice", "shift", "unshift", "concat", "join"] as const;
+
+/**
+ * Array work of `run`: the summed length of every array a scanning method (`includes`, `find`, `filter`, `shift`...) is
+ * called on. Linear code adds ~n per pass; a scan per member adds ~n². Counts work, not time, so it holds under load.
+ * Limit: a hand-written nested `for` loop is not seen.
+ */
+export function countArrayScans(run: () => unknown): number {
+  const proto = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const originals = SCANNING.map((name) => proto[name]);
+  let work = 0;
+  SCANNING.forEach((name, i) => {
+    proto[name] = function (this: unknown[], ...args: unknown[]) {
+      work += this.length;
+      return originals[i].apply(this, args);
+    };
+  });
+  try {
+    run();
+  } finally {
+    SCANNING.forEach((name, i) => { proto[name] = originals[i]; });
+  }
+  return work;
+}

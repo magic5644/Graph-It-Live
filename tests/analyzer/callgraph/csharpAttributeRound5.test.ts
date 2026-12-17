@@ -37,9 +37,8 @@ async function forged(build: (forge: Forge) => void, query: Parameters<typeof ch
     forge.application({ file: "tag.cs", ordinal: 0, target: "class", line: 1, name: "Tag" });
   });
   const stats: CheckStats = { judgeCalls: 0, expansions: 0, edgeVisits: 0, partialGroups: 0 };
-  const started = performance.now();
   const result = checkDecoratorsInDb(indexer.getDb(), root, query, CLI, { stats, maxEdgeVisits });
-  return { result, stats, ms: performance.now() - started };
+  return { result, stats };
 }
 
 describe("T1: --publicOnly reads a partial class as a whole", () => {
@@ -106,7 +105,7 @@ describe("T3: a class named with an acronym after I is a class", () => {
 });
 
 describe("N1-N3, N5: bounded work", () => {
-  it("N1: a chain `C_i : Ext_i, C_i+1` costs linear time (doubling it at most triples the time)", async () => {
+  it("N1: a chain `C_i : Ext_i, C_i+1` does linear work (doubling it at most doubles the counted work)", async () => {
     const build = (n: number) => (forge: Forge) => {
       for (let i = 0; i < n; i += 1) forge.classRow({ file: `c${Math.floor(i / 500)}.cs`, ordinal: i % 500, name: `C${i}`, line: 1 + (i % 500), bases: [{ name: `Ext${i}` }, ...(i + 1 < n ? [{ name: `C${i + 1}` }] : [])] });
     };
@@ -114,9 +113,10 @@ describe("N1-N3, N5: bounded work", () => {
     const small = await forged(build(1500), query);
     const big = await forged(build(3000), query);
     expect(big.result.counts.incomplete).toBe(3000);
-    // Quadratic name merging made this ~4x (cubic overall with the walk), linear is ~2x.
-    expect(big.ms / Math.max(small.ms, 50)).toBeLessThan(3.2);
-  }, 120_000);
+    // Quadratic name merging (every external name kept) makes the comparisons ~4x per doubling; linear is ~2x.
+    expect(big.stats.nameMerges).toBeLessThanOrEqual(2 * (small.stats.nameMerges ?? 0) + 8);
+    expect(big.stats.edgeVisits).toBeLessThanOrEqual(2 * small.stats.edgeVisits + 8);
+  }, 60_000);
 
   it("N2: many same-name classes in one namespace are cut (LIM4), work stays linear", async () => {
     const build = (n: number) => (forge: Forge) => {
