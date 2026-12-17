@@ -51,7 +51,7 @@ import { definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFold
 import { enclosingType, enclosingTypeNode, methodOwner, objectType, type ScopeTypes } from "./receiverTypes";
 import { EnclosingDefinitions } from "./enclosingDefinitions";
 import { parentOf } from "./parentOf";
-import { assertCaptureCount, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError, LanguageUnavailableError } from "./extractLimits";
+import { assertCaptureCount, assertContainerFits, assertSourceSize, assertTreeDepth, MAX_EXTRACT_SOURCE_BYTES, extractLimitError, LanguageUnavailableError } from "./extractLimits";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -784,6 +784,7 @@ export class GraphExtractor {
         isExported: this.detectIsExported(node, source),
       };
       const owner = definitionOwner(lang, node);
+      if (owner && lang === "csharp") assertContainerFits(owner, normalizedFilePath, this.config.workspaceRoot);
       if (owner) cgNode.owner = owner;
       const returns = RETURN_ANNOTATED.has(lang) ? returnAnnotation(node) : undefined;
       if (returns) cgNode.returns = returns;

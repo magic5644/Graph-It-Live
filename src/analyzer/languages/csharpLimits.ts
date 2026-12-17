@@ -39,6 +39,11 @@ export const MAX_CSHARP_NAME_SEGMENTS = 32;
 /** Namespaces and types enclosing an attribute site: chars and segments; never truncated. */
 export const MAX_CSHARP_CONTAINER_CHARS = 1024;
 export const MAX_CSHARP_CONTAINER_SEGMENTS = 64;
+
+/** Whether dotted containers (`nodes.owner`, an attribute site's container) stay within the caps: chars, segments, no `/`. */
+export function containerFits(container: string): boolean {
+  return container.length <= MAX_CSHARP_CONTAINER_CHARS && container.split(".").length <= MAX_CSHARP_CONTAINER_SEGMENTS && !container.includes("/");
+}
 /** Stored `csharp_directives` / `csharp_global` JSON, checked in SQL before it is read. */
 export const MAX_CSHARP_DIRECTIVES_BYTES = 163_840;
 /** Base class and interfaces a type lists. */

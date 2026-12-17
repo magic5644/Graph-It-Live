@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileExtToLang, GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
-import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
+import { CallGraphIndexer, extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
 import { normalizePath } from "@/shared/path";
 
 const SQL_WASM = path.resolve("node_modules/sql.js/dist/sql-wasm.wasm");
@@ -60,7 +60,10 @@ export async function createTreeSitterHarness(prefix: string) {
   ]));
   const extractor = new GraphExtractor({ extensionPath: root, workspaceRoot: root });
 
-  /** Extract `files` into `indexer`; a file already indexed is replaced, as on an incremental update. */
+  /**
+   * Extract `files` into `indexer`; a file already indexed is replaced, as on an incremental update. A file over an
+   * extractor cap is marked not indexed, as the workspace scan does; any other failure throws.
+   */
   async function indexInto(indexer: CallGraphIndexer, files: Record<string, string>): Promise<void> {
     await writeFiles(root, files);
     // Extraction runs concurrently; indexing stays in file order, as on a workspace scan.
@@ -68,9 +71,17 @@ export async function createTreeSitterHarness(prefix: string) {
       const file = normalizePath(path.join(root, name));
       const lang = fileExtToLang(file);
       if (!lang) throw new Error(`No call graph language for ${name}`);
-      return { file, lang, result: await extractor.extractSource(file, lang, source) };
+      try {
+        return { file, lang, result: await extractor.extractSource(file, lang, source) };
+      } catch (error) {
+        if (extractionFailure(error) !== "limit exceeded") throw error;
+        return { file, lang, result: null };
+      }
     }));
-    for (const { file, lang, result } of extracted) indexer.indexFile(result.nodes, result.edges, file, lang, 1, result.decorators);
+    for (const { file, lang, result } of extracted) {
+      if (result) indexer.indexFile(result.nodes, result.edges, file, lang, 1, result.decorators);
+      else indexer.markNotIndexed(file, lang, "limit exceeded");
+    }
     indexer.resolveExternalEdges();
   }
 

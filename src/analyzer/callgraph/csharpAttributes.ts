@@ -6,7 +6,7 @@
 import type { Node as TreeNode } from "web-tree-sitter";
 import { TYPE_DECLARATIONS } from "../languages/csharpDeclarations";
 import {
-  MAX_CSHARP_ATTRIBUTE_ARG_BYTES, MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS, MAX_CSHARP_NAME_SPAN,
+  containerFits, MAX_CSHARP_ATTRIBUTE_ARG_BYTES, MAX_CSHARP_NAME_SPAN,
 } from "../languages/csharpLimits";
 import { attributeNameOf, inactiveTest, leafText, modifiersOf } from "../languages/csharpSyntax";
 import { capString, MAX_DECORATORS_PER_FILE, MAX_STORED_STRING, NOT_EXTRACTED, syntaxError, TOO_MANY_MEMBERS } from "./decoratorApplications";
@@ -201,7 +201,7 @@ function lookupOf(site: Site, facts: UsingFacts): Lookup {
   if (facts.capped !== null) return { reason: `${facts.capped}; identity not resolved` };
   const scope = site.scopeNode;
   const container = scope ? csharpContainer(scope) : "";
-  if (container.length > MAX_CSHARP_CONTAINER_CHARS || container.split(".").length > MAX_CSHARP_CONTAINER_SEGMENTS || container.includes("/")) {
+  if (!containerFits(container)) {
     return { reason: SITE_TOO_DEEP };
   }
   return { lookup: { block: scope ? facts.blockOf(scope) : 0, container }, reason: NOT_RESOLVED_YET };

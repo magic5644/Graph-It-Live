@@ -1,5 +1,6 @@
 import { toWorkspaceRelativePath } from "@/shared/pathSecurity";
 import type { Tree } from "web-tree-sitter";
+import { containerFits, MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS } from "../languages/csharpLimits";
 import { SpiderError, SpiderErrorCode } from "../types";
 import { visibleText } from "../utils/skippedFiles";
 
@@ -12,6 +13,18 @@ export const MAX_EXTRACT_CAPTURES = 100_000;
 export function extractLimitError(what: string, count: number, cap: number, unit: string, filePath: string, rootDir: string): SpiderError {
   const shown = visibleText(toWorkspaceRelativePath(filePath, rootDir));
   return new SpiderError(`Analysis limit exceeded: ${what} (${count} > ${cap}${unit}) in ${shown}`, SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED, { filePath });
+}
+
+/**
+ * Throws when a C# container is over a cap, so the file is refused before any owner is stored: `nodes.owner` and the
+ * qualified stubs repeat it per definition and per call. Segments count the joined container (`namespace A.B.C` is 3).
+ */
+export function assertContainerFits(container: string, filePath: string, rootDir: string): void {
+  if (containerFits(container)) return;
+  const segments = container.split(".").length;
+  if (container.length > MAX_CSHARP_CONTAINER_CHARS) throw extractLimitError("C# container", container.length, MAX_CSHARP_CONTAINER_CHARS, " chars", filePath, rootDir);
+  if (segments > MAX_CSHARP_CONTAINER_SEGMENTS) throw extractLimitError("C# container", segments, MAX_CSHARP_CONTAINER_SEGMENTS, " segments", filePath, rootDir);
+  throw extractLimitError("C# container separators", container.split("/").length - 1, 0, "", filePath, rootDir);
 }
 
 /** Throws when `source` is over the cap, before anything parses it. UTF-8 takes 3 bytes per UTF-16 unit at most. */

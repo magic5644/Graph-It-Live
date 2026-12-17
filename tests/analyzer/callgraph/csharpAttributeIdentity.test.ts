@@ -229,12 +229,12 @@ describe("C# attribute identity (ADR-414 addendum C3)", () => {
     expect(indexer.getDb().exec("SELECT owner FROM nodes WHERE name = 'QAttribute'")[0].values).toEqual([["A.B"]]);
   });
 
-  it("B16: a 70-level site is unresolved, a 2,000-char namespace too, never truncated", async () => {
+  it("B16: a 70-level site and a 2,000-char namespace refuse their file (not indexed, no row), never truncated", async () => {
     const deep = Array.from({ length: 70 }, (_, i) => `class L${i} {`).join(" ") + " [Foo] void M() {} " + "}".repeat(70);
     const long = `namespace ${"N".repeat(2000)} { [Foo] class Z {} }`;
-    const { rows } = await run({ "deep.cs": deep + "\n", "long.cs": long + "\n" });
-    expect([rows("deep.cs")[0].kind, rows("deep.cs")[0].reason]).toEqual(["unresolved", "attribute site nested too deep"]);
-    expect(rows("long.cs")[0].reason).toBe("attribute site nested too deep");
+    const { indexer, rows } = await run({ "deep.cs": deep + "\n", "long.cs": long + "\n" });
+    expect([...rows("deep.cs"), ...rows("long.cs")]).toEqual([]);
+    expect(indexer.getNotIndexedFiles().map((file) => [file.path, file.reason])).toEqual([[`${root()}/deep.cs`, "limit exceeded"], [`${root()}/long.cs`, "limit exceeded"]]);
   });
 
   it("B9: 100 and 33 segment names do not overflow and keep the last identifier", async () => {
