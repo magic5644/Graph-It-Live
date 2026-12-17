@@ -739,9 +739,9 @@ describe('templates', () => {
   const files = readdirSync(TEMPLATES).filter((name) => name.endsWith('.json')).sort();
   const loaded = files.map((name) => loadTemplate(path.join(TEMPLATES, name)));
 
-  it('ships the six languages, 33 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
+  it('ships the six languages, 36 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
     expect(loaded.map((t) => t.language)).toEqual(['csharp', 'go', 'java', 'python', 'rust', 'typescript']);
-    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(33);
+    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(36);
     for (const t of loaded) {
       for (const s of t.shapes) {
         expect(() => checkInputSize({ ...s, language: t.language }), `${t.language}/${s.name}`).not.toThrow();
@@ -750,7 +750,7 @@ describe('templates', () => {
         if (s.kind === 'nest' && s.command !== 'review-pr' && (s.close ?? '').trim() !== '') expect(2 * s.n).toBeLessThanOrEqual(784);
       }
     }
-    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain', 'homonym-bare', 'rp-nested', 'rp-spaces', 'rp-lt', 'rp-many']);
+    expect(loaded.find((t) => t.language === 'typescript')?.shapes.map((s) => s.name)).toEqual(['repeat-distinct', 'nest', 'chain', 'plain', 'homonym-bare', 'rp-nested', 'rp-spaces', 'rp-lt', 'rp-many', 'members-bindings', 'one-line', 'jsdoc-links']);
   });
 
   it('keeps the shipped names fixed and file names path-free', () => {

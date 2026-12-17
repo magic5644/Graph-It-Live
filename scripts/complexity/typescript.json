@@ -35,7 +35,7 @@
       "n": 400,
       "head": "class A {\n m(): number { return 1; }\n run(): number { return ",
       "tail": "; }\n}\n",
-      "unit": "this.m()",
+      "unit": "this.m(this.m())",
       "separator": " + "
     },
     {
@@ -58,13 +58,11 @@
     },
     {
       "name": "rp-nested",
-      "kind": "nest",
-      "n": 127,
-      "head": "export const r = ",
-      "tail": ";\n",
-      "unit": "foo(",
-      "core": "1",
-      "close": ")",
+      "kind": "repeat",
+      "n": 50,
+      "head": "export const r = [",
+      "tail": "];\n",
+      "unit": "foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(foo(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
       "command": "review-pr",
       "libBefore": "export function foo(a: number, b?: number) { }",
       "libAfter": "export function foo(a: number) { }",
