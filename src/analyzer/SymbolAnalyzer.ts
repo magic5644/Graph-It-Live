@@ -1141,9 +1141,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
       const importPath = this.extractDynamicImportPath(callExpr);
       const modulePath = importPath ?? requiredModulePath(callExpr);
       if (!modulePath) continue;
-      // A name bound to the same module twice already reads `*` (each declaration is a read), so the repeat adds no export (#943).
-      const boundName = namespaceBindingName(callExpr);
-      if (boundName !== undefined && !addOnce(boundNames, `${modulePath}\0${boundName}`)) continue;
+      if (!firstBindingOf(callExpr, modulePath, boundNames)) continue;
 
       const importedNames = importPath ? this.extractDynamicImportBindings(callExpr) : requireBindings(callExpr);
       const symbolNames = importedNames.length > 0 ? importedNames : ["default"];
@@ -1408,10 +1406,16 @@ function namespaceBindingName(callExpr: Node): string | undefined {
   return Node.isIdentifier(name) ? name.getText() : undefined;
 }
 
-/** Adds `key`; false when it was already there. */
-function addOnce(set: Set<string>, key: string): boolean {
-  if (set.has(key)) return false;
-  set.add(key);
+/**
+ * False for a name already bound to the same module in this scan: it reads `*` (each declaration is a read), so the repeat adds
+ * no export (#943). Any other call, or a first binding, is true.
+ */
+function firstBindingOf(callExpr: Node, modulePath: string, seen: Set<string>): boolean {
+  const name = namespaceBindingName(callExpr);
+  if (name === undefined) return true;
+  const key = `${modulePath}\0${name}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
   return true;
 }
 
