@@ -1,9 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { CheckDecoratorsResult } from "@/analyzer/callgraph/decoratorCheck";
 import type { Harness } from "./csharpAttributeHarness";
 import { workspace } from "./csharpAttributeCheckHarness";
 import { createTreeSitterHarness } from "./treeSitterHarness";
+
+// Counts every scope lookup the extractor makes: a per-using walk costs one per namespace level (work, not time: testing.md).
+const scopeWalks = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/analyzer/callgraph/scopeIndex", async (original) => {
+  const actual = await original<typeof import("@/analyzer/callgraph/scopeIndex")>();
+  return { ...actual, nearestScope: (...args: Parameters<typeof actual.nearestScope>) => { scopeWalks.count++; return actual.nearestScope(...args); } };
+});
 
 let harness: Harness;
 const open: CallGraphIndexer[] = [];
@@ -76,23 +83,18 @@ describe("namespace-body usings shadow outer levels (#925 U1)", () => {
     expect(verdict(under({ require: "Authorize", target: "class" }))).toBe("satisfied");
   });
 
-  it("U1-k: 20,000 usings cost the same at namespace depth 8 and 64 (time ratio; the uncapped walk was ~5x at 8x the depth)", async () => {
+  it("U1-k: 20,000 usings add no scope walks at namespace depth 64 over depth 8 (work count; the uncapped per-using walk added one per level per using)", async () => {
     const file = (depth: number) => `${Array.from({ length: depth }, (_, i) => `namespace N${i} {`).join("")}\n${"using A;\n".repeat(20_000)}public class D : Base {}\n${"}".repeat(depth)}\n`;
-    const once = async (depth: number) => {
-      const started = performance.now();
+    const walks = async (depth: number) => {
+      scopeWalks.count = 0;
       await run({ "a.cs": file(depth) });
-      return performance.now() - started;
+      return scopeWalks.count;
     };
     // 64 is the container segment cap: a deeper file is refused by the extractor, so it measures nothing here.
-    // Fastest of 3 interleaved pairs after a warm-up: a load burst on a busy runner hits both depths alike.
-    await once(8);
-    let shallow = Infinity;
-    let deep = Infinity;
-    for (let pair = 0; pair < 3; pair++) {
-      shallow = Math.min(shallow, await once(8)); // NOSONAR: sequential on purpose, timed runs
-      deep = Math.min(deep, await once(64)); // NOSONAR
-    }
-    expect(deep / Math.max(shallow, 50)).toBeLessThan(2);
+    const shallow = await walks(8);
+    const deep = await walks(64);
+    expect(shallow).toBeGreaterThan(0); // positive control: the counter sees the real code
+    expect(deep - shallow).toBeLessThan(500); // the declarations' own walks grow with depth; 20,000 usings x 56 levels would be ~1.1M
   }, 120_000);
 
   // A partial class keeps the deepest body-using namespace of any part, whichever part is read first.
