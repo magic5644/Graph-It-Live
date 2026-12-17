@@ -6,6 +6,7 @@
  */
 
 import { isUnsettled } from '../utils/unsettledResults';
+import { skipReason } from '../utils/skippedFiles';
 import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { computeNodeMetadata } from "../NodeMetadataBuilder";
@@ -70,6 +71,8 @@ export interface FailedArchitectureFile {
   filePath: string;
   relativePath: string;
   reason: string;
+  /** Short reason from the shared vocabulary (`limit exceeded`, `nested too deep`, `too large`, ...), safe to print. */
+  skipReason: string;
 }
 
 export interface ArchitectureGraphOptions {
@@ -171,6 +174,7 @@ async function analyzeArchitectureFile(
       filePath: normalizedPath,
       relativePath: normalizePath(path.relative(workspaceRoot, normalizedPath)),
       reason: err instanceof Error ? err.message : String(err),
+      skipReason: skipReason(err, normalizedPath),
     };
   }
 }

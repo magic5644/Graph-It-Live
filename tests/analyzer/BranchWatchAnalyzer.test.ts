@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describeSkippedFiles } from '@/analyzer/utils/skippedFiles';
 import { BRANCH_WATCH_MAX_FILES, BRANCH_WATCH_MAX_FILES_LIMIT, BranchWatchAnalyzer, BranchWatchError,
   normalizeBranchWatchMaxFiles, parseCatFileBatch } from '@/analyzer/BranchWatchAnalyzer';
 import { LanguageService } from '@/analyzer/LanguageService';
@@ -635,7 +636,7 @@ describe('BranchWatchAnalyzer whole-graph cycles (#605)', { timeout: GIT_TEST_TI
     const result = await new BranchWatchAnalyzer(root, { getSymbolDependents: async () => [], analyze } as never, process.cwd())
       .buildCycles({ changes: changed('c.ts'), mergeBaseSha: 'HEAD' }, limitations);
     expect(result.summary).toEqual({ detected: 0, scopeComplete: false });
-    expect(limitations).toEqual(['Import graph at the working tree: 1 file(s) could not be analyzed.']);
+    expect(limitations).toEqual([`Import graph at the working tree: ${describeSkippedFiles([{ file: 'b.ts', reason: 'unreadable' }])}`]);
   });
 
   it('matches Windows-style changed paths with the normalized graph paths', async () => {
