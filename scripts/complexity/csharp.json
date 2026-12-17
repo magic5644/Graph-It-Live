@@ -84,6 +84,55 @@
       "tail": "\n} } }\nnamespace Q { class T { } }\n",
       "unit": " M.F{i}();",
       "separator": "\n"
+    },
+    {
+      "name": "binder-enclosing",
+      "kind": "nest",
+      "n": 50,
+      "head": "",
+      "unit": "class C{i} {\n",
+      "coreHead": "",
+      "core": " U f;",
+      "separator": "\n",
+      "coreScale": 16,
+      "coreTail": "\n",
+      "close": "}\n",
+      "tail": "class U { }\n"
+    },
+    {
+      "name": "binder-directives",
+      "kind": "nest",
+      "n": 100,
+      "head": "",
+      "unit": "using A{i};\nnamespace A{i} { }\n",
+      "coreHead": "class C {\n",
+      "core": " U f;",
+      "separator": "\n",
+      "coreScale": 16,
+      "coreTail": "\n}\n",
+      "close": "\n",
+      "tail": "namespace A0 { class U { } }\n"
+    },
+    {
+      "name": "binder-dup",
+      "kind": "nest",
+      "n": 2000,
+      "head": "",
+      "unit": "using A;\n",
+      "coreHead": "namespace A { class U { } }\nclass C {\n",
+      "core": " U f;",
+      "separator": "\n",
+      "coreScale": 1,
+      "coreTail": "\n}\n",
+      "close": "\n",
+      "tail": ""
+    },
+    {
+      "name": "partial-fanout",
+      "kind": "files",
+      "n": 1000,
+      "unit": "namespace A { partial class U { } class C{i} { U f; } }\n",
+      "peer": ""
     }
   ]
 }
