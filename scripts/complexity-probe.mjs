@@ -223,7 +223,8 @@ const tail = (text, max) => (text.length > max ? text.slice(text.length - max) :
 
 /** Commits the workspace as the base, then commits `lib.ts` = `libAfter` as the head, so `--base HEAD~1` reviews that change. */
 function commitLibChange(ws, libAfter) {
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: ws, stdio: 'ignore' });
+  const git = (...args) => execFileSync( // NOSONAR: test tooling runs the developer's own git from PATH
+    'git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: ws, stdio: 'ignore' });
   git('init', '-q');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');

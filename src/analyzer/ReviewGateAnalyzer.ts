@@ -1511,8 +1511,8 @@ export class ReviewGateAnalyzer {
     if (minArgs === undefined || impact.count === 0) return impact;
     const calls = new RegExp(callPattern(symbolName), "g");
     const narrowed = await this.keepConsumerFiles(impact, ref, (content, file) => {
-      let counts = ref.moves.parens.get(file);
-      if (!counts) ref.moves.parens.set(file, (counts = argumentCounts(content)));
+      const counts = ref.moves.parens.get(file) ?? argumentCounts(content);
+      ref.moves.parens.set(file, counts);
       // Lazy: stops at the first breaking call.
       for (const call of content.matchAll(calls)) {
         if ((counts.get(call.index + call[0].length - 1) ?? Infinity) >= minArgs) return true;
@@ -2496,33 +2496,44 @@ function skipLiteral(text: string, index: number): number {
  */
 export function argumentCounts(text: string): Map<number, number> {
   const counts = new Map<number, number>();
-  const stack: Array<{ open: number; paren: boolean; commas: number; empty: boolean; spread: boolean }> = [];
+  const stack: ArgumentFrame[] = [];
   let index = 0;
   while (index < text.length) {
-    const top = stack.at(-1);
     const skipped = skipLiteral(text, index);
-    if (skipped !== index) {
-      if (top) top.empty = false;
+    if (skipped === index) {
+      scanBracket(text, index, stack, counts);
+      index++;
+    } else {
+      markNotEmpty(stack);
       index = skipped;
-      continue;
     }
-    const char = text[index];
-    if (top && text.startsWith("...", index)) top.spread = true;
-    if (char === "(" || char === "[" || char === "{") {
-      if (top) top.empty = false;
-      stack.push({ open: index, paren: char === "(", commas: 0, empty: true, spread: false });
-    } else if (char === ")" || char === "]" || char === "}") {
-      const frame = stack.pop();
-      if (frame?.paren) counts.set(frame.open, frame.spread ? Infinity : frame.commas + Number(!frame.empty));
-      const parent = stack.at(-1);
-      if (parent) parent.empty = false;
-    } else if (top) {
-      if (char === ",") top.commas++;
-      top.empty &&= /\s/.test(char);
-    }
-    index++;
   }
   return counts;
+}
+
+interface ArgumentFrame { open: number; paren: boolean; commas: number; empty: boolean; spread: boolean }
+
+const markNotEmpty = (stack: ArgumentFrame[]): void => {
+  const top = stack.at(-1);
+  if (top) top.empty = false;
+};
+
+/** One non-literal character: opens or closes a frame, or feeds the innermost one. */
+function scanBracket(text: string, index: number, stack: ArgumentFrame[], counts: Map<number, number>): void {
+  const char = text[index];
+  const top = stack.at(-1);
+  if (top && text.startsWith("...", index)) top.spread = true;
+  if (char === "(" || char === "[" || char === "{") {
+    markNotEmpty(stack);
+    stack.push({ open: index, paren: char === "(", commas: 0, empty: true, spread: false });
+  } else if (char === ")" || char === "]" || char === "}") {
+    const frame = stack.pop();
+    if (frame?.paren) counts.set(frame.open, frame.spread ? Infinity : frame.commas + Number(!frame.empty));
+    markNotEmpty(stack);
+  } else if (top) {
+    if (char === ",") top.commas++;
+    top.empty &&= /\s/.test(char);
+  }
 }
 
 /** What a limitation line may say about a failure: a bounded, visible reason, never a stack or an absolute path. */
