@@ -1,5 +1,4 @@
 import path from "node:path";
-import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
 import { ambiguityLabel, isMoreLabel } from "@/analyzer/languages/csharpTypeIndex";
@@ -28,16 +27,18 @@ async function refusal(promise: Promise<unknown>): Promise<SpiderError> {
   return error as SpiderError;
 }
 
-/** Fastest of three timed runs after one warm-up run: the ratio survives a loaded runner. */
-async function fastest(run: () => Promise<unknown>): Promise<number> {
-  await run();
-  let best = Number.POSITIVE_INFINITY;
-  for (const _ of range(3)) {
-    const start = performance.now();
-    await run(); // NOSONAR S9382: timed runs are sequential on purpose
-    best = Math.min(best, performance.now() - start);
+/**
+ * Index calls one run makes (lookup, declaresIn, scopesOf, hasChildScope): a work count, so the bound holds on a loaded
+ * runner (testing.md forbids wall-clock bounds).
+ */
+async function indexWork(run: () => Promise<unknown>): Promise<number> {
+  const calls = (["lookup", "declaresIn", "scopesOf", "hasChildScope"] as const).map((name) => vi.spyOn(DeclarationIndex.prototype, name));
+  try {
+    await run();
+    return calls.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  } finally {
+    for (const spy of calls) spy.mockRestore();
   }
-  return best;
 }
 
 describe("C# binder bounds (sec127 C4)", { timeout: 120_000 }, () => {
@@ -151,28 +152,26 @@ describe("C# binder bounds (sec127 C4)", { timeout: 120_000 }, () => {
       const run = () => ws.parser.parseImports(ws.file("A.cs"));
       const [dep] = await run();
       expect(dep.module.endsWith(" | and 1992 more")).toBe(true);
-      const calls = (["lookup", "declaresIn", "scopesOf", "hasChildScope"] as const).map((name) => vi.spyOn(DeclarationIndex.prototype, name));
-      await run();
-      const work = calls.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
-      for (const spy of calls) spy.mockRestore();
-      return { work, ms: await fastest(run) };
+      return indexWork(run);
     };
     const small = await sized(20_000);
     const large = await sized(40_000);
     // The old walk asked the index about each of the 2000 imports on every use: 80M calls for 40k uses.
-    expect(large.work).toBeLessThanOrEqual(small.work);
-    expect(large.work).toBeLessThan(20_000);
-    expect(large.ms / Math.max(small.ms, 1)).toBeLessThan(2.2);
+    expect(large).toBeLessThanOrEqual(small);
+    expect(large).toBeLessThan(20_000);
   });
 
-  it("keeps 60 namespace levels x 40k uses within 2.2 times one level (min-side and memo)", async () => {
+  it("keeps 60 namespace levels x 40k uses at the work of one level, not one walk per use (min-side and memo)", async () => {
     const levels = range(60).map((i) => `S${i}abcdefghijklm`.slice(0, 16)).join(".");
     const body = `class C {\n${" U f;\n".repeat(40_000)}}\n`;
     const ws = await workspace({ "U.cs": "public class U { }\n", "Deep.cs": `namespace ${levels} { ${body} }\n`, "One.cs": `namespace S0 { ${body} }\n` });
     expect(levels.length).toBeLessThanOrEqual(MAX_CSHARP_CONTAINER_CHARS);
     expect((await ws.parser.parseImports(ws.file("Deep.cs"))).map((d) => d.module)).toEqual(["U"]);
-    const deep = await fastest(() => ws.parser.parseImports(ws.file("Deep.cs")));
-    const one = await fastest(() => ws.parser.parseImports(ws.file("One.cs")));
-    expect(deep / Math.max(one, 1)).toBeLessThan(2.2);
+    await ws.parser.parseImports(ws.file("One.cs"));
+    const deep = await indexWork(() => ws.parser.parseImports(ws.file("Deep.cs")));
+    const one = await indexWork(() => ws.parser.parseImports(ws.file("One.cs")));
+    // The old walk asked the index at each of the 60 levels on every use: 2.4M calls.
+    expect(deep).toBeLessThan(1000);
+    expect(deep).toBeLessThanOrEqual(one + 2 * 60);
   });
 });

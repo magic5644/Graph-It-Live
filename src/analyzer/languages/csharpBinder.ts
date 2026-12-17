@@ -288,6 +288,7 @@ class Binder {
   /** Head lookups of this pass by context (sec127 C4 3b) and visible sites by mode, scope and key. */
   private readonly heads = new Map<string, Head>();
   private readonly visibleSites = new Map<string, { sites: readonly DeclarationSite[]; attribute: boolean }>();
+  private readonly displays = new WeakMap<Entity, string>();
   private nextId = 0;
   private directives = 0;
   private readonly typeParams = new Map<string, number>();
@@ -610,7 +611,7 @@ class Binder {
   private note(entity: Entity, uses: string[]): boolean {
     switch (entity.kind) {
       case "type":
-        if (!entity.local) uses.push(this.display(entity));
+        if (!entity.local) uses.push(this.displayOnce(entity));
         return !entity.local;
       case "ambiguous":
         uses.push(ambiguityLabel(entity.names));
@@ -620,6 +621,16 @@ class Binder {
       default:
         return true;
     }
+  }
+
+  /** `display` of an entity, kept with it: a memoised head entity is noted once per use. */
+  private displayOnce(entity: Entity & { kind: "type" }): string {
+    let shown = this.displays.get(entity);
+    if (shown === undefined) {
+      shown = this.display(entity);
+      this.displays.set(entity, shown);
+    }
+    return shown;
   }
 
   private display(entity: { scope: string; key: string }): string {
@@ -713,15 +724,7 @@ class Binder {
    * with `pick` per rank, until a namespace child or an alias step comes first.
    */
   private lookupScopes(ctx: Ctx, seg: Seg, keys: readonly string[], nsAllowed: boolean, attribute: boolean, uses: string[]): Entity | null {
-    const imports = this.importLevels(ctx);
-    const candidates: Candidate[] = [];
-    for (const [k, key] of keys.entries()) {
-      for (const scope of this.scopesDeclaring(key)) {
-        const rank = this.rankOf(ctx, scope, imports);
-        if (rank) candidates.push({ level: rank.level, order: rank.order * keys.length + k, scope, key });
-      }
-    }
-    candidates.sort((a, b) => a.level - b.level || a.order - b.order);
+    const candidates = this.candidatesOf(ctx, keys);
     const blocking = this.blockingStep(ctx, seg, nsAllowed);
     let i = 0;
     while (i < candidates.length && (blocking === null || candidates[i].level < blocking.level)) {
@@ -735,6 +738,19 @@ class Binder {
       if (found) return found;
     }
     return blocking ? blocking.resolve(uses) : null;
+  }
+
+  /** Every (scope, key) a step of the walk reaches, sorted by step, then by import position and key order as the walk lists them. */
+  private candidatesOf(ctx: Ctx, keys: readonly string[]): Candidate[] {
+    const imports = this.importLevels(ctx);
+    const candidates: Candidate[] = [];
+    for (const [k, key] of keys.entries()) {
+      for (const scope of this.scopesDeclaring(key)) {
+        const rank = this.rankOf(ctx, scope, imports);
+        if (rank) candidates.push({ level: rank.level, order: rank.order * keys.length + k, scope, key });
+      }
+    }
+    return candidates.sort((a, b) => a.level - b.level || a.order - b.order);
   }
 
   /** Scopes of every site of `key` plus those of its file-local types, each once. */
