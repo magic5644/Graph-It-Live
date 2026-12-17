@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Complexity probe (#938): generates a file per language template at sizes 1, N and 2N, runs the built CLI on
-// each, and fails when the work of 2N is more than 2.2 times the work of N (V8 block coverage counts), or
+// Complexity probe (#938): generates a file per language template at sizes 1, N and 2N (or, for a `files` shape,
+// N unit files and N peer files), runs the built CLI on each, and fails when the work of 2N is more than 2.2 times the work of N (V8 block coverage counts), or
 // when the CPU time grows more than 2.5 times above a 500 ms floor. Tooling only: nothing under src/.
 // Exit codes: 0 every shape passed, 1 a shape failed or did no work, 2 invalid use or a run that could not be measured.
 import { spawn } from 'node:child_process';
@@ -39,7 +39,7 @@ export class ProbeError extends Error {
 }
 
 /**
- * @typedef {{ name: string, kind: 'repeat' | 'nest', command?: 'scan' | 'call-graph', entry?: string, n: number,
+ * @typedef {{ name: string, kind: 'repeat' | 'nest' | 'files', peer?: string, command?: 'scan' | 'call-graph', entry?: string, n: number,
  *   head: string, tail: string, unit: string, separator?: string, core?: string, coreScale?: number,
  *   coreHead?: string, coreTail?: string, close?: string }} ComplexityShape
  * @typedef {{ language: string, file: string, shapes: ComplexityShape[] }} ComplexityTemplate
@@ -50,11 +50,11 @@ export class ProbeError extends Error {
  *   netN: number, net2N: number, cpuRatio: number | null, cpuNetN: number, cpuNet2N: number }} Verdict
  * @typedef {Verdict & { language: string, shape: string, n: number }} ShapeResult
  * @typedef {{ ok: boolean, maxRatio: number, cli: string, elapsedMs: number, shapes: ShapeResult[] }} ComplexityReport
- * @typedef {{ cli: string, command: 'scan' | 'call-graph', entry?: string, file: string, text: string, root: string, k: number,
- *   timeoutMs: number, signal?: AbortSignal }} MeasureRequest
+ * @typedef {{ cli: string, command: 'scan' | 'call-graph', entry?: string, file: string, text: string, files?: Array<[string, string]>,
+ *   root: string, k: number, timeoutMs: number, signal?: AbortSignal }} MeasureRequest
  */
 
-const SHAPE_STRINGS = ['head', 'tail', 'unit', 'separator', 'core', 'coreHead', 'coreTail', 'close'];
+const SHAPE_STRINGS = ['head', 'tail', 'unit', 'peer', 'separator', 'core', 'coreHead', 'coreTail', 'close'];
 
 function fail(template, shape, message) {
   const where = shape ? `, shape ${shape}` : '';
@@ -70,7 +70,7 @@ function checkStrings(raw, template, name) {
     const value = raw[key];
     if (value !== undefined && (typeof value !== 'string' || value.length > MAX_FIELD_CHARS)) fail(template, name, `${key} must be a string of at most ${MAX_FIELD_CHARS} chars`);
   }
-  for (const key of ['head', 'tail', 'unit']) if (typeof raw[key] !== 'string') fail(template, name, `${key} is required`);
+  for (const key of raw.kind === 'files' ? ['unit', 'peer'] : ['head', 'tail', 'unit']) if (typeof raw[key] !== 'string') fail(template, name, `${key} is required`);
   if (raw.kind === 'nest' && (typeof raw.close !== 'string' || raw.close === '')) fail(template, name, 'nest needs a close');
 }
 
@@ -79,7 +79,7 @@ function parseShape(raw, template, seen) {
   if (typeof name !== 'string' || !/^[a-z0-9-]{1,40}$/.test(name)) fail(template, String(name), 'name must match [a-z0-9-]{1,40}');
   if (seen.has(name)) fail(template, name, 'duplicate shape name');
   seen.add(name);
-  if (raw.kind !== 'repeat' && raw.kind !== 'nest') fail(template, name, 'kind must be "repeat" or "nest"');
+  if (!['repeat', 'nest', 'files'].includes(raw.kind)) fail(template, name, 'kind must be "repeat", "nest" or "files"');
   const command = raw.command ?? 'scan';
   if (command !== 'scan' && command !== 'call-graph') fail(template, name, 'command must be "scan" or "call-graph"');
   if (command === 'call-graph' && (typeof raw.entry !== 'string' || raw.entry === '')) fail(template, name, 'call-graph needs an entry symbol');
@@ -88,7 +88,7 @@ function parseShape(raw, template, seen) {
   const coreScale = raw.coreScale ?? 0;
   checkInt(coreScale, 0, 16, 'coreScale', template, name);
   checkStrings(raw, template, name);
-  return { ...raw, command, separator: raw.separator ?? '', coreScale, core: raw.core ?? '', coreHead: raw.coreHead ?? '', coreTail: raw.coreTail ?? '', close: raw.close ?? '' };
+  return { ...raw, command, head: raw.head ?? '', tail: raw.tail ?? '', peer: raw.peer ?? '', separator: raw.separator ?? '', coreScale, core: raw.core ?? '', coreHead: raw.coreHead ?? '', coreTail: raw.coreTail ?? '', close: raw.close ?? '' };
 }
 
 /** Parses and validates a template (R1, R5); `stem` is the file name without `.json`. */
@@ -117,8 +117,15 @@ export function loadTemplate(file) {
 
 const withIndex = (unit, i) => unit.replaceAll('{i}', String(i));
 
-/** Source text of a shape at size n (the only substitution is `{i}` in `unit`). */
+/** Files of a `files` shape at size n: `unit` in `u{i}<ext>` and `peer` in `p{i}<ext>`, one folder, `ext` taken from `file`. */
+export function renderFiles(shape, n, file) {
+  const ext = path.extname(file);
+  return Array.from({ length: n }, (_, i) => [[`u${i}${ext}`, withIndex(shape.unit, i)], [`p${i}${ext}`, withIndex(shape.peer, i)]]).flat();
+}
+
+/** Source text of a shape at size n (the only substitution is `{i}` in `unit` and `peer`); a `files` shape gives its files joined. */
 export function renderShape(shape, n) {
+  if (shape.kind === 'files') return renderFiles(shape, n, '').map(([, text]) => text).join('');
   const units = Array.from({ length: n }, (_, i) => withIndex(shape.unit, i));
   const separator = shape.separator ?? '';
   if (shape.kind === 'repeat') return shape.head + units.join(separator) + shape.tail;
@@ -129,6 +136,8 @@ export function renderShape(shape, n) {
 
 /** Upper bound of the rendered size, computed without building the string (a `{i}` grows to at most 4 digits). */
 function estimateBytes(shape, n) {
+  // A `files` shape keeps each file constant: its largest file is what the analyzer cap sees.
+  if (shape.kind === 'files') return Math.max(...[shape.unit, shape.peer].map((text) => text.length + 4 * (text.split('{i}').length - 1)));
   const fixed = shape.head.length + shape.tail.length + (shape.coreHead ?? '').length + (shape.coreTail ?? '').length;
   const indexed = shape.unit.split('{i}').length - 1;
   const separator = (shape.separator ?? '').length;
@@ -215,7 +224,7 @@ export function measureRun(req) {
   const cpuFile = path.join(req.root, `cpu-${req.k}`);
   mkdirSync(ws, { recursive: true });
   writeFileSync(path.join(ws, 'package.json'), '{}');
-  writeFileSync(path.join(ws, req.file), req.text);
+  for (const [name, text] of req.files ?? [[req.file, req.text]]) writeFileSync(path.join(ws, name), text);
   rmSync(cpuFile, { force: true });
   const command = req.command === 'call-graph'
     ? ['tool', 'query_call_graph', '--filePath', req.file, '--symbolName', req.entry, '--direction', 'callees', '--depth', '1', '-w', ws]
@@ -289,7 +298,10 @@ export async function runProbe(options) {
     const remaining = start + deadlineMs - Date.now();
     if (remaining <= 0) throw new ProbeError(`total time budget exceeded: ${results.length} of ${selected.length} shapes done`);
     k += 1;
-    return measure({ cli, command: s.command, entry: s.entry, file: template.file, text: renderShape(s, size), root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
+    const files = s.kind === 'files' ? renderFiles(s, size, template.file) : undefined;
+    // A `files` shape queries its entry in the first unit file.
+    const file = files ? files[0][0] : template.file;
+    return measure({ cli, command: s.command, entry: s.entry, file, text: renderShape(s, size), files, root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
   };
   try {
     for (const { template, shape: s } of selected) {

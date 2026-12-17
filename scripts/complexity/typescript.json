@@ -46,6 +46,15 @@
       "tail": "; }\n}\n",
       "unit": "1",
       "separator": " + "
+    },
+    {
+      "name": "homonym-bare",
+      "kind": "files",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 1000,
+      "unit": "function run() { }\n",
+      "peer": "function c{i}() { run(); }\n"
     }
   ]
 }
