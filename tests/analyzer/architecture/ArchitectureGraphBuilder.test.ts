@@ -181,9 +181,9 @@ describe("buildArchitectureGraph", () => {
     });
 
     expect(graph.failedFiles).toEqual([
-      { filePath: normalizePath(fileA), relativePath: "src/api/a.ts", reason: "parse failed" },
-      { filePath: normalizePath(missing), relativePath: "src/gone.ts", reason: `File not found: ${normalizePath(missing)}` },
-      { filePath: normalizePath(outside), relativePath: "../outside.ts", reason: `File path is outside workspace: ${normalizePath(outside)}` },
+      { filePath: normalizePath(fileA), relativePath: "src/api/a.ts", reason: "parse failed", skipReason: "parse error" },
+      { filePath: normalizePath(missing), relativePath: "src/gone.ts", reason: `File not found: ${normalizePath(missing)}`, skipReason: "unreadable" },
+      { filePath: normalizePath(outside), relativePath: "../outside.ts", reason: `File path is outside workspace: ${normalizePath(outside)}`, skipReason: "unreadable" },
     ]);
     expect(graph.context.failedFiles).toBe(3);
   });
