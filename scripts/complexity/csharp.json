@@ -73,6 +73,17 @@
       "tail": "\n} }\n",
       "unit": " void f{i}() {}",
       "separator": "\n"
+    },
+    {
+      "name": "alias-guarded-short",
+      "kind": "repeat",
+      "command": "call-graph",
+      "entry": "run",
+      "n": 2000,
+      "head": "namespace S0abcdefghijklm.S1abcdefghijklm.S2abcdefghijklm.S3abcdefghijklm.S4abcdefghijklm.S5abcdefghijklm.S6abcdefghijklm.S7abcdefghijklm { using M = Q.T; class C { void run() {\n",
+      "tail": "\n} } }\nnamespace Q { class T { } }\n",
+      "unit": " M.F{i}();",
+      "separator": "\n"
     }
   ]
 }

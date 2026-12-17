@@ -25,6 +25,7 @@
  */
 
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
+import { OutputBudget } from "@/analyzer/languages/csharpLimits";
 import { analyzeReactIdentity, readReactJsxImportSource } from '@/analyzer/ReactIdentity';
 import { PathResolver } from "@/analyzer/utils/PathResolver";
 import { isSfcFile, langOf, parseSfc, VUE_COMPILER_MACROS, type ScriptLang } from "@/analyzer/sfc/sfcBlocks";
@@ -64,6 +65,8 @@ export interface ExtractorConfig {
   workspaceRoot: string;
   /** Auto-imports of the workspace's projects; read on demand from workspaceRoot when absent. */
   autoImports?: AutoImports;
+  /** Test parameter: the per-file C# text budget (owners and qualified stubs), `MAX_CSHARP_OUTPUT_BYTES` by default. */
+  csharpOutputBytes?: number;
 }
 
 export interface ExtractionResult {
@@ -605,6 +608,7 @@ export class GraphExtractor {
       const declared = new Set(captures.filter(c => DEF_CAPTURE_NAMES.has(c.name)).map(c => c.node.text));
       const references = new Set(captures.filter(c => REFERENCE_CAPTURES.has(c.name)).map(c => c.node.id));
       const resolver = new PathResolver(undefined, true, this.config.workspaceRoot);
+      const budget = this.csharpBudget(lang, normalizedPath);
       let importTargets: Map<number, string | null>;
       const passReads = reads ?? new Map();
       const parse = (calleePath: string) => this.readReturns(calleePath, passReads);
@@ -615,7 +619,7 @@ export class GraphExtractor {
       } else if (lang === "python") {
         importTargets = await resolvePythonImportCalls(tree.rootNode, calls, normalizedPath, resolver, parse, passReads);
       } else {
-        importTargets = await resolveQualifiedCalls(tree.rootNode, calls, lang, normalizedPath, normalizePath(this.config.workspaceRoot));
+        importTargets = await resolveQualifiedCalls(tree.rootNode, calls, lang, normalizedPath, normalizePath(this.config.workspaceRoot), budget);
       }
       const jsxImportSource = lang === 'typescript' || lang === 'javascript'
         ? await this.readJsxImportSource() : undefined;
@@ -625,7 +629,7 @@ export class GraphExtractor {
       let decorators: FileDecorators | null = null;
       if (listsCsharpAttributes) decorators = extractCsharpAttributes(tree.rootNode, script).decorators;
       else if (listsDecorators) decorators = await this.readDecorators(tree.rootNode, script, captures, { filePath: normalizedPath, resolver, reads: passReads, workspaceRoot: normalizePath(this.config.workspaceRoot) });
-      return { ...this.processCaptures(captures, normalizedPath, lang, script, importTargets, { jsxImportSource, template }), decorators };
+      return { ...this.processCaptures(captures, normalizedPath, lang, script, importTargets, { jsxImportSource, template, budget }), decorators };
     } finally {
       tree.delete();
     }
@@ -714,17 +718,32 @@ export class GraphExtractor {
   // Private processing
   // ---------------------------------------------------------------------------
 
+  /** One C# file's owners and qualified stubs repeat its containers per definition and per call: charged as built. */
+  private csharpBudget(lang: SupportedLang, filePath: string): OutputBudget | undefined {
+    return lang === "csharp" ? new OutputBudget(filePath, this.config.workspaceRoot, this.config.csharpOutputBytes) : undefined;
+  }
+
+  /** `nodes.owner` of a definition; a C# container over its caps refuses the file before any owner is stored. */
+  private ownerOf(lang: SupportedLang, name: TreeNode, filePath: string, budget: OutputBudget | undefined): string | null {
+    const owner = definitionOwner(lang, name);
+    if (owner && lang === "csharp") {
+      assertContainerFits(owner, filePath, this.config.workspaceRoot);
+      budget?.charge(owner);
+    }
+    return owner;
+  }
+
   private processCaptures(
     captures: ReturnType<Query["captures"]>,
     normalizedFilePath: string,
     lang: SupportedLang,
     source: string,
     importTargets: Map<number, string | null>,
-    { jsxImportSource, template }: { jsxImportSource?: string; template?: TemplateGraph } = {},
+    { jsxImportSource, template, budget }: { jsxImportSource?: string; template?: TemplateGraph; budget?: OutputBudget } = {},
   ): Omit<ExtractionResult, "decorators"> {
     const folder = this.computeFolder(normalizedFilePath);
     const { nodeMap, enclosing, nameToNodeIds, definitions } =
-      this.buildNodeMap(captures, normalizedFilePath, lang, folder, source);
+      this.buildNodeMap(captures, normalizedFilePath, lang, folder, source, budget);
     const identity = analyzeReactIdentity(normalizedFilePath, source, jsxImportSource);
     for (const node of nodeMap.values()) {
       node.reactEligible = identity.eligible;
@@ -743,6 +762,7 @@ export class GraphExtractor {
     lang: SupportedLang,
     folder: string,
     source: string,
+    budget?: OutputBudget,
   ): {
     nodeMap: Map<string, CallGraphNode>;
     enclosing: EnclosingDefinitions;
@@ -783,8 +803,7 @@ export class GraphExtractor {
         startCol,
         isExported: this.detectIsExported(node, source),
       };
-      const owner = definitionOwner(lang, node);
-      if (owner && lang === "csharp") assertContainerFits(owner, normalizedFilePath, this.config.workspaceRoot);
+      const owner = this.ownerOf(lang, node, normalizedFilePath, budget);
       if (owner) cgNode.owner = owner;
       const returns = RETURN_ANNOTATED.has(lang) ? returnAnnotation(node) : undefined;
       if (returns) cgNode.returns = returns;
