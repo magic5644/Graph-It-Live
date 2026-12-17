@@ -214,6 +214,8 @@ export class InheritanceIndex {
   fanoutCut = false;
   /** Nodes expanded and edge work counted, for the complexity probes. */
   expansions = 0;
+  /** Name comparisons made while joining external base names: a complexity probe counter. */
+  nameMerges = 0;
   get edgeVisits(): number {
     return this.visits;
   }
@@ -317,7 +319,7 @@ export class InheritanceIndex {
         stack.pop();
         last = frame.acc;
         const parent = stack.at(-1);
-        if (parent) joinOutcome(parent.acc, frame.acc);
+        if (parent) this.nameMerges += joinOutcome(parent.acc, frame.acc);
       } else if (child !== "continue") {
         memo.set(child.id, "visiting");
         stack.push(this.frame(child));
@@ -372,7 +374,7 @@ export class InheritanceIndex {
     const node = frame.pending[frame.pendingIndex++];
     const known = memo.get(node.id);
     if (known === "visiting") frame.acc.cut = true;
-    else if (known) joinOutcome(frame.acc, known);
+    else if (known) this.nameMerges += joinOutcome(frame.acc, known);
     else return node;
     return "continue";
   }
@@ -407,11 +409,16 @@ function markExternal(acc: Outcome, ref: WorkspaceBase): void {
   else if (!acc.externalNames.includes(ref.name)) acc.externalNames.push(ref.name);
 }
 
-function joinOutcome(into: Outcome, from: Outcome): void {
+function joinOutcome(into: Outcome, from: Outcome): number {
+  let comparisons = 0;
   into.carries ??= from.carries;
   into.inherited ??= from.inherited;
   into.cut ||= from.cut;
   into.external ||= from.external;
   into.unlisted ||= from.unlisted;
-  for (const name of from.externalNames) if (!into.externalNames.includes(name)) into.externalNames.push(name);
+  for (const name of from.externalNames) {
+    comparisons += into.externalNames.length;
+    if (!into.externalNames.includes(name)) into.externalNames.push(name);
+  }
+  return comparisons;
 }
