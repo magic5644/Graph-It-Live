@@ -13,7 +13,7 @@ const MAX_NAMED = 5;
 export const MAX_REPORTED_FILES = 50;
 
 /** The only reasons a skipped file is reported with: an error message can carry an absolute path, so it is never shown. */
-const REASONS = ['binary (NUL bytes)', 'unreadable', 'too large', 'nested too deep', 'parse error'] as const;
+const REASONS = ['binary (NUL bytes)', 'unreadable', 'too large', 'nested too deep', 'parse error', 'limit exceeded'] as const;
 
 /** Not a skip reason: the file is gone, so nothing is listed (ReverseIndexManager.recordSkipped forgets it). */
 export const MISSING_FILE = 'missing';
@@ -37,6 +37,7 @@ export function skipReason(error: unknown, filePath: string): string {
   const { code, message } = SpiderError.fromError(error);
   if (code === SpiderErrorCode.FILE_NOT_FOUND && isGone(filePath)) return MISSING_FILE;
   if (code === SpiderErrorCode.FILE_TOO_LARGE) return 'too large';
+  if (code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED) return 'limit exceeded';
   if (code !== SpiderErrorCode.PARSE_ERROR) return 'unreadable';
   if (message.includes('(NUL bytes)')) return 'binary (NUL bytes)';
   return message.includes('nested too deep') ? 'nested too deep' : 'parse error';

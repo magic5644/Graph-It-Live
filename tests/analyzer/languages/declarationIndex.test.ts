@@ -86,6 +86,38 @@ describe("DeclarationIndex", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  describe("key-first maps (sec127 C4)", () => {
+    it("keeps scopesOf, declaresIn and hasChildScope in step with lookup and hasScope across index, change and removal", async () => {
+      write("A.cs", "decl N.M U\ndecl P U\nscope N.M\n");
+      write("B.cs", "decl N.M U partial\nscope N.M.Deep\n");
+      const index = await trusted();
+      expect([...(index.scopesOf("U") ?? new Map()).entries()].sort()).toEqual([["N.M", 2], ["P", 1]]);
+      expect(index.declaresIn("N.M", "U")).toBe(true);
+      expect(index.declaresIn("N", "U")).toBe(false);
+      for (const [parent, name, full] of [["", "N", "N"], ["N", "M", "N.M"], ["N.M", "Deep", "N.M.Deep"], ["N", "Deep", "N.Deep"]]) {
+        expect(index.hasChildScope(parent, name), full).toBe(index.hasScope(full));
+      }
+      expect(index.hasChildScope("N.M", "Deep")).toBe(true);
+      const before = index.lookup("N.M", "U");
+      expect(index.lookup("N.M", "U")).toBe(before);
+      expect(before.map((site) => site.file)).toEqual([file("A.cs"), file("B.cs")]);
+
+      write("B.cs", "decl Q U\n");
+      await index.affectedBy(file("B.cs"));
+      expect(index.lookup("N.M", "U").map((site) => site.file)).toEqual([file("A.cs")]);
+      expect([...(index.scopesOf("U") ?? new Map()).entries()].sort()).toEqual([["N.M", 1], ["P", 1], ["Q", 1]]);
+      expect(index.hasChildScope("N.M", "Deep")).toBe(false);
+      expect(index.hasChildScope("N", "M")).toBe(true);
+
+      fs.rmSync(path.join(root, "A.cs"));
+      await index.affectedBy(file("A.cs"));
+      expect([...(index.scopesOf("U") ?? new Map()).keys()]).toEqual(["Q"]);
+      expect(index.declaresIn("N.M", "U")).toBe(false);
+      expect(index.lookup("N.M", "U")).toEqual([]);
+      expect(index.hasChildScope("", "N")).toBe(false);
+    });
+  });
+
   describe("scan", () => {
     it("scans once under concurrent callers and awaits prepare first", async () => {
       write("A.cs", "decl N A\n");

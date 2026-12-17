@@ -3,9 +3,12 @@ import { normalizePath } from "../../shared/path";
 import type { Dependency, SymbolUse } from "../types";
 import type { SiteFilter } from "./csharpProjectScope";
 import type { DeclarationSite } from "./declarationIndex";
+import {
+  limitError, MAX_CSHARP_CONTAINER_CHARS, MAX_CSHARP_CONTAINER_SEGMENTS, MAX_CSHARP_USINGS_PER_FILE, MAX_PARTS_PER_TYPE,
+} from "./csharpLimits";
 import { NAMESPACES, TYPE_DECLARATIONS } from "./csharpSymbols";
 import {
-  assertNesting, chainRootsIn, decodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
+  assertNesting, chainRootsIn, decodeChain, encodeChain, flattenChain, fileScopedOf, inactiveTest, isChainPart, isChainType, namespaceName, segKey, typeDeclarations, usingParts,
   type Chain, type CSharpIndex, type Seg,
 } from "./csharpSyntax";
 
@@ -42,21 +45,49 @@ interface Resolved {
   namespaces: string[];
   statics: string[];
   aliases: Map<string, AliasTarget>;
+  /** Each imported scope (namespaces, then statics) at its first position; set once the level is fully resolved. */
+  at?: Map<string, number>;
 }
 
-/** A namespace level of the lookup walk; `depth` is its index in the frame stack. */
+/** A namespace level of the lookup walk; `depth` is its index in the frame stack, `id` names it in the head memo. */
 interface Frame {
   ns: string;
   dirs: Directives | null;
   depth: number;
+  id: number;
 }
 
-/** Where a name is looked up from: frames `top..0`, the types around it (innermost first), and whether the level's own directives are ignored. */
+/**
+ * Where a name is looked up from: frames `top..0`, the first `enclosing` types of the type stack (the innermost is looked
+ * at first), and whether the level's own directives are ignored.
+ */
 interface Ctx {
   top: number;
   skipOwn: boolean;
-  enclosing: readonly string[];
+  enclosing: number;
 }
+
+/** What a head lookup gave, and the alias uses it pushed: replayed on a memo hit. */
+interface Head {
+  entity: Entity | null;
+  uses: string[];
+}
+
+/** One scope declaring the looked-up key, ranked by the lookup step that reaches it (smaller is looked at first). */
+interface Candidate {
+  level: number;
+  order: number;
+  scope: string;
+  key: string;
+}
+
+/** A lookup step that is not a declared type: a namespace child or an alias of some level. */
+interface Blocking {
+  level: number;
+  resolve: (uses: string[]) => Entity;
+}
+
+type LimitError = (what: string, count: number, cap: number) => Error;
 
 interface Hit {
   scope: string;
@@ -185,9 +216,33 @@ function readUsing(node: Node): UsingDirective | null {
   return { kind: node.children.some((child) => child.type === "static") ? "static" : "namespace", alias: null, target };
 }
 
-/** The directives of one level: `using A.B;`, `using static T;`, `using U = T;`. */
+/** Names shown for one ambiguous use; the rest are counted. */
+export const MAX_AMBIGUITY_NAMES = 8;
+const MORE_LABEL = /^and \d+ more$/;
+
+/** `A.U | B.U`, or the first `MAX_AMBIGUITY_NAMES` names then `and <N> more`: one ambiguous use stays short. */
+export function ambiguityLabel(names: readonly string[]): string {
+  if (names.length <= MAX_AMBIGUITY_NAMES) return names.join(" | ");
+  return [...names.slice(0, MAX_AMBIGUITY_NAMES), `and ${names.length - MAX_AMBIGUITY_NAMES} more`].join(" | ");
+}
+
+/** The `and <N> more` part of an ambiguity label: a count, never a type name. */
+export function isMoreLabel(name: string): boolean {
+  return MORE_LABEL.test(name);
+}
+
+/** The number of directives a level keeps: usings, statics, aliases. */
+function directiveCount(directives: Directives): number {
+  return directives.usings.length + directives.statics.length + directives.aliases.size;
+}
+
+/**
+ * The directives of one level: `using A.B;`, `using static T;`, `using U = T;`. A chain written twice is kept once
+ * (`using A;` and `using @A;` are two chains: they bind differently).
+ */
 export function directivesOf(nodes: readonly Node[]): Directives {
   const directives: Directives = { aliases: new Map(), usings: [], statics: [] };
+  const seen = new Set<string>();
   for (const node of nodes) {
     const using = readUsing(node);
     if (!using) continue;
@@ -197,7 +252,10 @@ export function directivesOf(nodes: readonly Node[]): Directives {
       continue;
     }
     const chain = flattenChain(using.target);
-    if (chain) (using.kind === "static" ? directives.statics : directives.usings).push(chain);
+    const key = chain ? `${using.kind}\u0000${encodeChain(chain)}` : "";
+    if (!chain || seen.has(key)) continue;
+    seen.add(key);
+    (using.kind === "static" ? directives.statics : directives.usings).push(chain);
   }
   return directives;
 }
@@ -219,8 +277,19 @@ class Binder {
   private readonly uses: Use[] = [];
   private readonly frames: Frame[];
   private readonly typeFulls: string[] = [];
+  /** Id of each entry of `typeFulls`, for the head memo. */
+  private readonly typeIds: number[] = [];
+  /** Full name of an open type -> its index in `typeFulls`; of an open namespace level -> its depth. */
+  private readonly typeAt = new Map<string, number>();
+  private readonly frameAt = new Map<string, number>();
   private readonly typeMembers = new Map<string, Set<string>>();
-  private readonly localTypes = new Set<string>();
+  /** Key -> scopes declaring a file-local (`file`) type of that key in this file. */
+  private readonly localTypes = new Map<string, Set<string>>();
+  /** Head lookups of this pass by context (sec127 C4 3b) and visible sites by mode, scope and key. */
+  private readonly heads = new Map<string, Head>();
+  private readonly visibleSites = new Map<string, { sites: readonly DeclarationSite[]; attribute: boolean }>();
+  private nextId = 0;
+  private directives = 0;
   private readonly typeParams = new Map<string, number>();
   private readonly locals: Array<Set<string>> = [];
   private readonly parents: ParentEntry[] = [];
@@ -229,17 +298,25 @@ class Binder {
   /** Pass 1 sees only the sites of the file's projects (#898); null in pass 2 and for a file no project owns. */
   private narrow: SiteFilter | null;
 
-  constructor(private readonly root: Node, private readonly index: CSharpIndex, private readonly visible: SiteFilter | null = null) {
+  constructor(
+    private readonly root: Node,
+    private readonly index: CSharpIndex,
+    private readonly visible: SiteFilter | null,
+    private readonly limit: LimitError,
+  ) {
     this.narrow = visible;
     this.isInactive = inactiveTest(root);
     // `namespace A;` takes the directives written after it.
     const scoped = fileScopedOf(root);
     const global = directivesOf(this.activeUsings(root.namedChildren.filter((child) => !scoped || child.startIndex < scoped.startIndex)));
+    // Workspace `global using` facts are capped workspace-wide: only what this file writes counts here.
+    this.countDirectives(global);
     workspaceDirectives(index, global);
-    this.frames = [{ ns: "", dirs: global, depth: 0 }];
+    this.frames = [{ ns: "", dirs: global, depth: 0, id: 0 }];
+    this.frameAt.set("", 0);
     for (const decl of typeDeclarations(root, this.isInactive)) {
       const full = joinName(decl.scope, decl.key);
-      if (decl.fileLocal) this.localTypes.add(full);
+      if (decl.fileLocal) addTo(this.localTypes, decl.key, decl.scope);
       const members = this.typeMembers.get(full) ?? new Set<string>();
       memberNamesOf(decl.node).forEach((name) => members.add(name));
       this.typeMembers.set(full, members);
@@ -263,6 +340,12 @@ class Binder {
       found.push({ path: normalizePath(filePath), type: "import", line: use.line, module: use.module });
     }
     return found;
+  }
+
+  /** Distinct directives of every level of the file, summed: past `MAX_CSHARP_USINGS_PER_FILE` the file is refused. */
+  private countDirectives(dirs: Directives): void {
+    this.directives += directiveCount(dirs);
+    if (this.directives > MAX_CSHARP_USINGS_PER_FILE) throw this.limit("using directives", this.directives, MAX_CSHARP_USINGS_PER_FILE);
   }
 
   private activeUsings(nodes: readonly Node[]): Node[] {
@@ -335,17 +418,26 @@ class Binder {
 
   private pushNamespace(node: Node): () => void {
     const written = namespaceName(node);
+    const segments = written ? written.split(".") : [];
+    let ns = this.frames.at(-1)?.ns ?? "";
+    // Checked before any name is built: a long dotted name would otherwise cost its length squared.
+    const length = ns.length + (ns && written ? 1 : 0) + written.length;
+    if (length > MAX_CSHARP_CONTAINER_CHARS) throw this.limit("namespace length", length, MAX_CSHARP_CONTAINER_CHARS);
+    const depth = this.frames.length - 1 + segments.length;
+    if (depth > MAX_CSHARP_CONTAINER_SEGMENTS) throw this.limit("namespace segments", depth, MAX_CSHARP_CONTAINER_SEGMENTS);
     const body = node.childForFieldName("body");
     const members = body ? body.namedChildren : followingSiblings(node);
     const dirs = directivesOf(this.activeUsings(members));
-    const segments = written ? written.split(".") : [];
-    let ns = this.frames.at(-1)?.ns ?? "";
+    this.countDirectives(dirs);
+    const restore: Array<() => void> = [];
     for (const [i, segment] of segments.entries()) {
       ns = joinName(ns, segment);
-      this.frames.push({ ns, dirs: i === segments.length - 1 ? dirs : null, depth: this.frames.length });
+      restore.push(remember(this.frameAt, ns, this.frames.length));
+      this.frames.push({ ns, dirs: i === segments.length - 1 ? dirs : null, depth: this.frames.length, id: ++this.nextId });
     }
     return () => {
       this.frames.length -= segments.length;
+      restore.toReversed().forEach((undo) => undo());
     };
   }
 
@@ -353,10 +445,18 @@ class Binder {
     const name = node.childForFieldName("name")?.text ?? "";
     const params = this.typeParameterNames(node);
     const key = params.length > 0 ? `${name}\`${params.length}` : name;
-    this.typeFulls.push(joinName(this.typeFulls.at(-1) ?? this.frames.at(-1)?.ns ?? "", key));
+    const outer = this.typeFulls.at(-1) ?? this.frames.at(-1)?.ns ?? "";
+    const length = outer.length + 1 + key.length;
+    if (length > MAX_CSHARP_CONTAINER_CHARS) throw this.limit("type name length", length, MAX_CSHARP_CONTAINER_CHARS);
+    const full = joinName(outer, key);
+    const undo = remember(this.typeAt, full, this.typeFulls.length);
+    this.typeFulls.push(full);
+    this.typeIds.push(++this.nextId);
     this.addTypeParams(params);
     return () => {
       this.typeFulls.pop();
+      this.typeIds.pop();
+      undo();
       this.removeTypeParams(params);
     };
   }
@@ -402,7 +502,7 @@ class Binder {
     if (named && (this.typeParams.get(head.name) ?? 0) > 0) return;
     if (named && CONTEXTUAL_KEYWORDS.has(head.name) && chain.segs.length === 1) return;
     if (named && !typePosition && this.isShadowed(head.name)) return;
-    const ctx: Ctx = { top: this.frames.length - 1, skipOwn: this.directiveDepth > 0, enclosing: this.typeFulls.toReversed() };
+    const ctx: Ctx = { top: this.frames.length - 1, skipOwn: this.directiveDepth > 0, enclosing: this.typeFulls.length };
     const attribute = parent?.type === "attribute" && field === "name";
     const { uses, member: chainMember } = this.bindTwice(ctx, chain, attribute, parent?.type === "using_directive");
     const at = node.startPosition;
@@ -460,10 +560,19 @@ class Binder {
     return chain.segs.some((seg) => keysOf(seg, attribute).some((key) => this.index.declaresKey(key)));
   }
 
-  private sitesOf(scope: string, key: string): readonly DeclarationSite[] {
-    const sites = this.index.lookup(scope, key);
+  /** The sites of `scope.key` the pass sees and whether one is an attribute class; refuses a type declared past the cap. */
+  private sitesOf(scope: string, key: string): { sites: readonly DeclarationSite[]; attribute: boolean } {
+    const id = `${this.narrow === null ? "w" : "n"}\u0000${scope}\u0000${key}`;
+    const known = this.visibleSites.get(id);
+    if (known) return known;
+    const all = this.index.lookup(scope, key);
+    // Every use of the type fans out to each declaring file (#886): past the cap, no edge rather than files x parts.
+    if (all.length > MAX_PARTS_PER_TYPE) throw this.limit("parts of one type", all.length, MAX_PARTS_PER_TYPE);
     const visible = this.narrow;
-    return visible === null ? sites : sites.filter((site) => visible(site.file));
+    const sites = visible === null ? all : all.filter((site) => visible(site.file));
+    const found = { sites, attribute: sites.some((site) => site.attribute) };
+    this.visibleSites.set(id, found);
+    return found;
   }
 
   /** Binds a written chain: the types it names, in order, and where it ends. */
@@ -504,7 +613,7 @@ class Binder {
         if (!entity.local) uses.push(this.display(entity));
         return !entity.local;
       case "ambiguous":
-        uses.push(entity.names.join(" | "));
+        uses.push(ambiguityLabel(entity.names));
         return false;
       case "external":
         return false;
@@ -517,12 +626,19 @@ class Binder {
     return this.index.lookup(entity.scope, entity.key)[0]?.display ?? joinName(entity.scope, entity.key);
   }
 
+  /** The hit of `scope.key`: a site the pass sees or a file-local type; null when neither (counted in S all the same). */
+  private hitOf(scope: string, key: string): Hit | null {
+    const local = this.localTypes.get(key)?.has(scope) === true;
+    if (!this.index.declaresIn(scope, key)) return local ? { scope, key, attribute: false, local } : null;
+    const { sites, attribute } = this.sitesOf(scope, key);
+    return sites.length > 0 || local ? { scope, key, attribute, local } : null;
+  }
+
   private typeHits(scope: string, keys: readonly string[]): Hit[] {
     const hits: Hit[] = [];
     for (const key of keys) {
-      const sites = this.sitesOf(scope, key);
-      const local = this.localTypes.has(joinName(scope, key));
-      if (sites.length > 0 || local) hits.push({ scope, key, attribute: sites.some((site) => site.attribute), local });
+      const hit = this.hitOf(scope, key);
+      if (hit) hits.push(hit);
     }
     return hits;
   }
@@ -540,10 +656,49 @@ class Binder {
     return { kind: "ambiguous", names: distinct.map((hit) => this.display(hit)).sort(byCodeUnit) };
   }
 
+  /** The head of a chain, memoised per pass on everything it reads (sec127 C4 3b); the alias uses it pushed are replayed. */
   private lookupHead(ctx: Ctx, seg: Seg, nsAllowed: boolean, attribute: boolean, uses: string[]): Entity | null {
-    const keys = keysOf(seg, attribute);
-    for (const full of ctx.enclosing) {
-      const found = this.pick(this.typeHits(full, keys), attribute);
+    const enclosingId = ctx.enclosing > 0 ? this.typeIds[ctx.enclosing - 1] : 0;
+    const flags = `${Number(ctx.skipOwn)}${Number(nsAllowed)}${Number(attribute)}${this.narrow === null ? "w" : "n"}`;
+    const id = `${enclosingId}\u0000${this.frames[ctx.top].id}\u0000${flags}\u0000${seg.arity}\u0000${seg.name}`;
+    let head = this.heads.get(id);
+    if (!head) {
+      const keys = keysOf(seg, attribute);
+      const pushed: string[] = [];
+      const entity = this.scopesFirst(ctx, keys)
+        ? this.lookupScopes(ctx, seg, keys, nsAllowed, attribute, pushed)
+        : this.lookupWalk(ctx, seg, keys, nsAllowed, attribute, pushed);
+      head = { entity, uses: pushed };
+      this.heads.set(id, head);
+    }
+    uses.push(...head.uses);
+    return head.entity;
+  }
+
+  /**
+   * Min-side (sec127 C4a): visit the scopes declaring the key when they are fewer than the levels a walk visits (types,
+   * frames, imports). Both sides give the same entity.
+   */
+  private scopesFirst(ctx: Ctx, keys: readonly string[]): boolean {
+    if (forcedSide !== null) return forcedSide === "scopes";
+    let declaring = 0;
+    for (const key of keys) declaring += (this.index.scopesOf(key)?.size ?? 0) + (this.localTypes.get(key)?.size ?? 0);
+    let walked = ctx.enclosing + ctx.top + 1;
+    let importing = 0;
+    for (let i = ctx.top; i >= 0; i--) {
+      const dirs = this.frames[i].dirs;
+      if (!dirs || (i === ctx.top && ctx.skipOwn)) continue;
+      const count = dirs.usings.length + dirs.statics.length;
+      walked += count;
+      if (count > 0) importing++;
+    }
+    return declaring * (importing + 1) <= walked;
+  }
+
+  /** The frame walk: enclosing types (innermost first), then each level from `top` down, step by step (ADR D5.3). */
+  private lookupWalk(ctx: Ctx, seg: Seg, keys: readonly string[], nsAllowed: boolean, attribute: boolean, uses: string[]): Entity | null {
+    for (let j = ctx.enclosing - 1; j >= 0; j--) {
+      const found = this.pick(this.typeHits(this.typeFulls[j], keys), attribute);
       if (found) return found;
     }
     for (let i = ctx.top; i >= 0; i--) {
@@ -553,9 +708,100 @@ class Binder {
     return null;
   }
 
+  /**
+   * The scopes declaring the key, each ranked by the first step of the walk that reaches it, then visited rank by rank
+   * with `pick` per rank, until a namespace child or an alias step comes first.
+   */
+  private lookupScopes(ctx: Ctx, seg: Seg, keys: readonly string[], nsAllowed: boolean, attribute: boolean, uses: string[]): Entity | null {
+    const imports = this.importLevels(ctx);
+    const candidates: Candidate[] = [];
+    for (const [k, key] of keys.entries()) {
+      for (const scope of this.scopesDeclaring(key)) {
+        const rank = this.rankOf(ctx, scope, imports);
+        if (rank) candidates.push({ level: rank.level, order: rank.order * keys.length + k, scope, key });
+      }
+    }
+    candidates.sort((a, b) => a.level - b.level || a.order - b.order);
+    const blocking = this.blockingStep(ctx, seg, nsAllowed);
+    let i = 0;
+    while (i < candidates.length && (blocking === null || candidates[i].level < blocking.level)) {
+      const level = candidates[i].level;
+      const hits: Hit[] = [];
+      for (; i < candidates.length && candidates[i].level === level; i++) {
+        const hit = this.hitOf(candidates[i].scope, candidates[i].key);
+        if (hit) hits.push(hit);
+      }
+      const found = this.pick(hits, attribute);
+      if (found) return found;
+    }
+    return blocking ? blocking.resolve(uses) : null;
+  }
+
+  /** Scopes of every site of `key` plus those of its file-local types, each once. */
+  private scopesDeclaring(key: string): string[] {
+    const scopes = [...(this.index.scopesOf(key)?.keys() ?? [])];
+    for (const scope of this.localTypes.get(key) ?? []) if (!this.index.declaresIn(scope, key)) scopes.push(scope);
+    return scopes;
+  }
+
+  /** Levels whose directives import something, from `top` down, each fully resolved: never the own level when skipped. */
+  private importLevels(ctx: Ctx): Array<{ depth: number; at: Map<string, number> }> {
+    const levels: Array<{ depth: number; at: Map<string, number> }> = [];
+    for (let i = ctx.top; i >= 0; i--) {
+      const frame = this.frames[i];
+      if (!frame.dirs || (i === ctx.top && ctx.skipOwn) || frame.dirs.usings.length + frame.dirs.statics.length === 0) continue;
+      const at = this.resolvedOf(frame, frame.dirs).at;
+      if (at && at.size > 0) levels.push({ depth: i, at });
+    }
+    return levels;
+  }
+
+  /**
+   * The step of the walk that first reaches `scope`: an enclosing type (rank by nesting), else the declared step of its
+   * level or the imported step of the deepest level importing it. Each level has four steps: namespace child, declared,
+   * alias, imported. Null when no step reaches it.
+   */
+  private rankOf(ctx: Ctx, scope: string, imports: ReadonlyArray<{ depth: number; at: Map<string, number> }>): { level: number; order: number } | null {
+    const type = this.typeAt.get(scope);
+    if (type !== undefined && type < ctx.enclosing) return { level: ctx.enclosing - 1 - type, order: 0 };
+    const frameLevel = (depth: number, step: number) => ctx.enclosing + (ctx.top - depth) * 4 + step;
+    const depth = this.frameAt.get(scope);
+    const declared = depth !== undefined && depth <= ctx.top ? frameLevel(depth, 1) : null;
+    for (const level of imports) {
+      const order = level.at.get(scope);
+      if (order === undefined) continue;
+      const imported = frameLevel(level.depth, 3);
+      return declared !== null && declared < imported ? { level: declared, order: 0 } : { level: imported, order };
+    }
+    return declared === null ? null : { level: declared, order: 0 };
+  }
+
+  /** The first namespace-child or alias step of the walk, from `top` down; null when no level has one. */
+  private blockingStep(ctx: Ctx, seg: Seg, nsAllowed: boolean): Blocking | null {
+    if (seg.arity !== 0) return null;
+    for (let i = ctx.top; i >= 0; i--) {
+      const frame = this.frames[i];
+      const base = ctx.enclosing + (ctx.top - i) * 4;
+      if (nsAllowed && this.index.hasChildScope(frame.ns, seg.name)) {
+        return { level: base, resolve: () => ({ kind: "ns", ns: joinName(frame.ns, seg.name) }) };
+      }
+      if (!(i === ctx.top && ctx.skipOwn) && frame.dirs?.aliases.has(seg.name)) {
+        return {
+          level: base + 2,
+          resolve: (uses) => {
+            const alias = this.aliasOf(frame, seg.name);
+            uses.push(...(alias?.uses ?? []));
+            return alias?.head ?? { kind: "external" };
+          },
+        };
+      }
+    }
+    return null;
+  }
+
   /** One namespace level: a namespace, then the types it declares, then its alias, then what its directives import (ADR D5.3). */
   private frameStep(frame: Frame, skipDirectives: boolean, seg: Seg, keys: readonly string[], nsAllowed: boolean, attribute: boolean, uses: string[]): Entity | null {
-    if (nsAllowed && seg.arity === 0 && this.index.hasScope(joinName(frame.ns, seg.name))) return { kind: "ns", ns: joinName(frame.ns, seg.name) };
+    if (nsAllowed && seg.arity === 0 && this.index.hasChildScope(frame.ns, seg.name)) return { kind: "ns", ns: joinName(frame.ns, seg.name) };
     const declared = this.pick(this.typeHits(frame.ns, keys), attribute);
     if (declared || skipDirectives || !frame.dirs) return declared;
     if (seg.arity === 0) {
@@ -580,8 +826,7 @@ class Binder {
     if (scope === null) return null;
     const found = this.pick(this.typeHits(scope, keysOf(seg, attribute)), attribute);
     if (found) return found;
-    const ns = joinName(scope, seg.name);
-    return from.kind === "ns" && seg.arity === 0 && this.index.hasScope(ns) ? { kind: "ns", ns } : null;
+    return from.kind === "ns" && seg.arity === 0 && this.index.hasChildScope(scope, seg.name) ? { kind: "ns", ns: joinName(scope, seg.name) } : null;
   }
 
   /** `X::A.T`: `X` is a namespace alias of some level in effect. */
@@ -601,7 +846,7 @@ class Binder {
     const resolved: Resolved = { namespaces: [], statics: [], aliases: new Map() };
     if (this.narrow === null) dirs.resolvedWide = resolved;
     else dirs.resolved = resolved;
-    const ctx: Ctx = { top: frame.depth, skipOwn: true, enclosing: [] };
+    const ctx: Ctx = { top: frame.depth, skipOwn: true, enclosing: 0 };
     for (const chain of dirs.usings) {
       const { last } = this.bind(ctx, chain, false, true);
       if (last?.kind === "ns") resolved.namespaces.push(last.ns);
@@ -610,6 +855,9 @@ class Binder {
       const { last } = this.bind(ctx, chain, false, false);
       if (last?.kind === "type" && !last.local) resolved.statics.push(joinName(last.scope, last.key));
     }
+    const at = new Map<string, number>();
+    for (const [order, scope] of [...resolved.namespaces, ...resolved.statics].entries()) if (!at.has(scope)) at.set(scope, order);
+    resolved.at = at;
     return resolved;
   }
 
@@ -619,7 +867,7 @@ class Binder {
     const resolved = this.resolvedOf(frame, frame.dirs);
     const known = resolved.aliases.get(name);
     if (known) return known;
-    const ctx: Ctx = { top: frame.depth, skipOwn: true, enclosing: [] };
+    const ctx: Ctx = { top: frame.depth, skipOwn: true, enclosing: 0 };
     const target: AliasTarget = { head: null, uses: [] };
     for (const [i, chain] of decl.chains.entries()) {
       const { uses, last } = this.bind(ctx, chain, false, i === 0);
@@ -633,18 +881,45 @@ class Binder {
 
 /**
  * Binds every use of one tree to full type names (D5): one dependency per full name, `module` = the name
- * (`MyApp.Repo<T>`, or `A.U | B.U` when ambiguous), sorted by (line, column) of its first use.
+ * (`MyApp.Repo<T>`, or `A.U | B.U` when ambiguous), sorted by (line, column) of its first use. A file past a binder cap
+ * (`ANALYSIS_LIMIT_EXCEEDED`, named relative to `rootDir`) gives no edge.
  */
-export function bindUses(root: Node, filePath: string, index: CSharpIndex, visible: SiteFilter | null = null): Dependency[] {
+export function bindUses(root: Node, filePath: string, index: CSharpIndex, visible: SiteFilter | null = null, rootDir?: string): Dependency[] {
   assertNesting(root);
-  return new Binder(root, index, visible).run(filePath);
+  return new Binder(root, index, visible, (what, count, cap) => limitError(what, count, cap, filePath, rootDir)).run(filePath);
 }
 
 /**
  * Every use of a workspace type in one tree, not deduplicated, in (line, column) order: the walk `bindUses` deduplicates.
- * `member` is the segment written right after the bound type. Past `MAX_NESTING` the error is `tooDeep`'s.
+ * `member` is the segment written right after the bound type. Past `MAX_NESTING` the error is `tooDeep`'s, past another
+ * binder cap `limit`'s.
  */
-export function bindSymbolUses(root: Node, index: CSharpIndex, tooDeep: (depth: number) => Error, visible: SiteFilter | null = null): SymbolUse[] {
+export function bindSymbolUses(root: Node, index: CSharpIndex, tooDeep: (depth: number) => Error, visible: SiteFilter | null, limit: LimitError): SymbolUse[] {
   assertNesting(root, tooDeep);
-  return new Binder(root, index, visible).collect();
+  return new Binder(root, index, visible, limit).collect();
+}
+
+let forcedSide: "scopes" | "walk" | null = null;
+/** Test hook: forces one side of the head lookup (the output is the same on both). */
+export function forceLookupSide(side: "scopes" | "walk" | null): void {
+  forcedSide = side;
+}
+
+/** Sets `map[key]` while a scope is open; the returned undo puts back what it hid. */
+function remember(map: Map<string, number>, key: string, value: number): () => void {
+  const previous = map.get(key);
+  map.set(key, value);
+  return () => {
+    if (previous === undefined) map.delete(key);
+    else map.set(key, previous);
+  };
+}
+
+function addTo(map: Map<string, Set<string>>, key: string, value: string): void {
+  let set = map.get(key);
+  if (!set) {
+    set = new Set();
+    map.set(key, set);
+  }
+  set.add(value);
 }

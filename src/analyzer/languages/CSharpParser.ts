@@ -8,7 +8,7 @@ import { extractFilePath } from "../utils/PathExtractor";
 import { MAX_NESTING } from "./csharpSyntax";
 import { limitError } from "./csharpLimits";
 import { CSharpProjects } from "./csharpProjectScope";
-import { bindSymbolUses, bindUses, createCSharpIndex, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
+import { bindSymbolUses, bindUses, createCSharpIndex, isMoreLabel, parseFullName, sitesOfSpecifier, type CSharpIndex } from "./csharpTypeIndex";
 import { WasmParserFactory } from "./WasmParserFactory";
 
 /** The sites `visible` keeps, or all of them when it keeps none (#898). */
@@ -152,7 +152,7 @@ export class CSharpParser implements ILanguageAnalyzer {
    * ` | ` when the name is ambiguous. External names give none.
    */
   async parseImports(filePath: string): Promise<Dependency[]> {
-    return (await this.withBoundTree(filePath, (root, actualPath, index) => bindUses(root, actualPath, index, this.projects.filterFor(normalizePath(actualPath))))) ?? [];
+    return (await this.withBoundTree(filePath, (root, actualPath, index) => bindUses(root, actualPath, index, this.projects.filterFor(normalizePath(actualPath)), this.rootDir))) ?? [];
   }
 
   /**
@@ -160,9 +160,10 @@ export class CSharpParser implements ILanguageAnalyzer {
    * deduplicates. A file outside the root has none. A nesting past the limit is `ANALYSIS_LIMIT_EXCEEDED`, never an empty list.
    */
   async symbolUses(filePath: string): Promise<SymbolUse[]> {
-    const tooDeep = (depth: number) => limitError("syntax nesting", depth, MAX_NESTING, extractFilePath(filePath), this.rootDir);
+    const limit = (what: string, count: number, cap: number) => limitError(what, count, cap, extractFilePath(filePath), this.rootDir);
+    const tooDeep = (depth: number) => limit("syntax nesting", depth, MAX_NESTING);
     try {
-      return (await this.withBoundTree(filePath, (root, actualPath, index) => bindSymbolUses(root, index, tooDeep, this.projects.filterFor(normalizePath(actualPath))))) ?? [];
+      return (await this.withBoundTree(filePath, (root, actualPath, index) => bindSymbolUses(root, index, tooDeep, this.projects.filterFor(normalizePath(actualPath)), limit))) ?? [];
     } catch (error) {
       // The declaration scan of the index reads the file first and refuses it as `parseImports` does: here it is a limit.
       if (error instanceof SpiderError && error.code === SpiderErrorCode.PARSE_ERROR && error.message.includes("nested too deep")) throw tooDeep(MAX_NESTING + 1);
@@ -224,7 +225,8 @@ export class CSharpParser implements ILanguageAnalyzer {
     const index = this.getIndex();
     await index.ready();
     const visible = this.projects.filterFor(normalizePath(fromFile));
-    const names = moduleSpecifier.split(" | ");
+    // `and <N> more` counts the candidates a long label leaves out: never a name to look up.
+    const names = moduleSpecifier.split(" | ").filter((name) => !isMoreLabel(name));
     if (names.length === 1) {
       const name = parseFullName(moduleSpecifier);
       const sites = name ? seenFirst(index.lookup(name.scope, name.key), visible) : [];

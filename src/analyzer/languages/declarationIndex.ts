@@ -106,6 +106,12 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private readonly prefixCount = new Map<string, number>();
   /** Declared key -> number of sites, in every scope: a name no file declares is external and needs no second lookup (#898). */
   private readonly keyCount = new Map<string, number>();
+  /** Declared key -> scope -> sites: the scopes a lookup of the key can hit, counted on every site (sec127 C4). */
+  private readonly keyScopes = new Map<string, Map<string, number>>();
+  /** Last segment of an opened scope -> its parent scope -> files opening it: `hasScope(parent.name)` without building the name. */
+  private readonly childScopes = new Map<string, Map<string, number>>();
+  /** Sorted sites per site key, dropped when a site of that key changes: `lookup` is asked once per use. */
+  private readonly sorted = new Map<string, readonly DeclarationSite[]>();
   /** Identifier -> files writing it. */
   private readonly writers = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingDiff>();
@@ -231,9 +237,29 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   }
 
   lookup(scope: string, key: string): readonly DeclarationSite[] {
-    const found = this.sites.get(siteKey(scope, key));
+    const id = siteKey(scope, key);
+    const known = this.sorted.get(id);
+    if (known) return known;
+    const found = this.sites.get(id);
     if (!found) return [];
-    return [...found.values()].sort((a, b) => byCodeUnit(a.file, b.file));
+    const sites = [...found.values()].sort((a, b) => byCodeUnit(a.file, b.file));
+    this.sorted.set(id, sites);
+    return sites;
+  }
+
+  /** The scopes declaring `key`, each with its site count; undefined when none does. */
+  scopesOf(key: string): ReadonlyMap<string, number> | undefined {
+    return this.keyScopes.get(key);
+  }
+
+  /** True when some file declares `key` in `scope`: `lookup` without building the site key. */
+  declaresIn(scope: string, key: string): boolean {
+    return this.keyScopes.get(key)?.has(scope) === true;
+  }
+
+  /** `hasScope(parent + "." + name)` (`name` alone for the global parent) without building the name. */
+  hasChildScope(parent: string, name: string): boolean {
+    return this.childScopes.get(name)?.has(parent) === true;
   }
 
   /** True when some indexed file declares `key` (`Repo`1`) in any scope. */
@@ -391,6 +417,9 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     this.sites.clear();
     this.prefixCount.clear();
     this.keyCount.clear();
+    this.keyScopes.clear();
+    this.childScopes.clear();
+    this.sorted.clear();
     this.writers.clear();
     this.pending.clear();
     this.wideCache = null;
@@ -467,10 +496,17 @@ export class DeclarationIndex<W extends WorkspaceFact> {
         bySite = new Map();
         this.sites.set(key, bySite);
       }
-      if (!bySite.has(file)) this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 0) + 1);
+      if (!bySite.has(file)) {
+        this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 0) + 1);
+        bump(this.keyScopes, d.key, d.scope, 1);
+      }
       bySite.set(file, { file, partial: d.partial, attribute: d.attribute, display: d.display });
+      this.sorted.delete(key);
     }
-    for (const prefix of prefixSet(entry.scopes)) this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 0) + 1);
+    for (const prefix of prefixSet(entry.scopes)) {
+      this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 0) + 1);
+      bumpChild(this.childScopes, prefix, 1);
+    }
     for (const name of entry.names) {
       let files = this.writers.get(name);
       if (!files) {
@@ -484,9 +520,17 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private unindex(file: string, entry: FileDeclarations<W>): void {
     this.entries.delete(file);
     for (const d of entry.declares) {
-      if (this.sites.get(siteKey(d.scope, d.key))?.delete(file)) this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 1) - 1);
+      const key = siteKey(d.scope, d.key);
+      if (this.sites.get(key)?.delete(file)) {
+        this.keyCount.set(d.key, (this.keyCount.get(d.key) ?? 1) - 1);
+        bump(this.keyScopes, d.key, d.scope, -1);
+        this.sorted.delete(key);
+      }
     }
-    for (const prefix of prefixSet(entry.scopes)) this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 1) - 1);
+    for (const prefix of prefixSet(entry.scopes)) {
+      this.prefixCount.set(prefix, (this.prefixCount.get(prefix) ?? 1) - 1);
+      bumpChild(this.childScopes, prefix, -1);
+    }
     for (const name of entry.names) this.writers.get(name)?.delete(file);
   }
 
@@ -506,6 +550,24 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     }
     return found;
   }
+}
+
+/** Adds `by` to `outer[a][b]`; a count back at 0 leaves the inner map, so `has` and `size` stay exact. */
+function bump(outer: Map<string, Map<string, number>>, a: string, b: string, by: number): void {
+  let inner = outer.get(a);
+  if (!inner) {
+    inner = new Map();
+    outer.set(a, inner);
+  }
+  const next = (inner.get(b) ?? 0) + by;
+  if (next > 0) inner.set(b, next);
+  else inner.delete(b);
+}
+
+/** `A.B.C` counts under name `C`, parent `A.B`; `A` under name `A`, parent ``. */
+function bumpChild(childScopes: Map<string, Map<string, number>>, prefix: string, by: number): void {
+  const dot = prefix.lastIndexOf(".");
+  bump(childScopes, prefix.slice(dot + 1), dot < 0 ? "" : prefix.slice(0, dot), by);
 }
 
 function prefixSet(scopes: readonly string[] | undefined): Set<string> {
