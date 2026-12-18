@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CSharpReviewState, csharpTestCandidates, gitFailureReason, grepArgs, isAbort, isCSharpTestPath, listNames, namesType, searchName, shown, typeWord,
+  CSharpReviewState, csharpTestCandidates, gitFailureReason, globalImportArgs, grepArgs, isAbort, isCSharpTestPath, listNames, namesType, searchName, seesNamespace, shown, typeWord,
 } from "@/analyzer/utils/csharpReview";
 
 describe("isCSharpTestPath (R13)", () => {
@@ -129,5 +129,41 @@ describe("CSharpReviewState", () => {
 
   it("has nothing to say when nothing happened", () => {
     expect(new CSharpReviewState().limitations()).toEqual([]);
+  });
+});
+
+describe("seesNamespace", () => {
+  const use = "class U { User u; }";
+  it.each([
+    ["using App.Models;", "using"], ["namespace App.Models.Sub;", "child namespace"], ["namespace App { class Q { Models.User u; } }", "partial qualification"],
+    ["using M = App.Models;", "alias"], ["using App.@Models;", "verbatim identifier"], ["using App.Mod\u200Bels;", "format character"],
+    ["using App.\\u004Dodels;", "escape"],
+  ])("sees it through %s (%s)", (head) => expect(seesNamespace(`${head}\n${use}`, "App.Models", [])).toBe(true));
+
+  it("does not see it from another namespace, nor through a longer identifier", () => {
+    expect(seesNamespace(`namespace Acme;\n${use}`, "App.Models", [])).toBe(false);
+    expect(seesNamespace(`using App.ModelsX;\n${use}`, "App.Models", [])).toBe(false);
+  });
+
+  it("sees it when a project-wide import names it or holds an escape", () => {
+    expect(seesNamespace(use, "App.Models", ["global using App.Models;"])).toBe(true);
+    expect(seesNamespace(use, "App.Models", ['  <Using Include="App.Models" />'])).toBe(true);
+    expect(seesNamespace(use, "App.Models", ["global using App.\\u004Dodels;"])).toBe(true);
+    expect(seesNamespace(use, "App.Models", ["global using Other;"])).toBe(false);
+  });
+
+  it("counts anything unknown as visible: unread file, failed import search, global namespace, implicit usings, escaped namespace", () => {
+    expect(seesNamespace(null, "App.Models", [])).toBe(true);
+    expect(seesNamespace(use, "App.Models", null)).toBe(true);
+    expect(seesNamespace(use, "", [])).toBe(true);
+    expect(seesNamespace(use, "System.Text", [])).toBe(true);
+    expect(seesNamespace(use, "Microsoft.Extensions", [])).toBe(true);
+    expect(seesNamespace(use, "App.@Models", [])).toBe(true);
+  });
+
+  it("searches project-wide imports in sources and MSBuild files, at a commit or in the working tree", () => {
+    expect(globalImportArgs("main")).toEqual(["grep", "-h", "-I", "-E", "-e", "global[[:space:]]+using", "-e", "<Using([[:space:]]|/|>|$)", "main", "--", "*.cs", "*.csproj", "*.props", "*.targets"]);
+    expect(globalImportArgs("HEAD")).toContain("--untracked");
+    expect(globalImportArgs("HEAD")).not.toContain("HEAD");
   });
 });

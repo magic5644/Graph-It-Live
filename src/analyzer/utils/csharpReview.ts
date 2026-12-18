@@ -51,6 +51,30 @@ export function grepArgs(names: readonly string[], headRef: string): string[] {
     ...names.flatMap((name) => ["-e", name]), ...(atHead ? [] : [headRef]), "--", "*.cs"];
 }
 
+/** `git grep` argv of the lines that import a namespace for a whole project: `global using` directives and MSBuild `<Using>` items. */
+export function globalImportArgs(headRef: string): string[] {
+  const atHead = headRef === "HEAD";
+  return ["grep", "-h", "-I", "-E", ...(atHead ? ["--untracked"] : []), "-e", "global[[:space:]]+using", "-e", "<Using([[:space:]]|/|>|$)",
+    ...(atHead ? [] : [headRef]), "--", "*.cs", "*.csproj", "*.props", "*.targets"];
+}
+
+/** Namespace roots the SDK implicit usings import into every file without a line in the repository. */
+const IMPLICIT_ROOTS = new Set(["System", "Microsoft"]);
+const ESCAPE = /\\u/i;
+
+/**
+ * Whether a file may name a top-level type of `namespace` by its simple name. Every file-level way to reach it (a `using`, an
+ * enclosing or child namespace, a qualified name, a local alias) writes the namespace's last segment; project-wide imports are
+ * `globalImports`. Anything unknown counts as visible: unread content, failed import search, escapes, implicit usings.
+ */
+export function seesNamespace(content: string | null, namespace: string, globalImports: readonly string[] | null): boolean {
+  if (content === null || globalImports === null || namespace === "" || IMPLICIT_ROOTS.has(namespace.split(".")[0])) return true;
+  const segment = searchName(namespace);
+  if (segment.changed || ESCAPE.test(content)) return true;
+  if (globalImports.some((line) => ESCAPE.test(line) || namesType(line, segment.name))) return true;
+  return namesType(content.replaceAll(/\p{Cf}/gu, ""), segment.name);
+}
+
 /** Why a git process failed, in fixed words: never its message or stderr (they hold absolute paths). */
 export function gitFailureReason(error: unknown, subject = "git grep"): string {
   const { code } = error as { code?: unknown };
