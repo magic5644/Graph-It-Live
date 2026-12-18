@@ -1,0 +1,2 @@
+import { f_m08 } from './m08';
+export const f_m07 = (): number => 1 + 0;

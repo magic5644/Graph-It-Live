@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe as suite, expect, it, vi } from "vitest";
 // @ts-expect-error untyped repository script
-import { describe, describeDelta, edgeDelta, edgesByKind, jsonDiff, main, parseOptions } from "../../scripts/qa-compare.mjs";
+import { compareColdWarm, describe, describeDelta, edgeDelta, edgesByKind, jsonDiff, main, parseOptions, reusedCache } from "../../scripts/qa-compare.mjs";
 
 suite("jsonDiff", () => {
   it("is empty for equal outputs, volatile timing fields left out", () => {
@@ -117,6 +117,7 @@ suite("main", () => {
     fs.writeFileSync(file, `const o = ${JSON.stringify(outputs)}; const a = process.argv.slice(2);
 const key = a[0] === "architecture" ? (a.includes("units") ? "units" : "files") : a[0];
 if (o[key] === undefined) { console.error("boom " + key); process.exit(3); }
+if (!a.includes("--reindex") && !a.includes("--no-cache")) console.error("Loaded 3 files from cache (nothing changed)");
 console.log(JSON.stringify(o[key]));`);
     return file;
   };
@@ -137,7 +138,7 @@ console.log(JSON.stringify(o[key]));`);
     const { code, lines } = log(() => main(["--main", cli, "--branch", cli, "--delta", out, dir]));
     expect(code).toBe(0);
     expect(lines).toContain("edges main vs branch: no edge added or lost");
-    expect(JSON.parse(fs.readFileSync(out, "utf8"))).toEqual({ main: cli, branch: cli, corpora: [{ workspace: dir, delta: [] }] });
+    expect(JSON.parse(fs.readFileSync(out, "utf8"))).toEqual({ main: cli, branch: cli, corpora: [{ workspace: dir, delta: [], coldWarm: [] }] });
   }, 60_000);
 
   it("lists added and lost edges per kind, exit 1, and saves them", () => {
@@ -147,7 +148,7 @@ console.log(JSON.stringify(o[key]));`);
     const { code, lines } = log(() => main(["--main", before, "--branch", after, "--delta", out, dir]));
     expect(code).toBe(1);
     expect(lines).toContain("edges main vs branch import: +1 -1: + a -> c, - a -> b");
-    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, delta: [{ kind: "import", added: ["a -> c"], lost: ["a -> b"] }] }]);
+    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, delta: [{ kind: "import", added: ["a -> c"], lost: ["a -> b"] }], coldWarm: [] }]);
   }, 60_000);
 
   it("says why it cannot compare edges, exit 1, and saves the error", () => {
@@ -157,7 +158,30 @@ console.log(JSON.stringify(o[key]));`);
     const { code, lines } = log(() => main(["--main", ok, "--branch", broken, "--delta", out, dir]));
     expect(code).toBe(1);
     expect(lines).toContain("edges main vs branch: cannot compare (exit 3: boom files)");
-    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, error: "exit 3: boom files" }]);
+    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora).toEqual([{ workspace: dir, error: "exit 3: boom files", coldWarmError: "exit 3: boom files" }]);
+  }, 60_000);
+
+  it("prints a cold-warm line, exit 1 on a delta, and saves coldWarm", () => {
+    // A build whose warm run (no flag) lists one edge fewer than --reindex.
+    const file = path.join(dir, "skew.mjs");
+    const full = JSON.stringify(files(["a", "b"]));
+    const cut = JSON.stringify(files());
+    fs.writeFileSync(file, `const a = process.argv.slice(2);
+const cold = a.includes("--reindex") || a.includes("--no-cache");
+if (a[0] !== "architecture") { console.log("{}"); process.exit(0); }
+if (!cold) console.error("Loaded 3 files from cache (nothing changed)");
+console.log(a.includes("units") ? ${JSON.stringify(JSON.stringify(units()))} : cold ? ${JSON.stringify(full)} : ${JSON.stringify(cut)});`);
+    const out = path.join(dir, "skew-out.json");
+    const { code, lines } = log(() => main(["--main", file, "--branch", file, "--delta", out, dir]));
+    expect(code).toBe(1);
+    expect(lines).toContain("edges branch warm vs --reindex import: +0 -1: - a -> b");
+    expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora[0].coldWarm).toEqual([{ kind: "import", added: [], lost: ["a -> b"] }]);
+  }, 60_000);
+
+  it("says identical cold and warm edges explicitly", () => {
+    const cli = build("same2", { ...same, files: files(["a", "b"]) });
+    const { lines } = log(() => main(["--main", cli, "--branch", cli, dir]));
+    expect(lines).toContain("edges branch warm vs --reindex: no edge added or lost");
   }, 60_000);
 
   it("reports truncated edges as an error, never as lost edges", () => {
@@ -166,5 +190,55 @@ console.log(JSON.stringify(o[key]));`);
     const { code, lines } = log(() => main(["--main", ok, "--branch", cut, dir]));
     expect(code).toBe(1);
     expect(lines).toContain("edges main vs branch: cannot compare (architecture JSON: edges missing or truncated.)");
+  }, 60_000);
+});
+
+suite("reusedCache", () => {
+  it("is true on nothing changed (also with \\r), false on Indexed and on re-indexed", () => {
+    expect(reusedCache("Loaded 3 files from cache (nothing changed)")).toBe(true);
+    expect(reusedCache("Loaded 3 files from cache (nothing changed)\r\n")).toBe(true);
+    expect(reusedCache("Indexed 3/3 files")).toBe(false);
+    expect(reusedCache("Loaded 3 files from cache, re-indexed 1 changed")).toBe(false);
+    expect(reusedCache("")).toBe(false);
+  });
+});
+
+suite("compareColdWarm", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-compare-cw-"));
+  // Prints stderr `warmErr` without --reindex and without --no-cache; the edges of `warmFiles` then, `coldFiles` otherwise.
+  const build = (name: string, warmErr: string, coldFiles: unknown, warmFiles: unknown, fail = false) => {
+    const file = path.join(dir, `${name}.mjs`);
+    fs.writeFileSync(file, `const a = process.argv.slice(2);
+if (${fail}) { console.error("boom"); process.exit(3); }
+const cold = a.includes("--reindex");
+if (!cold) console.error(${JSON.stringify(warmErr)});
+console.log(JSON.stringify(a.includes("units") ? { unitEdges: [] } : cold ? ${JSON.stringify(coldFiles)} : ${JSON.stringify(warmFiles)}));`);
+    return file;
+  };
+  const reuse = "Loaded 3 files from cache (nothing changed)";
+
+  it("is identical when the warm run reuses the cache and gives the same edges", () => {
+    const g = files(["a", "b"]);
+    const { entry, lines } = compareColdWarm(build("same", reuse, g, g), dir);
+    expect(entry).toEqual({ workspace: dir, delta: [] });
+    expect(lines).toEqual(["edges branch warm vs --reindex: no edge added or lost"]);
+  }, 60_000);
+
+  it("lists added and lost edges", () => {
+    const { entry, lines } = compareColdWarm(build("diff", reuse, files(["a", "b"]), files(["a", "c"])), dir);
+    expect(entry.delta).toEqual([{ kind: "import", added: ["a -> c"], lost: ["a -> b"] }]);
+    expect(lines).toEqual(["edges branch warm vs --reindex import: +1 -1: + a -> c, - a -> b"]);
+  }, 60_000);
+
+  it("is an error when the warm run did not reuse the cache, never an empty delta", () => {
+    const g = files(["a", "b"]);
+    const { entry, lines } = compareColdWarm(build("rebuilt", "Loaded 3 files from cache, re-indexed 1 changed", g, g), dir);
+    expect(entry).toEqual({ workspace: dir, error: "warm run did not reuse the index cache: Loaded 3 files from cache, re-indexed 1 changed" });
+    expect(lines[0]).toMatch(/^edges branch warm vs --reindex: cannot compare \(warm run did not reuse/);
+  }, 60_000);
+
+  it("is an error when a run fails", () => {
+    const { entry } = compareColdWarm(build("fail", reuse, files(), files(), true), dir);
+    expect(entry).toEqual({ workspace: dir, error: "exit 3: boom" });
   }, 60_000);
 });

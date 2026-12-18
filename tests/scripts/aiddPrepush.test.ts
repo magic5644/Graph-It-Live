@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, sonarTargets, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -237,6 +237,20 @@ describe('e2eSuiteGlob', () => {
       'tests/vscode-e2e/suite/a{b}.test.ts',
     ]) expect(e2eSuiteGlob(['tests/vscode-e2e/suite/lmTools.test.ts', other]), other).toBeNull();
     expect(e2eSuiteGlob([])).toBeNull();
+  });
+});
+
+describe('sonarTargets', () => {
+  it('keeps changed code files, tests included', () => {
+    expect(sonarTargets(['src/a.ts', 'tests/metamorphic/harness.ts', 'scripts/x.mjs'])).toEqual(['src/a.ts', 'tests/metamorphic/harness.ts', 'scripts/x.mjs']);
+  });
+
+  it('drops tests/fixtures, declaration files and non-code files', () => {
+    expect(sonarTargets(['tests/fixtures/metamorphic/typescript/base/src/m01.ts', 'src/types.d.ts', 'README.md'])).toEqual([]);
+  });
+
+  it('keeps a file whose path only contains fixtures further down', () => {
+    expect(sonarTargets(['src/tests/fixtures/a.ts'])).toEqual(['src/tests/fixtures/a.ts']);
   });
 });
 

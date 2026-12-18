@@ -92,24 +92,42 @@ export function parseOptions(argv) {
 function run(cli, workspace, args) {
   const result = spawnSync(process.execPath, [cli, ...args, '--workspace', workspace, '--format', 'json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   try {
-    return { json: JSON.parse(result.stdout) };
+    return { json: JSON.parse(result.stdout), stderr: result.stderr ?? '' };
   } catch {
     return { error: `exit ${result.status}: ${(result.stderr || result.stdout).trim().split('\n')[0]}` };
   }
 }
 
 /** The edges of one build on one workspace, or why they cannot be read. */
-function edges(cli, workspace) {
-  // --no-cache on both builds: the delta shows the code change, never a cache effect.
-  const files = run(cli, workspace, ['architecture', '--no-cache']);
-  const units = run(cli, workspace, ['architecture', '--level', 'units', '--no-cache']);
+function edges(cli, workspace, flags = ['--no-cache']) {
+  // --no-cache by default on both builds: the delta shows the code change, never a cache effect.
+  const files = run(cli, workspace, ['architecture', ...flags]);
+  const units = run(cli, workspace, ['architecture', '--level', 'units', ...flags]);
   const error = files.error ?? units.error;
   if (error) return { error };
   try {
-    return { kinds: edgesByKind(files.json, units.json) };
+    return { kinds: edgesByKind(files.json, units.json), stderr: [files.stderr, units.stderr] };
   } catch (error_) {
     return { error: error_.message };
   }
+}
+
+/** True when a run says it read the index cache with nothing to re-index (\r tolerated). */
+export function reusedCache(stderr) {
+  return /from cache \(nothing changed\)/.test(String(stderr).replaceAll('\r', '\n'));
+}
+
+/** Cold (--reindex) vs warm (cache) edges of one build on one workspace: a warm run that did not reuse the cache is an error, never an empty delta. */
+export function compareColdWarm(cli, workspace) {
+  const label = 'edges branch warm vs --reindex';
+  const fail = (error) => ({ entry: { workspace, error }, lines: [`${label}: cannot compare (${error})`] });
+  const cold = edges(cli, workspace, ['--reindex']);
+  const warm = edges(cli, workspace, []);
+  if (cold.error ?? warm.error) return fail(cold.error ?? warm.error);
+  const stale = warm.stderr.find((text) => !reusedCache(text));
+  if (stale !== undefined) return fail(`warm run did not reuse the index cache: ${stale.trim().split('\n')[0]}`);
+  const delta = edgeDelta(cold.kinds, warm.kinds);
+  return { entry: { workspace, delta }, lines: describeDelta(label, delta) };
 }
 
 /** The edge delta of one workspace, main vs branch: its saved entry and its printed lines. */
@@ -142,6 +160,11 @@ export function main(argv) {
     differs ||= Boolean(entry.error) || entry.delta.length > 0;
     corpora.push(entry);
     for (const line of lines) console.log(line);
+    const coldWarm = compareColdWarm(branch, workspace);
+    differs ||= Boolean(coldWarm.entry.error) || coldWarm.entry.delta.length > 0;
+    entry.coldWarm = coldWarm.entry.delta;
+    if (coldWarm.entry.error) entry.coldWarmError = coldWarm.entry.error;
+    for (const line of coldWarm.lines) console.log(line);
   }
   if (deltaFile) writeFileSync(deltaFile, `${JSON.stringify({ main: mainCli, branch, corpora }, null, 2)}\n`);
   return differs ? 1 : 0;
