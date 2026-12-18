@@ -2,7 +2,7 @@
 
 Question: can GitHub pull request artifacts (public preview since 2026-12-15) be an opt-in output of `.github/actions/graph-it-review-gate`, with the sticky comment kept as the fallback?
 
-Status: measured (API run 50370985869 and browser checks, 2026-12-18). Verdict: technically feasible, recommended no-go for 1.27.0; decision at the maintainer's gate.
+Status: measured (API run 50370985869 and browser checks, 2026-12-18). Decision (maintainer, 2026-12-18): **no-go** for 1.27.0. The Review Gate keeps the comment and the `upload-artifact` link.
 
 ## What the feature is
 
@@ -39,13 +39,13 @@ Browser checks on 2026-12-18, on the three artifacts the run left on PR #956.
 | Feature preview on | The Artifacts tab lists the three artifacts with creator (`github-actions[bot]`), version and commit (`4d72223`). |
 | `embedded_html` default view | Shown as **HTML source**. The viewer clicks the preview (eye) button, under the warning "Previewing runs this code, which may send its contents to external sites." A per-user setting "Show preview by default" is off by default. |
 | Sandbox | An iframe on `viewscreen.githubusercontent.com` with `sandbox="allow-scripts"`, and every `allow` feature set to `'none'`. |
-| **Architecture delta** (`embedded_html`) | The delta SVG renders correctly: `<style>`, CSS variables, dashed edges, arrow markers and labels. The diagram is wider than the frame, so its right part needs the full-screen button or a horizontal scroll. |
+| **Architecture delta** (`embedded_html`) | The delta SVG renders correctly: `<style>`, CSS variables, dashed edges, arrow markers and labels. The diagram is wider than the inline frame; the viewer's full-screen button shows it whole. |
 | **Sandbox probe** (`embedded_html`) | Inline `<style>` and `style=` work. `<script>` did not run, and `fetch()` never ran. The inline `onerror` handler ran. External image is blocked. Data URI SVG image shows. Same result on a reload. |
 | **Review summary** (`generic` Markdown) | The table renders. The `data:image/svg+xml` image is stripped to a broken link. The inline `<svg>` is stripped to its text. Markdown cannot carry the diagram, except as an `--attach` upload (not measured: it needs `contents: write` and the extension's upload-grant flow). |
 
 ## Verdict
 
-**Technically feasible, low reach.** The decision is the maintainer's (GATE).
+**Technically feasible, low reach. Decided no-go on 2026-12-18.**
 
 What works: one `PUT` with the default `GITHUB_TOKEN` and the gate's current permissions publishes the delta diagram as an `embedded_html` page, tied to the head commit, that renders correctly. Cost and quotas are no concern for one or two writes per run.
 
@@ -55,9 +55,9 @@ What limits it:
 2. Fork pull requests cannot publish (HTTP 403 with the read-only token), and `pull_request_target` is blocked by default. Forks keep today's behavior.
 3. Every endpoint is "public preview and subject to change". An opt-in input built on it can break without notice.
 
-The comment and the `upload-artifact` link reach every reviewer today; an artifact reaches only preview users who click. Recommendation: **no-go for 1.27.0**. Revisit when the feature leaves preview and HTML renders without a click.
+The comment and the `upload-artifact` link reach every reviewer today; an artifact reaches only preview users who click. Decision: **no-go for 1.27.0**. Revisit when the feature leaves preview and HTML renders without a click.
 
-### If go: proposed opt-in input (integration cost S)
+### Not built: opt-in input design, for a later revisit (integration cost S)
 
 - `action.yml` input `pr-artifact`, default `"false"`. Description: publish the architecture delta as the pull request artifact "Graph-It-Live architecture delta" (public preview; reviewers need the feature preview). Needs `pull-requests: write`; skipped on fork pull requests.
 - One composite step after "Upload architecture delta", when `inputs.pr-artifact == 'true'`, the delta file exists, the event is `pull_request` from the same repository, and `inputs.token` is set. It wraps the SVG in a minimal HTML page with no script and calls `gh api -X PUT repos/$REPO/pulls/$PR/artifacts/<name>` with `type: embedded_html` and `commit_oid` set to the head SHA.
@@ -67,7 +67,6 @@ The comment and the `upload-artifact` link reach every reviewer today; an artifa
 
 ## Prototype disposal
 
-Trap seen during the spike: a `pull_request` `paths` filter matches the whole pull request diff, not the last push. The push of this document re-ran every probe (run 50376262044); the `publish` job is now skipped unless the repository variable `PR_ARTIFACTS_SPIKE_PUBLISH` is `true`.
+Trap seen during the spike: a `pull_request` `paths` filter matches the whole pull request diff, not the last push. The push of this document re-ran every probe (run 50376262044). A probe workflow with heavy jobs gates them behind a repository variable.
 
-
-`.github/workflows/pr-artifacts-spike.yml` is removed from the branch before merge, and the three test artifacts on PR #956 are deleted. Only this document merges.
+Done before merge: the prototype workflow `.github/workflows/pr-artifacts-spike.yml` is removed from the branch (it stays in the PR history), and the three test artifacts on PR #956 are deleted. Only this document merges.
