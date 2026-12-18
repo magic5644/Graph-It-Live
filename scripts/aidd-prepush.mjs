@@ -308,12 +308,12 @@ async function fileFindings(file, { mergeBase, inBase, added }, issuesOf) {
   return newIssues(issues, readFileSync(path.join(ROOT, file), 'utf8'), before.issues, before.text).map((issue) => describeIssue(file, issue));
 }
 
-/** Local Sonar, control file first, every changed code file (tests included) as on disk, issues its base version did not have. */
 /** Changed code files the local Sonar analyzes. tests/fixtures is test data in sonar.exclusions: SonarCloud never reports on it. */
 export function sonarTargets(files) {
   return files.filter((file) => CODE_FILE.test(file) && !file.endsWith('.d.ts') && !file.startsWith('tests/fixtures/'));
 }
 
+/** Local Sonar, control file first, every changed code file (tests included) as on disk, issues its base version did not have. */
 async function checkSonar(files, base) {
   const targets = sonarTargets(files);
   if (targets.length === 0) return { ok: true, detail: 'no changed code file' };
