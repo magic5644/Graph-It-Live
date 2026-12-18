@@ -26,7 +26,7 @@ import { SpiderError, SpiderErrorCode } from "../types";
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import { resolveCsharpAttributeIdentitiesInDb, type ResolveStats } from "./csharpAttributeResolve";
 import { markAllDirty, markFileDirty, markNamesDirty, readResolveState } from "./csharpResolveState";
-import type { INDEX_ERROR_REASONS } from "./CallGraphSymbolLookup";
+import { type INDEX_ERROR_REASONS, knownIndexErrorReason } from "./CallGraphSymbolLookup";
 import type { ClassMemberRow, DecoratorApplicationRow, FileDecorators } from "./decoratorTypes";
 import { nearestCandidatePicker } from "./nearestCandidate";
 import { type FileDeclaration, ownedMethod, parseQualifiedTarget, QUALIFIED_PREFIX, qualifiedCandidates, type QualifiedMember, type QualifiedType } from "./qualifiedCalls";
@@ -735,13 +735,13 @@ export class CallGraphIndexer {
     });
   }
 
-  /** Files with a marker row (`markNotIndexed`), by path, with their reason. */
-  getNotIndexedFiles(): Array<{ path: string; lang: SupportedLang; reason: IndexErrorReason }> {
+  /** Files with a marker row (`markNotIndexed`), by path, with their reason: a stored value outside the vocabulary reads `unknown`. */
+  getNotIndexedFiles(): Array<{ path: string; lang: SupportedLang; reason: IndexErrorReason | "unknown" }> {
     const rows = this.getDb().exec("SELECT path, lang, index_error FROM file_index WHERE index_error IS NOT NULL ORDER BY path ASC");
     return (rows[0]?.values ?? []).map(([file, lang, reason]) => ({
       path: String(file),
       lang: lang as SupportedLang,
-      reason: reason as IndexErrorReason,
+      reason: knownIndexErrorReason(reason),
     }));
   }
 
