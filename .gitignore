@@ -248,3 +248,6 @@ skills-lock.json
 /promo-video/
 # Sonar control file written and removed by scripts/aidd-prepush.mjs
 /src/zzAiddSonarControl.ts
+
+# C# workspace written and deleted by the csharpDependencies VS Code E2E suite
+/tests/fixtures/zz-csharp-e2e/
