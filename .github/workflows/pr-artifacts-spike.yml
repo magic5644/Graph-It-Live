@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   publish:
+    # Measured in run 50370985869. Skipped unless the repository variable is set, so a rerun does not repeat the size and count probes.
+    if: vars.PR_ARTIFACTS_SPIKE_PUBLISH == 'true'
     # Same job permissions as the Review Gate workflow today.
     runs-on: ubuntu-latest
     permissions:
@@ -136,15 +138,23 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
     steps:
-      - name: Try to publish with a read-only token
+      - name: Try to publish and read with a read-only token
         run: |
           set -uo pipefail
           jq -n '{type:"generic", body:"read-only probe"}' > "$RUNNER_TEMP/p.json"
+          probe() { # probe <label> <gh api args...>: prints status, accepted permissions and message; never fails the step
+            local out
+            out=$(gh api -i "${@:2}" 2>&1) || true
+            printf '%s: %s | %s | %s\n' "$1" "$(grep -m1 '^HTTP' <<< "$out" | tr -d '\r')" \
+              "$(grep -im1 '^x-accepted-github-permissions' <<< "$out" | tr -d '\r')" \
+              "$(grep -oE '"message":"[^"]*"' <<< "$out" | head -1)"
+          }
           {
             echo "## Read-only token (contents: read, pull-requests: read)"
             echo '```'
-            gh api -i -X PUT "repos/$REPO/pulls/$PR/artifacts/readonly-probe" --input "$RUNNER_TEMP/p.json" 2>&1 \
-              | grep -iE '^HTTP|^x-accepted-github-permissions|"message"' | tr -d '\r'
-            list=$(gh api -i "repos/$REPO/pulls/$PR/artifacts" 2>&1); echo "list (read): $(grep -m1 '^HTTP' <<< "$list")"
+            probe "write (PUT)" -X PUT "repos/$REPO/pulls/$PR/artifacts/readonly-probe" --input "$RUNNER_TEMP/p.json"
+            probe "list (GET)" "repos/$REPO/pulls/$PR/artifacts"
+            echo "list names: $(gh api "repos/$REPO/pulls/$PR/artifacts" --jq '[.[].name] | join(", ")' 2>&1 || true)"
+            probe "get #1 with versions (GET)" "repos/$REPO/pulls/$PR/artifacts/1"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
