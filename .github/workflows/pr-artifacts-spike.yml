@@ -1,0 +1,150 @@
+# Throwaway spike workflow for issue #955 (pull request artifacts, public preview).
+# Never merged: it is removed from the branch before the spike PR merges.
+name: PR artifacts spike
+
+on:
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/pr-artifacts-spike.yml]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    # Same job permissions as the Review Gate workflow today.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Build CLI and draw a real delta diagram
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm run build:cli
+          git fetch --tags --quiet
+          node dist/graph-it.js review-pr --base v1.24.0 --deltaSvg .graph-it/review/architecture-delta.svg --format json > "$RUNNER_TEMP/review.json"
+          ls -l .graph-it/review/architecture-delta.svg
+
+      - name: Publish and measure
+        run: |
+          set -uo pipefail
+          API="repos/$REPO/pulls/$PR/artifacts"
+          SVG=.graph-it/review/architecture-delta.svg
+          T="$RUNNER_TEMP"
+          put() { # put <name> <type> <body-file> -> prints "HTTP status | accepted permissions | message"
+            jq -Rs --arg type "$2" --arg sha "$HEAD_SHA" '{type:$type, body:., commit_oid:$sha}' "$3" > "$T/payload.json"
+            gh api -i -X PUT "$API/$1" --input "$T/payload.json" > "$T/resp.txt" 2>&1
+            printf '%s | %s | %s\n' "$(grep -m1 '^HTTP' "$T/resp.txt")" \
+              "$(grep -im1 '^x-accepted-github-permissions' "$T/resp.txt" | tr -d '\r')" \
+              "$(sed -n '/^{/,$p' "$T/resp.txt" | jq -c '{number,type,creator:.creator.login,commit_oid,message,errors}' 2>/dev/null | head -c 400)"
+          }
+          {
+            echo "## Publish (contents: read, pull-requests: write)"
+            echo '```'
+
+            # 1. Delta SVG inline in an embedded_html artifact (the candidate output).
+            { echo '<!doctype html><html><head><meta charset="utf-8"><title>Architecture delta</title></head><body>'
+              echo '<h1>Graph-It-Live architecture delta</h1>'
+              cat "$SVG"
+              echo '</body></html>'; } > "$T/delta.html"
+            echo "delta-html ($(wc -c < "$T/delta.html") B): $(put 'Architecture delta' embedded_html "$T/delta.html")"
+
+            # 2. Markdown artifact: summary + the SVG as a data URI image and as raw inline SVG.
+            { echo '## Graph-It-Live review (spike)'
+              echo '| Risk | Score |'; echo '| --- | --- |'
+              echo "| $(jq -r .risk "$T/review.json") | $(jq -r .score "$T/review.json") |"
+              echo; echo '### SVG as data URI image'
+              echo "<img alt=\"delta data uri\" src=\"data:image/svg+xml;base64,$(base64 -w0 "$SVG")\">"
+              echo; echo '### SVG inline'; cat "$SVG"; } > "$T/summary.md"
+            echo "summary-md ($(wc -c < "$T/summary.md") B): $(put 'Review summary' generic "$T/summary.md")"
+
+            # 3. Sandbox probe: each marker says BLOCKED unless the feature works in the viewer.
+            cat > "$T/probe.html" <<'HTML'
+          <!doctype html><html><head><meta charset="utf-8"><title>Sandbox probe</title>
+          <style>.css-inline{color:green}</style>
+          <link rel="stylesheet" href="https://github.githubassets.com/assets/primer-css-ignored.css">
+          </head><body>
+          <h1>Sandbox probe</h1>
+          <p class="css-inline">Inline style: green text means style tags work.</p>
+          <p style="color:green">Style attribute: green text means style attributes work.</p>
+          <p id="js">Script: BLOCKED</p>
+          <script>document.getElementById('js').textContent = 'Script: RAN';</script>
+          <p><img src="x" onerror="this.alt='inline handler RAN'" alt="Inline handler: BLOCKED"></p>
+          <p>External image: <img alt="BLOCKED" src="https://github.githubassets.com/favicons/favicon.svg" width="24"></p>
+          <p>Data URI SVG: <img alt="BLOCKED" width="24" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect width='10' height='10' fill='green'/%3E%3C/svg%3E"></p>
+          <p><a href="https://github.com/magic5644/Graph-It-Live">External link (does it open?)</a></p>
+          <details><summary>details/summary (click)</summary><p>Opened without script.</p></details>
+          <p id="fetch">fetch(): BLOCKED</p>
+          <script>fetch('https://api.github.com/zen').then(r => r.text()).then(t => { document.getElementById('fetch').textContent = 'fetch(): RAN ' + t; }).catch(e => { document.getElementById('fetch').textContent = 'fetch(): ERROR ' + e; });</script>
+          </body></html>
+          HTML
+            echo "probe-html: $(put 'Sandbox probe' embedded_html "$T/probe.html")"
+
+            # 4. Size probe: one artifact name, growing bodies (each publish is a new version).
+            for mb in 1 5 10 25 50; do
+              head -c $((mb * 1024 * 1024)) /dev/zero | tr '\0' 'a' > "$T/big.txt"
+              { echo '<!doctype html><html><body><p>size probe</p><!--'; cat "$T/big.txt"; echo '--></body></html>'; } > "$T/big.html"
+              echo "size ${mb} MiB: $(put 'size-probe' embedded_html "$T/big.html")"
+            done
+
+            # 5. Count probe: 105 small artifacts, then delete them.
+            echo '<p>count probe</p>' > "$T/small.html"
+            created=0; first_fail=""
+            for i in $(seq -w 1 105); do
+              out=$(put "count-$i" embedded_html "$T/small.html")
+              case "$out" in "HTTP/2.0 20"*) created=$((created + 1)) ;; *) [ -z "$first_fail" ] && first_fail="count-$i: $out" ;; esac
+            done
+            echo "count probe: created=$created first_fail=${first_fail:-none}"
+            echo "list total: $(gh api --paginate "$API" --jq '.[].name' | wc -l)"
+
+            # Clean up the probes; keep delta, summary and sandbox probe for the human rendering check.
+            deleted=0
+            for i in $(seq -w 1 105); do gh api -X DELETE "$API/count-$i" >/dev/null 2>&1 && deleted=$((deleted + 1)); done
+            del=$(gh api -i -X DELETE "$API/size-probe" 2>&1); echo "delete size-probe: $(grep -m1 '^HTTP' <<< "$del")"
+            echo "deleted count probes: $deleted"
+            echo "remaining: $(gh api --paginate "$API" --jq '[.[] | {number,name,type}]' | jq -c .)"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  readonly:
+    # Same token class as a fork pull request under the pull_request event.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Try to publish with a read-only token
+        run: |
+          set -uo pipefail
+          jq -n '{type:"generic", body:"read-only probe"}' > "$RUNNER_TEMP/p.json"
+          {
+            echo "## Read-only token (contents: read, pull-requests: read)"
+            echo '```'
+            gh api -i -X PUT "repos/$REPO/pulls/$PR/artifacts/readonly-probe" --input "$RUNNER_TEMP/p.json" 2>&1 \
+              | grep -iE '^HTTP|^x-accepted-github-permissions|"message"' | tr -d '\r'
+            list=$(gh api -i "repos/$REPO/pulls/$PR/artifacts" 2>&1); echo "list (read): $(grep -m1 '^HTTP' <<< "$list")"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
