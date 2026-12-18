@@ -31,7 +31,7 @@ const readsFirstLinesOnly = (read: Reader): Reader => {
 /** A name-keyed order bug: a late name is lost (edges whose source sorts at or after the median source). */
 const dropsLateNames = (read: Reader): Reader => (workspace, mode) => {
   const raw = read(workspace, mode);
-  const names = raw.json.edges.map((e) => e.sourceRelative).sort();
+  const names = raw.json.edges.map((e) => e.sourceRelative).sort((a, b) => (a < b ? -1 : Number(a > b)));
   const cut = names[Math.floor(names.length / 2)];
   return withEdges(raw, raw.json.edges.filter((e) => e.sourceRelative < cut));
 };
@@ -40,7 +40,7 @@ const dropsLateNames = (read: Reader): Reader => (workspace, mode) => {
 const basenameKeyed = (read: Reader): Reader => (workspace, mode) => {
   const raw = read(workspace, mode);
   const last = new Map<string, string>();
-  for (const rel of raw.json.nodes.map((n) => n.relativePath).sort()) last.set(path.posix.basename(rel), rel);
+  for (const rel of raw.json.nodes.map((n) => n.relativePath).sort((a, b) => (a < b ? -1 : Number(a > b)))) last.set(path.posix.basename(rel), rel);
   return withEdges(raw, raw.json.edges.map((e) => ({ ...e, targetRelative: last.get(path.posix.basename(e.targetRelative)) ?? e.targetRelative })));
 };
 
