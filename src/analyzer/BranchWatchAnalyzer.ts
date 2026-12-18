@@ -255,7 +255,7 @@ export class BranchWatchAnalyzer {
     this.addBehaviorLimitations(snapshot, review, limitations);
     const cycleAnalysis = await this.buildCycles(snapshot, limitations);
     return { snapshot, fileImpacts, review, cycles: cycleAnalysis.findings, cycleSummary: cycleAnalysis.summary,
-      limitations: [...new Set(limitations.map(visibleText))], analyzedAt: Date.now() };
+      limitations: [...new Set(limitations.map((line) => visibleText(line)))], analyzedAt: Date.now() };
   }
 
   private async collectFileImpacts(snapshot: BranchWatchSnapshot): Promise<BranchWatchFileImpact[]> {
