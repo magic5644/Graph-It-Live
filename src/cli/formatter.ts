@@ -865,7 +865,7 @@ function escapeOutputControls(text: string, format: CliOutputFormat): string {
   const json = JSON_FORMATS.has(format);
   return text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => {
     if (char === "\n" || char === "\t" || char === "\u200B" || (json && char === "\r")) return char;
-    if (json) return char.split("").map((unit) => String.raw`\u` + unit.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+    if (json) return char.split("").map((unit) => String.raw`\u` + (unit.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
     return String.raw`\u{${char.codePointAt(0)?.toString(16).toUpperCase()}}`;
   });
 }
