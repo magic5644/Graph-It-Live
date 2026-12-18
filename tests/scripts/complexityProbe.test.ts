@@ -39,7 +39,8 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'complexity-test-'));
 });
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  // Windows releases a killed child's handles on the directory a moment after it exits: rmSync retries EPERM/EBUSY itself.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const shape = (over: Record<string, unknown> = {}) => ({ name: 's', kind: 'repeat', n: 100, head: '', tail: '', unit: 'x', ...over });
@@ -794,11 +795,14 @@ describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(
     expect(v8Status(report.shapes[0]), JSON.stringify(report.shapes[0])).toBe('pass');
   }, 150_000);
 
-  it.each(['csharp', 'go', 'java', 'python', 'rust', 'typescript'])('%s: every shape passes on V8 counts at the default n with netN of the best script >= 1_000_000', async (language) => {
-    const { report, bestNet } = await probeLanguage(language);
-    report.shapes.forEach((result, index) => {
-      expect(v8Status(result), JSON.stringify(result)).toBe('pass');
-      expect(bestNet(index), `${result.language}/${result.shape} best netN`).toBeGreaterThanOrEqual(1_000_000);
-    });
+  // One test per shape: a language of 12 shapes takes about a minute locally, several on a Windows runner.
+  const shapes = ['csharp', 'go', 'java', 'python', 'rust', 'typescript'].flatMap((language) =>
+    (JSON.parse(readFileSync(path.join(REPO, 'scripts', 'complexity', `${language}.json`), 'utf8')) as { shapes: { name: string }[] }).shapes.map(({ name }) => [language, name]));
+
+  it.each(shapes)('%s/%s passes on V8 counts at the default n with netN of the best script >= 1_000_000', async (language, shape) => {
+    const { report, bestNet } = await probeLanguage(language, { shape });
+    expect(report.shapes).toHaveLength(1);
+    expect(v8Status(report.shapes[0]), JSON.stringify(report.shapes[0])).toBe('pass');
+    expect(bestNet(0), `${language}/${shape} best netN`).toBeGreaterThanOrEqual(1_000_000);
   }, 150_000);
 });

@@ -5,12 +5,14 @@ import { notIndexedReason } from "../../../src/analyzer/callgraph/CallGraphSymbo
 import { pickCallGraphSymbol } from "../../../src/analyzer/callgraph/csharpSymbolTools";
 import { findEntry } from "../../../src/analyzer/diagram/flowModel";
 import { queryCallGraphInDb } from "../../../src/mcp/tools/callgraph";
+import { normalizePath } from "../../../src/shared/path";
 import { NO_DECORATORS } from "../../testUtils";
 
 const SQL_WASM_PATH = path.join(process.cwd(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
 const ROOT = path.resolve("/workspace");
-const REFUSED = path.join(ROOT, "src", "Big.cs");
-const INDEXED = path.join(ROOT, "src", "ok.ts");
+// Stored paths are normalized, as the indexers store them (lower-case drive letter on Windows).
+const REFUSED = normalizePath(path.join(ROOT, "src", "Big.cs"));
+const INDEXED = normalizePath(path.join(ROOT, "src", "ok.ts"));
 const REASONS: IndexErrorReason[] = ["read failed", "parse failed", "extraction failed", "write failed", "file too large", "limit exceeded"];
 
 describe("refused file in the call graph", () => {
@@ -52,7 +54,7 @@ describe("refused file in the call graph", () => {
 
   it("the not-indexed list reads a forged stored reason as unknown too (every reader: trace, get_index_status)", () => {
     indexer.markNotIndexed(REFUSED, "csharp", "\u001B]0;PWNED\u0007/Users/x/secret\u202E" as IndexErrorReason);
-    indexer.markNotIndexed(path.join(ROOT, "src", "Other.cs"), "csharp", "file too large");
+    indexer.markNotIndexed(normalizePath(path.join(ROOT, "src", "Other.cs")), "csharp", "file too large");
     expect(indexer.getNotIndexedFiles().map(({ reason }) => reason).sort()).toEqual(["file too large", "unknown"]);
   });
 
