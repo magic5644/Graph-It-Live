@@ -252,6 +252,38 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       expect(result.limitations).toContain("Models/User.cs: consumers of removed 'App.Models.User' found by text search; global using aliases, \\uXXXX escapes, UTF-16 files and .razor/.cshtml/.xaml files not followed");
     });
 
+    it("drops a file that names the type but cannot see its namespace, keeps every way of seeing it", async () => {
+      const other = (head: string) => `${head}public static class Use { static object o = new User(); }\n`;
+      const root = repo({
+        "Models/User.cs": USER,
+        "Elsewhere.cs": other("namespace Acme;\npublic class User { }\n"),
+        "Qualified.cs": other("namespace Acme;\nclass Q { App.Models.User u; }\n"),
+        "Child.cs": other("namespace App.Models.Sub;\n"),
+        "Alias.cs": other("using U = App.Models;\nnamespace Acme;\n"),
+        "Verbatim.cs": other("using App.@Models;\nnamespace Acme;\n"),
+        "Escaped.cs": other("using App.\\u004Dodels;\nnamespace Acme;\n"),
+      }, { "Models/User.cs": "namespace App.Models;\npublic class Person { }\n" });
+      const symbol = symbolNamed(await review(root, provider(root)), "App.Models.User");
+      expect(symbol?.consumers.unverified).toEqual(["Alias.cs", "Child.cs", "Escaped.cs", "Qualified.cs", "Verbatim.cs"]);
+    });
+
+    it("keeps every file when a project-wide import may bring the namespace in, or when that search fails", async () => {
+      const files = { "Models/User.cs": USER, "Elsewhere.cs": "namespace Acme;\nclass E { User u; }\n" };
+      const head = { "Models/User.cs": "namespace App.Models;\npublic class Person { }\n" };
+      for (const extra of [{ "GlobalUsings.cs": "global using App.Models;\n" }, { "Acme.csproj": "<Project><ItemGroup>\n  <Using Include=\"App.Models\" />\n</ItemGroup></Project>\n" }]) {
+        const root = repo({ ...files, ...extra }, head);
+        expect(symbolNamed(await review(root, provider(root)), "App.Models.User")?.consumers.unverified).toEqual(["Elsewhere.cs"]);
+      }
+      const root = repo(files, head);
+      const analyzer = new ReviewGateAnalyzer(root, provider(root), undefined, process.cwd());
+      const original = (analyzer as unknown as { runGit(args: string[], max?: number): Promise<unknown> }).runGit.bind(analyzer);
+      vi.spyOn(analyzer as unknown as { runGit(args: string[], max?: number): Promise<unknown> }, "runGit").mockImplementation(async (args, max) => {
+        if (args[0] === "grep" && args.includes("-E")) throw Object.assign(new Error("fatal"), { code: 128 });
+        return original(args, max);
+      });
+      expect(symbolNamed(await analyzer.analyze({ baseRef: "main" }), "App.Models.User")?.consumers.unverified).toEqual(["Elsewhere.cs"]);
+    });
+
     it("reads a clean search as confirmed zero (TypeScript parity), with the same fixed limitation", async () => {
       const root = repo({ "Models/User.cs": USER }, { "Models/User.cs": "namespace App.Models;\npublic class Person { }\n" });
       const result = await review(root, provider(root));
@@ -268,8 +300,9 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const result = await analyzer.analyze({ baseRef: "main" });
       expect(symbolNamed(result, "App.Models.User")?.consumers.unverified).toEqual(["Svc.cs"]);
       expect(symbolNamed(result, "App.Models.Role")?.consumers.unverified).toEqual([]);
-      expect(grep.mock.calls.filter(([args]) => args[0] === "grep")).toHaveLength(1);
-      const [args] = grep.mock.calls.find(([call]) => call[0] === "grep")!;
+      const searches = grep.mock.calls.filter(([args]) => args[0] === "grep" && args.includes("-F"));
+      expect(searches).toHaveLength(1);
+      const [args] = searches[0];
       expect(args).toEqual(expect.arrayContaining(["-I", "-F", "-w", "--full-name", "--untracked", "-e", "User", "-e", "Role", "--", "*.cs"]));
     });
 
@@ -327,12 +360,12 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
     });
 
     it("does not take a longer identifier for the type (word match)", async () => {
-      const root = repo({ "U.cs": USER, "Svc.cs": "namespace App;\npublic class Svc { UserService s; int User2; }\n" }, { "U.cs": null });
+      const root = repo({ "U.cs": USER, "Svc.cs": "using App.Models;\nnamespace App;\npublic class Svc { UserService s; int User2; }\n" }, { "U.cs": null });
       expect(symbolNamed(await review(root, provider(root)), "App.Models.User")?.consumers.unverified).toEqual([]);
     });
 
     it("reads at most 200 of the files naming the type, the first 200 in sorted order, and says how many", async () => {
-      const consumers = Object.fromEntries(Array.from({ length: 250 }, (_unused, index) => [`C${String(index).padStart(3, "0")}.cs`, "namespace App;\npublic class C { User u; }\n"]));
+      const consumers = Object.fromEntries(Array.from({ length: 250 }, (_unused, index) => [`C${String(index).padStart(3, "0")}.cs`, "using App.Models;\nnamespace App;\npublic class C { User u; }\n"]));
       const root = repo({ "Models/User.cs": USER, ...consumers }, { "Models/User.cs": null });
       const result = await review(root, provider(root));
       const symbol = symbolNamed(result, "App.Models.User");
@@ -348,7 +381,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const analyzer = new ReviewGateAnalyzer(root, provider(root), undefined, process.cwd());
       const spy = vi.spyOn(analyzer as unknown as { runGit(args: string[], max?: number): Promise<unknown> }, "runGit");
       const result = await analyzer.analyze({ baseRef: "main" });
-      expect(spy.mock.calls.filter(([args]) => args[0] === "grep")).toHaveLength(1);
+      expect(spy.mock.calls.filter(([args]) => args[0] === "grep" && args.includes("-F"))).toHaveLength(1);
       expect(result.limitations).toContain("more than 200 removed C# types: only the first 200 were searched for consumers");
       expect(result.symbols).toHaveLength(300);
       const unsearched = symbolNamed(result, "App.T299");

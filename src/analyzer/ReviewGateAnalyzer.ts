@@ -15,8 +15,8 @@ import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } 
 import { initCSharpSignatures, INIT_FAILED } from "./languages/csharpSignatureParser";
 import { csharpDeclaredNames, csharpGraphParts, fileNoteKind, type CSharpApi } from "./utils/csharpSignatures";
 import {
-  CSharpReviewState, CSHARP_GREP_MAX_BUFFER, CSHARP_INIT_LIMITATION, CSHARP_REVIEW_COMPARE_DEADLINE_MS, csharpTestCandidates, gitFailureReason, grepArgs,
-  isAbort, isCSharpTestPath, MAX_CSHARP_GREP_FILES, MAX_CSHARP_REMOVED_TYPES, MAX_REVIEW_GIT_PROCESSES, MAX_REVIEW_RETAINED_CHARS, searchName, searchTerms, shown, typeWord,
+  CSharpReviewState, CSHARP_GREP_MAX_BUFFER, CSHARP_INIT_LIMITATION, CSHARP_REVIEW_COMPARE_DEADLINE_MS, csharpTestCandidates, gitFailureReason, globalImportArgs, grepArgs,
+  isAbort, isCSharpTestPath, MAX_CSHARP_GREP_FILES, MAX_CSHARP_REMOVED_TYPES, MAX_REVIEW_GIT_PROCESSES, MAX_REVIEW_RETAINED_CHARS, searchName, searchTerms, seesNamespace, shown, typeWord,
 } from "./utils/csharpReview";
 import { compareVueContracts, readVueContract } from "./sfc/vueContract";
 import { PathResolver } from "./utils/PathResolver";
@@ -241,11 +241,19 @@ interface CSharpPrepared {
 }
 
 /** A removed C# type whose consumers a text search must find. */
+/** Consumer candidates of each removed type name, and the text read from each candidate (null: unread). */
+interface RemovedTypeHits {
+  found: Map<string, { files: string[]; partial?: string }>;
+  contents: Map<string, string | null>;
+}
+
 interface RemovedType {
   relativePath: string;
   comparison: ReviewComparison;
   display: string;
   search: { name: string; changed: boolean };
+  /** Namespace of a top-level type (`""` for the global one); absent for a nested type, which inheritance can reach without it. */
+  namespace?: string;
 }
 
 /** Base and head content of one changed source file. */
@@ -609,13 +617,16 @@ export class ReviewGateAnalyzer {
    */
   private async findRemovedConsumers(removed: RemovedType[], declared: ReadonlyMap<string, string[]>, moves: MoveIndex, headRef: string, limitations: string[]): Promise<void> {
     this.noteDeclaredElsewhere(removed, declared, moves);
-    const found = await this.searchRemovedTypes([...new Set(removed.map((entry) => entry.search.name))].sort((left, right) => left.localeCompare(right)), { headRef, moves }, limitations);
+    const { found, contents } = await this.searchRemovedTypes([...new Set(removed.map((entry) => entry.search.name))].sort((left, right) => left.localeCompare(right)), { headRef, moves }, limitations);
+    const globalImports = removed.some((entry) => entry.namespace) ? await this.grepGlobalImports(headRef) : [];
     const failed = new Map<string, string[]>();
     const clean = new Map<string, string[]>();
     for (const entry of removed) {
       const result = found.get(entry.search.name) ?? { files: [], partial: NOT_SEARCHED };
       const reason = entry.search.changed ? ESCAPED_NAME : result.partial;
-      const files = result.files.filter((file) => file !== entry.relativePath);
+      // A file that cannot see the type's namespace names another type of the same simple name.
+      const files = result.files.filter((file) => file !== entry.relativePath
+        && (entry.namespace === undefined || seesNamespace(contents.get(file) ?? null, entry.namespace, globalImports)));
       if (files.length > 0) entry.comparison.staleImporters = files;
       if (reason) entry.comparison.partialImpact = true;
       const key = reason ? `${entry.relativePath}\0${reason}` : entry.relativePath;
@@ -643,30 +654,42 @@ export class ReviewGateAnalyzer {
   }
 
   /** Files naming each removed type: `partial` carries the fixed reason the list may be incomplete. */
-  private async searchRemovedTypes(names: string[], ref: ReviewRef, limitations: string[]): Promise<Map<string, { files: string[]; partial?: string }>> {
+  private async searchRemovedTypes(names: string[], ref: ReviewRef, limitations: string[]): Promise<RemovedTypeHits> {
     const found = new Map<string, { files: string[]; partial?: string }>();
+    const contents = new Map<string, string | null>();
     const searched = names.slice(0, MAX_CSHARP_REMOVED_TYPES);
     for (const name of names.slice(MAX_CSHARP_REMOVED_TYPES)) found.set(name, { files: [], partial: NOT_SEARCHED });
     if (names.length > searched.length) limitations.push(`more than ${MAX_CSHARP_REMOVED_TYPES} removed C# types: only the first ${MAX_CSHARP_REMOVED_TYPES} were searched for consumers`);
-    if (searched.length === 0) return found;
+    if (searched.length === 0) return { found, contents };
     let hits: string[];
     try {
       hits = await this.grepCSharp([...new Set(searched.flatMap((name) => searchTerms(name)))], ref.headRef);
     } catch (error) {
       for (const name of searched) found.set(name, { files: [], partial: gitFailureReason(error) });
-      return found;
+      return { found, contents };
     }
     const read = hits.slice(0, MAX_CSHARP_GREP_FILES);
     const tooMany = hits.length > read.length;
     if (tooMany) limitations.push(`consumers of removed C# types: ${read.length} of ${hits.length} files read`);
-    const contents = await mapWithConcurrency(read, 8, (file) => this.readConsumerContent(file, ref));
+    const texts = await mapWithConcurrency(read, 8, (file) => this.readConsumerContent(file, ref));
+    for (const [index, file] of read.entries()) contents.set(file, texts[index]);
     for (const name of searched) {
       const words = searchTerms(name).map(typeWord);
       // An unreadable consumer (or one over the text budget) is kept: unknown is not unaffected.
-      const files = read.filter((_file, index) => contents[index] === null || words.some((word) => word.test(contents[index]!)));
+      const files = read.filter((_file, index) => texts[index] === null || words.some((word) => word.test(texts[index]!)));
       found.set(name, { files, ...(tooMany ? { partial: `more than ${MAX_CSHARP_GREP_FILES} files` } : {}) });
     }
-    return found;
+    return { found, contents };
+  }
+
+  /** Project-wide namespace import lines of the head (`global using`, `<Using>`); null when the search failed, so nothing is filtered. */
+  private async grepGlobalImports(headRef: string): Promise<string[] | null> {
+    try {
+      const { stdout } = await this.runGit(globalImportArgs(headRef), CSHARP_GREP_MAX_BUFFER);
+      return stdout.split("\n");
+    } catch (error) {
+      return (error as { code?: unknown }).code === 1 ? [] : null;
+    }
   }
 
   /** Workspace-relative `.cs` files of the head that contain one of `names` as a whole word; sorted, so a cut is the same on every run. */
@@ -2019,7 +2042,8 @@ function nameCSharpSymbols(
       return { ...result, partialImpact: true };
     }
     const comparison: ReviewComparison = { ...result, graphName: old.name, graphType: old.type, graphUnseen: unseen, textSearch: true };
-    removed.push({ relativePath, comparison, display: old.display, search: searchName(old.type) });
+    const namespace = old.type.includes(".") ? undefined : old.display.slice(0, Math.max(0, old.display.length - old.type.length - 1));
+    removed.push({ relativePath, comparison, display: old.display, search: searchName(old.type), namespace });
     return comparison;
   });
   if (unmapped.length > 0) limitations.push(`${relativePath}: ${unmapped.length} changed symbol(s) not named by the symbol graph (first: '${shown(unmapped[0])}'); their consumers may be incomplete`);
