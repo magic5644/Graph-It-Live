@@ -15,6 +15,7 @@ import type { GraphEdge } from '../shared/graph-types';
 import { readTreeImports, treeAnalyzer } from './architecture/architectureReview';
 import { RENAME_LIMIT_REASON } from './architecture/architectureStructure';
 import type { AnalyzeFile } from './architecture/ArchitectureGraphBuilder';
+import { visibleText } from './utils/skippedFiles';
 import { checkText, MAX_TEXT_FILE_BYTES, readWorkspaceText, resolveRegularFile } from './utils/workspaceText';
 
 const execFileAsync = promisify(execFile);
@@ -254,7 +255,7 @@ export class BranchWatchAnalyzer {
     this.addBehaviorLimitations(snapshot, review, limitations);
     const cycleAnalysis = await this.buildCycles(snapshot, limitations);
     return { snapshot, fileImpacts, review, cycles: cycleAnalysis.findings, cycleSummary: cycleAnalysis.summary,
-      limitations: [...new Set(limitations)], analyzedAt: Date.now() };
+      limitations: [...new Set(limitations.map(visibleText))], analyzedAt: Date.now() };
   }
 
   private async collectFileImpacts(snapshot: BranchWatchSnapshot): Promise<BranchWatchFileImpact[]> {

@@ -118,12 +118,16 @@ export function symbolNamesInFile(db: Database, filePath: string): string[] {
 /** The only reasons a marker row carries: a stored value is never echoed as is (a forged or stale cache could hold a path or a control character). */
 export const INDEX_ERROR_REASONS = ["read failed", "parse failed", "extraction failed", "write failed", "file too large", "limit exceeded"] as const;
 
+/** A stored marker reason from the fixed vocabulary, or `unknown` for any other value (never echoed as is). */
+export function knownIndexErrorReason(stored: unknown): (typeof INDEX_ERROR_REASONS)[number] | "unknown" {
+  return INDEX_ERROR_REASONS.find((reason) => reason === stored) ?? "unknown";
+}
+
 /** Why the call graph refused a file (marker row), or undefined when it is indexed or unknown. A value outside the vocabulary reads `unknown`. */
 export function notIndexedReason(db: Database, filePath: string): string | undefined {
   const rows = db.exec("SELECT index_error FROM file_index WHERE path = ? AND index_error IS NOT NULL", [normalizePath(filePath)]);
   const reason = rows[0]?.values[0]?.[0];
-  if (typeof reason !== "string") return undefined;
-  return (INDEX_ERROR_REASONS as readonly string[]).includes(reason) ? reason : "unknown";
+  return typeof reason === "string" ? knownIndexErrorReason(reason) : undefined;
 }
 
 /** A refused file has no symbols: say so, not "Symbol not found". The label is already workspace-relative. */

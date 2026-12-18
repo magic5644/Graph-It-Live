@@ -402,7 +402,8 @@ export class ReviewGateAnalyzer {
       score,
       risk: riskForScore(score),
       isPartial: limitations.length > 0,
-      limitations,
+      // Limitations quote repository file names: escaped once here, so no surface prints a raw control character.
+      limitations: limitations.map(visibleText),
     };
     return { result, ...(architecture.headUnitEdges ? { headUnitEdges: architecture.headUnitEdges } : {}) };
   }
@@ -420,7 +421,7 @@ export class ReviewGateAnalyzer {
       ...(architecture.review ? { architecture: architecture.review } : {}),
       ...(architecture.structure ? { structure: architecture.structure } : {}),
       ...(architecture.headUnitEdges ? { headUnitEdges: architecture.headUnitEdges } : {}),
-      limitations: architecture.limitations,
+      limitations: architecture.limitations.map(visibleText),
     };
   }
 

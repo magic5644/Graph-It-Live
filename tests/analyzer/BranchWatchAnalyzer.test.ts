@@ -448,6 +448,17 @@ describe('BranchWatchAnalyzer findings', { timeout: GIT_TEST_TIMEOUT }, () => {
     expect(result.review.symbols.map(symbol => `${symbol.filePath}:${symbol.name}`)).toEqual(['removed.ts:old']);
   }, GIT_TEST_TIMEOUT);
 
+  it('escapes a hostile file name in every limitation, review and Branch Watch alike', async () => {
+    const root = await workspace();
+    const hostile = 'api\u202E.ts';
+    await fs.writeFile(path.join(root, hostile), 'export const a = 1;\0\n');
+    const analyzer = new BranchWatchAnalyzer(root);
+    const result = await analyzer.analyze(await analyzer.capture('main'));
+    const all = [...result.review.limitations, ...result.limitations];
+    expect(all.some(line => line.includes(String.raw`api\u{202E}.ts`))).toBe(true);
+    expect(all.join('\n')).not.toContain(hostile);
+  }, GIT_TEST_TIMEOUT);
+
   it('bounds impact depth and exposes lookup failures instead of inventing zero impact', async () => {
     const root = await workspace();
     await fs.appendFile(path.join(root, 'api.ts'), '// changed\n');
