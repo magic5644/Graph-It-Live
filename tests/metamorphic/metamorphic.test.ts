@@ -11,7 +11,7 @@ import { MUTANTS } from './mutants';
 
 const root = normalizePath(path.resolve(__dirname, '../..'));
 const cli = path.resolve(root, 'dist/graph-it.js');
-const fixtures = path.resolve(root, 'tests/fixtures/metamorphic');
+const fixtures = path.resolve(root, 'tests/metamorphic/fixtures');
 const read = cliReader(cli);
 
 // First output line of each mutant, per mutant name (same shape in every language).
