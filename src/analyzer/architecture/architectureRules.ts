@@ -22,6 +22,7 @@ import type { CycleKind } from "../../shared/cycleUtils";
 import { normalizePath } from "../../shared/path";
 import { validateWorkspacePath } from "../../shared/pathSecurity";
 import type { ArchitectureGraph } from "./ArchitectureGraphBuilder";
+import { getDotnetGraph } from "./dotnetProjects";
 import { assignUnits, buildArchitectureUnits, byCodeUnit, ROOT_UNIT, type UnitAssignment } from "./architectureUnits";
 import { layerGraph } from "./stronglyConnectedComponents";
 import { matchesWildcard, type DeclaredRoles } from "./unitRoles";
@@ -629,7 +630,9 @@ export async function checkWorkspaceArchitecture(
 /** The rules checked against the graph of the tree at `workspaceRoot`, with the detected-project assignment they read. */
 export function checkGraphArchitecture(graph: ArchitectureGraph, workspaceRoot: string, config: ArchitectureConfig, baseline?: readonly BaselineEntry[]) {
   // Always the detected projects, never the element units: `unit`/`role` selectors and noCycles "units" read them (#776).
-  const assignment = assignUnits(workspaceRoot, graph.nodes.map((node) => node.relativePath), declaredUnitPatterns(config));
+  // The .NET project graph too: a solution-listed test or shared project is the same unit here as in the view (#957).
+  const dotnet = getDotnetGraph(workspaceRoot);
+  const assignment = assignUnits(workspaceRoot, graph.nodes.map((node) => node.relativePath), declaredUnitPatterns(config), dotnet.found ? dotnet : undefined);
   const { units } = buildArchitectureUnits(graph, workspaceRoot, assignment, config.roles);
   const roleOf = new Map(units.map((unit) => [unit.key, unit.role]));
   return { assignment, check: checkArchitecture(graph, assignment, config, baseline, roleOf) };
