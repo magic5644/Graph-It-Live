@@ -175,6 +175,14 @@ suite('Architecture view: .NET project graph (#894)', () => {
       assert.ok(!keys.includes('zz-net/tests/Sample') && keys.includes('zz-net'), `the unlisted project is a fixture: ${keys.join(', ')}`);
       assert.strictEqual(report.unitLevel?.declaredEdges, 2, 'Lib.Tests -> Lib (ProjectReference) and Lib.Tests -> Shared (shared project import)');
       assert.ok(!/projitems/.test(report.projectWarningBanner ?? ''), `no warning on the shared project import: ${report.projectWarningBanner}`);
+
+      // The test project compiles Shared/Util.cs through the .projitems: the file has an owner. Without the .projitems it
+      // has none, and the unowned count (the fixtures' own .cs files sit in no project) grows by exactly that file.
+      const unowned = (current: Rendered) => Number(/(\d+) C# file\(s\) belong to no project/.exec(current.projectWarningBanner ?? '')?.[1] ?? 0);
+      const projitems = uri('zz-net/Shared/Shared.projitems');
+      await settleFileEvents([projitems], () => vscode.workspace.fs.delete(projitems));
+      const without = await refresh('the view without the .projitems', current => current.unitLevel?.declaredEdges === 1);
+      assert.strictEqual(unowned(without), unowned(report) + 1, `Util.cs is owned through the .projitems only: ${report.projectWarningBanner} / ${without.projectWarningBanner}`);
     } finally {
       await cleanUp('zz-net');
     }
