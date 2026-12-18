@@ -1,7 +1,7 @@
 # #939 Metamorphic invariants harness (spec, #932 part 3 of 3, M1)
 Status: round 2 (fixes of the julien round 1 review), spec pending devil review (julien). Class M (as classified). Layers: `tests/metamorphic/` (new), `scripts/qa-compare.mjs`, `tests/scripts/qaCompare.test.ts`, `vitest.config.mts` (coverage include). Nothing under `src/`, no ADR, no `graphit.architecture.json` change (`tests/` and `scripts/` are existing elements; checked at the end by `graph-it check-architecture`). Developer: lucas on sonnet (spec precise, no new algorithm: a working prototype exists). Anchors are symbols, re-grep before use.
 
-Prototype (measured, local, not committed): `.claude/aidd-state/939/prototype/` holds `proto.mjs` (all 7 invariants plus 7 mutants over the real `dist/graph-it.js`), `genfx.mjs`, the 53 generated fixture files in `fixtures/` (3 x base 16/17/17 files + 3 edit files; the 12 `.graph-it/` cache files a local run had left there are deleted, `find fixtures -name '.graph-it'` is empty) and `proto.out` (round 2 output; `proto.r0.*` is round 1). Copy to `tests/fixtures/metamorphic/` with `.graph-it` excluded (`cp -R` then `find -name .graph-it -prune -exec rm -rf`; a `.graph-it` in a fixture is a test failure, section 8). The prototype has no CRLF read and no vacuity guards on the order and on the unit tests; the spec below adds them.
+Prototype (measured, local, not committed): `.claude/aidd-state/939/prototype/` holds `proto.mjs` (all 7 invariants plus 7 mutants over the real `dist/graph-it.js`), `genfx.mjs`, the 53 generated fixture files in `fixtures/` (3 x base 16/17/17 files + 3 edit files; the 12 `.graph-it/` cache files a local run had left there are deleted, `find fixtures -name '.graph-it'` is empty) and `proto.out` (round 2 output; `proto.r0.*` is round 1). Copy to `tests/metamorphic/fixtures/` with `.graph-it` excluded (`cp -R` then `find -name .graph-it -prune -exec rm -rf`; a `.graph-it` in a fixture is a test failure, section 8). The prototype has no CRLF read and no vacuity guards on the order and on the unit tests; the spec below adds them.
 
 ## 1. AC map
 | AC | Where |
@@ -26,8 +26,8 @@ tests/metamorphic/harness.ts     pure transformations, Reader, canonicalGraph, i
 tests/metamorphic/mutants.ts     the 7 Reader decorators
 tests/metamorphic/harness.test.ts      unit tests (no CLI)
 tests/metamorphic/metamorphic.test.ts  the matrix (real CLI)
-tests/fixtures/metamorphic/<language>/base/**   the workspace
-tests/fixtures/metamorphic/<language>/edit/**   overlay: files that replace base files (1 file)
+tests/metamorphic/fixtures/<language>/base/**   the workspace
+tests/metamorphic/fixtures/<language>/edit/**   overlay: files that replace base files (1 file)
 ```
 ```ts
 // languages.ts: adding a language = one line here (+ its fixture directory)
@@ -135,7 +135,7 @@ ADR: none (test tooling, no layer or contract change). **Estimate M**: 3 small m
 
 ## 11. Hand-back checks (`.claude/rules/agent-workflow.md` § Rounds and Token Budget; the first handoff cites this list)
 - Tests with the code: sections 8; `npx vitest run tests/metamorphic tests/scripts/qaCompare.test.ts`.
-- Black-box: the matrix is the black box; plus `node scripts/qa-compare.mjs --main dist/graph-it.js tests/fixtures/metamorphic/typescript/base` (exit 0, cold-warm line) and the same with a workspace holding no source file (error, never empty success). Paste both in the PR.
+- Black-box: the matrix is the black box; plus `node scripts/qa-compare.mjs --main dist/graph-it.js tests/metamorphic/fixtures/typescript/base` (exit 0, cold-warm line) and the same with a workspace holding no source file (error, never empty success). Paste both in the PR.
 - Mutation evidence: paste the 8 mutant lines and the control line (one language) in the handoff, as in section 5.
 - Windows: section 7 items present in code; no `skipIf(win32)`.
 - Sonar on `harness.ts`, `mutants.ts`, `scripts/qa-compare.mjs`; `npm run lint`, `npm run check:types`.

@@ -280,7 +280,7 @@ describe('mutants', () => {
 });
 
 describe('harness fixtures', () => {
-  const root = path.resolve(__dirname, '../fixtures/metamorphic');
+  const root = path.resolve(__dirname, 'fixtures');
   const languages = Object.keys(COMMENT_PREFIX);
 
   it('has a directory per COMMENT_PREFIX key and the other way round', () => {

@@ -200,6 +200,8 @@ describe('needsE2e', () => {
       'src/analyzer/SpiderBuilder.ts',
       'src/analyzer/languages/CSharpParser.ts',
       'docs/CLI.md',
+      'tests/fixtures/rust-project/Cargo.toml',
+      'tests/metamorphic/fixtures/rust/base/Cargo.toml',
     ])).toEqual([
       'src/extension/GraphProvider.ts',
       'src/analyzer/Spider.ts',
@@ -207,7 +209,12 @@ describe('needsE2e', () => {
       'src/mcp/shared/fileWatcher.ts',
       'tests/vscode-e2e/suite/x.test.ts',
       'src/analyzer/SpiderBuilder.ts',
+      'tests/fixtures/rust-project/Cargo.toml',
     ]);
+  });
+
+  it('runs every suite when a file of the E2E workspace changes', () => {
+    expect(e2eSuiteGlob(needsE2e(['tests/fixtures/sample-project/src/a.ts']))).toBeNull();
   });
 });
 

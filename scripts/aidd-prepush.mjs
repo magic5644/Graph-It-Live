@@ -25,8 +25,9 @@ export const COVERAGE_MIN = 80;
 // Worker-thread entry files: V8 coverage of the test process never sees them, real-worker tests cover their behaviour.
 export const WORKER_ENTRIES = ['src/analyzer/ast/AstWorker.ts', 'src/analyzer/IndexerWorker.ts'];
 const CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-// Code run on every file event or by the E2E suites: testing.md requires a green e2e-os.yml run on Linux first.
-export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\.ts$/, /^src\/analyzer\/spider\//, /[Ww]atcher[^/]*\.ts$/, /^tests\/vscode-e2e\//];
+// Code run on every file event or by the E2E suites, and tests/fixtures (the E2E workspace: a file there changes
+// what the suites count): testing.md requires a green e2e-os.yml run on Linux first.
+export const E2E_SENSITIVE = [/^src\/extension\//, /^src\/analyzer\/Spider[^/]*\.ts$/, /^src\/analyzer\/spider\//, /[Ww]atcher[^/]*\.ts$/, /^tests\/vscode-e2e\//, /^tests\/fixtures\//];
 // A C0 control character written as an escape, on a line that builds a path or writes a file: Windows refuses it in a file name.
 const WINDOWS_ILLEGAL = /\\(?:x[01][0-9a-fA-F]|u00[01][0-9a-fA-F])/;
 const PATH_JOIN = /(?:\bpath\.|(?<![.\w]))(?:join|resolve)\s*\(/;
