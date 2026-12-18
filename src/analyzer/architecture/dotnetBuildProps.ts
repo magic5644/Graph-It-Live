@@ -278,7 +278,20 @@ export interface EvalRun {
   rows: number;
   once: Set<string>;
   kindProjects: Map<Kind, number>;
+  /** Per evaluated project: the `.projitems` imports of the props files it reads (#957). */
+  sharedImports: Map<string, SharedImport[]>;
 }
+
+/** One `<Import Project="*.projitems">` (#957): the file holding it and the path as written. */
+export interface SharedImport {
+  importer: string;
+  written: string;
+}
+
+const SHARED_ITEMS = /\.projitems$/i;
+
+/** The `.projitems` imports of the props files `file` read in its evaluation; none when the run was cut before it. */
+export const sharedImportsOf = (run: EvalRun, file: string): readonly SharedImport[] => run.sharedImports.get(file) ?? [];
 
 export interface EvalInput {
   root: string;
@@ -305,6 +318,7 @@ export function createEvalRun(input: EvalInput): EvalRun {
     rows: 0,
     once: new Set(),
     kindProjects: new Map(),
+    sharedImports: new Map(),
   };
 }
 
@@ -386,6 +400,8 @@ interface ImportScope {
 
 function resolveImport(run: EvalRun, importer: string, project: string, scope: ImportScope): ImportResult {
   const written = project.trim();
+  // A shared project's items (#957): the project reader draws the edge or warns (sharedImportsOf), the props evaluator has nothing to read.
+  if (SHARED_ITEMS.test(written)) return { skip: true };
   const idiom = IDIOM.exec(written);
   if (idiom !== null) return idiomTarget(run, importer, idiom[2]);
   let literal = written.replace(THIS_DIRECTORY, "");
@@ -1037,6 +1053,9 @@ export function evaluateProject(run: EvalRun, file: string, build: BuildFile): D
   const stem = file.slice(file.lastIndexOf("/") + 1).replace(/\.csproj$/i, "");
   const state: ProjectState = { run, file, name: stem, bag: new Map(), origin: new Map(), conditional: new Map(), skipped: new Set(), notes: new Notes(), kinds: new Map() };
   const order = orderOf(state, build);
+  // The project's own imports are read by the project reader; its props chain only here (one pass over the chain).
+  run.sharedImports.set(file, order.filter((entry) => entry.role !== "project").flatMap((entry) =>
+    entry.build.imports.filter((decl) => SHARED_ITEMS.test(decl.project.trim())).map((decl) => ({ importer: entry.rel, written: decl.project.trim() }))));
   const complete = evaluateProperties(state, order);
   const cpm = centralOf(state);
   const collected = complete ? evaluateItems(state, order) : undefined;

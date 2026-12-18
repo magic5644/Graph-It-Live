@@ -23,7 +23,7 @@ import {
 import { normalizePath } from "../../shared/path";
 import { hasProjectMarker } from "../utils/workspaceBoundary";
 import type { ArchitectureGraph } from "./ArchitectureGraphBuilder";
-import { shown, type DotnetGraph, type DotnetProject } from "./dotnetProjects";
+import { shown, type DotnetGraph, type DotnetSharedProject } from "./dotnetProjects";
 import { layerGraph } from "./stronglyConnectedComponents";
 import { fileKind, mavenOwnPart, matchesWildcard, unitRole, type DeclaredRoles, type FileKind, type RootEvidenceCache } from "./unitRoles";
 
@@ -54,7 +54,7 @@ export interface UnitSource {
   assignment: UnitAssignment;
 }
 
-/** Test folders: a project below one is a fixture of its parent, not a unit of its own. */
+/** Test folders: a project below one is a fixture of its parent, not a unit of its own (unless a solution lists or reaches it, #957). */
 const TEST_FOLDERS = new Set(["test", "tests", "__tests__", "spec", "specs", "e2e"]);
 
 /** The folder of a unit key; assignments built by hand without `folders` read the key (manifest units). */
@@ -97,18 +97,21 @@ function manifestName(folder: string): string | undefined {
   const at = (file: string) => path.join(folder, file);
   const pom = mavenOwnPart(readText(at("pom.xml")));
   const pyproject = readText(at("pyproject.toml"));
-  let csproj: string[] = [];
+  let entries: string[] = [];
   try {
-    csproj = fs.readdirSync(folder).filter((file) => file.endsWith(".csproj"));
+    entries = fs.readdirSync(folder);
   } catch {
-    // Unreadable folder: no .csproj name.
+    // Unreadable folder: no .csproj or .shproj name.
   }
+  const csproj = entries.filter((file) => file.endsWith(".csproj"));
+  const shproj = entries.filter((file) => file.endsWith(".shproj"));
   const name = packageName(at("package.json"))
     ?? (pom === undefined ? undefined : /<artifactId>\s*([^<\s]+)\s*<\/artifactId>/.exec(pom)?.[1])
     ?? tomlName(readText(at("Cargo.toml")), "package")
     ?? tomlName(pyproject, "project") ?? tomlName(pyproject, "tool.poetry")
     ?? /^module[ \t]+(\S+)/m.exec(readText(at("go.mod")) ?? "")?.[1]
-    ?? (csproj.length === 1 ? shown(path.basename(csproj[0], ".csproj")) : undefined);
+    ?? (csproj.length === 1 ? shown(path.basename(csproj[0], ".csproj")) : undefined)
+    ?? (csproj.length === 0 && shproj.length === 1 ? shown(path.basename(shproj[0], ".shproj")) : undefined);
   return name?.trim() || undefined;
 }
 
@@ -133,7 +136,7 @@ function mapProjects(
   // A lone project at the workspace root names the root unit (its key stays "(root)").
   const atRoot = dotnet.projects.filter((project) => project.folder === "");
   if (atRoot.length === 1 && names.has(ROOT_UNIT)) names.set(ROOT_UNIT, atRoot[0].name);
-  for (const { folder } of dotnet.projects) {
+  for (const { folder } of [...dotnet.projects, ...(dotnet.shared ?? [])]) {
     const parents = projectParents(folder);
     const unit = parents.find((parent) => isUnit.has(parent)) ?? parents.at(-1) ?? ROOT_UNIT;
     projectUnits.set(folder, unit);
@@ -146,21 +149,49 @@ function mapProjects(
 }
 
 /**
+ * .NET project folders a solution lists or reaches through ProjectReferences, and solution-listed shared projects (#957):
+ * a test project (`tests/X.Tests`) is a unit of its own, not a fixture. One pass over the projects and the references.
+ */
+function solutionFolders(dotnet: DotnetGraph | undefined): Set<string> {
+  const found = new Set([...(dotnet?.projects ?? []).filter((project) => project.solution !== undefined), ...(dotnet?.shared ?? [])].map((project) => project.folder));
+  const next = Map.groupBy(dotnet?.refs ?? [], (ref) => ref.fromFolder);
+  const pending = [...found];
+  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
+    for (const { toFolder } of next.get(at) ?? []) {
+      if (!found.has(toFolder)) {
+        found.add(toFolder);
+        pending.push(toFolder);
+      }
+    }
+  }
+  return found;
+}
+
+/** Whether each folder of the files and of the .NET projects (with its ancestors) is a project folder, files or not. */
+function projectFolders(workspaceRoot: string, relativePaths: readonly string[], dotnet: DotnetGraph | undefined): Map<string, boolean> {
+  const isProject = new Map<string, boolean>();
+  const dotnetFolders = [...(dotnet?.projects ?? []), ...(dotnet?.shared ?? [])].map((project) => project.folder);
+  for (const folder of new Set([...relativePaths.flatMap(foldersOf), ...dotnetFolders.flatMap(projectParents)])) {
+    isProject.set(folder, hasProjectMarker(path.join(workspaceRoot, folder)));
+  }
+  // A shared project folder holds no project marker (.shproj, .projitems): its solution listing makes it a project.
+  for (const { folder } of dotnet?.shared ?? []) if (folder !== "") isProject.set(folder, true);
+  return isProject;
+}
+
+/**
  * Each file goes to its deepest project folder (a folder holding a PROJECT_MARKERS manifest:
  * package.json, pyproject.toml, go.mod, Cargo.toml, *.csproj, pom.xml..., workspace member or
  * not), else to its top-level folder; only the files at the workspace root go to ROOT_UNIT (#776).
  * A project below a test folder (tests/fixtures/x, src/test/resources/x) folds into the unit
- * around it, unless a `declared` pattern (roles keys, element `unit` selectors; `*` matches any
+ * around it, unless a solution lists or reaches it (.NET, #957) or a `declared` pattern (roles keys, element `unit` selectors; `*` matches any
  * characters, a pattern of `*` only keeps nothing) matches its key or name. Files come from
  * SourceFileCollector, so node_modules is never read.
  */
 export function assignUnits(workspaceRoot: string, files: readonly string[], declared: readonly string[] = [], dotnet?: DotnetGraph): UnitAssignment {
   const relativePaths = files.map((file) => normalizePath(file));
-  const isProject = new Map<string, boolean>();
-  // A project folder (and its ancestors) counts even with no analyzed file in it.
-  for (const folder of new Set([...relativePaths.flatMap(foldersOf), ...(dotnet?.projects ?? []).flatMap((project) => projectParents(project.folder))])) {
-    isProject.set(folder, hasProjectMarker(path.join(workspaceRoot, folder)));
-  }
+  const isProject = projectFolders(workspaceRoot, relativePaths, dotnet);
+  const inSolution = solutionFolders(dotnet);
   const names = new Map<string, string>();
   const nameOf = (folder: string) => {
     if (!names.has(folder)) names.set(folder, manifestName(path.join(workspaceRoot, folder)) ?? folder);
@@ -169,7 +200,7 @@ export function assignUnits(workspaceRoot: string, files: readonly string[], dec
   const keeping = declared.filter((pattern) => pattern.replaceAll("*", "") !== "");
   const kept = (folder: string) => keeping.some((pattern) => matchesWildcard(pattern, folder) || matchesWildcard(pattern, nameOf(folder)));
   const isUnit = new Set([...isProject].filter(([folder, project]) =>
-    project && (!folder.split("/").slice(0, -1).some((segment) => TEST_FOLDERS.has(segment)) || kept(folder))).map(([folder]) => folder));
+    project && (!folder.split("/").slice(0, -1).some((segment) => TEST_FOLDERS.has(segment)) || inSolution.has(folder) || kept(folder))).map(([folder]) => folder));
 
   const unitOf = new Map<string, string>();
   const unitNames = new Map<string, string>();
@@ -257,7 +288,7 @@ interface DeclaredPairs {
 function declaredPairs(assignment: UnitAssignment): DeclaredPairs {
   const declaredIn = new Map<string, string>();
   let undrawn: DeclaredPairs["undrawn"];
-  for (const ref of assignment.dotnet?.refs ?? []) {
+  for (const ref of [...assignment.dotnet?.refs ?? [], ...assignment.dotnet?.sharedRefs ?? []]) {
     const from = assignment.projectUnits?.get(ref.fromFolder);
     const to = assignment.projectUnits?.get(ref.toFolder);
     if (from === undefined || to === undefined || !assignment.names.has(from) || !assignment.names.has(to)) {
@@ -282,9 +313,9 @@ function projectWarningsOf(assignment: UnitAssignment, undrawn: DeclaredPairs["u
 }
 
 /** The project each unit is the folder of (first `.csproj` by code unit when a folder holds several). */
-function projectOfUnits(assignment: UnitAssignment, folderOf: (key: string) => string): Map<string, DotnetProject> {
-  const found = new Map<string, DotnetProject>();
-  for (const project of (assignment.dotnet?.projects ?? []).toSorted((left, right) => byCodeUnit(left.file, right.file))) {
+function projectOfUnits(assignment: UnitAssignment, folderOf: (key: string) => string): Map<string, DotnetSharedProject> {
+  const found = new Map<string, DotnetSharedProject>();
+  for (const project of [...assignment.dotnet?.projects ?? [], ...assignment.dotnet?.shared ?? []].toSorted((left, right) => byCodeUnit(left.file, right.file))) {
     const key = assignment.projectUnits?.get(project.folder);
     if (key !== undefined && !found.has(key) && assignment.names.has(key) && folderOf(key) === project.folder) found.set(key, project);
   }
@@ -410,7 +441,7 @@ export function buildArchitectureUnits(
   };
 }
 
-const projectFields = (project: DotnetProject | undefined) => project === undefined ? {}
+const projectFields = (project: DotnetSharedProject | undefined) => project === undefined ? {}
   : { projectFile: project.file, ...(project.solution === undefined ? {} : { solution: project.solution }), ...(project.group === undefined ? {} : { group: project.group }) };
 
 /**

@@ -142,6 +142,44 @@ suite('Architecture view: .NET project graph (#894)', () => {
     }
   });
 
+  // #957: Lib, a test project below tests/ (listed in the solution), a shared project (.shproj + .projitems) imported by
+  // the test project, and tests/Sample in no solution (a fixture). No `using`: the 2 edges are declared only.
+  test('draws a solution-listed test project and a shared project as units of their own, an unlisted one below tests/ as a fixture', async function () {
+    this.timeout(300000);
+    const shared = (name: string) => `<Project>\n  <Import Project="${name}.projitems" Label="Shared" />\n</Project>\n`;
+    const testsProject = `<Project Sdk="${SDK}">\n${group('../../Lib/Lib.csproj')}  <Import Project="..\\..\\Shared\\Shared.projitems" Label="Shared" />\n</Project>\n`;
+    const sharedKind = '{D954291E-2A0B-460D-934E-DC6B0785DB48}';
+    const entry = (kind: string, file: string, index: number) => `Project("${kind}") = "P${index}", "${file}", "{00000000-0000-0000-0000-00000000000${index}}"\nEndProject`;
+    const files: Record<string, string> = {
+      ...project('Lib'),
+      'zz-net/tests/Lib.Tests/Lib.Tests.csproj': testsProject,
+      'zz-net/tests/Lib.Tests/LibTests.cs': 'namespace LibTests;\npublic class T {}\n',
+      'zz-net/Shared/Shared.shproj': shared('Shared'),
+      'zz-net/Shared/Shared.projitems': '<Project>\n  <ItemGroup>\n    <Compile Include="$(MSBuildThisFileDirectory)Util.cs" />\n  </ItemGroup>\n</Project>\n',
+      'zz-net/Shared/Util.cs': 'namespace Shared;\npublic class U {}\n',
+      'zz-net/tests/Sample/Sample.csproj': csproj(),
+      'zz-net/tests/Sample/Sample.cs': 'namespace Sample;\npublic class S {}\n',
+      'zz-net/Net.sln': [
+        entry('{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}', 'Lib\\Lib.csproj', 1),
+        entry('{FAE04EC0-301F-4A1B-B1F4-6D1E5E1A4E7F}', 'tests\\Lib.Tests\\Lib.Tests.csproj', 2),
+        entry(sharedKind, 'Shared\\Shared.shproj', 3),
+        'Global', 'EndGlobal', '',
+      ].join('\n'),
+    };
+    try {
+      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      const report = await openFresh('the test and shared project units', current => current.unitLevel?.declaredEdges === 2);
+      const keys = ((await getContextKey<string>('graph-it-live.architecturePositions')) ?? '').split(';').map(position => position.slice(0, position.lastIndexOf('@')).replace(/^units:/, ''));
+      for (const key of ['zz-net/Lib', 'zz-net/tests/Lib.Tests', 'zz-net/Shared']) assert.ok(keys.includes(key), `${key} is a unit: ${keys.join(', ')}`);
+      // tests/Sample is in no solution: it folds into the folder unit around it, never a unit of its own.
+      assert.ok(!keys.includes('zz-net/tests/Sample') && keys.includes('zz-net'), `the unlisted project is a fixture: ${keys.join(', ')}`);
+      assert.strictEqual(report.unitLevel?.declaredEdges, 2, 'Lib.Tests -> Lib (ProjectReference) and Lib.Tests -> Shared (shared project import)');
+      assert.ok(!/projitems/.test(report.projectWarningBanner ?? ''), `no warning on the shared project import: ${report.projectWarningBanner}`);
+    } finally {
+      await cleanUp('zz-net');
+    }
+  });
+
   // 55 projects, project i references i-1 and i-2: with the 28 fixture units the level holds 83 units, past the 60-unit cap.
   test('stays readable at 83 units: the cap message counts the declared edges, every drawn unit is labelled', async function () {
     this.timeout(300000);
