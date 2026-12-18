@@ -2,23 +2,68 @@
 
 Question: can GitHub pull request artifacts (public preview since 2026-12-15) be an opt-in output of `.github/actions/graph-it-review-gate`, with the sticky comment kept as the fallback?
 
-Status: measuring. Verdict pending.
+Status: measured (API run 50370985869 and browser checks, 2026-12-18). Verdict: technically feasible, recommended no-go for 1.27.0; decision at the maintainer's gate.
 
 ## What the feature is
 
-- Not `actions/upload-artifact`. It is a separate REST resource on the pull request: `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}` with JSON `{type, body, commit_oid}` ([announcement](https://github.blog/changelog/2026-12-15-pull-request-artifacts-public-preview/), [reference](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts), [`github/gh-pr-artifact` client](https://github.com/github/gh-pr-artifact)).
-- `type` is `generic` (Markdown) or `embedded_html`. The body is non-blank UTF-8 text; binary content is refused. The type of a name cannot change.
-- Publishing an existing name creates a new version (HTTP 200), and a new name creates the artifact (HTTP 201). Each version can carry a commit.
-- Shown in a new **Artifacts** tab of the pull request. Each viewer must turn on the feature preview ("Pull Request Artifacts") for the account.
+- Not `actions/upload-artifact`. It is a separate REST resource on the pull request: `PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}` with JSON `{type, body, commit_oid}`, API version `2026-03-10` ([announcement](https://github.blog/changelog/2026-12-15-pull-request-artifacts-public-preview/), [REST reference](https://docs.github.com/en/rest/pulls/artifacts), [`github/gh-pr-artifact`](https://github.com/github/gh-pr-artifact) v0.5.1).
+- `type` is `generic` (Markdown) or `embedded_html`. The body is non-blank UTF-8 text; binary content is refused. Name and type never change.
+- A publish under an existing name of the same creator adds a version (HTTP 200). A new name creates the artifact (HTTP 201). Each version can carry a commit, and the default list shows the version of the current head commit.
+- Shown in an **Artifacts** tab of the pull request. Each viewer turns on the feature preview "Pull Request Artifacts" for their own account.
 
 ## Measurements
 
-| Topic | Fact | Source |
-| --- | --- | --- |
-| Read access, authenticated | `GET .../pulls/954/artifacts` → 200 with a classic token (`repo` scope) on this repo, without the feature preview turned on. | local `gh api`, 2026-12-18 |
-| Read access, anonymous | REST → 401 `Requires authentication`, on a public repo. Web artifact page → 302 to the pull request page. | `curl`, 2026-12-18 |
-| Size accepted | An `embedded_html` artifact of 1,066,770 bytes exists on GitHub's sample pull request. | `github/pr-artifacts-getting-started#1` |
-| HTML in GitHub's samples | Interactive samples hold `<style>` and no `<script>`. | same |
-| No action needed | A plain `gh api -X PUT` call publishes. Nothing to pin besides the existing actions. | client source |
+Prototype: `.github/workflows/pr-artifacts-spike.yml` on draft PR #956, run [50370985869](https://github.com/magic5644/Graph-It-Live/actions/runs/50370985869) (commit `4d72223f`), plus local `gh api` calls on 2026-12-18.
 
-Pending, from the prototype workflow `.github/workflows/pr-artifacts-spike.yml`: job permissions, read-only token (fork class), size and count limits, rendering of the delta SVG and of the sandbox probe.
+| Topic | Measured fact |
+| --- | --- |
+| Job permissions | `contents: read` + `pull-requests: write` (the Review Gate's current permissions) publish with the default `GITHUB_TOKEN`: HTTP 201, `X-Accepted-Github-Permissions: pull_requests=write`, creator `github-actions[bot]`. Nothing else is needed. |
+| Read-only token | `pull-requests: read` → HTTP 403 `Resource not accessible by integration`. A fork pull request under `pull_request` gets this read-only token class, so it cannot publish. |
+| `pull_request_target` | Not a fallback: blocked by default in public repositories since 2026-12-02 ([changelog](https://github.blog/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/)), and it would run fork code with a write token. |
+| Size | 1, 5 and 10 MiB bodies → 201/200. 25 and 50 MiB → HTTP 422 `body exceeds the size limit`. The delta diagram page is 33,289 bytes. |
+| Count and rate | 79 writes in about one minute from one job succeeded, then HTTP 429 `Artifact writes are temporarily throttled. Please retry later.` Deletes count as writes. 75 artifacts coexisted on one pull request with no count error. The Review Gate needs one or two writes per run. |
+| Ownership | Publish and delete **by name** touch only the caller's own artifacts: the maintainer's `DELETE .../count-001` on a bot artifact → 404, `DELETE .../5` (by number) → 204. A same-named artifact by another user is never overwritten. |
+| Read access | Authenticated read works without the feature preview (classic token, `repo` scope → 200). Anonymous REST → 401 `Requires authentication`, even on a public repository. Anonymous web page `.../pull/<n>/artifacts/<number>` → 302 to the pull request page. |
+| Retention and cost | Not documented. Versions are "retained", with no expiry stated. The artifacts are not Actions artifacts, so they do not use the Actions storage quota of the `retention-days: 14` upload. |
+| Preview status | Every endpoint is marked "public preview and subject to change". There is no official action, so nothing new to pin by SHA: a plain `gh api -X PUT` from the runner's `gh` publishes. It works on this public repository owned by a personal account. |
+| Sample HTML | GitHub's sample "interactive" artifacts (`github/pr-artifacts-getting-started#1`, up to 1,066,770 bytes) use `<style>` and no `<script>`. |
+
+## Rendering
+
+Browser checks on 2026-12-18, on the three artifacts the run left on PR #956.
+
+| Viewer or artifact | Measured result |
+| --- | --- |
+| Signed in, feature preview off | PR #956 shows Commits, Checks and Files changed, with no Artifacts tab. `.../pull/956/artifacts/1` redirects to the pull request page. |
+| Feature preview on | The Artifacts tab lists the three artifacts with creator (`github-actions[bot]`), version and commit (`4d72223`). |
+| `embedded_html` default view | Shown as **HTML source**. The viewer clicks the preview (eye) button, under the warning "Previewing runs this code, which may send its contents to external sites." A per-user setting "Show preview by default" is off by default. |
+| Sandbox | An iframe on `viewscreen.githubusercontent.com` with `sandbox="allow-scripts"`, and every `allow` feature set to `'none'`. |
+| **Architecture delta** (`embedded_html`) | The delta SVG renders correctly: `<style>`, CSS variables, dashed edges, arrow markers and labels. The diagram is wider than the frame, so its right part needs the full-screen button or a horizontal scroll. |
+| **Sandbox probe** (`embedded_html`) | Inline `<style>` and `style=` work. `<script>` did not run, and `fetch()` never ran. The inline `onerror` handler ran. External image is blocked. Data URI SVG image shows. Same result on a reload. |
+| **Review summary** (`generic` Markdown) | The table renders. The `data:image/svg+xml` image is stripped to a broken link. The inline `<svg>` is stripped to its text. Markdown cannot carry the diagram, except as an `--attach` upload (not measured: it needs `contents: write` and the extension's upload-grant flow). |
+
+## Verdict
+
+**Technically feasible, low reach.** The decision is the maintainer's (GATE).
+
+What works: one `PUT` with the default `GITHUB_TOKEN` and the gate's current permissions publishes the delta diagram as an `embedded_html` page, tied to the head commit, that renders correctly. Cost and quotas are no concern for one or two writes per run.
+
+What limits it:
+
+1. Every reviewer must turn on the account feature preview, then click the preview button on each HTML artifact. A reviewer without the preview, or anonymous, sees nothing.
+2. Fork pull requests cannot publish (HTTP 403 with the read-only token), and `pull_request_target` is blocked by default. Forks keep today's behavior.
+3. Every endpoint is "public preview and subject to change". An opt-in input built on it can break without notice.
+
+The comment and the `upload-artifact` link reach every reviewer today; an artifact reaches only preview users who click. Recommendation: **no-go for 1.27.0**. Revisit when the feature leaves preview and HTML renders without a click.
+
+### If go: proposed opt-in input (integration cost S)
+
+- `action.yml` input `pr-artifact`, default `"false"`. Description: publish the architecture delta as the pull request artifact "Graph-It-Live architecture delta" (public preview; reviewers need the feature preview). Needs `pull-requests: write`; skipped on fork pull requests.
+- One composite step after "Upload architecture delta", when `inputs.pr-artifact == 'true'`, the delta file exists, the event is `pull_request` from the same repository, and `inputs.token` is set. It wraps the SVG in a minimal HTML page with no script and calls `gh api -X PUT repos/$REPO/pulls/$PR/artifacts/<name>` with `type: embedded_html` and `commit_oid` set to the head SHA.
+- Failure (403, 422, 429, API change) writes a `::warning::` with the HTTP status and message, and never fails the job: the comment still posts with its `upload-artifact` link, so the fallback is visible, not silent.
+- The comment links the Artifacts tab when the publish succeeded.
+- Tests: unit test of the HTML wrapper and of the skip conditions; a workflow run on a draft pull request as the black-box check.
+
+## Prototype disposal
+
+`.github/workflows/pr-artifacts-spike.yml` is removed from the branch before merge, and the three test artifacts on PR #956 are deleted. Only this document merges.
