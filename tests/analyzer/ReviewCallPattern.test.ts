@@ -6,15 +6,20 @@ import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 const countAt = (text: string, needle = "foo(") => argumentCounts(text).get(text.indexOf(needle) + needle.length - 1);
 const matches = (symbol: string, text: string) => new RegExp(callPattern(symbol)).test(text);
 
-/** Work ratio of a function at 2N over N, on the best of a few runs (a time ratio, never a bound). */
-const timeRatio = (run: (n: number) => void, n: number): number => {
-  const time = (size: number) => {
-    const start = performance.now();
-    run(size);
-    return performance.now() - start;
+/** Characters scanned by one argumentCounts pass: it calls `startsWith("...")` once per character inside a call. */
+const scannedChars = (text: string): number => {
+  const original = String.prototype.startsWith;
+  let calls = 0;
+  String.prototype.startsWith = function (this: string, ...args: Parameters<string["startsWith"]>) {
+    calls++;
+    return original.apply(this, args);
   };
-  const best = (size: number) => Math.min(time(size), time(size), time(size));
-  return best(2 * n) / Math.max(best(n), 50);
+  try {
+    argumentCounts(text);
+  } finally {
+    String.prototype.startsWith = original;
+  }
+  return calls;
 };
 
 /** The scan the review ran per call before the single pass: the oracle for the recorded counts. */
@@ -76,11 +81,14 @@ describe("callPattern", () => {
     expect(matches("Service.constructor", "super (1)")).toBe(true);
   });
 
-  it("stays linear on unclosed type arguments and long spaces", () => {
-    const lt = (n: number) => new RegExp(callPattern("foo"), "g").test(" foo<".repeat(n));
-    const spaces = (n: number) => new RegExp(callPattern("foo"), "g").test(` foo${" ".repeat(n)}x`);
-    expect(timeRatio(lt, 60_000)).toBeLessThan(8);
-    expect(timeRatio(spaces, 400_000)).toBeLessThan(8);
+  it("keeps one unbounded whitespace run before the bounded type arguments, never two adjacent ones", () => {
+    // Two `\s*` around an optional group backtrack quadratically on long spaces; regex work cannot be counted from
+    // JS, so the shape is pinned here and the time is measured by the rp-spaces and rp-lt complexity probe shapes.
+    const tail = String.raw`\s*(?:<[^()]{0,512}>\s*)?\(`;
+    expect(callPattern("foo").endsWith(tail)).toBe(true);
+    expect(callPattern("Service.constructor").endsWith(tail)).toBe(true);
+    expect(matches("foo", ` foo${" ".repeat(10_000)}x`)).toBe(false);
+    expect(matches("foo", " foo<".repeat(10_000))).toBe(false);
   });
 });
 
@@ -129,9 +137,11 @@ describe("argumentCounts", () => {
     }
   });
 
-  it("is linear on deeply nested calls", () => {
-    const nested = (n: number) => argumentCounts("foo(".repeat(n) + "1" + ")".repeat(n));
-    expect(timeRatio(nested, 100_000)).toBeLessThan(8);
+  it("scans each character once on deeply nested calls (work count, linear in the nesting)", () => {
+    const nested = (n: number) => "foo(".repeat(n) + "1" + ")".repeat(n);
+    const small = scannedChars(nested(10_000));
+    expect(small).toBeGreaterThan(0);
+    expect(scannedChars(nested(20_000))).toBeLessThanOrEqual(2 * small + 8);
   });
 });
 
