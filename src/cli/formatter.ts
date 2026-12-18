@@ -845,11 +845,27 @@ function buildMermaidFromDependencyCheck(data: DependencyCheckLike): string | nu
  */
 export function renderCliOutput(
   output: string,
-  _format: CliOutputFormat, // every format is relativized; kept so the entry point's call sites stay as they are
+  format: CliOutputFormat,
   workspaceRoot: string,
 ): string {
   // Workspace-relative paths, as the MCP tools return them (#769): the root
   // repeated on every row is noise, and one path form serves both surfaces.
-  const rendered = relativizeWorkspacePaths(output, workspaceRoot);
+  const rendered = escapeOutputControls(relativizeWorkspacePaths(output, workspaceRoot), format);
   return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
+}
+
+const JSON_FORMATS: ReadonlySet<CliOutputFormat> = new Set(["json", "sarif", "diagram-spec"]);
+
+/**
+ * Terminal and bidirectional controls a repository file name can carry (ESC, C1 CSI, U+202E) are never written raw.
+ * JSON keeps the value through a `\u` escape; other formats show it as `\u{…}`. Line breaks, tabs and the zero-width
+ * space the Markdown mention guard adds stay as they are.
+ */
+function escapeOutputControls(text: string, format: CliOutputFormat): string {
+  const json = JSON_FORMATS.has(format);
+  return text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => {
+    if (char === "\n" || char === "\t" || char === "\u200B" || (json && char === "\r")) return char;
+    if (json) return char.split("").map((unit) => String.raw`\u` + unit.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+    return String.raw`\u{${char.codePointAt(0)?.toString(16).toUpperCase()}}`;
+  });
 }

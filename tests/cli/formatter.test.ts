@@ -836,6 +836,16 @@ describe("renderCliOutput", () => {
     expect(renderCliOutput("`C:\\repo\\src\\b.ts` in C:/repo/x", "mermaid", "C:\\repo")).toBe("`src/b.ts` in x\n");
   });
 
+  it("never writes a terminal or bidi control raw: json keeps the value, other formats show it (sec127)", () => {
+    const name = "src/esc\u001B[31m\u009B2J\u202Ex\u{E0001}.ts";
+    const json = renderCliOutput(JSON.stringify({ changedFiles: [name], note: "a\u200Bb" }), "json", "/repo");
+    expect(JSON.parse(json)).toEqual({ changedFiles: [name], note: "a\u200Bb" });
+    expect(json).not.toMatch(/[\u001B\u009B\u202E]/u);
+    const text = renderCliOutput(`changedFiles: [${name}]\nline\ttab\r`, "text", "/repo");
+    expect(text).toBe(String.raw`changedFiles: [src/esc\u{1B}[31m\u{9B}2J\u{202E}x\u{E0001}.ts]` + "\nline\ttab\\u{D}\n");
+    expect(renderCliOutput("@\u200Bteam", "markdown", "/repo")).toBe("@\u200Bteam\n");
+  });
+
   it("appends a trailing newline only when one is missing", () => {
     expect(renderCliOutput("done\n", "text", "/repo")).toBe("done\n");
     expect(renderCliOutput("done", "text", "/repo")).toBe("done\n");
