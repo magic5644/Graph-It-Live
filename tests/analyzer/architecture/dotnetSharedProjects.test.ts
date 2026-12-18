@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildArchitectureGraph, type AnalyzeFile } from "@/analyzer/architecture/ArchitectureGraphBuilder";
 import { assignUnits } from "@/analyzer/architecture/architectureUnits";
+import { createFileOwners, filesOutsideProjects } from "@/analyzer/architecture/dotnetFileOwners";
 import { checkGraphArchitecture, parseArchitectureConfig } from "@/analyzer/architecture/architectureRules";
 import { readDotnetGraph, type DotnetGraph, type DotnetProject, type DotnetRef } from "@/analyzer/architecture/dotnetProjects";
 import { workspaceUnits } from "@/analyzer/architecture/workspaceUnits";
@@ -222,6 +223,75 @@ describe("readDotnetGraph: shared projects (#957)", () => {
   });
 });
 
+describe("shared project files are owned by every project importing the .projitems (#957)", () => {
+  const ownersOf = (file: string) => createFileOwners(readDotnetGraph(root), [file]).ownersOf(file);
+
+  it("owns a shared file by the project importing it directly and by the one importing it through a props file", async () => {
+    layout();
+    expect(ownersOf("src/Common/Util.cs")).toEqual(["src/App", "src/Core"]);
+    // Not by a project outside the props file's folder that does not import it.
+    expect(ownersOf("tests/Helpers/Fake.cs")).toEqual(["tests/Helpers"]);
+    const units = await unitsOf();
+    expect(reasons(units).filter((reason) => reason.includes("belong to no project"))).toEqual([]);
+  });
+
+  it("owns the shared file whether or not a solution lists the shared project", () => {
+    layout({ listShared: false });
+    expect(ownersOf("src/Common/Util.cs")).toEqual(["src/App", "src/Core"]);
+  });
+
+  it("leaves the shared file unowned, with the unowned warning, when the .projitems is missing or malformed", async () => {
+    for (const projitems of [null, "<Project><ItemGroup></Project>"]) {
+      layout({ projitems });
+      expect(ownersOf("src/Common/Util.cs")).toEqual([]);
+      const graph = readDotnetGraph(root);
+      const owners = createFileOwners(graph, ["src/Common/Util.cs"]);
+      expect(filesOutsideProjects(owners, ["src/Common/Util.cs"])).toEqual({ count: 1, examples: [{ file: "src/Common/Util.cs", reason: "below no .csproj" }] });
+      expect(reasons(await unitsOf())).toContain(".: 1 C# file(s) belong to no project, resolved against the whole workspace");
+    }
+  });
+
+  it("reads globs, Exclude and Remove of the .projitems from its folder; a property it cannot resolve is warned once", () => {
+    layout({
+      projitems: '<Project>\n  <ItemGroup>\n    <Compile Include="$(MSBuildThisFileDirectory)**/*.cs" Exclude="$(MSBuildThisFileDirectory)Gen/**" />\n'
+        + '    <Compile Remove="$(MSBuildThisFileDirectory)Old.cs" />\n    <Compile Include="$(Other)X.cs" />\n  </ItemGroup>\n</Project>\n',
+    });
+    write("src/Common/Deep/More.cs");
+    write("src/Common/Gen/Made.cs");
+    write("src/Common/Old.cs");
+    const graph = readDotnetGraph(root);
+    const owners = createFileOwners(graph, []);
+    expect(owners.ownersOf("src/Common/Deep/More.cs")).toEqual(["src/App", "src/Core"]);
+    expect(owners.ownersOf("src/Common/Gen/Made.cs")).toEqual([]);
+    expect(owners.ownersOf("src/Common/Old.cs")).toEqual([]);
+    // Two importing projects, one warning on the .projitems.
+    expect(reasons(graph).filter((reason) => reason.includes("$(Other)"))).toEqual([
+      "src/Common/Common.projitems: compile item $(Other)X.cs has an unresolved MSBuild property; skipped.",
+    ]);
+  });
+
+  it("reads a shared file's references as the importing projects' own: undeclared from each owner", async () => {
+    layout();
+    IMPORTS["src/Common/Util.cs"] = ["tests/Helpers/Fake.cs"];
+    try {
+      const graph = await buildArchitectureGraph(root, analyzer());
+      const units = workspaceUnits(graph, root).units;
+      expect(units.dotnetReferences?.undeclared.filter((item) => item.example.source === "src/Common/Util.cs").map((item) => `${item.sourceProject}>${item.targetProject}`).sort((left, right) => left.localeCompare(right)))
+        .toEqual(["src/App>tests/Helpers", "src/Core>tests/Helpers"]);
+    } finally {
+      delete IMPORTS["src/Common/Util.cs"];
+    }
+  });
+
+  it("adds the .projitems items once per project however often it is imported", () => {
+    layout();
+    write("src/App/App.csproj", csproj(["../Core/Core.csproj"], ["..\\Common\\Common.projitems", "$(MSBuildThisFileDirectory)..\\Common\\Common.projitems"]));
+    const app = readDotnetGraph(root).projects.find((project) => project.file === "src/App/App.csproj")!;
+    // Directly twice and through src/Directory.Build.props: one item.
+    expect(app.compile.items).toEqual([{ op: "include", pattern: "src/Common/Util.cs" }]);
+  });
+});
+
 describe("complexity probes (#957): doubled input, work at most ~2x", () => {
   it("reads each .projitems once however many projects import it", () => {
     const reads = (count: number) => {
@@ -239,6 +309,8 @@ describe("complexity probes (#957): doubled input, work at most ~2x", () => {
       const graph = readDotnetGraph(root);
       expect(graph.sharedRefs).toHaveLength(count);
       expect(fileReads.files.filter((file) => file.endsWith(".projitems"))).toHaveLength(1);
+      // Each importing project gets the .projitems items once: work grows with the projects only.
+      expect(graph.projects.reduce((sum, project) => sum + project.compile.items.length, 0)).toBe(count);
       return fileReads.files.length;
     };
     const small = reads(50);

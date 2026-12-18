@@ -543,7 +543,7 @@ function build(root: string): Model {
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
   const shared = readShared(root, found.shared.filter((file) => listed.has(file)), listed, budget, warn);
   const importsOf = (project: DotnetProject) => [...texts.get(project.file)!.sharedImports.map((written) => ({ importer: project.file, written })), ...sharedImportsOf(run, project.file)];
-  const sharedImports = sharedEdges(root, projects, importsOf, shared, budget, warn);
+  const sharedImports = sharedEdges(root, projects, importsOf, shared, budget, itemBudget, warn);
   finishEvalRun(run);
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
@@ -811,11 +811,17 @@ function readShared(
 const THIS_FILE_FOLDER = /^\$\(MSBuildThisFileDirectory\)[/\\]?/i;
 const PROJECT_FOLDER = /^\$\(MSBuildProjectDirectory\)[/\\]?/i;
 
+/** A `.projitems` read once: why it gives nothing, or its `Compile` items with `$(MSBuildThisFileDirectory)` dropped (paths then resolve from its folder). */
+type Projitems = { problem: string } | { compile: ProjectScan["compile"] };
+
+const fromThisFolder = (value: string) => value.split(";").map((part) => part.trim().replace(THIS_FILE_FOLDER, "")).join(";");
+
 /**
  * The edges of every `<Import Project="*.projitems">` (#957), in the project or in a props file it reads: project folder
  * -> the folder of the listed shared project beside the `.projitems` (Visual Studio writes both side by side). Each
  * `.projitems` is read once (bounded) to prove it exists and is a `<Project>`; what gives no edge is warned about once
- * per import. `read` lists the `.projitems` files to stamp.
+ * per import. The importing project also compiles the `.projitems` items, so they join its compile items (file owners,
+ * C# scope and reference findings), charged to the run's item budget. `read` lists the `.projitems` files to stamp.
  */
 function sharedEdges(
   root: string,
@@ -823,51 +829,84 @@ function sharedEdges(
   importsOf: (project: DotnetProject) => readonly SharedImport[],
   shared: readonly DotnetSharedProject[],
   budget: Budget,
+  itemBudget: ItemBudget,
   warn: (file: string, reason: string) => void,
 ): { refs: DotnetRef[]; read: string[] } {
   const byFolder = new Map(shared.map((item) => [item.folder.toLowerCase(), item]));
-  const checked = new Map<string, string | undefined>();
+  const checked = new Map<string, Projitems>();
   const warned = new Set<string>();
+  // A props file's import, and a .projitems item problem, is met by every project importing it: one warning each.
+  const once = (file: string, reason: string) => {
+    if (!warned.has(`${file}\0${reason}`)) warn(file, reason);
+    warned.add(`${file}\0${reason}`);
+  };
+  const owned = new Set<string>();
   const refs = new Map<string, DotnetRef>();
   for (const project of projects) {
     const imports = importsOf(project);
     if (imports.length > MAX_REFS_PER_PROJECT) warn(project.file, `${imports.length - MAX_REFS_PER_PROJECT} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project).`);
     for (const { importer, written } of imports.slice(0, MAX_REFS_PER_PROJECT)) {
-      const result = sharedTarget(root, importer, project.folder, written, byFolder, checked, budget);
-      // A props file's import is read by every project below it: one warning, on the props file.
-      if (typeof result === "string") {
-        if (!warned.has(`${importer}\0${written}`)) warn(importer, result);
-        warned.add(`${importer}\0${written}`);
-      } else if (result.folder !== project.folder && !refs.has(`${project.folder}\0${result.folder}`)) {
-        refs.set(`${project.folder}\0${result.folder}`, { fromFolder: project.folder, toFolder: result.folder, declaredIn: importer });
+      const { projitems, target } = sharedTarget(root, importer, project.folder, written, byFolder, checked, budget);
+      if (projitems !== undefined) project.compile.items = project.compile.items.concat(sharedItems(project, projitems, checked, owned, once, itemBudget));
+      if (typeof target === "string") once(importer, target);
+      else if (target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
+        refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
       }
     }
   }
   return { refs: [...refs.values()], read: [...checked.keys()] };
 }
 
-/** The shared project one import names, or the warning saying why it gives no edge. `checked` holds the problem of each `.projitems` read. */
+/**
+ * The compile items a `.projitems` adds to one importing project, resolved from its folder; none when it gives nothing or
+ * the project already has them (`owned`: project file and `.projitems`).
+ * shortcut: they follow the project's own items, so a project `Remove` written before the import keeps a shared file; follow import order if a real repository needs it.
+ */
+function sharedItems(
+  project: DotnetProject,
+  projitems: string,
+  checked: ReadonlyMap<string, Projitems>,
+  owned: Set<string>,
+  warn: (file: string, reason: string) => void,
+  itemBudget: ItemBudget,
+): CompileItem[] {
+  const entry = checked.get(projitems);
+  const key = `${project.file}\0${projitems}`;
+  if (entry === undefined || !("compile" in entry) || owned.has(key)) return [];
+  owned.add(key);
+  return compileItems(projitems, dirOf(projitems), entry.compile, warn, itemBudget);
+}
+
+/**
+ * The `.projitems` one import names (absent when it gives nothing) and its listed shared project, or the warning saying
+ * why it gives no edge. `checked` holds each `.projitems` read.
+ */
 function sharedTarget(
   root: string,
   importer: string,
   projectFolder: string,
   written: string,
   byFolder: ReadonlyMap<string, DotnetSharedProject>,
-  checked: Map<string, string | undefined>,
+  checked: Map<string, Projitems>,
   budget: Budget,
-): DotnetSharedProject | string {
+): { projitems?: string; target: DotnetSharedProject | string } {
   const fromProject = PROJECT_FOLDER.test(written);
   const literal = written.replace(THIS_FILE_FOLDER, "").replace(PROJECT_FOLDER, "");
-  if (UNRESOLVED.test(literal) && !ABSOLUTE.test(literal)) return `shared project import ${printable(written)} has an unresolved MSBuild property or wildcard; no edge drawn. Import the .projitems by a literal path.`;
+  if (UNRESOLVED.test(literal) && !ABSOLUTE.test(literal)) return { target: `shared project import ${printable(written)} has an unresolved MSBuild property or wildcard; no edge drawn. Import the .projitems by a literal path.` };
   const resolved = resolveInclude(fromProject ? projectFolder : dirOf(importer), literal);
-  if ("reason" in resolved) return resolved.reason.replace("project reference", "shared project import").replace("Move the project", "Move the shared project");
+  if ("reason" in resolved) return { target: resolved.reason.replace("project reference", "shared project import").replace("Move the project", "Move the shared project") };
   if (!checked.has(resolved.rel)) {
     const read = readProjectText(root, resolved.rel, "no edge drawn", budget);
-    const failure = "text" in read ? scanProject(read.text).failure : undefined;
-    checked.set(resolved.rel, "reason" in read ? read.reason : failure && `malformed .projitems (${failure}); no edge drawn. Fix the XML.`);
+    const scan = "text" in read ? scanProject(read.text) : undefined;
+    if ("reason" in read) checked.set(resolved.rel, { problem: read.reason });
+    else if (scan?.failure !== undefined) checked.set(resolved.rel, { problem: `malformed .projitems (${scan.failure}); no edge drawn. Fix the XML.` });
+    else checked.set(resolved.rel, { compile: (scan?.compile ?? []).map((item) => ({ ...item, value: fromThisFolder(item.value), ...(item.exclude === undefined ? {} : { exclude: fromThisFolder(item.exclude) }) })) });
   }
-  const problem = checked.get(resolved.rel);
-  if (problem !== undefined) return `shared project import ${printable(written)}: ${problem}`;
-  return byFolder.get(dirOf(resolved.rel).toLowerCase())
-    ?? `shared project import ${printable(written)} names no shared project listed in a solution; no edge drawn. Add its .shproj to the solution.`;
+  const entry = checked.get(resolved.rel)!;
+  if ("problem" in entry) return { target: `shared project import ${printable(written)}: ${entry.problem}` };
+  return {
+    projitems: resolved.rel,
+    target: byFolder.get(dirOf(resolved.rel).toLowerCase())
+      ?? `shared project import ${printable(written)} names no shared project listed in a solution; no edge drawn. Add its .shproj to the solution.`,
+  };
 }
