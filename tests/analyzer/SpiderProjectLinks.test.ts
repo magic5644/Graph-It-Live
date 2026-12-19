@@ -5,6 +5,7 @@ import { PROJECT_LINKS_INCOMPLETE, Spider } from "@/analyzer/Spider";
 import { SpiderGraphCrawler } from "@/analyzer/spider/SpiderGraphCrawler";
 import type { SpiderDependencyAnalyzer } from "@/analyzer/spider/SpiderDependencyAnalyzer";
 import { isProjectLink, type Dependency } from "@/analyzer/types";
+import { detectCycles } from "@/shared/cycleUtils";
 import { MAX_PROJECT_CRAWL_NODES, MAX_PROJECT_LINKS_SHOWN } from "@/shared/constants";
 import { normalizePath } from "@/shared/path";
 import { removeCopies, tempFolder, writeFiles } from "./csharpHarness";
@@ -110,6 +111,14 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       // Checkout.cs is a contains leaf: its code edge to Order.cs is not followed from the project.
       expect(fromApp).not.toContain("src/App/Checkout.cs -> src/Core/Order.cs");
       expect(project.notes).toBeUndefined();
+    });
+
+    it("draws no cycle from contains links: a solution, its projects and their files stay acyclic", async () => {
+      for (const start of ["Shop.sln", "src/App/App.csproj", "src/Directory.Build.props"]) {
+        const graph = await spider.crawl(abs(start), { projectLinks: true, maxDepth: 10 });
+        expect(graph.edges.length, start).toBeGreaterThan(0);
+        expect([...detectCycles(graph.edges)], start).toEqual([]);
+      }
     });
 
     it(`stops adding nodes through project links past ${MAX_PROJECT_CRAWL_NODES}, with the note`, async () => {
