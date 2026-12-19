@@ -38,8 +38,7 @@ describe("MCP project links", { timeout: 120_000 }, () => {
 
   it("analyze_dependencies on a .sln lists its projects (exact JSON)", async () => {
     const result = await executeAnalyzeDependencies({ filePath: abs("Shop.sln") });
-    const relative = JSON.parse(JSON.stringify(result, (key, value) => (typeof value === "string" ? value.replaceAll(root.replaceAll("\\", "/"), "<root>") : value)));
-    expect(relative.dependencies.map((dep: { relativePath: string; type: string; line: number; extension: string }) => `${dep.relativePath}|${dep.type}|${dep.line}|${dep.extension}`)).toMatchInlineSnapshot(`
+    expect(result.dependencies.map((dep) => `${dep.relativePath}|${dep.type}|${dep.line}|${dep.extension}`)).toMatchInlineSnapshot(`
       [
         "src/App/App.csproj|contains|1|csproj",
         "src/Broken/Broken.csproj|contains|1|csproj",
