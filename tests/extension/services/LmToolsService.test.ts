@@ -1489,6 +1489,19 @@ describe('LmToolsService', () => {
       }
     });
 
+    it('find_referencing_files of a solution that does not exist is an error, not a note', async () => {
+      const findProjectLinksTo = vi.fn();
+      new LmToolsService({ provider: createProvider({ spider: { findProjectLinksTo } }), logger }).registerAll();
+      projectFileExists.value = false;
+      try {
+        const result = await invokeTool('graph-it-live_find_referencing_files', { targetPath: SLN });
+        expect(result).toMatchObject({ error: expect.stringContaining('File not found') });
+        expect(findProjectLinksTo).not.toHaveBeenCalled();
+      } finally {
+        projectFileExists.value = true;
+      }
+    });
+
     it('find_referencing_files of a project lists its project links, never an empty success', async () => {
       const findProjectLinksTo = vi.fn().mockReturnValueOnce(found([link(SLN, 'contains')])).mockReturnValueOnce(found([])).mockReturnValueOnce(found([], [NOT_LISTED]));
       const barrels = vi.fn();
