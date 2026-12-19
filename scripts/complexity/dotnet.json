@@ -4,7 +4,7 @@
   "shapes": [
     { "name": "files", "kind": "dotnet", "command": "project-links", "layout": "files", "entry": "Corpus.csproj", "n": 1000 },
     { "name": "projects", "kind": "dotnet", "command": "project-links", "layout": "projects", "entry": "Corpus.sln", "n": 200 },
-    { "name": "one-folder", "kind": "dotnet", "command": "project-links", "layout": "one-folder", "entry": "src/P0.csproj", "n": 200 },
-    { "name": "warm-burst", "kind": "dotnet", "command": "project-links", "layout": "warm-burst", "entry": "src/p0/P0.csproj", "n": 1000 }
+    { "name": "one-folder", "kind": "dotnet", "command": "project-links", "layout": "one-folder", "entry": "src/P000000.csproj", "n": 200 },
+    { "name": "warm-burst", "kind": "dotnet", "command": "project-links", "layout": "warm-burst", "entry": "src/p000000/P000000.csproj", "n": 1000 }
   ]
 }

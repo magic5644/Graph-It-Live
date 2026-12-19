@@ -161,6 +161,9 @@ export function fetchCorpus(name, corpus, corporaDir, root) {
   extract(root, fetchCorpusGit(name, corpus, corporaDir), corpus.commit);
 }
 
+/** Fixed-width id: generated names never grow in digits between sizes (the probe's linear floor assumes it). */
+export const pad = (value) => String(value).padStart(6, '0');
+
 /**
  * Neutral C# workspace of `files` classes plus a hub, 100 per folder and namespace (`Corpus.D<k>`).
  * Each class uses the hub (through `using`, or the global using for every 10th), its predecessor
@@ -172,7 +175,7 @@ export function generateCsharpCorpus(root, files, { projects = 1, legacy = false
   const folders = Math.ceil(files / 100);
   const per = Math.ceil(folders / projects);
   // `src/` for one project; `src/p<k>/` for the k-th of several (a folder of classes belongs to one project).
-  const base = (folder) => (projects > 1 ? `src/p${Math.floor(folder / per)}` : 'src');
+  const base = (folder) => (projects > 1 ? `src/p${pad(Math.floor(folder / per))}` : 'src');
   const listed = Array.from({ length: projects }, () => []);
   const writeAt = writerAt(root);
   const write = (file, content) => {
@@ -181,46 +184,47 @@ export function generateCsharpCorpus(root, files, { projects = 1, legacy = false
     if (owner) listed[Number(owner[1])].push(file);
   };
   if (projects === 1) write('Corpus.csproj', '<Project Sdk="Microsoft.NET.Sdk"></Project>\n');
-  const hubBase = projects > 1 ? 'src/p0' : 'src';
-  write(projects > 1 ? 'src/p0/GlobalUsings.cs' : 'GlobalUsings.cs', 'global using Corpus.Core;\n');
+  const hubBase = projects > 1 ? `src/p${pad(0)}` : 'src';
+  write(projects > 1 ? `${hubBase}/GlobalUsings.cs` : 'GlobalUsings.cs', 'global using Corpus.Core;\n');
   write(`${hubBase}/Core/Hub.cs`, 'namespace Corpus.Core;\n\npublic class Hub\n{\n    public int Value() => 0;\n}\n\npublic class TagAttribute : System.Attribute\n{\n    public TagAttribute(int n) { }\n}\n');
-  for (let folder = 0; folder * 100 < files; folder++) {
-    write(`${base(folder)}/d${folder}/Shared${folder}.A.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int A() => 1;\n}\n`);
-    write(`${base(folder)}/d${folder}/Shared${folder}.B.cs`, `namespace Corpus.D${folder};\n\npublic partial class Shared${folder}\n{\n    public int B() => 2;\n}\n`);
+  // The partial pair is only used by the third class of a folder, so a folder of fewer than 3 classes has none: total work stays affine in `files`.
+  for (let folder = 0; folder * 100 + 2 < files; folder++) {
+    write(`${base(folder)}/d${pad(folder)}/Shared${pad(folder)}.A.cs`, `namespace Corpus.D${pad(folder)};\n\npublic partial class Shared${pad(folder)}\n{\n    public int A() => 1;\n}\n`);
+    write(`${base(folder)}/d${pad(folder)}/Shared${pad(folder)}.B.cs`, `namespace Corpus.D${pad(folder)};\n\npublic partial class Shared${pad(folder)}\n{\n    public int B() => 2;\n}\n`);
   }
   for (let i = 0; i < files; i++) {
     const folder = Math.floor(i / 100);
-    write(`${base(folder)}/d${folder}/C${i}.cs`, corpusClass(i, files));
+    write(`${base(folder)}/d${pad(folder)}/C${pad(i)}.cs`, corpusClass(i, files));
   }
-  if (projects > 1) listed.forEach((owned, k) => writeAt(`src/p${k}/P${k}.csproj`, chainedCsproj(k, owned, legacy)));
+  if (projects > 1) listed.forEach((owned, k) => writeAt(`src/p${pad(k)}/P${pad(k)}.csproj`, chainedCsproj(k, owned, legacy)));
   // #958: a solution listing every project (the project-links probe opens it).
-  if (solution) writeAt('Corpus.sln', solutionText(projects > 1 ? listed.map((_, k) => `src/p${k}/P${k}.csproj`) : ['Corpus.csproj']));
+  if (solution) writeAt('Corpus.sln', solutionText(projects > 1 ? listed.map((_, k) => `src/p${pad(k)}/P${pad(k)}.csproj`) : ['Corpus.csproj']));
 }
 
 /** A classic `.sln` listing `projects` (workspace-relative `.csproj` files). */
 export function solutionText(projects) {
   const guid = (k) => `00000000-0000-0000-0000-${String(k + 1).padStart(12, '0')}`;
-  const entries = projects.map((file, k) => `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P${k}", "${file.replaceAll('/', '\\')}", "{${guid(k)}}"\nEndProject\n`);
+  const entries = projects.map((file, k) => `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P${pad(k)}", "${file.replaceAll('/', '\\')}", "{${guid(k)}}"\nEndProject\n`);
   return `Microsoft Visual Studio Solution File, Format Version 12.00\n${entries.join('')}Global\nEndGlobal\n`;
 }
 
 /** Source of class `C<i>` in a corpus of `files` classes (see generateCsharpCorpus). */
 function corpusClass(i, files) {
-  const type = (n) => (n % 7 === 0 ? `C${n}<int>` : `C${n}`);
+  const type = (n) => (n % 7 === 0 ? `C${pad(n)}<int>` : `C${pad(n)}`);
   const folder = Math.floor(i / 100);
   const far = (i * 13 + 5) % files;
   const farFolder = Math.floor(far / 100);
   const lines = [];
   if (i % 10 !== 0) lines.push('using Corpus.Core;');
-  if (farFolder !== folder) lines.push(`using Corpus.D${farFolder};`);
-  lines.push(`namespace Corpus.D${folder};`, '');
+  if (farFolder !== folder) lines.push(`using Corpus.D${pad(farFolder)};`);
+  lines.push(`namespace Corpus.D${pad(folder)};`, '');
   const uses = ['new Hub().Value()', `new ${type(far)}().Run()`];
   if (i % 100 > 0) uses.push(`new ${type(i - 1)}().Run()`);
-  if (i % 100 === 2) uses.push(`new Shared${folder}().A() + new Shared${folder}().B()`);
-  const className = i % 7 === 0 ? `C${i}<T>` : `C${i}`;
+  if (i % 100 === 2) uses.push(`new Shared${pad(folder)}().A() + new Shared${pad(folder)}().B()`);
+  const className = i % 7 === 0 ? `C${pad(i)}<T>` : `C${pad(i)}`;
   // #924: ten attributes per class (4 on the class, 3 on the method, 1 on a property, 2 on a field), a third of them workspace types.
   lines.push(
-    '[Serializable]', `[Tag(${i})]`, '[Obsolete("legacy class")]', `[System.Diagnostics.DebuggerDisplay("C${i}")]`,
+    '[Serializable]', `[Tag(${pad(i)})]`, '[Obsolete("legacy class")]', `[System.Diagnostics.DebuggerDisplay("C${pad(i)}")]`,
     `public class ${className}`, '{',
     ...(i % 5 === 0 ? ['    public class Inner { }'] : []),
     '    [Tag(2)] public int P { get; set; }', '    [Tag(3)] [Obsolete] public int Q;',
@@ -232,8 +236,8 @@ function corpusClass(i, files) {
 
 /** `.csproj` of the k-th chained project: references project k-1; a legacy one lists each file it compiles. */
 function chainedCsproj(k, files, legacy) {
-  const reference = k > 0 ? `  <ItemGroup><ProjectReference Include="../p${k - 1}/P${k - 1}.csproj" /></ItemGroup>\n` : '';
-  const prefix = `src/p${k}/`.length;
+  const reference = k > 0 ? `  <ItemGroup><ProjectReference Include="../p${pad(k - 1)}/P${pad(k - 1)}.csproj" /></ItemGroup>\n` : '';
+  const prefix = `src/p${pad(k)}/`.length;
   const items = files.map((file) => '    <Compile Include="' + file.slice(prefix).replaceAll('/', '\\') + '" />');
   const compile = legacy ? `  <ItemGroup>\n${items.join('\n')}\n  </ItemGroup>\n` : '';
   const open = legacy ? '<Project ToolsVersion="15.0" DefaultTargets="Build">' : '<Project Sdk="Microsoft.NET.Sdk">';
