@@ -186,3 +186,22 @@ export function ancestorsOf(folder: string): string[] {
   const parts = folder === "" ? [] : folder.split("/");
   return [...parts.map((_, index) => parts.slice(0, parts.length - index).join("/")), ""];
 }
+
+export type ProjectLinkKind = "solution" | "reference" | "import" | "shared" | "compile";
+
+/** One file-to-file link of the .NET project model (#958), workspace-relative paths. */
+export interface ProjectLink {
+  /** Project-family file holding the link. */
+  from: string;
+  /** Target file; the intended path when `missing` (at most MAX_LINK_PATH_CHARS). */
+  to: string;
+  kind: ProjectLinkKind;
+  /** Directory.Build.props|targets or Directory.Packages.props, never written in the file. */
+  implicit?: true;
+  /** Inside the root, not found. */
+  missing?: true;
+  /** An `<Import>` with a Condition (read, not evaluated). */
+  conditional?: true;
+}
+
+export const MAX_LINK_PATH_CHARS = 1024;

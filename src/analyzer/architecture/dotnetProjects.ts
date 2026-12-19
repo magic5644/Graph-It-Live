@@ -12,7 +12,19 @@ import type { DotnetProjectInfo, ProjectFileWarning } from "../../shared/archite
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { DOTNET_SKIPPED_DIRECTORIES } from "../utils/workspaceBoundary";
-import { createEvalRun, evaluateProject, finishEvalRun, parseBuildFile, readPropsOf, sharedImportsOf, type BuildFile, type SharedImport } from "./dotnetBuildProps";
+import {
+  createEvalRun,
+  evaluateProject,
+  finishEvalRun,
+  importLinksOf,
+  importProblemsOf,
+  isMissingProps as propsMissing,
+  parseBuildFile,
+  readPropsOf,
+  sharedImportsOf,
+  type BuildFile,
+  type SharedImport,
+} from "./dotnetBuildProps";
 import {
   ABSOLUTE,
   ancestorsOf,
@@ -21,6 +33,7 @@ import {
   leaves,
   MAX_SHOWN,
   MAX_TOTAL_BYTES,
+  MAX_LINK_PATH_CHARS,
   MAX_XML_DEPTH,
   maskXml,
   printable,
@@ -30,11 +43,21 @@ import {
   shown,
   UNRESOLVED,
   type Budget,
+  type ProjectLink,
   type Resolved,
   type Tag,
 } from "./dotnetXml";
 
-export { maskXml, shown, MAX_FILE_BYTES } from "./dotnetXml";
+export { maskXml, shown, MAX_FILE_BYTES, MAX_LINK_PATH_CHARS, type ProjectLink, type ProjectLinkKind } from "./dotnetXml";
+
+/** `contains` links stored per solution; resolution stays uncapped (#958). */
+export const MAX_SOLUTION_ENTRIES = 1000;
+/** `contains` links of solutions, run-wide; its own counter, never the reference budget. */
+export const MAX_SOLUTION_ENTRIES_TOTAL = 20_000;
+/** Compiled `.cs` links recorded run-wide, charged while recording. */
+export const MAX_COMPILE_LINKS_TOTAL = 200_000;
+/** Project-link entries accepted from a restored reverse index. */
+export const MAX_PROJECT_LINK_ENTRIES = 500_000;
 
 export interface DotnetProject {
   /** Workspace-relative `.csproj`. */
@@ -75,7 +98,19 @@ export interface DotnetRef {
 /** A shared project (`.shproj` + `.projitems`) listed in a solution (#957): a unit of its own, compiled by the projects importing it. */
 export type DotnetSharedProject = Pick<DotnetProject, "file" | "name" | "folder" | "solution" | "group">;
 
+/** Notes the model keeps for the file views only (#958), never in `warnings` (units and findings stay as they were). */
+export interface LinkNotes {
+  problems: string[];
+  info: string[];
+}
+
 export interface DotnetGraph {
+  /** File-to-file links of every project-family file (#958), compiled `.cs` excluded (see FileOwners.projectFilesOf). */
+  links?: readonly ProjectLink[];
+  /** Lower-case workspace-relative project-family files the model read and found on disk (#958). */
+  known?: ReadonlySet<string>;
+  /** Per-file notes of the links pass (#958), workspace-relative keys. */
+  linkNotes?: ReadonlyMap<string, LinkNotes>;
   projects: DotnetProject[];
   refs: DotnetRef[];
   /** Shared projects listed in a solution (#957); absent in graphs built by hand. */
@@ -272,14 +307,22 @@ function parseSln(text: string): { entries: SolutionEntry[] } | { reason: string
   const parentOf = new Map<string, string>();
   for (const [, child, parent] of nestedSection(text).matchAll(/\{([0-9A-Fa-f-]+)\}\s*=\s*\{([0-9A-Fa-f-]+)\}/g)) parentOf.set(child.toUpperCase(), parent.toUpperCase());
   const folderName = new Map(projects.filter((project) => project.type === FOLDER_TYPE_GUID).map((project) => [project.guid, project.name]));
+  // One label per folder, built parent-first and kept at MAX_SHOWN + 1 raw characters (what `shown` needs to cut it the same way): O(1) per entry (#958 D11).
+  const labels = new Map<string, string>();
   const groupOf = (guid: string) => {
     const chain: string[] = [];
     const seen = new Set<string>();
-    for (let at = parentOf.get(guid); at !== undefined && folderName.has(at) && !seen.has(at) && chain.length < MAX_XML_DEPTH; at = parentOf.get(at)) {
+    let at = parentOf.get(guid);
+    for (; at !== undefined && folderName.has(at) && !labels.has(at) && !seen.has(at) && chain.length < MAX_XML_DEPTH; at = parentOf.get(at)) {
       seen.add(at);
-      chain.unshift(folderName.get(at)!);
+      chain.push(at);
     }
-    return chain.length === 0 ? undefined : chain.join(" / ");
+    let label = at === undefined ? undefined : labels.get(at);
+    for (const folder of chain.reverse()) {
+      label = (label === undefined ? folderName.get(folder)! : `${label} / ${folderName.get(folder)!}`).slice(0, MAX_SHOWN + 1);
+      labels.set(folder, label);
+    }
+    return label;
   };
   return { entries: projects.filter((project) => project.type !== FOLDER_TYPE_GUID).map((project) => ({ path: project.file, group: groupOf(project.guid) })) };
 }
@@ -474,6 +517,34 @@ function readProjects(root: string, files: readonly string[], budget: Budget, wa
 
 const parseSolution = (file: string, text: string) => (file.toLowerCase().endsWith(".slnx") ? parseSlnx(text) : parseSln(text));
 
+/** A `missing` link is only recorded for a path a reader can be shown (#958, CWE-400). */
+const linkable = (rel: string) => rel.length <= MAX_LINK_PATH_CHARS && rel.split("/").length <= MAX_PATH_SEGMENTS;
+
+/** What the solution pass records for the file views (#958): links and notes, bounded apart from the resolution. */
+interface SolutionLinks {
+  links: ProjectLink[];
+  notes: Map<string, { problems: string[]; info: string[] }>;
+  /** `contains` links still storable in this run (MAX_SOLUTION_ENTRIES_TOTAL). */
+  remaining: number;
+  /** Project files found by the walk, lower case to on-disk path: an unreadable listed project is linked by its real name. */
+  onDisk: ReadonlyMap<string, string>;
+}
+
+const MAX_NAMED = 5;
+
+/** `2 .fsproj entries, 1 .vbproj entry not listed`: other project types of one solution, one note. */
+function otherTypesNote(entries: readonly SolutionEntry[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    if (isCsproj(entry.path) || isShproj(entry.path)) continue;
+    const ext = /\.(?:fsproj|vbproj)$/i.exec(entry.path)?.[0].toLowerCase() ?? "other";
+    counts.set(ext, (counts.get(ext) ?? 0) + 1);
+  }
+  if (counts.size === 0) return undefined;
+  const parts = [...counts].sort(([left], [right]) => byCodeUnit(left, right)).map(([ext, count]) => `${count} ${ext} ${count === 1 ? "entry" : "entries"}`);
+  return `${parts.join(", ")} not listed`;
+}
+
 /** Projects of one solution file, resolved against the known projects; what cannot be listed gets a warning. */
 function solutionProjects(
   root: string,
@@ -482,6 +553,7 @@ function solutionProjects(
   failed: ReadonlySet<string>,
   budget: Budget,
   warn: (file: string, reason: string) => void,
+  out: SolutionLinks,
 ): { target: string; group?: string }[] {
   const read = readProjectText(root, solution, "the solution is ignored", budget);
   const parsed = "reason" in read ? read : parseSolution(solution, read.text);
@@ -491,13 +563,41 @@ function solutionProjects(
   }
   const folder = path.posix.dirname(solution) === "." ? "" : path.posix.dirname(solution);
   const listed: { target: string; group?: string }[] = [];
+  const linked = new Set<string>();
+  const unreadable: string[] = [];
+  let notLinked = 0;
+  const link = (to: string, missing: boolean) => {
+    if (linked.has(to)) return;
+    if (linked.size >= MAX_SOLUTION_ENTRIES || out.remaining <= 0) {
+      notLinked += 1;
+      return;
+    }
+    linked.add(to);
+    out.remaining -= 1;
+    out.links.push({ from: solution, to, kind: "solution", ...(missing ? { missing: true as const } : {}) });
+  };
   for (const entry of parsed.entries.filter((item) => isCsproj(item.path) || isShproj(item.path))) {
     const resolved = resolveInclude(folder, entry.path);
     const target = "rel" in resolved ? lookup(resolved.rel) : undefined;
-    if (target !== undefined) listed.push({ target, group: entry.group });
-    else if ("reason" in resolved) warn(solution, resolved.reason.replace("project reference", "project"));
-    else if (!failed.has(resolved.rel.toLowerCase())) warn(solution, `project ${printable(entry.path)} not found; no unit is drawn for it. Fix the path or remove the entry.`);
+    if (target !== undefined) {
+      listed.push({ target, group: entry.group });
+      link(target, false);
+    } else if ("reason" in resolved) warn(solution, resolved.reason.replace("project reference", "project"));
+    else if (failed.has(resolved.rel.toLowerCase())) {
+      const onDisk = out.onDisk.get(resolved.rel.toLowerCase()) ?? resolved.rel;
+      unreadable.push(onDisk);
+      link(onDisk, false);
+    } else {
+      warn(solution, `project ${printable(entry.path)} not found; no unit is drawn for it. Fix the path or remove the entry.`);
+      if (linkable(resolved.rel)) link(resolved.rel, true);
+    }
   }
+  const notes = { problems: [] as string[], info: [] as string[] };
+  if (unreadable.length > 0) notes.problems.push(`${unreadable.length} listed projects unreadable: ${unreadable.slice(0, MAX_NAMED).map((file) => printable(file)).join(", ")}${unreadable.length > MAX_NAMED ? ", ..." : ""}`);
+  if (notLinked > 0) notes.problems.push(`${notLinked} listed projects not linked (limit ${MAX_SOLUTION_ENTRIES} per solution, ${MAX_SOLUTION_ENTRIES_TOTAL} in all)`);
+  const others = otherTypesNote(parsed.entries);
+  if (others !== undefined) notes.info.push(others);
+  if (notes.problems.length + notes.info.length > 0) out.notes.set(solution, notes);
   return listed;
 }
 
@@ -520,10 +620,11 @@ function build(root: string): Model {
   // Solutions list shared projects too (#957); a ProjectReference never names one.
   const listedLookup: Lookup = (rel) => lookup(rel) ?? sharedByLower.get(rel.toLowerCase());
 
+  const linkRun: SolutionLinks = { links: [], notes: new Map(), remaining: MAX_SOLUTION_ENTRIES_TOTAL, onDisk: new Map([...found.projects, ...found.shared].map((file) => [file.toLowerCase(), file])) };
   const listed = new Map<string, { solution: string; group?: string }>();
   for (const solution of found.solutions) {
     // The first solution listing a project wins.
-    for (const { target, group } of solutionProjects(root, solution, listedLookup, failed, budget, warn)) {
+    for (const { target, group } of solutionProjects(root, solution, listedLookup, failed, budget, warn, linkRun)) {
       if (!listed.has(target)) listed.set(target, { solution: shown(path.posix.basename(solution)), group: group === undefined ? undefined : shown(group) });
     }
   }
@@ -549,25 +650,36 @@ function build(root: string): Model {
   warnSharedFolders(readable, warn);
   // One run-wide counter for ProjectReferences and shared project imports (#957).
   const refBudget = { remaining: MAX_REFS_TOTAL };
-  const refs = projectEdges(root, projects, texts, lookup, failed, refBudget, warn);
+  const links = linkRun.links;
+  const refs = projectEdges(root, projects, texts, lookup, failed, refBudget, warn, links);
   const run = createEvalRun({ root, budget, warn, propsFiles: found.buildProps, truncated: found.truncated });
   const facts = new Map<string, DotnetProjectInfo>();
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
-  const shared = readShared(root, found.shared.filter((file) => listed.has(file)), listed, budget, warn);
+  const notes = linkRun.notes;
+  const shared = readShared(root, found.shared.filter((file) => listed.has(file)), listed, budget, warn, (file, buildFile) => {
+    const problems = importProblemsOf(run, file, buildFile);
+    if (problems.length > 0) notes.set(file, { problems, info: [] });
+  });
   // `at`: item index the import's items go before; -1 = the props chain, read before the project body (as the evaluator orders it).
   const importsOf = (project: DotnetProject) => [
     ...texts.get(project.file)!.sharedImports.map(({ written }, index) => ({ importer: project.file, written, at: importAt.get(project.file)![index] })),
     ...sharedImportsOf(run, project.file).map((item) => ({ ...item, at: -1 })),
   ];
-  const sharedImports = sharedEdges({ root, budget, warn, refBudget }, projects, importsOf, shared, itemBudget);
+  const sharedImports = sharedEdges({ root, budget, warn, refBudget, links }, projects, importsOf, shared, itemBudget);
   finishEvalRun(run);
+  links.push(...importLinksOf(run, readable).filter((item) => !item.missing || linkable(item.to)));
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
   const folders = new Set(read.flatMap((file) => ancestorsOf(dirOf(file))));
   // A folder's mtime does not reliably move when a file is created in it (Windows): stamp the props names themselves, "" while absent.
   const candidates = [...folders].flatMap((folder) => PROPS_NAMES.map((name) => (folder === "" ? name : `${folder}/${name}`)));
   const files = [...new Set([...read, ...folders, ...candidates])];
-  return { graph: { projects, refs, shared, sharedRefs: sharedImports.refs, warnings: cleaned(warnings), found: true, hasBuildProps, facts, readProps: readPropsOf(run) }, files };
+  const absent = new Set([...sharedImports.missing, ...[...readPropsOf(run)].filter((file) => propsMissing(run, file))]);
+  const present = new Set(read.filter((file) => !absent.has(file)).map((file) => file.toLowerCase()));
+  return {
+    graph: { projects, refs, shared, sharedRefs: sharedImports.refs, warnings: cleaned(warnings), found: true, hasBuildProps, facts, readProps: readPropsOf(run), links, known: present, linkNotes: notes },
+    files,
+  };
 }
 
 const PROPS_NAMES = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
@@ -760,6 +872,7 @@ function projectEdges(
   failed: ReadonlySet<string>,
   refBudget: { remaining: number },
   warn: (file: string, reason: string) => void,
+  links: ProjectLink[],
 ): DotnetRef[] {
   const refs = new Map<string, DotnetRef>();
   for (const project of projects) {
@@ -771,7 +884,7 @@ function projectEdges(
     }
     refBudget.remaining -= Math.min(includes.length, allowed);
     for (const include of includes.slice(0, allowed)) {
-      const reason = resolveReference(root, project, include, lookup, failed, refs);
+      const reason = resolveReference(root, project, include, lookup, failed, refs, links);
       if (reason === undefined) continue;
       warn(project.file, reason);
       if (reason !== SELF_REFERENCE) project.incomplete = true;
@@ -790,6 +903,7 @@ function resolveReference(
   lookup: Lookup,
   failed: ReadonlySet<string>,
   refs: Map<string, DotnetRef>,
+  links: ProjectLink[],
 ): string | undefined {
   if (UNRESOLVED.test(include) && !ABSOLUTE.test(include)) {
     return `project reference ${printable(include)} has an unresolved MSBuild property or wildcard; no edge drawn. Reference the project by a literal path.`;
@@ -797,8 +911,13 @@ function resolveReference(
   const resolved = resolveInclude(project.folder, include);
   if ("reason" in resolved) return resolved.reason;
   const target = lookup(resolved.rel);
-  if (target === undefined) return missingReason(root, resolved.rel, include, failed);
+  if (target === undefined) {
+    const reason = missingReason(root, resolved.rel, include, failed);
+    if (reason === notFound(include) && linkable(resolved.rel)) links.push({ from: project.file, to: resolved.rel, kind: "reference", missing: true });
+    return reason;
+  }
   if (target === project.file) return SELF_REFERENCE;
+  links.push({ from: project.file, to: target, kind: "reference" });
   const toFolder = path.posix.dirname(target) === "." ? "" : path.posix.dirname(target);
   const key = `${project.folder}\0${toFolder}`;
   if (!refs.has(key)) refs.set(key, { fromFolder: project.folder, toFolder, declaredIn: project.file });
@@ -819,8 +938,10 @@ function missingReason(root: string, rel: string, include: string, failed: Reado
   } catch {
     // Not there: the common case below.
   }
-  return `referenced project ${printable(include)} not found; no edge drawn. Fix the Include path or remove the reference.`;
+  return notFound(include);
 }
+
+const notFound = (include: string) => `referenced project ${printable(include)} not found; no edge drawn. Fix the Include path or remove the reference.`;
 
 /** The solution-listed shared projects whose `.shproj` reads as a `<Project>`; one that cannot be read or is malformed is skipped with its warning. */
 function readShared(
@@ -829,14 +950,17 @@ function readShared(
   listed: ReadonlyMap<string, { solution: string; group?: string }>,
   budget: Budget,
   warn: (file: string, reason: string) => void,
+  importProblems: (file: string, build: BuildFile) => void,
 ): DotnetSharedProject[] {
   return files.flatMap((file) => {
     const read = readProjectText(root, file, "the shared project is skipped", budget);
-    const failure = "text" in read ? scanProject(read.text).failure : undefined;
+    const scan = "text" in read ? scanProject(read.text) : undefined;
+    const failure = scan?.failure;
     if ("reason" in read || failure !== undefined) {
       warn(file, "reason" in read ? read.reason : `malformed .shproj (${failure}); the shared project is skipped. Fix the XML.`);
       return [];
     }
+    if (scan?.build !== undefined) importProblems(file, scan.build);
     return [{ file, name: shown(path.posix.basename(file).replace(/\.shproj$/i, "")), folder: dirOf(file), ...listed.get(file) }];
   });
 }
@@ -849,7 +973,7 @@ const PROJECT_FOLDER = /^\$\(MSBuildProjectDirectory\)[/\\]?/i;
  * (`$(MSBuildThisFileDirectory)` dropped), with running counts of wildcard items and carried Exclude parts:
  * `wildcards[k]` and `excludes[k]` count the first k items, so an importer is charged in O(log n), never per raw entry.
  */
-type Projitems = { problem: string } | { items: CompileItem[]; wildcards: number[]; excludes: number[] };
+type Projitems = { problem: string; missing?: true } | { items: CompileItem[]; wildcards: number[]; excludes: number[] };
 
 const fromThisFolder = (value: string) => value.split(";").map((part) => part.trim().replace(THIS_FILE_FOLDER, "")).join(";");
 
@@ -860,6 +984,8 @@ interface SharedRun {
   warn: (file: string, reason: string) => void;
   /** Run-wide count of ProjectReferences and shared project imports still readable. */
   refBudget: { remaining: number };
+  /** Importer to `.projitems` and `.shproj` to `.projitems` links (#958). */
+  links: ProjectLink[];
 }
 
 interface SharedState extends SharedRun {
@@ -896,7 +1022,7 @@ function sharedEdges(
   importsOf: (project: DotnetProject) => readonly (SharedImport & { at: number })[],
   shared: readonly DotnetSharedProject[],
   itemBudget: ItemBudget,
-): { refs: DotnetRef[]; read: string[] } {
+): { refs: DotnetRef[]; read: string[]; missing: string[] } {
   const state: SharedState = {
     ...run,
     byFolder: sharedByFolder(shared, run.warn),
@@ -923,7 +1049,10 @@ function sharedEdges(
     const found: { at: number; projitems: string }[] = [];
     for (const { importer, written, at } of imports.slice(0, allowed)) {
       const { projitems, target } = sharedTarget(state, importer, project.folder, written);
-      if (projitems !== undefined) found.push({ at, projitems });
+      if (projitems !== undefined) {
+        found.push({ at, projitems });
+        run.links.push({ from: importer, to: projitems, kind: "shared" });
+      }
       // Only an import past MAX_PROJITEMS_FILES gives neither: its items are unread, like a cut ProjectReference.
       else if (target === undefined) project.incomplete = true;
       if (typeof target === "string") once(importer, target);
@@ -936,7 +1065,13 @@ function sharedEdges(
     project.compile.items = interleave(project.compile.items, inserts);
   }
   if (state.unchecked > 0) run.warn(".", `${state.unchecked} shared project imports not read (limit ${MAX_PROJITEMS_FILES} distinct .projitems files); no edge drawn for them.`);
-  return { refs: [...refs.values()], read: [...state.checked.keys()] };
+  // Visual Studio writes the `.shproj` beside its `.projitems` and imports it there.
+  for (const [rel, entry] of state.checked) {
+    const owner = state.byFolder.get(dirOf(rel).toLowerCase());
+    if (owner !== undefined && "items" in entry) run.links.push({ from: owner.file, to: rel, kind: "shared" });
+  }
+  const missing = [...state.checked].filter(([, entry]) => "missing" in entry).map(([rel]) => rel);
+  return { refs: [...refs.values()], read: [...state.checked.keys()], missing };
 }
 
 /** `items` with each insert's items placed before `items[at]`, one pass; `at` is non-decreasing (MSBuild document order). */
@@ -993,7 +1128,7 @@ function sharedItems(
 /** Reads one `.projitems` and resolves its items once; problems go to `checked` as the reason it gives no edge. */
 function checkProjitems(state: SharedState, rel: string): Projitems {
   const read = readProjectText(state.root, rel, "no edge drawn", state.budget);
-  if ("reason" in read) return { problem: read.reason };
+  if ("reason" in read) return read.code === "missing" ? { problem: read.reason, missing: true } : { problem: read.reason };
   const scan = scanProject(read.text);
   if (scan.failure !== undefined) return { problem: `malformed .projitems (${scan.failure}); no edge drawn. Fix the XML.` };
   const raw = scan.compile.map((item) => ({ ...item, value: fromThisFolder(item.value), ...(item.exclude === undefined ? {} : { exclude: fromThisFolder(item.exclude) }) }));

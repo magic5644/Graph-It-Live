@@ -154,9 +154,27 @@ export class SpiderError extends Error {
 /**
  * Type of import/dependency statement. `side-effect` is a bare `import './x'`:
  * it runs the module but binds no symbol. `mod` is a Rust `mod x;` declaration: it places `x`
- * in the module tree (containment), so cycle detection ignores it.
+ * in the module tree (containment), so cycle detection ignores it. `project` and `contains` are .NET project links (#958):
+ * `project` = ProjectReference, Import, shared project import, implicit `Directory.*` file; `contains` = a solution lists a
+ * project, a project compiles a `.cs` (containment). Only opt-in readers return them (see `isProjectLink`).
  */
-export type DependencyType = "import" | "require" | "export" | "dynamic" | "side-effect" | "mod";
+export type DependencyType = "import" | "require" | "export" | "dynamic" | "side-effect" | "mod" | "project" | "contains";
+
+/** A .NET project link (#958): stored apart from code edges, never returned by a default reader. */
+export const isProjectLink = (dep: Pick<Dependency, "type">): boolean => dep.type === "project" || dep.type === "contains";
+
+/** Notes of a project-family file (#958): `problems` the model's warnings, `info` what is shown but not wrong. */
+export interface ProjectNotes {
+  problems: string[];
+  info: string[];
+}
+
+/** Project links of one file (#958); `complete` is false when the reverse index cannot list them. */
+export interface ProjectLinksResult {
+  links: Dependency[];
+  notes: ProjectNotes;
+  complete: boolean;
+}
 
 export interface Dependency {
   path: string;
@@ -379,7 +397,7 @@ export interface ILanguageAnalyzer {
   resolvePaths?(fromFile: string, moduleSpecifier: string): Promise<string[]>;
 
   /** Files whose edges may change because `filePath` was created, changed or deleted, beyond its importers (#886). */
-  affectedBy?(filePath: string): Promise<string[]>;
+  affectedBy?(filePath: string, event?: "create" | "change" | "delete"): Promise<string[]>;
 
   /** Loads persisted workspace declarations before the first scan; false when the payload cannot be used (#886 A1). */
   restoreDeclarations?(data: string): boolean;
