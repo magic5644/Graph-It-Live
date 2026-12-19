@@ -266,22 +266,33 @@ describe('netWork and pairNets', () => {
   });
 });
 
-describe('verdict linear floor (#958)', () => {
-  const W = (n: number) => 5000 + 3000 * n;
-  const nets = (n: number, f: (x: number) => number) => [{ script: 's.js', netN: f(n) - f(1), net2N: f(2 * n) - f(1) }];
-  const cpuOf = (n: number, f: (x: number) => number) => ({ netN: f(n) - f(1), net2N: f(2 * n) - f(1) });
+describe('verdict on successive differences (#958)', () => {
+  // netN = W(N) - W(N/2), net2N = W(2N) - W(N): what runProbe hands to verdict.
+  const nets = (n: number, f: (x: number) => number) => [{ script: 's.js', netN: f(n) - f(n / 2), net2N: f(2 * n) - f(n) }];
+  const cpuOf = (n: number, f: (x: number) => number) => ({ netN: f(n) - f(n / 2), net2N: f(2 * n) - f(n) });
+  const linear = (x: number) => 5000 + 30_000 * x;
 
   it.each([50, 200, 1000])('exact linear work passes at 2.0 for n=%i, in V8 and CPU', (n) => {
-    const r = verdict(nets(n, W), { maxRatio: 2, cpu: cpuOf(n, (x) => 2 * W(x)), n });
-    expect(r).toMatchObject({ status: 'pass', ratio: 2, cpuRatio: 2 });
+    expect(verdict(nets(n, linear), { maxRatio: 2, cpu: cpuOf(n, (x) => 2 * linear(x)) })).toMatchObject({ status: 'pass', ratio: 2, cpuRatio: 2 });
   });
 
-  it.each([50, 200, 1000])('quadratic work fails at 2.0 for n=%i', (n) => {
-    expect(verdict(nets(n, (x) => x * x * 100), { maxRatio: 2, cpu: cpuOf(n, (x) => x), n })).toMatchObject({ status: 'fail', cause: 'v8' });
+  it('a startup cost off the line (a large size-1 run) leaves linear work at exactly 2', () => {
+    const offLine = (x: number) => (x <= 1 ? 9_000_000 : 5000 + 3000 * x);
+    expect(verdict(nets(200, offLine), { maxRatio: 2, cpu: cpuOf(200, () => 0) })).toMatchObject({ status: 'pass', ratio: 2 });
   });
 
-  it('without n the raw ratio is kept', () => {
-    expect(verdict(nets(200, W), { maxRatio: 2, cpu: cpuOf(200, W) }).ratio).toBeGreaterThan(2);
+  it.each([50, 200, 1000])('quadratic work fails at 2.0 for n=%i (ratio 4)', (n) => {
+    expect(verdict(nets(n, (x) => x * x * 100), { maxRatio: 2, cpu: cpuOf(n, (x) => x) })).toMatchObject({ status: 'fail', cause: 'v8', ratio: 4 });
+  });
+
+  it('the verdict uses the reported 2-decimal ratio: 2.004 passes at 2.0, 2.005 fails', () => {
+    const cpu = { netN: 0, net2N: 0 };
+    expect(verdict([{ script: 's.js', netN: 1_000_000, net2N: 2_004_000 }], { maxRatio: 2, cpu })).toMatchObject({ status: 'pass', ratio: 2 });
+    expect(verdict([{ script: 's.js', netN: 1_000_000, net2N: 2_005_000 }], { maxRatio: 2, cpu })).toMatchObject({ status: 'fail', ratio: 2.01 });
+  });
+
+  it('n log n work fails at 2.0', () => {
+    expect(verdict(nets(1000, (x) => 1000 * x * Math.log2(x)), { maxRatio: 2, cpu: cpuOf(1000, () => 0) }).status).toBe('fail');
   });
 });
 
@@ -554,10 +565,11 @@ describe('runProbe', () => {
     const seen: Array<{ file: string; files: Array<[string, string]> }> = [];
     const report = await runProbe(options({ measure: async (req: { text: string; file: string; files: Array<[string, string]> }) => {
       seen.push({ file: req.file, files: req.files });
-      return linear(req);
+      // Work linear in the file count (the joined text grows faster: its ids gain digits).
+      return { counts: { 'a.js': req.files.length * 10_000 }, cpuMs: 0 };
     } }));
     expect(report.ok).toBe(true);
-    expect(seen.map(({ files }) => files.length)).toEqual([2, 200, 400]);
+    expect(seen.map(({ files }) => files.length)).toEqual([100, 200, 400]);
     expect(seen[1].file).toBe('u0.go');
     expect(seen[1].files[3]).toEqual(['p1.go', 'peer1']);
   });
@@ -584,10 +596,8 @@ describe('runProbe', () => {
     const cpu = [0, 600, 2400];
     const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
     expect(report.ok).toBe(false);
-    expect(report.shapes[0]).toMatchObject({ status: 'fail', cause: 'cpu', cpuNetN: 600, cpuNet2N: 2400 });
-    // raw 2400/600 = 4, divided by the linear floor (2n-1)/(n-1) and doubled
-    const { n } = report.shapes[0];
-    expect(report.shapes[0].cpuRatio).toBeCloseTo((4 * 2 * (n - 1)) / (2 * n - 1), 2);
+    // base N/2 = 0, N = 600, 2N = 2400: netN 600, net2N 1800, ratio 3
+    expect(report.shapes[0]).toMatchObject({ status: 'fail', cause: 'cpu', cpuNetN: 600, cpuNet2N: 1800, cpuRatio: 3 });
   });
 
   it('runs the base, N and 2N measures of each shape in sequence, one at a time', async () => {
@@ -604,7 +614,7 @@ describe('runProbe', () => {
         return linear(req);
       },
     }));
-    expect(sizes).toEqual([3, 300, 600, 3, 300, 600]);
+    expect(sizes).toEqual([150, 300, 600, 150, 300, 600]);
     expect(overlap).toBe(false);
   });
 
@@ -865,10 +875,11 @@ describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(
   const shapes = ['csharp', 'go', 'java', 'python', 'rust', 'typescript'].flatMap((language) =>
     (JSON.parse(readFileSync(path.join(REPO, 'scripts', 'complexity', `${language}.json`), 'utf8')) as { shapes: { name: string }[] }).shapes.map(({ name }) => [language, name]));
 
-  it.each(shapes)('%s/%s passes on V8 counts at the default n with netN of the best script >= 1_000_000', async (language, shape) => {
+  // netN = W(N) - W(N/2) since #958: half of the former W(N) - W(1), so 500_000 asks the same work of each template as 1_000_000 did.
+  it.each(shapes)('%s/%s passes on V8 counts at the default n with netN of the best script >= 500_000', async (language, shape) => {
     const { report, bestNet } = await probeLanguage(language, { shape });
     expect(report.shapes).toHaveLength(1);
     expect(v8Status(report.shapes[0]), JSON.stringify(report.shapes[0])).toBe('pass');
-    expect(bestNet(0), `${language}/${shape} best netN`).toBeGreaterThanOrEqual(1_000_000);
+    expect(bestNet(0), `${language}/${shape} best netN`).toBeGreaterThanOrEqual(500_000);
   }, 150_000);
 });
