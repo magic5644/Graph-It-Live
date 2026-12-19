@@ -2503,6 +2503,32 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect(color).toMatchObject({ name: "Color", exhaustiveConsumers: ["src/paint.ts"], consumers: { unverified: ["src/paint.ts"] }, score: 10 });
   });
 
+  // #958: `Dependency.type` gained "project" | "contains"; files that only build or pass a Dependency must not act.
+  it.each([
+    ["a switch on the member", 'export function f(d: Dep): number {\n  switch (d.kind) { case "a": return 1; case "b": return 2; }\n}', true],
+    ["a switch on the member with single-quoted cases", "export function f(d: Dep): number {\n  switch (d.kind) { case 'a': return 1; default: return 0; }\n}", true],
+    ["a switch on another object's member of that name", 'export function f(d: Dep, m: { kind: "init" }) {\n  switch (m.kind) { case "init": return d; }\n}', false],
+    ["a Record keyed by the member", 'export const n: Record<Dep["kind"], number> = { a: 1, b: 2 };', true],
+    ["satisfies a Record keyed by the member", "export const n = { a: 1, b: 2 } satisfies Record<Dep['kind'], number>;", true],
+    ["a mapped type over the member", 'export type M = { [K in Dep["kind"]]: number };', true],
+    ["a value built for the type", 'export const d: Dep = { kind: "a" };', false],
+    ["a value passed on", "export function f(d: Dep): Dep[] { return [d]; }", false],
+    ["a Record keyed by the type itself", "export const n: Record<Dep, number> = new Map() as never;", false],
+    ["a switch on another member", "export function f(d: Dep, o: { other: string }) { switch (o.other) { default: return d; } }", false],
+    ["a switch on the member in a file not naming the type", 'import { g } from "./other";\nexport function f() { switch (g().kind) { default: return 1; } }', false],
+  ])("flags %s as exhaustive for a member whose literals widen: %s", async (_case, consumer, exhaustive) => {
+    const workspace = await workspaceWith(
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n', "src/use.ts": consumer.startsWith("import") ? consumer : `import type { Dep } from "./dep";\n${consumer}\n` },
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:n"] });
+    const [dep] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    expect(dep.breakingChanges).toEqual([expect.objectContaining({ type: "member-added", symbolName: "Dep.kind", severity: "warning" })]);
+    expect(dep.exhaustiveConsumers).toEqual(exhaustive ? ["src/use.ts"] : []);
+    // No consumer must act on a compatible change: only an untouched exhaustive one weighs.
+    expect(dep.scoreFactors).toMatchObject({ breakingChanges: 5, unverifiedConsumers: exhaustive ? 5 : 0 });
+  });
+
   it.each([
     ["TypeScript", "src/api.ts", "export function f(a: number): number { return a; }\n", "export function f(a: number, b?: number): number { return a; }\n", "src/use.ts"],
     ["Python", "pkg/api.py", "def f(a):\n    return a\n", "def f(a, b=None):\n    return a\n", "pkg/use.py"],

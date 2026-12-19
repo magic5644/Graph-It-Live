@@ -505,13 +505,22 @@ describe('SignatureAnalyzer', () => {
       const after = 'export const TABS = ["units", "flow", "sequence"] as const;\ntype Tab = (typeof TABS)[number];\nexport type View = Extract<Tab, "flow" | "sequence">;\nexport interface Scope { tab: Exclude<Tab, View>; }\n';
       const breaking = (from: string, to: string) => analyzer.analyzeBreakingChanges('/x.ts', from, to).flatMap(result => result.breakingChanges).map(change => change.type);
       expect(breaking(before, after)).toEqual([]);
-      // The literals differ: a change, both ways, even under one spelling (Tab gained "sequence").
+      // The literals differ: a change, both ways, even under one spelling (Tab gained "sequence"). Gaining a literal
+      // keeps every value built for the member valid, so it is the union widening of #546 (#958: `Dependency.type`):
+      // a warning that only exhaustive readers must act on, not a retype every consumer must act on.
       const widened = after.replace('Exclude<Tab, View>', 'Exclude<Tab, "flow">');
-      expect(breaking(before, widened)).toEqual(['member-type-changed']);
-      // (and View leaves the exports)
-      expect(breaking(widened, before)).toContain('member-type-changed');
+      expect(breaking(before, widened)).toEqual(['member-added']);
       const [same] = analyzer.analyzeBreakingChanges('/x.ts', before, widened).flatMap(result => result.breakingChanges);
-      expect(same.description).toBe(`Type of member 'tab' changed from 'Exclude<Tab, "flow"> ("units")' to 'Exclude<Tab, "flow"> ("sequence" | "units")'`);
+      expect(same).toMatchObject({ symbolName: 'Scope.tab', severity: 'warning', oldValue: '"units"', newValue: '"sequence" | "units"' });
+      expect(same.description).toBe(`Member 'Scope.tab' gained member(s) "sequence": consumers that handle every member (exhaustive switch, Record, mapped type) must handle them too`);
+      // Losing a literal breaks every value built with it: a retype (and View leaves the exports).
+      expect(breaking(widened, before)).toContain('member-type-changed');
+      const narrowed = analyzer.analyzeBreakingChanges('/x.ts', widened, before).flatMap(result => result.breakingChanges).find(change => change.type === 'member-type-changed');
+      expect(narrowed?.description).toBe(`Type of member 'tab' changed from 'Exclude<Tab, "flow"> ("sequence" | "units")' to 'Exclude<Tab, "flow"> ("units")'`);
+      // A swap (one literal gone, one added) is no widening.
+      const swap = (values: string) => `export interface Scope { tab: ${values}; }\n`;
+      expect(breaking(swap('"a" | "b"'), swap('"a" | "c"'))).toEqual(['member-type-changed']);
+      expect(breaking(swap('"a"'), swap('"a" | "b" | undefined'))).toEqual(['member-added']);
       // An imported type resolves to nothing in the analyzer's project: compared by its text, never assumed equal.
       const imported = (name: string) => `import type { ${name} } from "./tabs";\nexport interface Scope { tab: ${name}; }\n`;
       expect(breaking(imported('A'), imported('B'))).toEqual(['member-type-changed']);
