@@ -671,7 +671,8 @@ function build(root: string): Model {
   ];
   const sharedImports = sharedEdges({ root, budget, warn, refBudget, links }, projects, importsOf, shared, itemBudget);
   finishEvalRun(run);
-  links.push(...importLinksOf(run, readable).filter((item) => !item.missing || linkable(item.to)));
+  // A loop, not a spread: the link count can exceed the engine's argument limit.
+  for (const item of importLinksOf(run, readable)) if (!item.missing || linkable(item.to)) links.push(item);
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
   const folders = new Set(read.flatMap((file) => ancestorsOf(dirOf(file))));

@@ -454,12 +454,22 @@ const IMPLICIT_NAMES = ["Directory.Build.props", "Directory.Packages.props", "Di
  */
 export function importLinksOf(run: EvalRun, projects: readonly string[]): ProjectLink[] {
   const links: ProjectLink[] = [];
+  // One link per (importer, target): per-project keys repeat the same file once per project (#958, nathan: 191k links at 500 projects).
+  const byPair = new Map<string, ProjectLink>();
   for (const [key, resolved] of run.imports) {
     // A per-project key is `project\0file`: the importer is the file.
     const from = key.slice(key.indexOf("\0") + 1);
     for (const target of resolved.targets) {
       const link = importLink(run, from, target);
-      if (link !== null) links.push(link);
+      if (link === null) continue;
+      const pair = `${from}\0${link.to}`;
+      const seen = byPair.get(pair);
+      if (seen === undefined) {
+        byPair.set(pair, link);
+        links.push(link);
+      } else if (!link.conditional) {
+        delete seen.conditional; // unconditional in any scope wins
+      }
     }
   }
   for (const file of projects) {

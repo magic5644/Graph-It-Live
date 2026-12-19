@@ -1001,8 +1001,9 @@ export class ReviewGateAnalyzer {
     const consumers = markStale(await this.getConsumerStanding(impact, changedFiles), staleImporters);
     const consumersMustAct = this.requiresConsumerUpdate(errorBreakingChanges);
     const added = comparison.breakingChanges.find((change) => change.type === "member-added");
+    const widened = added && memberOf(added, comparison.symbolName);
     const exhaustiveConsumers = added
-      ? await this.findExhaustiveConsumers(impact, comparison.graphType?.split(".").at(-1) ?? comparison.symbolName, ref, memberOf(added, comparison.symbolName))
+      ? await this.findExhaustiveConsumers(impact, comparison.graphType?.split(".").at(-1) ?? comparison.symbolName, ref, widened)
       : undefined;
     const scoreFactors = this.getScoreFactors({
       breakingChangeCount: errorBreakingChanges.length, impact, consumers, consumersMustAct, cycles, unusedExport,
@@ -1019,7 +1020,7 @@ export class ReviewGateAnalyzer {
       testCandidates: allTestCandidates, scoreFactors,
       evidence: this.getEvidence({
         breakingChanges: comparison.breakingChanges, impact, consumers, consumersMustAct, cycles, unusedExport,
-        testCandidates: allTestCandidates, hasTestCoverage, exhaustiveConsumers: exhaustiveConsumers ?? [],
+        testCandidates: allTestCandidates, hasTestCoverage, exhaustiveConsumers: exhaustiveConsumers ?? [], widened,
         lookup: { symbolName: comparison.symbolName, relativePath, dependents: Boolean(this.dependents) },
       }),
     };
@@ -1108,13 +1109,15 @@ export class ReviewGateAnalyzer {
   /**
    * Consumers and tests that may handle every member of `symbolName`, so a member added breaks
    * them: `Record<T, …>` (also under `satisfies`), a mapped type `[K in T]`, or a `switch` in a
-   * file naming T. Textual, on code with comments and strings masked: a hint to re-check, not a proof.
+   * file naming T. For a widened member (`T.m`), every file reading m outside the forms proven safe
+   * (`readsMember`), or keying a Record or mapped type by `T["m"]`: unverified, not must-act (#958).
+   * Textual, on code with comments and strings masked: a hint to re-check, not a proof.
    * A file that cannot be read is not flagged: the consumer list already asks to re-check it.
    */
   private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
     const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
     // The values one enum gains all ask for the same consumers: one scan per type and consumer set.
-    const key = `${symbolName}\0${member?.name ?? ""}\0${files.join("\0")}`;
+    const key = `${symbolName}\0${member ?? ""}\0${files.join("\0")}`;
     let found = ref.moves.exhaustive.get(key);
     if (!found) {
       found = this.scanExhaustiveConsumers(files, symbolName, ref, member);
@@ -1126,19 +1129,16 @@ export class ReviewGateAnalyzer {
   private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
     // `t.Lang` too: a namespace import names the type through its namespace.
     const type = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
-    // A member's values are its indexed access (`T["kind"]`, strings masked to blanks); a bare `Record<T, …>` keys the type itself.
-    const name = member === undefined ? String.raw`${type}\b` : String.raw`${type}\s*\[\s*["'\x60][^\]]*\]`;
+    // A member's values are its indexed access (`T["kind"]`, strings masked to blanks; bounded: no `]` must not rescan the file); a bare `Record<T, …>` keys the type itself.
+    const name = member === undefined ? String.raw`${type}\b` : String.raw`${type}\s*\[\s*["'\x60][^\]\n]{0,256}\]`;
     const total = new RegExp(String.raw`\bRecord\s*<\s*${name}|\bin\s+${name}(?:\s*\]|\s+as\b)`);
     const named = new RegExp(String.raw`(?:^|[^\w$])${escapeRegExp(symbolName)}(?:$|[^\w$])`);
-    const switched = member === undefined ? /\bswitch\s*[({]/ : new RegExp(String.raw`\bswitch\s*\([^()]*\.\s*${escapeRegExp(member.name)}\s*\)`);
-    // `switch (msg.type)` over a message is no switch over `Dependency.type`: its cases must name a value the member had.
-    const cases = member && new RegExp(String.raw`\bcase\s+(?:${member.values.map(caseLabel).join("|")})\s*:`);
     const flags = await mapWithConcurrency(files, 8, async (file) => {
       const code = await this.consumerCode(file, ref);
       if (code === null) return false;
       if (total.test(code)) return true;
-      if (!switched.test(code) || !named.test(code)) return false;
-      return !cases || cases.test((await this.readConsumerContent(file, ref)) ?? "");
+      if (member === undefined) return /\bswitch\s*[({]/.test(code) && named.test(code);
+      return readsMember(code, member) || readsMemberByKey((await this.readConsumerContent(file, ref)) ?? "", member);
     });
     return files.filter((_file, index) => flags[index]);
   }
@@ -1316,6 +1316,8 @@ export class ReviewGateAnalyzer {
     testCandidates: string[];
     hasTestCoverage: boolean;
     exhaustiveConsumers: string[];
+    /** The member whose literals widened, when the change names one: its exhaustive consumers are the files reading it. */
+    widened?: string;
     /** What the test lookup searched, named when it found nothing. */
     lookup: { symbolName: string; relativePath: string; dependents: boolean };
   }): ReviewEvidence[] {
@@ -1323,7 +1325,7 @@ export class ReviewGateAnalyzer {
     if (input.impact.count > 0) evidence.push({ kind: "impact", detail: `${input.impact.count} known dependent symbol(s).` });
     evidence.push(
       ...referenceEvidence(input.impact.references ?? []),
-      ...consumerEvidence(input.consumers, input.consumersMustAct, input.breakingChanges, input.exhaustiveConsumers, Boolean(input.impact.references?.length)),
+      ...consumerEvidence(input.consumers, input.consumersMustAct, input.breakingChanges, input.exhaustiveConsumers, Boolean(input.impact.references?.length), input.widened),
     );
     if (input.cycles) evidence.push({ kind: "cycle", detail: "Changed symbol participates in a detected symbol dependency cycle, or its file in an import cycle this diff adds." });
     if (input.unusedExport) evidence.push({ kind: "unused-export", detail: "Changed exported symbol is currently reported as unused." });
@@ -1923,7 +1925,7 @@ function isPytestFile(filePath: string): boolean {
 }
 
 /** Where the consumers of a changed contract stand, and which of them may handle every member of a widened union or enum. */
-function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean, changes: BreakingChange[], exhaustive: string[], hasReferences: boolean): ReviewEvidence[] {
+function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean, changes: BreakingChange[], exhaustive: string[], hasReferences: boolean, member?: string): ReviewEvidence[] {
   const { updated, covered, unverified } = consumers;
   const evidence: ReviewEvidence[] = [];
   const total = updated.length + covered.length + unverified.length;
@@ -1938,7 +1940,9 @@ function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean
   if (exhaustive.length > 0) {
     evidence.push({
       kind: "consumers",
-      detail: `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`,
+      detail: member === undefined
+        ? `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`
+        : `${exhaustive.length} file(s) read '${member}' (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}.`,
     });
   }
   return evidence;
@@ -2201,22 +2205,36 @@ function directCallersOnly(impact: SymbolImpact, changes: BreakingChange[]): Sym
   };
 }
 
-/** A member whose literal set gained values: its name and the values it had (`oldValue`, as `literalSet` writes them). */
-interface WidenedMember {
-  name: string;
-  values: string[];
-}
+/** A member whose literal set gained values (`Dependency.type`): its name. */
+type WidenedMember = string;
 
 /** The member a `member-added` change names under its type (`Dependency.type` under `Dependency`), or undefined for the type itself. */
 function memberOf(change: BreakingChange, symbolName: string): WidenedMember | undefined {
-  if (!change.symbolName.startsWith(`${symbolName}.`)) return undefined;
-  return { name: change.symbolName.slice(symbolName.length + 1), values: (change.oldValue ?? "").split(" | ") };
+  return change.symbolName.startsWith(`${symbolName}.`) ? change.symbolName.slice(symbolName.length + 1) : undefined;
 }
 
-/** A `case` label pattern for one literal: a string under any quote, anything else as written. */
-function caseLabel(literal: string): string {
-  const quoted = /^"(.*)"$/s.exec(literal);
-  return quoted ? String.raw`["'\x60]${escapeRegExp(quoted[1])}["'\x60]` : String.raw`${escapeRegExp(literal)}\b`;
+/**
+ * Whether masked code may read member `name` of a value (#958): a narrower assignment or parameter, an if-chain or switch, a
+ * destructuring, a helper's return all start from a read, and a text scan cannot tell which ones still compile. Only the
+ * forms proven to leave the widened type unread do not count: a key written (`name: v`, also an annotation `name?: T`), a
+ * member assigned (`d.name = v`), and the `type` keyword of a declaration or import. Linear: one pass, a bounded look around each hit.
+ */
+function readsMember(code: string, name: string): boolean {
+  for (const hit of code.matchAll(new RegExp(String.raw`(?<![\w$])${escapeRegExp(name)}(?![\w$])`, "g"))) {
+    const before = code.slice(Math.max(0, hit.index - 16), hit.index);
+    const after = code.slice(hit.index + name.length, hit.index + name.length + 16);
+    const accessed = /\.\s*$/.test(before);
+    if (accessed ? /^\s*=(?!=)/.test(after) : /^\s*\??\s*:/.test(after)) continue;
+    // `type Alias =`, `import type {`, `{ type Name }`: a keyword, never a value.
+    if (!accessed && (/^\s+[\w${]/.test(after) || /\b(?:import|export)\s+$/.test(before))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** `d["name"]`, read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check. */
+function readsMemberByKey(content: string, name: string): boolean {
+  return new RegExp(String.raw`\[\s*(["'\x60])${escapeRegExp(name)}\1\s*\]`).test(content);
 }
 
 function isMemberLevelChange(type: BreakingChange["type"]): boolean {

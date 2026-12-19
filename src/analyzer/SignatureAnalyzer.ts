@@ -1801,11 +1801,34 @@ function addedUnionMembers(oldType: TypeAliasInfo, newType: TypeAliasInfo): stri
 
 /** Literals `now` adds to the sorted set `old` (both as `literalSet` writes them); undefined unless it only adds. */
 function addedLiterals(old: string, now: string): string[] | undefined {
-  const before = new Set(old.split(' | '));
-  const after = now.split(' | ');
-  if (![...before].every((literal) => after.includes(literal))) return undefined;
+  const before = new Set(splitLiterals(old));
+  const after = splitLiterals(now);
+  const kept = new Set(after);
+  if (![...before].every((literal) => kept.has(literal))) return undefined;
   const added = after.filter((literal) => !before.has(literal));
   return added.length > 0 ? added : undefined;
+}
+
+/** The members of a `literalSet` text: ` | ` inside a quoted literal (`"a | b"`) is part of it, an escaped quote does not close it. */
+export function splitLiterals(text: string): string[] {
+  const parts: string[] = [];
+  let quote = '';
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quote !== '') {
+      if (char === '\\') index++;
+      else if (char === quote) quote = '';
+    } else if (char === '"' || char === "'" || char === '`') {
+      quote = char;
+    } else if (text.startsWith(' | ', index)) {
+      parts.push(text.slice(start, index));
+      start = index + 3;
+      index += 2;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
 }
 
 /** A union or enum that gained members: compatible for its producers, breaking for consumers that handle every member. */

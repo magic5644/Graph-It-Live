@@ -209,6 +209,24 @@ describe("reference / import / shared / implicit", () => {
   });
 });
 
+describe("import link volume", () => {
+  // nathan #958: per-project import keys (a `$(MSBuildProjectName)` import) repeat each link once per project; 500 projects spread 191k links and threw RangeError.
+  it("600 projects x a per-project props chain of 19 files: one link per pair, the model survives", () => {
+    const libs = Array.from({ length: 19 }, (_, index) => `lib/L${index}.props`);
+    const imports = (from: string) => `<Project>\n${libs.map((lib) => `  <Import Project="${path.posix.relative(path.posix.dirname(from), lib)}" />\n`).join("")}  <Import Project="$(MSBuildProjectName).props" Condition="Exists('$(MSBuildProjectName).props')" />\n</Project>\n`;
+    write("Directory.Build.props", imports("Directory.Build.props"));
+    for (const lib of libs) write(lib, imports(lib));
+    for (let index = 0; index < 600; index++) write(`p${index}/P${index}.csproj`, csproj());
+    const graph = readDotnetGraph(root);
+    expect(graph.projects).toHaveLength(600);
+    const found = graph.links.filter((link) => !link.implicit && !link.missing);
+    expect(found.filter((link) => link.from === "lib/L0.props").map((link) => link.to)).toEqual(libs);
+    expect(found).toHaveLength(20 * 19);
+    // The per-project target differs per project: one missing link per (file, project), never per (file, project, scope).
+    expect(graph.links.filter((link) => link.from === "lib/L0.props" && link.missing)).toHaveLength(600);
+  }, 120_000);
+});
+
 describe("notes", () => {
   it("adds run-wide warnings to every file and the 500 cut line", () => {
     for (let index = 0; index < 600; index++) write(`p${index}/P.csproj`, csproj(ref("../nowhere/X.csproj")));
