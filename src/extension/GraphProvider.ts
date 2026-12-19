@@ -713,7 +713,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private warnReferenceNotes(result: ReferencingFilesResult): void {
     const notes = result.notes ?? [];
     this._lastReferencing = { target: result.nodeId, files: [...result.data.nodes], notes: [...notes] };
-    if (notes.length > 0) void vscode.window.showWarningMessage(`Graph-It-Live: ${notes[0]}${notes.length > 1 ? ` (+${notes.length - 1} more)` : ""}`);
+    const more = notes.length > 1 ? ` (+${notes.length - 1} more)` : "";
+    if (notes.length > 0) void vscode.window.showWarningMessage(`Graph-It-Live: ${notes[0]}${more}`);
   }
 
   /**
@@ -1374,7 +1375,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     // Project links are not imports: the owning project of a `.cs` or the solution of a project is counted apart.
     const count = result.data.nodes.length - (projectLinkCount ?? 0);
     const importers = count === 1 ? "1 file imports" : `${count} files import`;
-    const owners = projectLinkCount ? ` (${projectLinkCount} solution, project or import ${projectLinkCount === 1 ? "link" : "links"} drawn)` : "";
+    const linkWord = projectLinkCount === 1 ? "link" : "links";
+    const owners = projectLinkCount ? ` (${projectLinkCount} solution, project or import ${linkWord} drawn)` : "";
     vscode.window.showInformationMessage(`Graph-It-Live: ${count === 0 ? "no file imports" : importers} ${label}${owners}.`);
   }
 
