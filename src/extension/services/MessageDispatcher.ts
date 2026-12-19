@@ -1,6 +1,6 @@
 import type { ArchitectureWebviewCommand } from "../../shared/architecture-types";
 import type { CallGraphWebviewCommand } from "../../shared/callgraph-types";
-import { SUPPORTED_SOURCE_FILE_REGEX } from "../../shared/constants";
+import { VIEWABLE_SOURCE_FILE_REGEX } from "../../shared/constants";
 import type {
     SetExpandAllMessage,
     SwitchModeMessage,
@@ -236,7 +236,7 @@ export class MessageDispatcher {
         : undefined;
       const targetFilePath = candidate || fallbackLastFile;
 
-      if (targetFilePath && SUPPORTED_SOURCE_FILE_REGEX.test(targetFilePath)) {
+      if (targetFilePath && VIEWABLE_SOURCE_FILE_REGEX.test(targetFilePath)) {
         await this.deps.sendGraphUpdate(targetFilePath, false);
         return;
       }

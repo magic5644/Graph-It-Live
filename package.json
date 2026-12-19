@@ -366,7 +366,7 @@
       "editor/title": [
         {
           "command": "graph-it-live.showGraph",
-          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|gql|graphql|py|pyi|rs|cs|csproj|go|java)$/",
+          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|gql|graphql|py|pyi|rs|cs|csproj|go|java|sln|slnx|props|targets|projitems|shproj)$/",
           "group": "navigation"
         }
       ],

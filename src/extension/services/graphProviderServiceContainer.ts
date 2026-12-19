@@ -173,6 +173,7 @@ export function createGraphProviderServiceContainer(
         },
         container.get(graphProviderServiceTokens.unusedAnalysisCache),
         readCommunityMode,
+        (message) => void vscode.window.showWarningMessage(message),
       );
     });
 

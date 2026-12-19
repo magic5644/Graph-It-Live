@@ -1,0 +1,121 @@
+import * as assert from 'node:assert';
+import * as vscode from 'vscode';
+import { getContextKey, openGraphFor, settleFileEvents, waitUntil } from './_helpers';
+
+type Edge = { source: string; target: string; relationType?: string };
+type FileGraphEdges = { edges: Edge[]; problems: string[]; referencing?: { target: string; files: string[]; notes: string[] } };
+
+/** #958: a solution or a project file is a node of the file graph; its links are edges, a `.cs` finds its owning project. */
+const UNIT = 'zz-pl-e2e';
+const GUID = (n: number) => `{0000000${n}-0000-0000-0000-000000000000}`;
+const sln = [
+  'Microsoft Visual Studio Solution File, Format Version 12.00',
+  `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\\App\\App.csproj", "${GUID(1)}"`,
+  'EndProject',
+  `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Lib", "src\\Lib\\Lib.csproj", "${GUID(2)}"`,
+  'EndProject',
+  '',
+].join('\n');
+const project = (body: string) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n${body}</Project>\n`;
+const FILES: Record<string, string> = {
+  'App.sln': sln,
+  'Directory.Build.props': '<Project />\n',
+  'common.props': '<Project />\n',
+  'src/App/App.csproj': project('  <ItemGroup><ProjectReference Include="..\\Lib\\Lib.csproj" /></ItemGroup>\n  <Import Project="..\\..\\common.props" />\n'),
+  'src/App/Program.cs': 'namespace Zz.App;\n\npublic class Program\n{\n    private Zz.Lib.Util util = new();\n}\n',
+  'src/Lib/Lib.csproj': project(''),
+  'src/Lib/Util.cs': 'namespace Zz.Lib;\n\npublic class Util\n{\n}\n',
+  'src/Broken/Broken.csproj': project('  <ItemGroup><ProjectReference Include="..\\Gone\\Gone.csproj" /></ItemGroup>\n'),
+};
+
+suite('Project files in the file graph (#958)', function () {
+  this.timeout(240_000);
+  const folder = () => vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, UNIT);
+  const uri = (relative: string) => vscode.Uri.joinPath(folder(), ...relative.split('/'));
+  const slash = (file: string) => file.replaceAll('\\', '/');
+  const state = async (): Promise<FileGraphEdges> => (await getContextKey<FileGraphEdges>('graph-it-live.fileGraphEdges')) ?? { edges: [], problems: [] };
+  /** The edges of `source` as `relative path -> relationType`, relative to the fixture folder. */
+  const edgesFrom = (graph: FileGraphEdges, source: string) => graph.edges
+    .filter((edge) => slash(edge.source).endsWith(`/${UNIT}/${source}`))
+    .map((edge) => `${slash(edge.target).split(`/${UNIT}/`)[1]}:${edge.relationType ?? 'dependency'}`)
+    .sort();
+  const relative = (file: string) => slash(file).split(`/${UNIT}/`)[1];
+  const openedGraph = async (file: string, ready: (graph: FileGraphEdges) => boolean, what: string): Promise<FileGraphEdges> => {
+    await openGraphFor(UNIT, ...file.split('/'));
+    await waitUntil(async () => ready(await state()), what, 60_000);
+    return state();
+  };
+  const findReferences = async (file: string): Promise<{ files: string[]; notes: string[] }> => {
+    await openGraphFor(UNIT, ...file.split('/'));
+    await vscode.commands.executeCommand('graph-it-live.showReverseDependencies');
+    await waitUntil(async () => slash((await state()).referencing?.target ?? '').endsWith(`/${UNIT}/${file}`), `Find References of ${file}`, 60_000);
+    const { files, notes } = (await state()).referencing!;
+    return { files: files.map(relative).sort(), notes };
+  };
+
+  suiteSetup(async () => {
+    await vscode.commands.executeCommand('graph-it-live.graphView.focus');
+    await settleFileEvents(Object.keys(FILES).map(uri), async () => {
+      for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
+    });
+  });
+
+  suiteTeardown(async () => {
+    await settleFileEvents([folder()], () => vscode.workspace.fs.delete(folder(), { recursive: true, useTrash: false }));
+  });
+
+  test('opening the .sln draws the projects it lists as containment edges', async () => {
+    const graph = await openedGraph('App.sln', (g) => edgesFrom(g, 'App.sln').length > 0, 'the solution edges');
+    assert.deepStrictEqual(edgesFrom(graph, 'App.sln'), ['src/App/App.csproj:containment', 'src/Lib/Lib.csproj:containment']);
+    assert.deepStrictEqual(graph.problems, []);
+  });
+
+  test('opening a .csproj draws its reference, its import, the implicit props and its compiled files', async () => {
+    const graph = await openedGraph('src/App/App.csproj', (g) => edgesFrom(g, 'src/App/App.csproj').length > 0, 'the project edges');
+    assert.deepStrictEqual(edgesFrom(graph, 'src/App/App.csproj'), [
+      'Directory.Build.props:dependency',
+      'common.props:dependency',
+      'src/App/Program.cs:containment',
+      'src/Lib/Lib.csproj:dependency',
+    ]);
+  });
+
+  test('Find References: a .cs keeps its importers and adds its owning project; a project lists its solution and projects', async () => {
+    const cs = await findReferences('src/Lib/Util.cs');
+    assert.ok(cs.files.includes('src/Lib/Lib.csproj'), JSON.stringify(cs));
+    assert.ok(cs.files.includes('src/App/Program.cs'), `The code importer is unchanged: ${JSON.stringify(cs)}`);
+    assert.deepStrictEqual(cs.notes, []);
+    const csproj = await findReferences('src/Lib/Lib.csproj');
+    assert.deepStrictEqual(csproj.files, ['App.sln', 'src/App/App.csproj']);
+  });
+
+  test('a missing reference is a problem of the project, never an empty success', async () => {
+    const graph = await openedGraph('src/Broken/Broken.csproj', (g) => g.problems.length > 0, 'the project problems');
+    assert.ok(graph.problems.some((problem) => problem.includes('Gone')), JSON.stringify(graph.problems));
+  });
+
+  test('a .cs added to a project joins its compiled files, and leaves them when deleted', async () => {
+    const extra = uri('src/Lib/Extra.cs');
+    await settleFileEvents([extra], () => vscode.workspace.fs.writeFile(extra, Buffer.from('namespace Zz.Lib;\n\npublic class Extra\n{\n}\n')));
+    const added = await openedGraph('src/Lib/Lib.csproj', (g) => edgesFrom(g, 'src/Lib/Lib.csproj').includes('src/Lib/Extra.cs:containment'), 'Extra.cs among the compiled files');
+    assert.ok(edgesFrom(added, 'src/Lib/Lib.csproj').includes('src/Lib/Util.cs:containment'));
+    await settleFileEvents([extra], () => vscode.workspace.fs.delete(extra, { useTrash: false }));
+    await openedGraph('src/Lib/Lib.csproj', (g) => !edgesFrom(g, 'src/Lib/Lib.csproj').includes('src/Lib/Extra.cs:containment'), 'Extra.cs to leave the compiled files');
+  });
+
+  test('with background indexing off, Find References of a project says the links are not listed', async () => {
+    const config = vscode.workspace.getConfiguration('graph-it-live');
+    const previous = config.inspect<boolean>('enableBackgroundIndexing')?.globalValue;
+    try {
+      await config.update('enableBackgroundIndexing', false, vscode.ConfigurationTarget.Global);
+      let notes: string[] = [];
+      await waitUntil(async () => {
+        notes = (await findReferences('src/Lib/Lib.csproj')).notes;
+        return notes.length > 0;
+      }, 'the index-off note', 90_000);
+      assert.ok(notes.some((note) => note.includes('project links not listed')), JSON.stringify(notes));
+    } finally {
+      await config.update('enableBackgroundIndexing', previous, vscode.ConfigurationTarget.Global);
+    }
+  });
+});

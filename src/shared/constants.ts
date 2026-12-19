@@ -87,7 +87,7 @@ export const IGNORED_DIRECTORIES = [
 
 
 // `html`: an external Vue `<template src>`, acted on only when the index knows a `.vue` reading it.
-export const WATCH_GLOB = "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,gql,graphql,py,pyi,rs,toml,cs,csproj,go,java,html}";
+export const WATCH_GLOB = "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,gql,graphql,py,pyi,rs,toml,cs,csproj,sln,slnx,props,targets,projitems,shproj,go,java,html}";
 /** graphit.architecture.json and its baseline (architectureRules.ts); the view reads them at the root only, so a nested match changes nothing. */
 export const ARCHITECTURE_RULES_GLOB = "**/graphit.architecture{,.baseline}.json";
 /**

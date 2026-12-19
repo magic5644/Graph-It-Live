@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { Spider } from "../../analyzer/Spider";
-import { SUPPORTED_SOURCE_FILE_REGEX } from "../../shared/constants";
+import { VIEWABLE_SOURCE_FILE_REGEX } from "../../shared/constants";
 import type { VsCodeLogger } from "../extensionLogger";
 import type { EditorNavigationService } from "./EditorNavigationService";
 import type { EventType } from "./FileChangeScheduler";
@@ -75,7 +75,7 @@ export class ExtensionEventHub {
       return;
     }
 
-    if (!SUPPORTED_SOURCE_FILE_REGEX.test(filePath)) {
+    if (!VIEWABLE_SOURCE_FILE_REGEX.test(filePath)) {
       // An external Vue template: its owning `.vue` files re-read it.
       await Promise.all(this.spider.getExternalTemplateOwners(filePath).map((owner) => this.processFileSaved(owner)));
       return;
@@ -159,7 +159,7 @@ export class ExtensionEventHub {
 
     const newFilePath = editor.document.fileName;
 
-    if (!SUPPORTED_SOURCE_FILE_REGEX.test(newFilePath)) {
+    if (!VIEWABLE_SOURCE_FILE_REGEX.test(newFilePath)) {
       return;
     }
 
@@ -193,7 +193,7 @@ export class ExtensionEventHub {
       return;
     }
 
-    if (!SUPPORTED_SOURCE_FILE_REGEX.test(filePath)) {
+    if (!VIEWABLE_SOURCE_FILE_REGEX.test(filePath)) {
       return;
     }
 

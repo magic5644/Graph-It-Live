@@ -48,7 +48,8 @@ import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/Symbo
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
-import { readBounded } from '@/mcp/shared/helpers';
+import { projectNotesField, readBounded } from '@/mcp/shared/helpers';
+import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN } from '@/shared/constants';
 import {
   csharpCallFlow,
   csharpImpact,
@@ -480,14 +481,22 @@ export class LmToolsService {
           const targetPath = this.resolveWorkspacePath(options.input.targetPath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const references = await spider.findReferencingFilesThroughBarrels(targetPath);
             const relative = (p: string) => (rootDir ? toRelativePath(p, rootDir) : p);
+            // Same rule as the MCP tool (#958): a project-family target lists its project links; a `.cs` stays code-only and adds its owners.
+            const projectTarget = isProjectFamilyFile(targetPath);
+            const projectLinks = projectTarget || /\.cs$/i.test(targetPath) ? spider.findProjectLinksTo(targetPath) : undefined;
+            const references = projectTarget ? (projectLinks?.links ?? []) : await spider.findReferencingFilesThroughBarrels(targetPath);
+            const owners = !projectTarget && projectLinks ? projectLinks.links.map((link) => relative(link.path)) : [];
+            const none = projectTarget && references.length === 0 && projectLinks?.notes.problems.length === 0 ? [`no solution, project or import names ${relative(targetPath)}`] : [];
+            const cut = owners.length > MAX_PROJECT_LINKS_SHOWN ? [`${owners.length - MAX_PROJECT_LINKS_SHOWN} owning projects not listed (limit ${MAX_PROJECT_LINKS_SHOWN})`] : [];
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
                   targetPath,
                   referencingFileCount: references.length,
-                  referencingFiles: references.map((ref) => ({
+                  ...(owners.length > 0 ? { owningProjects: owners.slice(0, MAX_PROJECT_LINKS_SHOWN) } : {}),
+                  ...projectNotesField(projectLinks?.notes.problems, none, cut),
+                  referencingFiles: references.map((ref: Dependency & { via?: string }) => ({
                     path: ref.path,
                     relativePath: relative(ref.path),
                     type: ref.type,
@@ -524,12 +533,16 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const dependencies = await spider.analyze(filePath);
+            // A project-family file answers with its project links and the model's notes, as the MCP tool does (#958).
+            const projectFile = isProjectFamilyFile(filePath);
+            const linked = projectFile ? await spider.getProjectLinks(filePath) : undefined;
+            const dependencies = linked ? linked.links : await spider.analyze(filePath);
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
                   filePath,
                   dependencyCount: dependencies.length,
+                  ...projectNotesField(linked?.notes.problems, linked?.notes.info),
                   dependencies: dependencies.map((dep) => ({
                     module: dep.module,
                     path: dep.path,

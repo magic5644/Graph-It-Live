@@ -1449,6 +1449,57 @@ describe('LmToolsService', () => {
     });
   });
 
+  describe('project links (#958)', () => {
+    const NOT_LISTED = 'project links not listed: the reverse index is off (setting graph-it-live.enableBackgroundIndexing) or not built; run graph-it scan';
+    const SLN = '/workspace/App.sln';
+    const CSPROJ = '/workspace/src/Lib/Lib.csproj';
+    const CS = '/workspace/src/Lib/Util.cs';
+    const link = (path: string, type: string) => ({ module: path, path, type, line: 1 });
+    const found = (links: ReturnType<typeof link>[], problems: string[] = []) => ({ links, notes: { problems, info: [] }, complete: problems.length === 0 });
+
+    it('analyze_dependencies of a solution lists its project links and notes, as the MCP tool does', async () => {
+      const getProjectLinks = vi.fn().mockResolvedValue({ links: [link(CSPROJ, 'contains')], notes: { problems: ['1 listed project unreadable: Bad.csproj'], info: ['1 .fsproj entry not listed'] }, complete: true });
+      const analyze = vi.fn();
+      new LmToolsService({ provider: createProvider({ spider: { getProjectLinks, analyze } }), logger }).registerAll();
+
+      const result = await invokeTool('graph-it-live_analyze_dependencies', { filePath: SLN });
+
+      expect(getProjectLinks).toHaveBeenCalledWith(SLN);
+      expect(analyze).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ dependencyCount: 1, notes: ['1 listed project unreadable: Bad.csproj', '1 .fsproj entry not listed'] });
+      expect((result as { dependencies: { type: string }[] }).dependencies[0].type).toBe('contains');
+    });
+
+    it('find_referencing_files of a project lists its project links, never an empty success', async () => {
+      const findProjectLinksTo = vi.fn().mockReturnValueOnce(found([link(SLN, 'contains')])).mockReturnValueOnce(found([])).mockReturnValueOnce(found([], [NOT_LISTED]));
+      const barrels = vi.fn();
+      new LmToolsService({ provider: createProvider({ spider: { findProjectLinksTo, findReferencingFilesThroughBarrels: barrels } }), logger }).registerAll();
+
+      expect(await invokeTool('graph-it-live_find_referencing_files', { targetPath: CSPROJ })).toMatchObject({ referencingFileCount: 1, referencingFiles: [{ type: 'contains' }] });
+      expect(await invokeTool('graph-it-live_find_referencing_files', { targetPath: CSPROJ })).toMatchObject({ referencingFileCount: 0, notes: ['no solution, project or import names src/Lib/Lib.csproj'] });
+      expect(await invokeTool('graph-it-live_find_referencing_files', { targetPath: CSPROJ })).toMatchObject({ notes: [NOT_LISTED] });
+      expect(barrels).not.toHaveBeenCalled();
+    });
+
+    it('find_referencing_files of a .cs keeps code-only counts and adds owningProjects', async () => {
+      const findReferencingFilesThroughBarrels = vi.fn().mockResolvedValue([]);
+      const findProjectLinksTo = vi.fn().mockReturnValue(found([link(CSPROJ, 'contains')]));
+      new LmToolsService({ provider: createProvider({ spider: { findProjectLinksTo, findReferencingFilesThroughBarrels } }), logger }).registerAll();
+
+      const result = await invokeTool('graph-it-live_find_referencing_files', { targetPath: CS });
+
+      expect(result).toMatchObject({ referencingFileCount: 0, referencingFiles: [], owningProjects: ['src/Lib/Lib.csproj'] });
+      expect(result).not.toHaveProperty('notes');
+    });
+
+    it('find_referencing_files of a TypeScript file reads no project link', async () => {
+      const findProjectLinksTo = vi.fn();
+      new LmToolsService({ provider: createProvider({ spider: { findProjectLinksTo, findReferencingFilesThroughBarrels: vi.fn().mockResolvedValue([]) } }), logger }).registerAll();
+      await invokeTool('graph-it-live_find_referencing_files', { targetPath: A });
+      expect(findProjectLinksTo).not.toHaveBeenCalled();
+    });
+  });
+
   describe('analyze_dependencies and parse_imports', () => {
     const deps = [
       { module: './b', path: B, type: 'import', line: 1, typeOnly: true },

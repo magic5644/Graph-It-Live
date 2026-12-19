@@ -5,6 +5,7 @@ import {
   INDEXED_FILE_EXTENSIONS,
   isProjectFamilyFile,
   LANGUAGE_COLORS,
+  WATCH_GLOB,
   SUPPORTED_FILE_EXTENSIONS,
   SUPPORTED_SOURCE_FILE_REGEX,
   VIEWABLE_SOURCE_EXTENSIONS,
@@ -29,6 +30,10 @@ describe("project family (#958)", () => {
     expect(VIEWABLE_SOURCE_EXTENSIONS).toEqual(expect.arrayContaining(["cs", "csproj", ...six.map((ext) => ext.slice(1))]));
     for (const ext of [...six, ".csproj", ".ts"]) expect(VIEWABLE_SOURCE_FILE_REGEX.test(`dir/a${ext}`)).toBe(true);
     expect(VIEWABLE_SOURCE_FILE_REGEX.test("a.fsproj")).toBe(false);
+  });
+
+  it("watches the six", () => {
+    for (const ext of six) expect(WATCH_GLOB).toContain(`${ext.slice(1)},`);
   });
 
   it("colours the six as C#", () => {
