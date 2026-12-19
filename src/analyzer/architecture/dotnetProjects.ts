@@ -915,12 +915,17 @@ function sharedEdges(
   for (const project of projects) {
     const imports = importsOf(project);
     const allowed = Math.min(MAX_REFS_PER_PROJECT, run.refBudget.remaining);
-    if (imports.length > allowed) run.warn(project.file, `${imports.length - allowed} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project, ${MAX_REFS_TOTAL} project references and shared project imports in all).`);
+    if (imports.length > allowed) {
+      run.warn(project.file, `${imports.length - allowed} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project, ${MAX_REFS_TOTAL} project references and shared project imports in all).`);
+      project.incomplete = true;
+    }
     run.refBudget.remaining -= Math.min(imports.length, allowed);
     const found: { at: number; projitems: string }[] = [];
     for (const { importer, written, at } of imports.slice(0, allowed)) {
       const { projitems, target } = sharedTarget(state, importer, project.folder, written);
       if (projitems !== undefined) found.push({ at, projitems });
+      // Only an import past MAX_PROJITEMS_FILES gives neither: its items are unread, like a cut ProjectReference.
+      else if (target === undefined) project.incomplete = true;
       if (typeof target === "string") once(importer, target);
       else if (target !== undefined && target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
         refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
