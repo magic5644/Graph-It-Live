@@ -9,7 +9,8 @@ import { PythonParser } from "./languages/PythonParser";
 import { PythonSymbolAnalyzer } from "./languages/PythonSymbolAnalyzer";
 import { RustParser } from "./languages/RustParser";
 import { RustSymbolAnalyzer } from "./languages/RustSymbolAnalyzer";
-import { ILanguageAnalyzer, ISymbolAnalyzer } from "./types";
+import { isProjectFamilyFile } from "../shared/constants";
+import { ILanguageAnalyzer, ISymbolAnalyzer, type ProjectNotes } from "./types";
 import { Language } from "./language";
 import { extractFilePath } from "./utils/PathExtractor";
 
@@ -49,9 +50,15 @@ export class LanguageService {
   }
 
   /** Files whose dependency edges may change with this file's declarations; [] for an analyzer without `affectedBy`. */
-  async affectedBy(filePath: string): Promise<string[]> {
+  async affectedBy(filePath: string, event?: "create" | "change" | "delete"): Promise<string[]> {
     if (!LanguageService.isSupported(filePath)) return [];
-    return (await this.getAnalyzer(filePath).affectedBy?.(filePath)) ?? [];
+    return (await this.getAnalyzer(filePath).affectedBy?.(filePath, event)) ?? [];
+  }
+
+  /** Notes of a .NET project-family file (#958); empty for any other file. */
+  async projectNotes(filePath: string): Promise<ProjectNotes> {
+    if (!isProjectFamilyFile(extractFilePath(filePath))) return { problems: [], info: [] };
+    return (await this.csharpParser()?.projectNotes(filePath)) ?? { problems: [], info: [] };
   }
 
   /** Gives the persisted declarations to the analyzer that owns them (C# only); false when unused or unusable (#886 A1). */
@@ -158,6 +165,13 @@ export class LanguageService {
 
       case ".cs":
       case ".csproj":
+      // .NET project-family files (#958): project links only, never symbols or call graphs.
+      case ".sln":
+      case ".slnx":
+      case ".props":
+      case ".targets":
+      case ".projitems":
+      case ".shproj":
         return Language.CSharp;
 
       case ".go":

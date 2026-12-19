@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ignore, { type Ignore } from 'ignore';
-import { SUPPORTED_FILE_EXTENSIONS, IGNORED_DIRECTORIES } from '../shared/constants';
+import { SUPPORTED_FILE_EXTENSIONS, IGNORED_DIRECTORIES, INDEXED_FILE_EXTENSIONS } from '../shared/constants';
 
 const ALWAYS_SKIPPED_DIRECTORIES = new Set(IGNORED_DIRECTORIES.filter(dir => dir !== 'node_modules'));
 
@@ -18,6 +18,11 @@ export type IgnoreMatcher = (relativePath: string, isDirectory: boolean) => bool
 
 export function isSupportedSourceFile(fileName: string): boolean {
   return SUPPORTED_FILE_EXTENSIONS.some(ext => fileName.endsWith(ext));
+}
+
+/** What the index holds (#958): code plus the .NET project-family files. Code consumers keep `isSupportedSourceFile`. */
+export function isIndexedFile(fileName: string): boolean {
+  return INDEXED_FILE_EXTENSIONS.some(ext => fileName.endsWith(ext));
 }
 
 export function shouldSkipDirectory(entryName: string, excludeNodeModules: boolean): boolean {

@@ -4,10 +4,15 @@ import { resolveFileImports } from '../utils/resolveFileImports';
 import { Cache } from '../Cache';
 import { ReverseIndex } from '../ReverseIndex';
 import { ReverseIndexManager } from '../ReverseIndexManager';
-import { Dependency, SpiderError, SpiderErrorCode, normalizePath } from '../types';
+import { Dependency, SpiderError, SpiderErrorCode, isProjectLink, normalizePath } from '../types';
 import { getLogger } from '../../shared/logger';
 
 const log = getLogger('SpiderDependencyAnalyzer');
+
+/** The code edges of a list: the same array when it holds no project link (#958 D4). */
+export function codeOnly(dependencies: Dependency[]): Dependency[] {
+  return dependencies.some(isProjectLink) ? dependencies.filter((dep) => !isProjectLink(dep)) : dependencies;
+}
 
 /**
  * Single responsibility: read/parse/resolve a file into resolved dependencies,
@@ -21,7 +26,16 @@ export class SpiderDependencyAnalyzer {
     private readonly reverseIndexManager: ReverseIndexManager
   ) {}
 
-  async analyze(filePath: string): Promise<Dependency[]> {
+  /**
+   * Resolved dependencies of a file. The cache holds everything; only `projectLinks: true` returns the .NET project
+   * links (#958): this is the one reader of the cache, so every default caller stays code-only.
+   */
+  async analyze(filePath: string, options?: { projectLinks?: boolean }): Promise<Dependency[]> {
+    const all = await this.analyzeAll(filePath);
+    return options?.projectLinks ? all : codeOnly(all);
+  }
+
+  private async analyzeAll(filePath: string): Promise<Dependency[]> {
     const key = normalizePath(filePath);
 
     const cached = this.dependencyCache.get(key);

@@ -1,0 +1,20 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Libs", "Libs", "{10000000-0000-0000-0000-000000000001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Core", "src\Core\Core.csproj", "{00000000-0000-0000-0000-000000000001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\App\App.csproj", "{00000000-0000-0000-0000-000000000002}"
+EndProject
+Project("{D954291E-2A0B-460D-934E-DC6B0785DB48}") = "Common", "src\Common\Common.shproj", "{00000000-0000-0000-0000-000000000003}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Broken", "src\Broken\Broken.csproj", "{00000000-0000-0000-0000-000000000004}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Missing", "tests\Missing\Missing.csproj", "{00000000-0000-0000-0000-000000000005}"
+EndProject
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "Tools", "tools\Tools.fsproj", "{00000000-0000-0000-0000-000000000006}"
+EndProject
+Global
+	GlobalSection(NestedProjects) = preSolution
+		{00000000-0000-0000-0000-000000000001} = {10000000-0000-0000-0000-000000000001}
+	EndGlobalSection
+EndGlobal

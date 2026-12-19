@@ -130,6 +130,15 @@ export class ReverseIndexManager {
     return this.reverseIndex ? this.reverseIndex.getCallerCount(targetPath) : 0;
   }
 
+  /** Project links naming the target (#958); empty when the reverse index is off. */
+  getProjectLinksTo(targetPath: string): Dependency[] {
+    return this.reverseIndex?.getProjectLinksTo(targetPath) ?? [];
+  }
+
+  getProjectLinkCount(targetPath: string): number {
+    return this.reverseIndex?.getProjectLinkCount(targetPath) ?? 0;
+  }
+
   getSerialized(): string | null {
     return this.reverseIndex ? JSON.stringify(this.reverseIndex.serialize()) : null;
   }

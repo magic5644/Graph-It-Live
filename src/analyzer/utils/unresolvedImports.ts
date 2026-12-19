@@ -66,6 +66,8 @@ const NON_CODE_EXTENSIONS = new Set([
   ".json", ".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico",
   ".md", ".mdx", ".txt", ".html", ".htm", ".yml", ".yaml", ".toml", ".xml", ".csv", ".graphql", ".gql", ".wasm",
   ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".webm", ".wav", ".pdf",
+  // .NET project-family targets (#958): a missing project or import is listed, it never lowers dead-code confidence.
+  ".csproj", ".sln", ".slnx", ".props", ".targets", ".projitems", ".shproj",
 ]);
 
 /**

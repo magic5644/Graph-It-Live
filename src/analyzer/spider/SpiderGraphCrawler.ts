@@ -1,5 +1,6 @@
 import type { Dependency, SpiderConfig } from '../types';
-import { normalizePath } from '../types';
+import { isProjectLink, normalizePath } from '../types';
+import { MAX_PROJECT_CRAWL_NODES } from '../../shared/constants';
 import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { SpiderDependencyAnalyzer } from './SpiderDependencyAnalyzer';
 import { getLogger } from '../../shared/logger';
@@ -9,8 +10,37 @@ const log = getLogger('SpiderGraphCrawler');
 
 /** A file edge; a Rust `mod x;` one is marked containment, so cycle detection skips it (#595). */
 export function fileEdge(source: string, target: string, { type, typeOnly }: Pick<Dependency, 'type' | 'typeOnly'>): GraphEdge {
-  if (type === 'mod') return { source, target, relationType: 'containment' };
+  // A solution or project listing its files (#958) is containment too: a project referencing back is no cycle.
+  if (type === 'mod' || type === 'contains') return { source, target, relationType: 'containment' };
   return typeOnly ? { source, target, typeOnly } : { source, target };
+}
+
+/**
+ * The project links one crawl follows (#958): nodes they add are charged to MAX_PROJECT_CRAWL_NODES, past it they are
+ * left out and the crawl says so; a `contains` target is drawn, never expanded (a project can list thousands of files).
+ */
+class ProjectLinkGate {
+  private added = 0;
+  private stopped = false;
+
+  /** Whether the dependency may be drawn; `isNew` = it adds a node. */
+  admit(dep: Dependency, isNew: boolean): boolean {
+    if (!isProjectLink(dep) || !isNew) return true;
+    if (this.added >= MAX_PROJECT_CRAWL_NODES) {
+      this.stopped = true;
+      return false;
+    }
+    this.added += 1;
+    return true;
+  }
+
+  static expands(dep: Dependency): boolean {
+    return dep.type !== 'contains';
+  }
+
+  notes(): string[] | undefined {
+    return this.stopped ? [`crawl stopped at ${MAX_PROJECT_CRAWL_NODES} files reached through project links (limit); open one project for the rest`] : undefined;
+  }
 }
 
 /**
@@ -24,8 +54,9 @@ export class SpiderGraphCrawler {
 
   async crawl(
     startPath: string,
-    options?: { maxDepth?: number; signal?: AbortSignal },
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string> }> {
+    options?: { maxDepth?: number; signal?: AbortSignal; projectLinks?: boolean },
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+    const gate = new ProjectLinkGate();
     const nodes = new Set<string>();
     const edges: GraphEdge[] = [];
     const edgeIds = new Set<string>();
@@ -59,12 +90,13 @@ export class SpiderGraphCrawler {
       nodes.add(normalizedFile);
 
       try {
-        const dependencies = await this.dependencyAnalyzer.analyze(filePath);
+        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks });
         throwIfAborted();
         log.debug(`Found ${dependencies.length} dependencies for ${filePath}`);
 
         for (const dep of dependencies) {
           throwIfAborted();
+          if (!gate.admit(dep, !nodes.has(dep.path))) continue;
           nodes.add(dep.path);
           const edgeId = `${normalizedFile}->${dep.path}`;
           if (!edgeIds.has(edgeId)) {
@@ -79,7 +111,7 @@ export class SpiderGraphCrawler {
 
           if (isInIgnoredDirectory(dep.path)) {
             log.debug(`Skipping ${dep.path}: in ignored directory`);
-          } else {
+          } else if (ProjectLinkGate.expands(dep)) {
             // eslint-disable-next-line no-await-in-loop -- depth-first crawl: the shared visited set and maxDepth make the reached nodes and edge order depend on this sequential order
             await crawlRecursive(dep.path, depth + 1);
           }
@@ -95,10 +127,12 @@ export class SpiderGraphCrawler {
 
     log.debug(`Crawl completed: ${nodes.size} nodes, ${edges.length} edges`);
 
+    const notes = gate.notes();
     return {
       nodes: Array.from(nodes),
       edges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
+      ...(notes ? { notes } : {}),
     };
   }
 
@@ -111,8 +145,10 @@ export class SpiderGraphCrawler {
       batchSize?: number;
       signal?: AbortSignal;
       totalHint?: number;
+      projectLinks?: boolean;
     }
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string> }> {
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+    const gate = new ProjectLinkGate();
     const newNodes = new Set<string>();
     const newEdges: GraphEdge[] = [];
     const visited = new Set<string>();
@@ -205,12 +241,13 @@ export class SpiderGraphCrawler {
       processNewNode(normalizedFile);
 
       try {
-        const dependencies = await this.dependencyAnalyzer.analyze(filePath);
+        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks });
 
         for (const dep of dependencies) {
+          if (!gate.admit(dep, !visited.has(dep.path) && !normalizedExisting.has(dep.path) && !newNodes.has(dep.path))) continue;
           processDependency(dep, normalizedFile);
 
-          if (!isInIgnoredDirectory(dep.path)) {
+          if (!isInIgnoredDirectory(dep.path) && ProjectLinkGate.expands(dep)) {
             // eslint-disable-next-line no-await-in-loop -- depth-first crawl: the shared visited set, depth limit and onBatch flushes depend on this sequential order
             await crawlRecursive(dep.path, depth + 1);
           }
@@ -227,10 +264,12 @@ export class SpiderGraphCrawler {
     await crawlRecursive(startNode, 0);
     await flushBatch();
 
+    const notes = gate.notes();
     return {
       nodes: Array.from(newNodes),
       edges: newEdges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
+      ...(notes ? { notes } : {}),
     };
   }
 }

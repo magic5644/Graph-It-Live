@@ -56,8 +56,6 @@ export const MAX_SOLUTION_ENTRIES = 1000;
 export const MAX_SOLUTION_ENTRIES_TOTAL = 20_000;
 /** Compiled `.cs` links recorded run-wide, charged while recording. */
 export const MAX_COMPILE_LINKS_TOTAL = 200_000;
-/** Project-link entries accepted from a restored reverse index. */
-export const MAX_PROJECT_LINK_ENTRIES = 500_000;
 
 export interface DotnetProject {
   /** Workspace-relative `.csproj`. */
