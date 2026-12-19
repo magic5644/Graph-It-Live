@@ -21,6 +21,9 @@ export interface GraphViewServiceConfig {
   unusedAnalysisMaxEdges: number;
 }
 
+/** Path characters that mean nothing to a POSIX shell, cmd.exe or PowerShell inside double quotes. */
+const SHELL_SAFE_PATH = /^[\w./@+ -]+$/;
+
 export class GraphViewService {
   constructor(
     private readonly spider: Spider,
@@ -125,12 +128,14 @@ export class GraphViewService {
     this.warnProjectProblems(this.projectProblemsMessage(filePath, problems));
   }
 
-  /** Count, first problem and the command that lists them all; the path is quoted for a shell, and left out when showing it would change it. */
+  /**
+   * Count, first problem and the command that lists them all. The path is inlined in double quotes only when it holds
+   * characters no shell reads (POSIX shells, cmd.exe, PowerShell alike); any other path is left out, as one whose display would change.
+   */
   private projectProblemsMessage(filePath: string, problems: readonly string[]): string {
     const relative = path.relative(this.spider.workspaceRoot, filePath).replaceAll('\\', '/');
     const command = 'graph-it tool analyze_dependencies --filePath';
-    const quoted = "'" + relative.replaceAll("'", String.raw`'\''`) + "'";
-    const run = shown(relative) === relative ? `${command} ${quoted}` : `${command} <path>\n${shown(path.basename(filePath))}`;
+    const run = SHELL_SAFE_PATH.test(relative) ? `${command} "${relative}"` : `${command} <path>\n${shown(path.basename(filePath))}`;
     const count = problems.length === 1 ? '1 problem' : `${problems.length} problems`;
     return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0]}. All of them: ${run}`;
   }

@@ -35,7 +35,7 @@ describe('GraphViewService project links (#958)', () => {
     await service.buildGraphData(SLN);
     await service.buildGraphData(SLN);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toBe(`Graph-It-Live: 1 problem in the project links of src/App.sln: ${PROBLEM}. All of them: graph-it tool analyze_dependencies --filePath 'src/App.sln'`);
+    expect(warn.mock.calls[0][0]).toBe(`Graph-It-Live: 1 problem in the project links of src/App.sln: ${PROBLEM}. All of them: graph-it tool analyze_dependencies --filePath "src/App.sln"`);
     expect(service.lastProjectProblems).toEqual([PROBLEM]);
   });
 
@@ -50,12 +50,22 @@ describe('GraphViewService project links (#958)', () => {
     expect(warn.mock.calls[1][0]).toContain('2 problems');
   });
 
-  it('escapes a single quote in the path for a shell', async () => {
+  it('inlines a path of shell-neutral characters in double quotes, spaces included', async () => {
     const warn = vi.fn();
-    const spider = createSpider([PROBLEM]);
-    await make(spider, warn).buildGraphData("/ws/it's.sln");
-    expect(warn.mock.calls[0][0]).toContain(String.raw`--filePath 'it'\''s.sln'`);
+    await make(createSpider([PROBLEM]), warn).buildGraphData('/ws/My App/My-App.sln');
+    expect(warn.mock.calls[0][0]).toContain('--filePath "My App/My-App.sln"');
   });
+
+  it.each(["it's.sln", 'a&calc.sln', 'a|b.sln', '%PATH%.sln', '$(x).sln', 'a`b.sln', 'a"b.sln', 'a^b.sln', 'a!b.sln'])(
+    'leaves out a path that any shell (POSIX, cmd.exe, PowerShell) would read: %s',
+    async (name) => {
+      const warn = vi.fn();
+      await make(createSpider([PROBLEM]), warn).buildGraphData(`/ws/${name}`);
+      const message: string = warn.mock.calls[0][0];
+      expect(message).toContain('--filePath <path>\n');
+      expect(message).not.toMatch(/--filePath ["']/);
+    },
+  );
 
   it('leaves the path out of the command when showing it would change it', async () => {
     const warn = vi.fn();
