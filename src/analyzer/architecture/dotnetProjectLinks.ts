@@ -91,7 +91,8 @@ export function createFileLinks(graph: DotnetGraph): FileLinks {
     const extra = graph.linkNotes?.get(names.get(lower) ?? file);
     // `cleaned` keys warnings by `shown(file)`.
     const problems = [...(own.get(shown(file)) ?? []), ...runWide, ...(extra?.problems ?? [])];
-    if (incomplete.has(lower)) problems.push("project links incomplete (run limit); see graph-it summary");
+    // Only when the 500-warning cut dropped the project's own reason: a missing reference already says why.
+    if (incomplete.has(lower) && !own.has(shown(file))) problems.push("project links incomplete (run limit); see graph-it summary");
     const info = linksOf(file).flatMap(linkInfo);
     if (UNIMPORTED.test(file) && !incoming.has(lower)) info.push("imported by no project or solution");
     if (PROJITEMS.test(file)) info.push("its files are listed under each importing project");
