@@ -1138,6 +1138,8 @@ export class ReviewGateAnalyzer {
       if (code === null) return false;
       if (total.test(code)) return true;
       if (member === undefined) return /\bswitch\s*[({]/.test(code) && named.test(code);
+      // Only a file naming T: a consumer that receives T by inference reads `.m` of anything, and is not counted (stated in the evidence).
+      if (!named.test(code)) return false;
       return readsMember(code, member) || readsMemberByKey((await this.readConsumerContent(file, ref)) ?? "", member);
     });
     return files.filter((_file, index) => flags[index]);
@@ -1942,7 +1944,7 @@ function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean
       kind: "consumers",
       detail: member === undefined
         ? `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`
-        : `${exhaustive.length} file(s) read '${member}' (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}.`,
+        : `${exhaustive.length} file(s) read '${member}' (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it is not checked.`,
     });
   }
   return evidence;

@@ -2530,7 +2530,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     ["a Record keyed by the type itself", "export const n: Record<Dep, number> = new Map() as never;", false],
     ["a switch on another member", "export function f(d: Dep, o: { other: string }) { switch (o.other) { default: return d; } }", false],
     ["the member name only in a comment or a string", 'export function f(d: Dep) { /* d.kind */ return ["kind", d]; }', false],
-    ["a member read in a file not naming the type", 'import { g } from "./other";\nexport function f() { switch (g().kind) { default: return 1; } }', true],
+    ["a member read in a file that receives the type by inference without naming it", 'import { g } from "./other";\nexport function f() { switch (g().kind) { default: return 1; } }', false],
   ])("flags %s as exhaustive for a member whose literals widen: %s", async (_case, consumer, exhaustive) => {
     const workspace = await workspaceWith(
       { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n', "src/use.ts": consumer.startsWith("import") ? consumer : `import type { Dep } from "./dep";\n${consumer}\n` },
@@ -2558,7 +2558,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect((await widenType(keywords)).exhaustiveConsumers).toEqual([]);
     const read = await widenType(`${keywords}\nexport const t = d.type;`);
     expect(read.exhaustiveConsumers).toEqual(["src/use.ts"]);
-    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts.");
+    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it is not checked.");
   });
 
   // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).
