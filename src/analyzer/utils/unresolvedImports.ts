@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
+import { isProjectFamilyFile } from "../../shared/constants";
 import { getRelativePath, normalizePath } from "../../shared/path";
 import { ReportReads } from "./ReportReads";
 import { findProjectRoot } from "./workspaceBoundary";
@@ -10,6 +11,9 @@ const EXAMPLES = 5;
 /** What to do about imports resolving to no file, the same words on every surface (#774). */
 export const UNRESOLVED_IMPORTS_NEXT =
   "Run the build or codegen that emits the missing files, or add the importing files to .graphitignore.";
+
+/** What to do about a solution or project file naming a file that does not exist (#958): no build emits it. */
+export const MISSING_PROJECT_LINK_NEXT = "Fix the Include path in the project file or remove the reference.";
 
 /** What to do about imports whose letter case differs from the file's. */
 export const CASE_MISMATCH_NEXT = "Write each import with the file's letter case: it breaks on case-sensitive file systems (Linux).";
@@ -267,7 +271,8 @@ export function reportUnresolvedImports(imports: readonly UnresolvedImport[], ro
   const excluded = imports.filter((item) => item.excluded);
   const cases = imports.filter((item) => item.caseOf);
   const next = [
-    missing.length > 0 ? UNRESOLVED_IMPORTS_NEXT : "",
+    missing.some((item) => !isProjectFamilyFile(item.importer)) ? UNRESOLVED_IMPORTS_NEXT : "",
+    missing.some((item) => isProjectFamilyFile(item.importer)) ? MISSING_PROJECT_LINK_NEXT : "",
     excluded.length > 0 ? EXCLUDED_IMPORTS_NEXT : "",
     cases.length > 0 ? CASE_MISMATCH_NEXT : "",
     ambiguous.length > 0 ? AMBIGUOUS_TYPES_NEXT : "",

@@ -9,6 +9,7 @@
  * Architecture rule: this file IS in the extension layer and MAY import vscode.
  */
 
+import { existsSync } from 'node:fs';
 import { IndexCache } from '@/analyzer/cache/IndexCache';
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
@@ -535,6 +536,7 @@ export class LmToolsService {
           try {
             // A project-family file answers with its project links and the model's notes, as the MCP tool does (#958).
             const projectFile = isProjectFamilyFile(filePath);
+            if (projectFile && !existsSync(filePath)) throw new Error(`File not found: ${rootDir ? toRelativePath(filePath, rootDir) : filePath}`);
             const linked = projectFile ? await spider.getProjectLinks(filePath) : undefined;
             const dependencies = linked ? linked.links : await spider.analyze(filePath);
             return new vscode.LanguageModelToolResult([
