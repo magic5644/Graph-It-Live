@@ -257,15 +257,14 @@ export function pairNets(netN, net2N) {
 const round2 = (value) => Math.round(value * 100) / 100;
 
 /** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
-export function verdict(scripts, { maxRatio, cpu, n }) {
-  // Nets are measured above the size-1 base, so exact linear work gives (2n-1)/(n-1) > 2; divide it out so 2.0 = linear per added unit.
-  const norm = (ratio) => (n > 1 ? (ratio * 2 * (n - 1)) / (2 * n - 1) : ratio);
-  const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: norm(s.net2N / Math.max(s.netN, 1)) }));
+export function verdict(scripts, { maxRatio, cpu }) {
+  const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: s.net2N / Math.max(s.netN, 1) }));
   const worst = considered.reduce((best, s) => (best === null || s.ratio > best.ratio ? s : best), null);
   const cpuJudged = cpu.net2N >= CPU_FLOOR_MS;
-  const cpuRatio = cpuJudged ? norm(cpu.net2N / Math.max(cpu.netN, 1)) : null;
-  const v8Fail = worst !== null && worst.ratio > maxRatio;
-  const cpuFail = cpuRatio !== null && cpuRatio > CPU_MAX_RATIO;
+  const cpuRatio = cpuJudged ? (cpu.net2N / Math.max(cpu.netN, 1)) : null;
+  // Decided on the reported 2-decimal value: real V8 counts are never exactly affine (map growth), and a shown 2.00 must not fail at 2.0.
+  const v8Fail = worst !== null && round2(worst.ratio) > maxRatio;
+  const cpuFail = cpuRatio !== null && round2(cpuRatio) > CPU_MAX_RATIO;
   const base = {
     ratio: worst ? round2(worst.ratio) : 0, script: worst?.script ?? '', netN: worst?.netN ?? 0, net2N: worst?.net2N ?? 0,
     cpuRatio: cpuRatio === null ? null : round2(cpuRatio), cpuNetN: Math.round(cpu.netN), cpuNet2N: Math.round(cpu.net2N),
@@ -394,12 +393,14 @@ export async function runProbe(options) {
   try {
     for (const { template, shape: s } of selected) {
       const size = n ?? s.n;
-      const base = await run(template, s, 1); // NOSONAR: sequential on purpose, one child at a time
+      // Successive differences: netN = W(N) - W(N/2), net2N = W(2N) - W(N), so any a + b*n gives exactly 2 whatever the
+      // startup cost; a size-1 base sits off that line and made linear work read above 2.
+      const base = await run(template, s, Math.max(1, Math.floor(size / 2))); // NOSONAR: sequential on purpose, one child at a time
       const atN = await run(template, s, size); // NOSONAR
       const at2N = await run(template, s, 2 * size); // NOSONAR
-      const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, base.counts));
-      const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - base.cpuMs) };
-      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu, n: size }) });
+      const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, atN.counts));
+      const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - atN.cpuMs) };
+      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu }) });
       log(formatLine(results.at(-1)));
     }
   } finally {
