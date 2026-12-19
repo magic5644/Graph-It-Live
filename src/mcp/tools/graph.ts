@@ -17,10 +17,13 @@ import {
     pageOwners,
     fitToTokenBudget,
     getRelativePath,
+    projectNotesField,
     updateNodeCounts,
 } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
+import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN } from "../../shared/constants";
 import type { Spider } from "../../analyzer/Spider";
+import type { Dependency } from "../../analyzer/types";
 import { workerState } from "../shared/state";
 import type {
     CrawlDependencyGraphParams,
@@ -28,6 +31,7 @@ import type {
     EdgeInfo,
     FindReferencingFilesParams,
     FindReferencingFilesResult,
+    ReferencingFileInfo,
 } from "../types";
 
 const MAX_USAGE_VERIFICATIONS = 5_000;
@@ -44,6 +48,8 @@ async function filterEdgesByUsage(
   const log = getLogger("McpWorker");
   const verificationResults = await mapWithConcurrency(edges, 8, async (edge) => {
     if (signal?.aborted) throw createAbortError();
+    // A project link has no usage to verify: kept, like an edge that cannot be verified (#958).
+    if (isProjectFamilyFile(edge.source)) return { edge, isUsed: true };
     try {
       return { edge, isUsed: await spider.verifyDependencyUsage(edge.source, edge.target) };
     } catch (err) {
@@ -97,7 +103,7 @@ export async function crawlDependencyGraph(
   if (skipped) throw new Error(`${skipped.file} was skipped by the analysis: ${skipped.reason}`);
   const configuredMaxDepth = context.maxDepth;
 
-  const graph = await spider.crawl(entryFile, { maxDepth, signal });
+  const graph = await spider.crawl(entryFile, { maxDepth, signal, projectLinks: true });
 
     // Build initial counts and detect cycles
     const { dependencyCount, dependentCount } = buildEdgeCounts(graph.edges);
@@ -166,6 +172,7 @@ export async function crawlDependencyGraph(
       // Partial whenever nodes remain after this page, cut by limit or by tokenBudget.
       truncated: end < nodes.length,
       ...(end < nodes.length ? { nextOffset: end } : {}),
+      ...projectNotesField(graph.notes),
     };
   };
   if (!tokenBudget) return page(pageSize);
@@ -235,19 +242,41 @@ export async function executeFindReferencingFiles(
 
   await validateFileExists(targetPath);
 
-  const references = await spider.findReferencingFilesThroughBarrels(targetPath);
+  const toInfo = (ref: Dependency & { via?: string }): ReferencingFileInfo => ({
+    path: ref.path,
+    relativePath: getRelativePath(ref.path, config.rootDir),
+    type: ref.type,
+    line: ref.line,
+    module: ref.module,
+    ...(ref.typeOnly ? { typeOnly: true as const } : {}),
+    ...(ref.via ? { via: getRelativePath(ref.via, config.rootDir) } : {}),
+  });
 
-  return {
+  // A project-family target is named by solutions, projects and importers only: those links are its references (#958).
+  if (isProjectFamilyFile(targetPath)) {
+    const { links, notes } = spider.findProjectLinksTo(targetPath);
+    const none = links.length === 0 && notes.problems.length === 0 ? [`no solution, project or import names ${getRelativePath(targetPath, config.rootDir)}`] : [];
+    return {
+      targetPath,
+      referencingFileCount: links.length,
+      referencingFiles: links.map(toInfo),
+      ...projectNotesField(notes.problems, none),
+    };
+  }
+
+  const references = await spider.findReferencingFilesThroughBarrels(targetPath);
+  const result: FindReferencingFilesResult = {
     targetPath,
     referencingFileCount: references.length,
-    referencingFiles: references.map((ref) => ({
-      path: ref.path,
-      relativePath: getRelativePath(ref.path, config.rootDir),
-      type: ref.type,
-      line: ref.line,
-      module: ref.module,
-      ...(ref.typeOnly ? { typeOnly: true } : {}),
-      ...(ref.via ? { via: getRelativePath(ref.via, config.rootDir) } : {}),
-    })),
+    referencingFiles: references.map(toInfo),
   };
+  // A `.cs` keeps code-only counts (0 importers still reads as unused); its compiling projects go to their own field.
+  if (/\.cs$/i.test(targetPath)) {
+    const { links, notes } = spider.findProjectLinksTo(targetPath);
+    const owners = links.map((link) => getRelativePath(link.path, config.rootDir));
+    const cut = owners.length > MAX_PROJECT_LINKS_SHOWN ? [`${owners.length - MAX_PROJECT_LINKS_SHOWN} owning projects not listed (limit ${MAX_PROJECT_LINKS_SHOWN})`] : [];
+    if (owners.length > 0) result.owningProjects = owners.slice(0, MAX_PROJECT_LINKS_SHOWN);
+    Object.assign(result, projectNotesField(notes.problems, cut));
+  }
+  return result;
 }

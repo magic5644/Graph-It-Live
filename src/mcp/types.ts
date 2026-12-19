@@ -1264,6 +1264,8 @@ export interface AnalyzeDependenciesResult {
   dependencyCount: number;
   /** List of dependencies with full details */
   dependencies: DependencyInfo[];
+  /** Project-family files only: what the model warns about (at most 20 lines, then `+N more`). */
+  notes?: string[];
 }
 
 /**
@@ -1336,6 +1338,8 @@ export interface CrawlDependencyGraphResult {
   truncated?: boolean;
   /** Nodes, edges and cycles of the page cut by the tokenBudget */
   omitted?: { nodes: number; edges: number; cycles: number };
+  /** What the crawl left out of the project links (.NET files only; at most 20 lines, then `+N more`) */
+  notes?: string[];
 }
 
 /**
@@ -1383,6 +1387,10 @@ export interface FindReferencingFilesResult {
   referencingFileCount: number;
   /** List of files that import/require the target */
   referencingFiles: ReferencingFileInfo[];
+  /** Project-family target or `.cs` only: what the project links leave out (at most 20 lines, then `+N more`). */
+  notes?: string[];
+  /** `.cs` target only: its owning `.csproj` files, workspace-relative; the counts above stay code-only. */
+  owningProjects?: string[];
 }
 
 /**
