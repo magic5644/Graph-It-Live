@@ -266,6 +266,25 @@ describe('netWork and pairNets', () => {
   });
 });
 
+describe('verdict linear floor (#958)', () => {
+  const W = (n: number) => 5000 + 3000 * n;
+  const nets = (n: number, f: (x: number) => number) => [{ script: 's.js', netN: f(n) - f(1), net2N: f(2 * n) - f(1) }];
+  const cpuOf = (n: number, f: (x: number) => number) => ({ netN: f(n) - f(1), net2N: f(2 * n) - f(1) });
+
+  it.each([50, 200, 1000])('exact linear work passes at 2.0 for n=%i, in V8 and CPU', (n) => {
+    const r = verdict(nets(n, W), { maxRatio: 2, cpu: cpuOf(n, (x) => 2 * W(x)), n });
+    expect(r).toMatchObject({ status: 'pass', ratio: 2, cpuRatio: 2 });
+  });
+
+  it.each([50, 200, 1000])('quadratic work fails at 2.0 for n=%i', (n) => {
+    expect(verdict(nets(n, (x) => x * x * 100), { maxRatio: 2, cpu: cpuOf(n, (x) => x), n })).toMatchObject({ status: 'fail', cause: 'v8' });
+  });
+
+  it('without n the raw ratio is kept', () => {
+    expect(verdict(nets(200, W), { maxRatio: 2, cpu: cpuOf(200, W) }).ratio).toBeGreaterThan(2);
+  });
+});
+
 describe('verdict', () => {
   const net = (netN: number, net2N: number, script = 's.js') => [{ script, netN, net2N }];
 
@@ -471,9 +490,9 @@ describe('measureRun', () => {
     expect(JSON.parse(readFileSync(out, 'utf8')).argv).toEqual(['tool', 'analyze_dependencies', '--filePath', 'Corpus.sln', '-w', ws]);
     const sln = readFileSync(path.join(ws, 'Corpus.sln'), 'utf8');
     expect(sln.match(/^Project\(/gm)).toHaveLength(3);
-    expect(sln).toContain('"src\\p2\\P2.csproj"');
-    expect(readFileSync(path.join(ws, 'src', 'p2', 'P2.csproj'), 'utf8')).toContain('../p0/P0.csproj');
-    expect(existsSync(path.join(ws, 'src', 'p2', 'B2.cs'))).toBe(true);
+    expect(sln).toContain('"src\\p000002\\P000002.csproj"');
+    expect(readFileSync(path.join(ws, 'src', 'p000002', 'P000002.csproj'), 'utf8')).toContain('../p000000/P000000.csproj');
+    expect(existsSync(path.join(ws, 'src', 'p000002', 'B000002.cs'))).toBe(true);
   }, 60_000);
 
   it('a missing CLI file is a child failure', async () => {
@@ -565,7 +584,10 @@ describe('runProbe', () => {
     const cpu = [0, 600, 2400];
     const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
     expect(report.ok).toBe(false);
-    expect(report.shapes[0]).toMatchObject({ status: 'fail', cause: 'cpu', cpuRatio: 4, cpuNetN: 600, cpuNet2N: 2400 });
+    expect(report.shapes[0]).toMatchObject({ status: 'fail', cause: 'cpu', cpuNetN: 600, cpuNet2N: 2400 });
+    // raw 2400/600 = 4, divided by the linear floor (2n-1)/(n-1) and doubled
+    const { n } = report.shapes[0];
+    expect(report.shapes[0].cpuRatio).toBeCloseTo((4 * 2 * (n - 1)) / (2 * n - 1), 2);
   });
 
   it('runs the base, N and 2N measures of each shape in sequence, one at a time', async () => {
@@ -773,9 +795,9 @@ describe('dotnet shapes (#958)', () => {
     expect(readdirSync(path.join(dir, 'src')).filter((name) => name.endsWith('.cs'))).toHaveLength(20);
     const burst = path.join(dir, 'burst');
     writeDotnetLayout(burst, 'warm-burst', 100);
-    expect(readdirSync(path.join(burst, 'src')).filter((name) => /^p\d$/.test(name))).toHaveLength(5);
+    expect(readdirSync(path.join(burst, 'src')).filter((name) => /^p\d{6}$/.test(name))).toHaveLength(5);
     editDotnetLayout(burst);
-    expect(readFileSync(path.join(burst, 'src', 'p0', 'Core', 'Hub.cs'), 'utf8').endsWith('// edited\n')).toBe(true);
+    expect(readFileSync(path.join(burst, 'src', 'p000000', 'Core', 'Hub.cs'), 'utf8').endsWith('// edited\n')).toBe(true);
     expect(readFileSync(path.join(burst, 'Corpus.sln'), 'utf8').match(/^Project\(/gm)).toHaveLength(5);
   });
 });

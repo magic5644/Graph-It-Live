@@ -118,19 +118,19 @@ describe('generateCsharpCorpus', () => {
     const root = tempDir();
     generateCsharpCorpus(root, 150);
     expect(read(root, 'GlobalUsings.cs')).toContain('global using Corpus.Core;');
-    expect(read(root, 'src/d1/C101.cs')).toContain('namespace Corpus.D1;');
-    expect(read(root, 'src/d1/C101.cs')).toContain('using Corpus.Core;');
-    expect(read(root, 'src/d1/C100.cs')).not.toContain('using Corpus.Core;');
-    expect(read(root, 'src/d1/C105.cs')).toContain('class Inner');
-    expect(read(root, 'src/d0/C7.cs')).toContain('class C7<T>');
-    expect(read(root, 'src/d0/Shared0.A.cs')).toContain('partial class Shared0');
-    expect(read(root, 'src/d0/Shared0.B.cs')).toContain('partial class Shared0');
+    expect(read(root, 'src/d000001/C000101.cs')).toContain('namespace Corpus.D000001;');
+    expect(read(root, 'src/d000001/C000101.cs')).toContain('using Corpus.Core;');
+    expect(read(root, 'src/d000001/C000100.cs')).not.toContain('using Corpus.Core;');
+    expect(read(root, 'src/d000001/C000105.cs')).toContain('class Inner');
+    expect(read(root, 'src/d000000/C000007.cs')).toContain('class C000007<T>');
+    expect(read(root, 'src/d000000/Shared000000.A.cs')).toContain('partial class Shared000000');
+    expect(read(root, 'src/d000000/Shared000000.B.cs')).toContain('partial class Shared000000');
   });
 
   it('gives every class ten attributes and the workspace one attribute type (#924)', () => {
     const root = tempDir();
     generateCsharpCorpus(root, 150);
-    const source = read(root, 'src/d1/C101.cs');
+    const source = read(root, 'src/d000001/C000101.cs');
     expect(source.match(/\[[A-Za-z]/g)?.length).toBe(10);
     expect(source.match(/\[Tag\(/g)?.length).toBe(4);
     expect(read(root, 'src/Core/Hub.cs')).toContain('class TagAttribute : System.Attribute');
@@ -151,9 +151,9 @@ describe('generateCsharpCorpus', () => {
     const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: false });
     try {
       const rel = (file: string) => path.relative(root, file).replaceAll('\\', '/');
-      // C102: hub (using), far C131 ((102*13+5) % 150, same folder, no using), previous C101, partial Shared1.
-      const targets = (await spider.analyze(path.join(root, 'src/d1/C102.cs'))).map((dep) => rel(dep.path));
-      expect(targets).toEqual(expect.arrayContaining(['src/Core/Hub.cs', 'src/d1/C131.cs', 'src/d1/C101.cs', 'src/d1/Shared1.A.cs', 'src/d1/Shared1.B.cs']));
+      // C102: hub (using), far C131 ((102*13+5) % 150, same folder, no using), previous C101, partial Shared000001.
+      const targets = (await spider.analyze(path.join(root, 'src/d000001/C000102.cs'))).map((dep) => rel(dep.path));
+      expect(targets).toEqual(expect.arrayContaining(['src/Core/Hub.cs', 'src/d000001/C000131.cs', 'src/d000001/C000101.cs', 'src/d000001/Shared000001.A.cs', 'src/d000001/Shared000001.B.cs']));
     } finally {
       await spider.dispose();
     }

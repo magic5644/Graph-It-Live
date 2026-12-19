@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generateCsharpCorpus, solutionText } from './bench-e2e.mjs';
+import { generateCsharpCorpus, pad, solutionText } from './bench-e2e.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CPU_PRELOAD = path.join(ROOT, 'scripts', 'complexity-cpu.cjs');
@@ -124,16 +124,16 @@ export function writeDotnetLayout(ws, layout, n) {
   if (layout === 'files') return generateCsharpCorpus(ws, n, { solution: true });
   if (layout === 'warm-burst') return generateCsharpCorpus(ws, n, { projects: 5, solution: true });
   if (layout === 'projects') {
-    const files = Array.from({ length: n }, (_, k) => `src/p${k}/P${k}.csproj`);
+    const files = Array.from({ length: n }, (_, k) => `src/p${pad(k)}/P${pad(k)}.csproj`);
     files.forEach((file, k) => {
-      write(file, k === 0 ? CSPROJ : `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../p0/P0.csproj" /></ItemGroup></Project>\n`);
-      for (const part of ['A', 'B']) write(`src/p${k}/${part}${k}.cs`, `namespace P${k} { public class ${part}${k} { } }\n`);
+      write(file, k === 0 ? CSPROJ : `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../p${pad(0)}/P${pad(0)}.csproj" /></ItemGroup></Project>\n`);
+      for (const part of ['A', 'B']) write(`src/p${pad(k)}/${part}${pad(k)}.cs`, `namespace P${pad(k)} { public class ${part}${pad(k)} { } }\n`);
     });
     return write('Corpus.sln', solutionText(files));
   }
-  for (let k = 0; k < n; k++) write(`src/P${k}.csproj`, CSPROJ);
+  for (let k = 0; k < n; k++) write(`src/P${pad(k)}.csproj`, CSPROJ);
   for (let i = 0; i < ONE_FOLDER_FILES; i++) write(`src/F${i}.cs`, `namespace Shared { public class F${i} { } }\n`);
-  return write('Corpus.sln', solutionText(Array.from({ length: n }, (_, k) => `src/P${k}.csproj`)));
+  return write('Corpus.sln', solutionText(Array.from({ length: n }, (_, k) => `src/P${pad(k)}.csproj`)));
 }
 
 /** Rewrites every `.cs` of the workspace with new content (a branch switch): the warm run re-reads them and their projects. */
@@ -257,11 +257,13 @@ export function pairNets(netN, net2N) {
 const round2 = (value) => Math.round(value * 100) / 100;
 
 /** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
-export function verdict(scripts, { maxRatio, cpu }) {
-  const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: s.net2N / Math.max(s.netN, 1) }));
+export function verdict(scripts, { maxRatio, cpu, n }) {
+  // Nets are measured above the size-1 base, so exact linear work gives (2n-1)/(n-1) > 2; divide it out so 2.0 = linear per added unit.
+  const norm = (ratio) => (n > 1 ? (ratio * 2 * (n - 1)) / (2 * n - 1) : ratio);
+  const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: norm(s.net2N / Math.max(s.netN, 1)) }));
   const worst = considered.reduce((best, s) => (best === null || s.ratio > best.ratio ? s : best), null);
   const cpuJudged = cpu.net2N >= CPU_FLOOR_MS;
-  const cpuRatio = cpuJudged ? cpu.net2N / Math.max(cpu.netN, 1) : null;
+  const cpuRatio = cpuJudged ? norm(cpu.net2N / Math.max(cpu.netN, 1)) : null;
   const v8Fail = worst !== null && worst.ratio > maxRatio;
   const cpuFail = cpuRatio !== null && cpuRatio > CPU_MAX_RATIO;
   const base = {
@@ -397,7 +399,7 @@ export async function runProbe(options) {
       const at2N = await run(template, s, 2 * size); // NOSONAR
       const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, base.counts));
       const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - base.cpuMs) };
-      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu }) });
+      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu, n: size }) });
       log(formatLine(results.at(-1)));
     }
   } finally {
