@@ -292,6 +292,49 @@ describe("shared project files are owned by every project importing the .projite
   });
 });
 
+describe("shared items follow MSBuild document order (#957)", () => {
+  const REMOVE = '  <ItemGroup>\n    <Compile Remove="..\\Common\\Util.cs" />\n  </ItemGroup>\n';
+  const IMPORT = '  <Import Project="..\\Common\\Common.projitems" Label="Shared" />\n';
+  const project = (...parts: string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n${parts.join("")}</Project>\n`;
+  const ownersOf = (file: string) => createFileOwners(readDotnetGraph(root), [file]).ownersOf(file);
+  const itemsOf = (file: string) => readDotnetGraph(root).projects.find((item) => item.file === file)!.compile.items.map((item) => `${item.op}:${item.pattern}`);
+
+  it("keeps a shared file for a Remove written before a direct import, drops it for one written after", () => {
+    layout();
+    write("src/Directory.Build.props", "<Project />\n");
+    write("src/App/App.csproj", project(REMOVE, IMPORT));
+    expect(itemsOf("src/App/App.csproj")).toEqual(["remove:src/Common/Util.cs", "include:src/Common/Util.cs"]);
+    expect(ownersOf("src/Common/Util.cs")).toEqual(["src/App"]);
+    write("src/App/App.csproj", project(IMPORT, REMOVE));
+    expect(itemsOf("src/App/App.csproj")).toEqual(["include:src/Common/Util.cs", "remove:src/Common/Util.cs"]);
+    expect(ownersOf("src/Common/Util.cs")).toEqual([]);
+  });
+
+  it("places a direct import between the items written around it", () => {
+    layout();
+    write("src/Directory.Build.props", "<Project />\n");
+    write("src/App/App.csproj", project('  <ItemGroup>\n    <Compile Remove="A.cs" />\n  </ItemGroup>\n', IMPORT, '  <ItemGroup>\n    <Compile Remove="B.cs" />\n  </ItemGroup>\n'));
+    expect(itemsOf("src/App/App.csproj")).toEqual(["remove:src/App/A.cs", "include:src/Common/Util.cs", "remove:src/App/B.cs"]);
+  });
+
+  it("reads a props-file import before the project body: a project Remove drops the shared file wherever it is written", () => {
+    layout();
+    write("src/Core/Core.csproj", project(REMOVE));
+    expect(itemsOf("src/Core/Core.csproj")).toEqual(["include:src/Common/Util.cs", "remove:src/Common/Util.cs"]);
+    // App imports it directly after a Remove too, but the props file came first: the direct import is the skipped duplicate.
+    write("src/App/App.csproj", project(REMOVE, IMPORT));
+    expect(itemsOf("src/App/App.csproj")).toEqual(["include:src/Common/Util.cs", "remove:src/Common/Util.cs"]);
+    expect(ownersOf("src/Common/Util.cs")).toEqual([]);
+  });
+
+  it("keeps the shared file through a props import when the project removes another file", () => {
+    layout();
+    write("src/Core/Core.csproj", project('  <ItemGroup>\n    <Compile Remove="Old.cs" />\n  </ItemGroup>\n'));
+    expect(itemsOf("src/Core/Core.csproj")).toEqual(["include:src/Common/Util.cs", "remove:src/Core/Old.cs"]);
+    expect(ownersOf("src/Common/Util.cs")).toEqual(["src/App", "src/Core"]);
+  });
+});
+
 describe("complexity probes (#957): doubled input, work at most ~2x", () => {
   it("reads each .projitems once however many projects import it", () => {
     const reads = (count: number) => {

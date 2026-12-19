@@ -303,8 +303,8 @@ function parseSlnx(text: string): { entries: SolutionEntry[] } | { reason: strin
 interface ProjectScan {
   /** `ProjectReference` `Include` values, document order. */
   includes: string[];
-  /** `Import Project` values naming a `.projitems` (shared project), document order. */
-  sharedImports: string[];
+  /** `Import Project` values naming a `.projitems` (shared project), document order; `at` = `compile` entries written before it. */
+  sharedImports: { written: string; at: number }[];
   /** `Compile` items as written (`Include`/`Remove` and `Exclude`), document order. */
   compile: { op: CompileItem["op"]; value: string; exclude?: string }[];
   sdk: boolean;
@@ -344,7 +344,7 @@ function noteTag(scan: ProjectScan, tag: Tag, body: () => string): void {
     case "Import":
       if (tag.attributes.has("Sdk")) scan.sdk = true;
       else scan.hasImport = true;
-      if (isProjitems(tag.attributes.get("Project")?.trim() ?? "")) scan.sharedImports.push(tag.attributes.get("Project")!.trim());
+      if (isProjitems(tag.attributes.get("Project")?.trim() ?? "")) scan.sharedImports.push({ written: tag.attributes.get("Project")!.trim(), at: scan.compile.length });
       return;
     case "Sdk":
       scan.sdk = true;
@@ -522,15 +522,19 @@ function build(root: string): Model {
     }
   }
   const itemBudget: ItemBudget = { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL, excludeRead: MAX_EXCLUDE_PARTS_TOTAL, excludeWork: MAX_EXCLUDE_WORK_TOTAL };
+  // Item index of each direct `.projitems` import: its items go there, MSBuild document order (#957).
+  const importAt = new Map<string, number[]>();
   const projects = [...listed.keys()].filter(isCsproj).concat(readable.filter((file) => !listed.has(file))).map((file): DotnetProject => {
     const scan = texts.get(file)!;
     const folder = dirOf(file);
+    const { items, at } = compileItems(file, folder, scan.compile, warn, itemBudget, scan.sharedImports.map((item) => item.at));
+    importAt.set(file, at);
     return {
       file,
       name: shown(path.posix.basename(file).replace(/\.csproj$/i, "")),
       folder,
       ...listed.get(file),
-      compile: { defaults: scan.sdk && !scan.defaultsOff, items: compileItems(file, folder, scan.compile, warn, itemBudget) },
+      compile: { defaults: scan.sdk && !scan.defaultsOff, items },
       sdk: scan.sdk,
       hasImport: scan.hasImport,
       incomplete: false,
@@ -542,7 +546,11 @@ function build(root: string): Model {
   const facts = new Map<string, DotnetProjectInfo>();
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
   const shared = readShared(root, found.shared.filter((file) => listed.has(file)), listed, budget, warn);
-  const importsOf = (project: DotnetProject) => [...texts.get(project.file)!.sharedImports.map((written) => ({ importer: project.file, written })), ...sharedImportsOf(run, project.file)];
+  // `at`: item index the import's items go before; -1 = the props chain, read before the project body (as the evaluator orders it).
+  const importsOf = (project: DotnetProject) => [
+    ...texts.get(project.file)!.sharedImports.map(({ written }, index) => ({ importer: project.file, written, at: importAt.get(project.file)![index] })),
+    ...sharedImportsOf(run, project.file).map((item) => ({ ...item, at: -1 })),
+  ];
   const sharedImports = sharedEdges(root, projects, importsOf, shared, budget, itemBudget, warn);
   finishEvalRun(run);
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
@@ -686,15 +694,28 @@ class CompileCollector {
   }
 }
 
-/** The compile items of one project, patterns resolved; a refused or skipped one gives a warning and is left out (a skipped `Remove` keeps the file owned). */
-function compileItems(file: string, folder: string, raw: ProjectScan["compile"], warn: (file: string, reason: string) => void, budget: ItemBudget): CompileItem[] {
+/**
+ * The compile items of one project, patterns resolved; a refused or skipped one gives a warning and is left out (a skipped
+ * `Remove` keeps the file owned). `at[i]` = items kept from the raw entries before `cuts[i]` (non-decreasing raw indexes).
+ */
+function compileItems(
+  file: string,
+  folder: string,
+  raw: ProjectScan["compile"],
+  warn: (file: string, reason: string) => void,
+  budget: ItemBudget,
+  cuts: readonly number[] = [],
+): { items: CompileItem[]; at: number[] } {
   const collector = new CompileCollector(file, folder, warn, budget);
-  for (const { op, value, exclude } of raw) {
+  const at: number[] = [];
+  for (const [index, { op, value, exclude }] of raw.entries()) {
+    while (at.length < cuts.length && cuts[at.length] <= index) at.push(collector.items.length);
     const excludes = exclude === undefined ? [] : collector.readExcludes(exclude);
     if (excludes === undefined) continue;
     for (const pattern of collector.resolveAll(value, "Include")) collector.add(op, pattern, excludes);
   }
-  return collector.finish();
+  while (at.length < cuts.length) at.push(collector.items.length);
+  return { items: collector.finish(), at };
 }
 
 /**
@@ -826,7 +847,7 @@ const fromThisFolder = (value: string) => value.split(";").map((part) => part.tr
 function sharedEdges(
   root: string,
   projects: readonly DotnetProject[],
-  importsOf: (project: DotnetProject) => readonly SharedImport[],
+  importsOf: (project: DotnetProject) => readonly (SharedImport & { at: number })[],
   shared: readonly DotnetSharedProject[],
   budget: Budget,
   itemBudget: ItemBudget,
@@ -845,22 +866,37 @@ function sharedEdges(
   for (const project of projects) {
     const imports = importsOf(project);
     if (imports.length > MAX_REFS_PER_PROJECT) warn(project.file, `${imports.length - MAX_REFS_PER_PROJECT} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project).`);
-    for (const { importer, written } of imports.slice(0, MAX_REFS_PER_PROJECT)) {
+    const found: { at: number; projitems: string }[] = [];
+    for (const { importer, written, at } of imports.slice(0, MAX_REFS_PER_PROJECT)) {
       const { projitems, target } = sharedTarget(root, importer, project.folder, written, byFolder, checked, budget);
-      if (projitems !== undefined) project.compile.items = project.compile.items.concat(sharedItems(project, projitems, checked, owned, once, itemBudget));
+      if (projitems !== undefined) found.push({ at, projitems });
       if (typeof target === "string") once(importer, target);
       else if (target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
         refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
       }
     }
+    // Document order: a .projitems imported twice is read at its first import (MSBuild skips the second).
+    const inserts = found.toSorted((left, right) => left.at - right.at).map(({ at, projitems }) => ({ at, added: sharedItems(project, projitems, checked, owned, once, itemBudget) }));
+    project.compile.items = interleave(project.compile.items, inserts);
   }
   return { refs: [...refs.values()], read: [...checked.keys()] };
+}
+
+/** `items` with each insert's items placed before `items[at]`, one pass; `at` is non-decreasing (MSBuild document order). */
+function interleave(items: readonly CompileItem[], inserts: readonly { at: number; added: readonly CompileItem[] }[]): CompileItem[] {
+  const out: CompileItem[] = [];
+  let next = 0;
+  for (const { at, added } of inserts) {
+    for (; next < at; next++) out.push(items[next]);
+    for (const item of added) out.push(item);
+  }
+  for (; next < items.length; next++) out.push(items[next]);
+  return out;
 }
 
 /**
  * The compile items a `.projitems` adds to one importing project, resolved from its folder; none when it gives nothing or
  * the project already has them (`owned`: project file and `.projitems`).
- * shortcut: they follow the project's own items, so a project `Remove` written before the import keeps a shared file; follow import order if a real repository needs it.
  */
 function sharedItems(
   project: DotnetProject,
@@ -874,7 +910,7 @@ function sharedItems(
   const key = `${project.file}\0${projitems}`;
   if (entry === undefined || !("compile" in entry) || owned.has(key)) return [];
   owned.add(key);
-  return compileItems(projitems, dirOf(projitems), entry.compile, warn, itemBudget);
+  return compileItems(projitems, dirOf(projitems), entry.compile, warn, itemBudget).items;
 }
 
 /**
