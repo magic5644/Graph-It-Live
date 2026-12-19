@@ -455,11 +455,18 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
       fresh();
       write("src/Core/Core.csproj", csproj());
       for (let index = 0; index < 20; index++) write(`src/P${index}/P${index}.csproj`, importing(1000, () => "Missing", index === 0 ? references : []));
-      return reasons(readDotnetGraph(root)).filter((reason) => reason.includes("shared project imports not read"));
+      const graph = readDotnetGraph(root);
+      return {
+        warned: reasons(graph).filter((reason) => reason.includes("shared project imports not read")),
+        incomplete: graph.projects.filter((project) => project.incomplete).map((project) => project.file),
+      };
     };
-    expect(run([])).toEqual([]);
+    expect(run([])).toEqual({ warned: [], incomplete: [] });
     // One ProjectReference read first leaves 19999 imports: the last project read (code-unit order: P9) loses its last import.
-    expect(run(["../Core/Core.csproj"])).toEqual(["src/P9/P9.csproj: 1 shared project imports not read (limit 1000 per project, 20000 project references and shared project imports in all)."]);
+    expect(run(["../Core/Core.csproj"])).toEqual({
+      warned: ["src/P9/P9.csproj: 1 shared project imports not read (limit 1000 per project, 20000 project references and shared project imports in all)."],
+      incomplete: ["src/P9/P9.csproj"],
+    });
   }, 60_000);
 
   it("checks at most 2000 distinct .projitems: cap reads them all, cap+1 warns once", () => {
@@ -475,12 +482,14 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
     const cap = readDotnetGraph(root);
     expect(reasons(cap)).toEqual([]);
     expect(cap.sharedRefs).toHaveLength(3);
+    expect(cap.projects.some((project) => project.incomplete)).toBe(false);
     write("src/Common/C0.projitems", PROJITEMS);
     write("src/C/C.csproj", importing(2, (index) => ["A0", "C0"][index]));
     const past = readDotnetGraph(root);
     expect(reasons(past)).toEqual([".: 1 shared project imports not read (limit 2000 distinct .projitems files); no edge drawn for them."]);
     // C still draws its edge through the .projitems already checked.
     expect(past.sharedRefs).toHaveLength(3);
+    expect(past.projects.filter((project) => project.incomplete).map((project) => project.file)).toEqual(["src/C/C.csproj"]);
   }, 60_000);
 
   it("warns on a second listed .shproj in one folder instead of letting it win silently", () => {
