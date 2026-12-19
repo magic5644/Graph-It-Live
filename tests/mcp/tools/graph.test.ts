@@ -78,7 +78,7 @@ describe("graph tools", () => {
       });
 
       expect(spiderMock.updateConfig).not.toHaveBeenCalled();
-      expect(spiderMock.crawl).toHaveBeenCalledWith(entryFile, { maxDepth: 2 });
+      expect(spiderMock.crawl).toHaveBeenCalledWith(entryFile, { maxDepth: 2, projectLinks: true });
       expect(result.nodeCount).toBe(2);
       expect(result.edgeCount).toBe(1);
       expect(result.nodes).toHaveLength(2);

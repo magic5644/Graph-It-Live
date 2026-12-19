@@ -456,3 +456,12 @@ export async function readBounded(filePath: string, relativePath: string): Promi
   }
   return content;
 }
+
+const MAX_PROJECT_NOTES = 20;
+
+/** `notes` field of a project-link result: problems then info, at most 20 lines then `+N more`; absent when there is none (#958). */
+export function projectNotesField(...lists: readonly (readonly string[] | undefined)[]): { notes?: string[] } {
+  const lines = lists.flatMap((list) => list ?? []);
+  if (lines.length === 0) return {};
+  return { notes: lines.length > MAX_PROJECT_NOTES ? [...lines.slice(0, MAX_PROJECT_NOTES), `+${lines.length - MAX_PROJECT_NOTES} more`] : lines };
+}

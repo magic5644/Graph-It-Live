@@ -1,5 +1,7 @@
 import { CSHARP_FILE, verifyCsharpUsage } from "./csharpCallGraph";
 import { validateFileExists } from "../../shared/pathSecurity";
+import { isProjectFamilyFile } from "../../shared/constants";
+import { projectNotesField } from "../shared/helpers";
 import { workerState } from "../shared/state";
 import type {
     AnalyzeDependenciesParams,
@@ -21,6 +23,17 @@ export async function executeAnalyzeDependencies(
 
   // Validate file exists
   await validateFileExists(filePath);
+
+  // A solution, project or props file: its project links (the code reader returns none), with what the model warns about (#958).
+  if (isProjectFamilyFile(filePath)) {
+    const { links, notes } = await spider.getProjectLinks(filePath);
+    return {
+      filePath,
+      dependencyCount: links.length,
+      dependencies: links.map((dep) => enrichDependency(dep, config.rootDir)),
+      ...projectNotesField(notes.problems, notes.info),
+    };
+  }
 
   const dependencies = await spider.analyze(filePath);
 
