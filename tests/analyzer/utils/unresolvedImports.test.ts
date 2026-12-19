@@ -18,6 +18,7 @@ import {
   attributeNameAt,
   writtenName,
   locateUnfollowedImports,
+  MISSING_PROJECT_LINK_NEXT,
   UNRESOLVED_IMPORTS_NEXT,
   unresolvedImportsField,
   unresolvedImportsReaching,
@@ -101,6 +102,14 @@ describe("unresolvedImports (#774)", () => {
     expect(report.count).toBe(6);
     expect(report.examples.map(({ file }) => file)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"]);
     expect(report.next).toBe(UNRESOLVED_IMPORTS_NEXT);
+  });
+
+  it("gives a missing project reference its own hint, and keeps the codegen hint for code imports (#958)", () => {
+    const project = { importer: "/repo/src/App/App.csproj", specifier: "src/Ghost/Ghost.csproj" };
+
+    expect(reportUnresolvedImports([project], ROOT).next).toBe(MISSING_PROJECT_LINK_NEXT);
+    expect(reportUnresolvedImports([project, loader], ROOT).next).toBe(`${UNRESOLVED_IMPORTS_NEXT} ${MISSING_PROJECT_LINK_NEXT}`);
+    expect(reportUnresolvedImports([loader], ROOT).next).toBe(UNRESOLVED_IMPORTS_NEXT);
   });
 
   it("ranks the examples by the files each import may hide, most first", () => {

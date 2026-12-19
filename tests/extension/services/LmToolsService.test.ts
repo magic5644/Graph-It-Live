@@ -35,6 +35,12 @@ const { signatureCtor, reviewAnalyze, reviewGateCtor, queryEngineQuery, queryEng
 
 // ─── vscode mock ──────────────────────────────────────────────────────────────
 
+const projectFileExists = vi.hoisted(() => ({ value: true }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  // Only the project-file existence check is faked: /workspace/*.sln does not exist on disk.
+  return { ...actual, existsSync: (file: string) => (/\.(sln|csproj)$/i.test(String(file)) && file.startsWith('/workspace/') ? projectFileExists.value : actual.existsSync(file)) };
+});
 vi.mock('vscode', () => {
   class LanguageModelTextPart {
     constructor(public readonly value: string) {}
@@ -1468,6 +1474,19 @@ describe('LmToolsService', () => {
       expect(analyze).not.toHaveBeenCalled();
       expect(result).toMatchObject({ dependencyCount: 1, notes: ['1 listed project unreadable: Bad.csproj', '1 .fsproj entry not listed'] });
       expect((result as { dependencies: { type: string }[] }).dependencies[0].type).toBe('contains');
+    });
+
+    it('analyze_dependencies of a solution that does not exist is an error, not an empty success', async () => {
+      const getProjectLinks = vi.fn();
+      new LmToolsService({ provider: createProvider({ spider: { getProjectLinks } }), logger }).registerAll();
+      projectFileExists.value = false;
+      try {
+        const result = await invokeTool('graph-it-live_analyze_dependencies', { filePath: SLN });
+        expect(result).toMatchObject({ error: expect.stringContaining('File not found') });
+        expect(getProjectLinks).not.toHaveBeenCalled();
+      } finally {
+        projectFileExists.value = true;
+      }
     });
 
     it('find_referencing_files of a project lists its project links, never an empty success', async () => {
