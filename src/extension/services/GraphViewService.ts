@@ -1,6 +1,9 @@
+import * as path from 'node:path';
 import { Spider } from '../../analyzer/Spider';
+import { shown } from '../../analyzer/architecture/dotnetXml';
 import { computeNodeMetadata } from '../../analyzer/NodeMetadataBuilder';
 import { collectReactReferencingPaths, enrichReactFramework } from '../../analyzer/ReactIdentity';
+import { isProjectFamilyFile } from '../../shared/constants';
 import { normalizePath } from '../../shared/path';
 import { mapWithConcurrency } from '../../shared/concurrency';
 import type { UnusedAnalysisCache } from './UnusedAnalysisCache';
@@ -24,8 +27,14 @@ export class GraphViewService {
     private readonly logger: Logger,
     private readonly config: GraphViewServiceConfig,
     private readonly unusedCache?: UnusedAnalysisCache,
-    private readonly getCommunityMode: () => CommunityMode = () => 'path'
+    private readonly getCommunityMode: () => CommunityMode = () => 'path',
+    /** Shows one warning for a project-family root whose links are incomplete (#958); the service keeps it to one per root and problem set. */
+    private readonly warnProjectProblems?: (message: string) => void
   ) {}
+
+  /** Problems of the last project-family root built (empty for any other root), read by the E2E context. */
+  lastProjectProblems: string[] = [];
+  private readonly warnedProblems = new Set<string>();
 
   async buildGraphData(
     filePath: string,
@@ -33,7 +42,7 @@ export class GraphViewService {
     existingGraphData?: GraphData,
     referencingFiles?: Set<string>
   ): Promise<GraphData> {
-    const graphData = existingGraphData ?? await this.spider.crawl(filePath);
+    const graphData: GraphData = existingGraphData ?? await this.crawlRoot(filePath);
     if (!existingGraphData) {
       this.logger.info('Crawl completed:', graphData.nodes.length, 'nodes,', graphData.edges.length, 'edges');
     }
@@ -96,6 +105,35 @@ export class GraphViewService {
     return enrichedData;
   }
 
+  private async crawlRoot(filePath: string): Promise<GraphData> {
+    const crawled = await this.spider.crawl(filePath, { projectLinks: true });
+    await this.recordProjectProblems(filePath, crawled.notes);
+    return crawled;
+  }
+
+  /** Problems of the root's project links plus a crawl cut: kept for the E2E context and warned once per (root, problem set). */
+  private async recordProjectProblems(filePath: string, crawlNotes: readonly string[] | undefined): Promise<void> {
+    if (!isProjectFamilyFile(filePath)) {
+      this.lastProjectProblems = [];
+      return;
+    }
+    const problems = [...(await this.spider.getProjectLinks(filePath)).notes.problems, ...(crawlNotes ?? [])];
+    this.lastProjectProblems = problems;
+    const key = `${normalizePath(filePath)}\n${problems.join('\n')}`;
+    if (problems.length === 0 || !this.warnProjectProblems || this.warnedProblems.has(key)) return;
+    this.warnedProblems.add(key);
+    this.warnProjectProblems(this.projectProblemsMessage(filePath, problems));
+  }
+
+  /** Count, first problem and the command that lists them all; the path is quoted for a shell, and left out when showing it would change it. */
+  private projectProblemsMessage(filePath: string, problems: readonly string[]): string {
+    const relative = path.relative(this.spider.workspaceRoot, filePath).replaceAll('\\', '/');
+    const command = 'graph-it tool analyze_dependencies --filePath';
+    const run = shown(relative) === relative ? `${command} '${relative.replaceAll("'", "'\\''")}'` : `${command} <path>\n${shown(path.basename(filePath))}`;
+    const count = problems.length === 1 ? '1 problem' : `${problems.length} problems`;
+    return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0]}. All of them: ${run}`;
+  }
+
   private async hasParentCounts(): Promise<boolean> {
     return this.spider.hasReverseIndex();
   }
@@ -103,7 +141,8 @@ export class GraphViewService {
   private async populateParentCounts(graphData: GraphData): Promise<void> {
     const parentCounts: Record<string, number> = {};
     for (const node of graphData.nodes) {
-      const count = this.spider.getCallerCount(node);
+      // A `.cs` badge stays code-only (its owning project is one Find References away); a project file counts its links.
+      const count = this.spider.getCallerCount(node) + (isProjectFamilyFile(node) ? this.spider.getProjectLinkCount(node) : 0);
       if (count > 0) {
         parentCounts[normalizePath(node)] = count;
       }

@@ -64,6 +64,25 @@ describe("SourceFileWatcher", () => {
     ]);
   });
 
+  it("enqueues a solution or project file, and ignores one in build output relative to its workspace folder (#958)", () => {
+    const { create, change } = watchers[0].listeners;
+    create({ fsPath: "/workspace/App.sln" });
+    change({ fsPath: "/workspace/src/Lib/Shared.projitems" });
+    create({ fsPath: "/workspace/src/Lib/obj/Lib.nuget.g.props" });
+    change({ fsPath: "/workspace/src/bin/Debug/App.csproj" });
+    expect(enqueue.mock.calls).toEqual([
+      ["/workspace/App.sln", "create"],
+      ["/workspace/src/Lib/Shared.projitems", "change"],
+    ]);
+  });
+
+  it("keeps a project file whose workspace folder itself sits under bin (#958)", () => {
+    folder.root = "/home/bin/ws";
+    watchers[0].listeners.create({ fsPath: "/home/bin/ws/App.sln" });
+    folder.root = "/workspace";
+    expect(enqueue).toHaveBeenCalledWith("/home/bin/ws/App.sln", "create");
+  });
+
   it("ignores events inside excluded directories, on both separators", () => {
     const { create, change, delete: remove } = watchers[2].listeners;
     create({ fsPath: "/workspace/node_modules/lib/package.json" });

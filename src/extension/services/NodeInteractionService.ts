@@ -1,6 +1,7 @@
 import { Spider } from '../../analyzer/Spider';
 import { fileEdge } from '../../analyzer/spider/SpiderGraphCrawler';
-import { normalizePath } from '../../analyzer/types';
+import { normalizePath, type Dependency } from '../../analyzer/types';
+import { isProjectFamilyFile } from '../../shared/constants';
 import { computeNodeMetadata } from '../../analyzer/NodeMetadataBuilder';
 import { collectReactReferencingPaths, enrichReactFramework } from '../../analyzer/ReactIdentity';
 import type { CommunityMode, GraphData, GraphEdge, GraphNodeMetadata } from '../../shared/types';
@@ -28,6 +29,9 @@ export interface ReferencingFilesResult {
     unusedEdges?: string[];
     nodeMetadata?: Record<string, GraphNodeMetadata>;
   };
+  /** Not sent to the webview: GraphProvider shows the notes as one warning and counts the project links apart. */
+  notes?: string[];
+  projectLinkCount?: number;
 }
 
 export interface ExpansionCallbacks {
@@ -79,6 +83,7 @@ export class NodeInteractionService {
       onBatch: callbacks?.onBatch ? handleBatch : undefined,
       signal: callbacks?.signal,
       totalHint: callbacks?.totalHint,
+      projectLinks: true,
     });
 
     // Ensure final batch is captured even if no streaming callback
@@ -107,13 +112,16 @@ export class NodeInteractionService {
     knownNodes?: string[]
   ): Promise<ReferencingFilesResult> {
     this.logger.debug('Finding referencing files for', nodeId);
-    const referencingFiles = await this.spider.findReferencingFiles(nodeId);
+    const codeReferences = await this.spider.findReferencingFiles(nodeId);
+    const projectLinks = this.projectReferences(nodeId);
+    // Solutions, projects and importers of a project file, and the owning projects of a `.cs`, come from the project-link maps.
+    const referencingFiles = [...codeReferences, ...projectLinks.links];
     this.logger.debug('Found', referencingFiles.length, 'referencing files');
 
     const unusedEdges: string[] = [];
 
     // Check usage for each referencing file
-    await Promise.all(referencingFiles.map(async (d) => {
+    await Promise.all(codeReferences.map(async (d) => {
       try {
         const isUsed = await this.spider.verifyDependencyUsage(d.path, nodeId);
         if (isUsed) {
@@ -151,7 +159,16 @@ export class NodeInteractionService {
         unusedEdges: unusedEdges.length > 0 ? unusedEdges : undefined,
         nodeMetadata,
       },
+      notes: projectLinks.notes,
+      projectLinkCount: projectLinks.links.length,
     };
+  }
+
+  /** Project links naming a project-family file or a `.cs`; `notes` holds what the user must read (the index-off text, problems). */
+  private projectReferences(nodeId: string): { links: Dependency[]; notes: string[] } {
+    if (!isProjectFamilyFile(nodeId) && !/\.cs$/i.test(nodeId)) return { links: [], notes: [] };
+    const { links, notes } = this.spider.findProjectLinksTo(nodeId);
+    return { links, notes: notes.problems };
   }
 
   private async computeMetadataForNodes(
@@ -197,7 +214,7 @@ export class NodeInteractionService {
     const parentCounts: Record<string, number> = {};
     for (const node of nodes) {
       try {
-        const count = this.spider.getCallerCount(node);
+        const count = this.spider.getCallerCount(node) + (isProjectFamilyFile(node) ? this.spider.getProjectLinkCount(node) : 0);
         if (count > 0) {
           parentCounts[node] = count;
         }

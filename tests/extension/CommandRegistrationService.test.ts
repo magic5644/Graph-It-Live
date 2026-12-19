@@ -64,6 +64,7 @@ function createProviderMock(): GraphProvider {
     getCallGraphCycleCount: vi.fn().mockReturnValue(4),
     getFileGraphNodeMetadata: vi.fn().mockReturnValue({}),
     getFileGraphRoot: vi.fn().mockReturnValue(undefined),
+    getFileGraphEdges: vi.fn().mockReturnValue({ edges: [], problems: [] }),
     getSymbolViewE2EState: vi.fn().mockReturnValue({ filePath: '/w/T.cs', symbols: [], dependencies: [], referencingFileCount: 250, incomingScan: { scanned: 200, total: 250, failed: 0 } }),
     getFlowE2EState: vi.fn().mockReturnValue({ requestId: 7, nodes: ['Step 1 of 1: run, a.ts:1, main lane'] }),
     getArchitectureE2EState: vi.fn().mockReturnValue({
@@ -215,6 +216,7 @@ describe('CommandRegistrationService', () => {
       await getContext('graph-it-live.callGraphCycleCount'),
       await getContext('graph-it-live.fileGraphNodeMetadata'),
     ]).toEqual([1, 2, 3, 4, {}]);
+    expect(await getContext('graph-it-live.fileGraphEdges')).toEqual({ edges: [], problems: [] });
 
     (provider.getArchitectureE2EState as ReturnType<typeof vi.fn>).mockReturnValue(undefined);
     expect(await getContext('graph-it-live.architectureRenderCount')).toBe(0);

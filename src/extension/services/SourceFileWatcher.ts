@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { DOTNET_BUILD_FILE_GLOB, DOTNET_SKIPPED_DIRECTORIES, PROJECT_MARKER_GLOB } from '../../analyzer/utils/workspaceBoundary';
-import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB } from '../../shared/constants';
+import { DOTNET_BUILD_FILE_GLOB, DOTNET_SKIPPED_DIRECTORIES, inDotnetSkippedDirectory, PROJECT_MARKER_GLOB } from '../../analyzer/utils/workspaceBoundary';
+import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB, isProjectFamilyFile } from '../../shared/constants';
 import type { FileChangeScheduler } from './FileChangeScheduler';
 
 type Logger = {
@@ -18,6 +18,13 @@ interface SourceFileWatcherOptions {
 }
 
 
+/** A project-family file under bin, obj, node_modules or .git (relative to its workspace folder) is not indexed (#958). */
+function isBuildOutputProjectFile(uri: vscode.Uri): boolean {
+  if (!isProjectFamilyFile(uri.fsPath)) return false;
+  const folder = vscode.workspace.getWorkspaceFolder(uri);
+  return folder !== undefined && inDotnetSkippedDirectory(path.relative(folder.uri.fsPath, uri.fsPath));
+}
+
 export class SourceFileWatcher {
   private readonly logger: Logger;
   private readonly fileChangeScheduler: FileChangeScheduler;
@@ -32,7 +39,7 @@ export class SourceFileWatcher {
     this.watchers = [WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB].map((glob) => vscode.workspace.createFileSystemWatcher(glob));
 
     const ignoredDirectories = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'coverage', '.vscode-test']);
-    const isIgnored = (uri: vscode.Uri) => uri.fsPath.split(/[\\/]/).some(segment => ignoredDirectories.has(segment));
+    const isIgnored = (uri: vscode.Uri) => uri.fsPath.split(/[\\/]/).some(segment => ignoredDirectories.has(segment)) || isBuildOutputProjectFile(uri);
 
     for (const watcher of this.watchers) {
       watcher.onDidCreate((uri) => {

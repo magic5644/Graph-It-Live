@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { fileExtToLang } from "../../src/analyzer/callgraph/GraphExtractor";
-import { SUPPORTED_SOURCE_EXTENSIONS, SUPPORTED_SOURCE_FILE_REGEX } from "../../src/shared/constants";
+import { SUPPORTED_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../../src/shared/constants";
 
 // The VS Code contract (#770): package.json declares what the code does, and nothing else.
 interface SettingSchema {
@@ -130,6 +130,6 @@ describe("package.json commands", () => {
 
   it("offers Show Dependency Graph in the editor title for exactly the supported source files", () => {
     const entry = pkg.contributes.menus["editor/title"].find((item) => item.command === "graph-it-live.showGraph");
-    expect(entry?.when).toBe(`resourceExtname =~ /${SUPPORTED_SOURCE_FILE_REGEX.source}/`);
+    expect(entry?.when).toBe(`resourceExtname =~ /${VIEWABLE_SOURCE_FILE_REGEX.source}/`);
   });
 });

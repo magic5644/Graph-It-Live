@@ -8,7 +8,7 @@ import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
 import { Spider } from "../analyzer/Spider";
-import { SUPPORTED_SOURCE_EXTENSIONS, SUPPORTED_SOURCE_FILE_REGEX } from "../shared/constants";
+import { VIEWABLE_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
 import type {
   EmptyStateMessage,
   ExtensionToWebviewMessage,
@@ -31,7 +31,7 @@ import {
 import { GraphState } from "./services/GraphState";
 import type { GraphViewService } from "./services/GraphViewService";
 import { MessageDispatcher } from "./services/MessageDispatcher";
-import type { NodeInteractionService } from "./services/NodeInteractionService";
+import type { NodeInteractionService, ReferencingFilesResult } from "./services/NodeInteractionService";
 import type {
   ProviderConfigSnapshot,
   ProviderStateManager,
@@ -91,6 +91,10 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastEmptyState: EmptyStateMessage | undefined;
   /** `source->target` of the type-only edges of the last file graph sent (E2E observability, #745). */
   private _lastFileGraphTypeOnlyEdges: string[] = [];
+  /** Edges and project-link problems of the last file graph, for the E2E context (#958). */
+  private _lastFileGraphEdges: { source: string; target: string; relationType?: string }[] = [];
+  private _lastFileGraphProblems: string[] = [];
+  private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
   private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
    * Optional callback used by EditorEventsService to notify MCP server.
@@ -705,6 +709,13 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     controller?.abort();
   }
 
+  /** One warning for the notes of a project-link lookup (the index-off text, problems); kept for the E2E context (#958). */
+  private warnReferenceNotes(result: ReferencingFilesResult): void {
+    const notes = result.notes ?? [];
+    this._lastReferencing = { target: result.nodeId, files: [...result.data.nodes], notes: [...notes] };
+    if (notes.length > 0) void vscode.window.showWarningMessage(`Graph-It-Live: ${notes[0]}${notes.length > 1 ? ` (+${notes.length - 1} more)` : ""}`);
+  }
+
   /**
    * Handle findReferencingFiles message
    */
@@ -715,7 +726,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     try {
       const result =
         await this.nodeInteractionService.getReferencingFiles(nodeId, knownNodes);
-      this._view.webview.postMessage(result);
+      this.warnReferenceNotes(result);
+      const { notes: _notes, projectLinkCount: _projectLinkCount, ...message } = result;
+      this._view.webview.postMessage(message);
     } catch (e) {
       log.error("Error finding referencing files:", e);
     }
@@ -1336,8 +1349,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       return;
     }
     const label = vscode.workspace.asRelativePath(filePath);
-    if (!SUPPORTED_SOURCE_FILE_REGEX.test(filePath)) {
-      const supported = SUPPORTED_SOURCE_EXTENSIONS.map((ext) => "." + ext).join(", ");
+    if (!VIEWABLE_SOURCE_FILE_REGEX.test(filePath)) {
+      const supported = VIEWABLE_SOURCE_EXTENSIONS.map((ext) => "." + ext).join(", ");
       vscode.window.showWarningMessage(
         `Graph-It-Live: ${label} is not a supported source file; reverse dependencies need one (${supported}).`,
       );
@@ -1346,7 +1359,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
 
     log.info(`Showing reverse dependencies for: ${filePath}`);
     const result = await this.nodeInteractionService.getReferencingFiles(filePath);
-    await view.webview.postMessage(result);
+    this.warnReferenceNotes(result);
+    const { notes: _notes, projectLinkCount, ...message } = result;
+    await view.webview.postMessage(message);
 
     // Set context to indicate reverse dependencies are visible
     this._graphState.setReverseDependenciesVisible(true);
@@ -1356,9 +1371,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       true,
     );
 
-    const count = result.data.nodes.length;
+    // Project links are not imports: the owning project of a `.cs` or the solution of a project is counted apart.
+    const count = result.data.nodes.length - (projectLinkCount ?? 0);
     const importers = count === 1 ? "1 file imports" : `${count} files import`;
-    vscode.window.showInformationMessage(`Graph-It-Live: ${count === 0 ? "no file imports" : importers} ${label}.`);
+    const owners = projectLinkCount ? ` (${projectLinkCount} solution, project or import ${projectLinkCount === 1 ? "link" : "links"} drawn)` : "";
+    vscode.window.showInformationMessage(`Graph-It-Live: ${count === 0 ? "no file imports" : importers} ${label}${owners}.`);
   }
 
   /**
@@ -1480,6 +1497,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   /** The type-only edges of the last file graph, and whether the webview is told to hide them (#745). */
   public getFileGraphTypeOnly(): { hide: boolean; edges: string[] } {
     return { hide: this._configSnapshot.ignoreTypeImports, edges: this._lastFileGraphTypeOnlyEdges };
+  }
+
+  /** Edges (with their relation type) and project-link problems of the last file graph (E2E context, #958). */
+  public getFileGraphEdges(): { edges: { source: string; target: string; relationType?: string }[]; problems: string[]; referencing?: { target: string; files: string[]; notes: string[] } } {
+    return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing };
   }
 
   /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */
@@ -1659,7 +1681,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     const editor = vscode.window.activeTextEditor;
     if (editor?.document.uri.scheme !== "file") {
       const lastFilePath = this._stateManager.getLastActiveFilePath();
-      if (lastFilePath && SUPPORTED_SOURCE_FILE_REGEX.test(lastFilePath)) {
+      if (lastFilePath && VIEWABLE_SOURCE_FILE_REGEX.test(lastFilePath)) {
         log.debug(
           "No active file editor, using last active file",
           lastFilePath,
@@ -1681,7 +1703,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     log.debug(isRefresh ? "Refreshing" : "Updating", "graph for", filePath);
 
     // Only analyze supported files
-    if (!SUPPORTED_SOURCE_FILE_REGEX.test(filePath)) {
+    if (!VIEWABLE_SOURCE_FILE_REGEX.test(filePath)) {
       // Banner only: the last graph stays visible while a non-source file is active.
       await this.postEmptyState({
         command: "emptyState",
@@ -1762,6 +1784,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this._lastEmptyState = undefined;
     this._lastFileGraphTypeOnlyEdges = initialGraphData.edges.filter((edge) => edge.typeOnly).map((edge) => `${edge.source}->${edge.target}`);
     this._lastFileGraphCycles = this.scopeCycleEdges(initialGraphData);
+    this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
+    this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {
