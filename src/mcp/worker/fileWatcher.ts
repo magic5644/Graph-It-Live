@@ -3,8 +3,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
     IGNORED_DIRECTORIES,
-    SUPPORTED_FILE_EXTENSIONS,
+    INDEXED_FILE_EXTENSIONS,
+    isProjectFamilyFile,
 } from "../../shared/constants";
+import { inDotnetSkippedDirectory } from "../../analyzer/utils/workspaceBoundary";
 import { createIgnoreMatcher, type IgnoreMatcher } from "../../analyzer/SourceFileFilters";
 import { isAutoImportDeclaration } from "../../analyzer/callgraph/autoImports";
 import { getLogger } from "../../shared/logger";
@@ -42,7 +44,7 @@ const log = getLogger("McpWorker");
 const FILE_CHANGE_DEBOUNCE_MS = 300;
 
 /** Extensions to watch for changes */
-const WATCHED_EXTENSIONS = SUPPORTED_FILE_EXTENSIONS;
+const WATCHED_EXTENSIONS = INDEXED_FILE_EXTENSIONS;
 
 /** A Vue `<template src>` candidate: kept only when the index knows a `.vue` reading it. */
 const HTML_FILE = /\.html?$/i;
@@ -232,6 +234,8 @@ function handleFileChange(
   watchRoot: string,
 ): void {
   filePath = restoreConfiguredPath(filePath, watchRoot);
+  // Generated project files (obj/x.nuget.g.props) are no project links; chokidar may call `ignored` without stats, so check here too.
+  if (isProjectFamilyFile(filePath) && inDotnetSkippedDirectory(path.relative(watchRoot, filePath))) return;
   filePath = normalizePath(filePath);
   // Clear any pending invalidation for this file
   const existingTimeout = workerState.pendingInvalidations.get(filePath);

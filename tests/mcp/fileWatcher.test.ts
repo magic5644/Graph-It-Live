@@ -254,6 +254,28 @@ describe('MCP file watcher', () => {
     }, { timeout: eventTimeout });
   }, testTimeout);
 
+  // #958: project links come from .sln/.props/...; a long-lived server must see their edits.
+  it.each(['solution.sln', 'Directory.Build.props'])('re-resolves the dependents on create, change and delete of %s', async (name) => {
+    const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeDependentsOf').mockResolvedValue(undefined as never);
+    const file = normalizePath(path.join(root, name));
+    await fs.writeFile(file, '<Project />');
+    await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(file, 'create'), { timeout: eventTimeout });
+    await fs.writeFile(file, '<Project><!-- x --></Project>');
+    await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(file, 'change'), { timeout: eventTimeout });
+    await fs.rm(file);
+    await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(file, 'delete'), { timeout: eventTimeout });
+  }, testTimeout);
+
+  it('ignores generated project files under obj and bin', async () => {
+    const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeDependentsOf').mockResolvedValue(undefined as never);
+    await fs.mkdir(path.join(root, 'App/obj'), { recursive: true });
+    await fs.writeFile(path.join(root, 'App/obj/x.nuget.g.props'), '<Project />');
+    const sentinel = normalizePath(path.join(root, 'src/sentinel.ts'));
+    await fs.writeFile(sentinel, 'export const s = 1;');
+    await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(sentinel, 'create'), { timeout: eventTimeout });
+    expect(reanalyze.mock.calls.some(([file]) => String(file).endsWith('.nuget.g.props'))).toBe(false);
+  }, testTimeout);
+
   it('ignores unsupported files, excluded and gitignored directories but watches new nested source files', async () => {
     await fs.mkdir(path.join(root, 'node_modules'));
     await fs.writeFile(path.join(root, 'node_modules/ignored.ts'), 'export const ignored = 1;');
