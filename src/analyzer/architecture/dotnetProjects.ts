@@ -194,6 +194,11 @@ const isProjitems = (name: string) => /\.projitems$/i.test(name);
 const isBuildProps = (name: string) => /^Directory\.(?:Build\.(?:props|targets)|Packages\.props)$/i.test(name);
 
 /** The entries of a folder, last first (the walk's stack pops them in order); a folder that cannot be read gives a warning. */
+/** Appends in a loop: a spread of a large array exceeds the engine's argument limit (RangeError). */
+function pushAll<T>(target: T[], items: readonly T[]): void {
+  for (const item of items) target.push(item);
+}
+
 function listFolder(root: string, folder: string, warnings: ProjectFileWarning[]): fs.Dirent[] {
   try {
     return fs.readdirSync(path.join(root, folder), { withFileTypes: true }).toSorted((left, right) => byCodeUnit(right.name, left.name));
@@ -671,8 +676,7 @@ function build(root: string): Model {
   ];
   const sharedImports = sharedEdges({ root, budget, warn, refBudget, links }, projects, importsOf, shared, itemBudget);
   finishEvalRun(run);
-  // A loop, not a spread: the link count can exceed the engine's argument limit.
-  for (const item of importLinksOf(run, readable)) if (!item.missing || linkable(item.to)) links.push(item);
+  pushAll(links, importLinksOf(run, readable).filter((item) => !item.missing || linkable(item.to)));
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
   const folders = new Set(read.flatMap((file) => ancestorsOf(dirOf(file))));

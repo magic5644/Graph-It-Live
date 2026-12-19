@@ -459,18 +459,7 @@ export function importLinksOf(run: EvalRun, projects: readonly string[]): Projec
   for (const [key, resolved] of run.imports) {
     // A per-project key is `project\0file`: the importer is the file.
     const from = key.slice(key.indexOf("\0") + 1);
-    for (const target of resolved.targets) {
-      const link = importLink(run, from, target);
-      if (link === null) continue;
-      const pair = `${from}\0${link.to}`;
-      const seen = byPair.get(pair);
-      if (seen === undefined) {
-        byPair.set(pair, link);
-        links.push(link);
-      } else if (!link.conditional) {
-        delete seen.conditional; // unconditional in any scope wins
-      }
-    }
+    for (const target of resolved.targets) addLink(byPair, links, importLink(run, from, target));
   }
   for (const file of projects) {
     for (const name of IMPLICIT_NAMES) {
@@ -479,6 +468,19 @@ export function importLinksOf(run: EvalRun, projects: readonly string[]): Projec
     }
   }
   return links;
+}
+
+/** Adds a link once per (importer, target); a repeat that is unconditional clears the first one's flag. */
+function addLink(byPair: Map<string, ProjectLink>, links: ProjectLink[], link: ProjectLink | null): void {
+  if (link === null) return;
+  const pair = `${link.from}\0${link.to}`;
+  const seen = byPair.get(pair);
+  if (seen === undefined) {
+    byPair.set(pair, link);
+    links.push(link);
+  } else if (!link.conditional) {
+    delete seen.conditional;
+  }
 }
 
 /** The link of one followed import; a read failure (symbolic link, too large, malformed) is a note, never a link. */
