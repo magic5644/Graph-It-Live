@@ -458,10 +458,8 @@ export function importLinksOf(run: EvalRun, projects: readonly string[]): Projec
     // A per-project key is `project\0file`: the importer is the file.
     const from = key.slice(key.indexOf("\0") + 1);
     for (const target of resolved.targets) {
-      const loaded = run.files.get(target.rel);
-      // A read failure (symbolic link, too large, malformed) is a note, never a link.
-      if (loaded === undefined || "unreadable" in loaded) continue;
-      links.push({ from, to: target.rel, kind: "import", ...(target.conditional ? { conditional: true as const } : {}), ...("missing" in loaded ? { missing: true as const } : {}) });
+      const link = importLink(run, from, target);
+      if (link !== null) links.push(link);
     }
   }
   for (const file of projects) {
@@ -471,6 +469,16 @@ export function importLinksOf(run: EvalRun, projects: readonly string[]): Projec
     }
   }
   return links;
+}
+
+/** The link of one followed import; a read failure (symbolic link, too large, malformed) is a note, never a link. */
+function importLink(run: EvalRun, from: string, target: { rel: string; conditional?: boolean }): ProjectLink | null {
+  const loaded = run.files.get(target.rel);
+  if (loaded === undefined || "unreadable" in loaded) return null;
+  const link: ProjectLink = { from, to: target.rel, kind: "import" };
+  if (target.conditional) link.conditional = true;
+  if ("missing" in loaded) link.missing = true;
+  return link;
 }
 
 /** Why the non-shared imports of a file nobody evaluates (a `.shproj`) are not followed; the project model never warns about them (#958). */

@@ -11,7 +11,7 @@ const log = getLogger('SpiderDependencyAnalyzer');
 
 /** The code edges of a list: the same array when it holds no project link (#958 D4). */
 export function codeOnly(dependencies: Dependency[]): Dependency[] {
-  return dependencies.some(isProjectLink) ? dependencies.filter((dep) => !isProjectLink(dep)) : dependencies;
+  return dependencies.some((dep) => isProjectLink(dep)) ? dependencies.filter((dep) => !isProjectLink(dep)) : dependencies;
 }
 
 /**
