@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateCsharpCorpus, solutionText } from './bench-e2e.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CPU_PRELOAD = path.join(ROOT, 'scripts', 'complexity-cpu.cjs');
@@ -51,7 +52,7 @@ export class ProbeError extends Error {
  * @typedef {Verdict & { language: string, shape: string, n: number }} ShapeResult
  * @typedef {{ ok: boolean, maxRatio: number, cli: string, elapsedMs: number, shapes: ShapeResult[] }} ComplexityReport
  * @typedef {{ cli: string, command: 'scan' | 'call-graph' | 'review-pr', entry?: string, file: string, text: string, files?: Array<[string, string]>, libAfter?: string,
- *   root: string, k: number, timeoutMs: number, signal?: AbortSignal }} MeasureRequest
+ *   root: string, k: number, timeoutMs: number, signal?: AbortSignal, layout?: string, size?: number }} MeasureRequest
  */
 
 const SHAPE_STRINGS = ['head', 'tail', 'unit', 'peer', 'separator', 'core', 'coreHead', 'coreTail', 'close', 'libBefore', 'libAfter', 'importLine'];
@@ -79,9 +80,11 @@ function parseShape(raw, template, seen) {
   if (typeof name !== 'string' || !/^[a-z0-9-]{1,40}$/.test(name)) fail(template, String(name), 'name must match [a-z0-9-]{1,40}');
   if (seen.has(name)) fail(template, name, 'duplicate shape name');
   seen.add(name);
-  if (!['repeat', 'nest', 'files'].includes(raw.kind)) fail(template, name, 'kind must be "repeat", "nest" or "files"');
+  if (!['repeat', 'nest', 'files', 'dotnet'].includes(raw.kind)) fail(template, name, 'kind must be "repeat", "nest", "files" or "dotnet"');
   const command = raw.command ?? 'scan';
-  if (!['scan', 'call-graph', 'review-pr'].includes(command)) fail(template, name, 'command must be "scan", "call-graph" or "review-pr"');
+  if (!['scan', 'call-graph', 'review-pr', 'project-links'].includes(command)) fail(template, name, 'command must be "scan", "call-graph", "review-pr" or "project-links"');
+  if (raw.kind === 'dotnet') return parseDotnetShape(raw, template, name, command);
+  if (command === 'project-links') fail(template, name, 'project-links needs a dotnet shape');
   if (command === 'call-graph' && (typeof raw.entry !== 'string' || raw.entry === '')) fail(template, name, 'call-graph needs an entry symbol');
   if (command === 'review-pr' && (raw.kind === 'files' || typeof raw.libBefore !== 'string' || typeof raw.libAfter !== 'string')) fail(template, name, 'review-pr needs libBefore and libAfter and a repeat or nest kind');
   if (raw.entry !== undefined && (typeof raw.entry !== 'string' || raw.entry.length > MAX_FIELD_CHARS)) fail(template, name, `entry must be a string of at most ${MAX_FIELD_CHARS} chars`);
@@ -90,6 +93,55 @@ function parseShape(raw, template, seen) {
   checkInt(coreScale, 0, 16, 'coreScale', template, name);
   checkStrings(raw, template, name);
   return { ...raw, command, head: raw.head ?? '', tail: raw.tail ?? '', peer: raw.peer ?? '', separator: raw.separator ?? '', coreScale, core: raw.core ?? '', coreHead: raw.coreHead ?? '', coreTail: raw.coreTail ?? '', close: raw.close ?? '' };
+}
+
+/** .NET workspace layouts of the project-links probe (#958); each is written by `writeDotnetLayout`. */
+export const DOTNET_LAYOUTS = ['files', 'projects', 'one-folder', 'warm-burst'];
+
+/** A `dotnet` shape: a generated workspace (no source text), the `project-links` command on its `entry`. */
+function parseDotnetShape(raw, template, name, command) {
+  if (command !== 'project-links') fail(template, name, 'a dotnet shape runs the project-links command');
+  if (!DOTNET_LAYOUTS.includes(raw.layout)) fail(template, name, `layout must be one of ${DOTNET_LAYOUTS.join(', ')}`);
+  if (typeof raw.entry !== 'string' || !/^[\w./-]{1,200}$/.test(raw.entry) || raw.entry.includes('..')) fail(template, name, 'entry must be a workspace-relative path');
+  checkInt(raw.n, 50, 8000, 'n', template, name);
+  return { name, kind: 'dotnet', command, layout: raw.layout, entry: raw.entry, n: raw.n };
+}
+
+const CSPROJ = '<Project Sdk="Microsoft.NET.Sdk"></Project>\n';
+/** Files of the one-folder layout: every project of the folder compiles all of them (default glob). */
+const ONE_FOLDER_FILES = 20;
+
+/**
+ * Writes the workspace of a dotnet layout at size n: `files` = n `.cs` in one project (generateCsharpCorpus), `projects`
+ * = n projects of two files referencing the first one, listed in a solution (a chain would measure the #898 closure, not the links), `one-folder` = n projects in one folder sharing 20 files,
+ * `warm-burst` = n `.cs` in five projects (edited after a first run, see `editDotnetLayout`).
+ */
+export function writeDotnetLayout(ws, layout, n) {
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(ws, file)), { recursive: true });
+    writeFileSync(path.join(ws, file), text);
+  };
+  if (layout === 'files') return generateCsharpCorpus(ws, n, { solution: true });
+  if (layout === 'warm-burst') return generateCsharpCorpus(ws, n, { projects: 5, solution: true });
+  if (layout === 'projects') {
+    const files = Array.from({ length: n }, (_, k) => `src/p${k}/P${k}.csproj`);
+    files.forEach((file, k) => {
+      write(file, k === 0 ? CSPROJ : `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../p0/P0.csproj" /></ItemGroup></Project>\n`);
+      for (const part of ['A', 'B']) write(`src/p${k}/${part}${k}.cs`, `namespace P${k} { public class ${part}${k} { } }\n`);
+    });
+    return write('Corpus.sln', solutionText(files));
+  }
+  for (let k = 0; k < n; k++) write(`src/P${k}.csproj`, CSPROJ);
+  for (let i = 0; i < ONE_FOLDER_FILES; i++) write(`src/F${i}.cs`, `namespace Shared { public class F${i} { } }\n`);
+  return write('Corpus.sln', solutionText(Array.from({ length: n }, (_, k) => `src/P${k}.csproj`)));
+}
+
+/** Rewrites every `.cs` of the workspace with new content (a branch switch): the warm run re-reads them and their projects. */
+export function editDotnetLayout(ws) {
+  for (const name of readdirSync(ws, { recursive: true }).map(String).filter((file) => file.endsWith('.cs'))) {
+    const file = path.join(ws, name);
+    writeFileSync(file, `${readFileSync(file, 'utf8')}// edited\n`);
+  }
 }
 
 /** Parses and validates a template (R1, R5); `stem` is the file name without `.json`. */
@@ -152,6 +204,8 @@ function estimateBytes(shape, n) {
 
 /** R3 (2N below the analyzer cap, before any string is built) then R2 (input grows linearly: bytes 2N / bytes N in 1.8..2.2). */
 export function checkInputSize(shape, n = shape.n) {
+  // A generated .NET workspace has no single input file.
+  if (shape.kind === 'dotnet') return;
   if (estimateBytes(shape, 2 * n) > MAX_INPUT_BYTES) fail(shape.language ?? '?', shape.name, `R3: input at 2N=${2 * n} would exceed ${MAX_INPUT_BYTES} bytes`);
   const ratio = renderShape(shape, 2 * n).length / renderShape(shape, n).length;
   if (ratio < 1.8 || ratio > 2.2) fail(shape.language ?? '?', shape.name, `R2: input bytes grow ${ratio.toFixed(2)}x from N to 2N, expected 1.8..2.2 (nest by expression, not by indentation)`);
@@ -239,10 +293,17 @@ export function measureRun(req) {
   const cpuFile = path.join(req.root, `cpu-${req.k}`);
   mkdirSync(ws, { recursive: true });
   writeFileSync(path.join(ws, 'package.json'), '{}');
-  for (const [name, text] of req.files ?? [[req.file, req.text]]) writeFileSync(path.join(ws, name), text);
+  if (req.layout) writeDotnetLayout(ws, req.layout, req.size);
+  else for (const [name, text] of req.files ?? [[req.file, req.text]]) writeFileSync(path.join(ws, name), text);
   if (req.command === 'review-pr') commitLibChange(ws, req.libAfter);
+  if (req.layout === 'warm-burst') {
+    // The cold run is not measured: only the warm one after the edits is.
+    execFileSync(process.execPath, [req.cli, 'scan', '-w', ws], { cwd: ws, stdio: 'ignore', timeout: req.timeoutMs }); // NOSONAR: the repository's own CLI build
+    editDotnetLayout(ws);
+  }
   rmSync(cpuFile, { force: true });
   let command = ['scan', '-w', ws];
+  if (req.command === 'project-links') command = ['tool', 'analyze_dependencies', '--filePath', req.entry, '-w', ws];
   if (req.command === 'call-graph') command = ['tool', 'query_call_graph', '--filePath', req.file, '--symbolName', req.entry, '--direction', 'callees', '--depth', '1', '-w', ws];
   if (req.command === 'review-pr') command = ['review-pr', '--base', 'HEAD~1', '--head', 'HEAD', '--no-cache', '-w', ws];
   return new Promise((resolve, reject) => {
@@ -314,6 +375,7 @@ export async function runProbe(options) {
     const remaining = start + deadlineMs - Date.now();
     if (remaining <= 0) throw new ProbeError(`total time budget exceeded: ${results.length} of ${selected.length} shapes done`);
     k += 1;
+    if (s.kind === 'dotnet') return measure({ cli, command: s.command, entry: s.entry, layout: s.layout, size, file: s.entry, text: '', root, k, timeoutMs: Math.min(RUN_TIMEOUT_MS, remaining), signal });
     let files = s.kind === 'files' ? renderFiles(s, size, template.file) : undefined;
     let text = renderShape(s, size);
     let libAfter;

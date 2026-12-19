@@ -163,9 +163,9 @@ export class LanguageService {
       case ".toml":
         return Language.Rust;
 
+      // .NET project-family files (#958, from .sln on): project links only, never symbols or call graphs.
       case ".cs":
       case ".csproj":
-      // .NET project-family files (#958): project links only, never symbols or call graphs.
       case ".sln":
       case ".slnx":
       case ".props":

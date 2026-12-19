@@ -84,6 +84,18 @@ describe("LanguageService", () => {
       );
     });
 
+    it("maps the .NET project-family files to C# (#958), never .fsproj", () => {
+      for (const file of ["Shop.sln", "Shop.SLNX", "Directory.Build.props", "x.targets", "C.projitems", "C.shproj"]) {
+        expect(LanguageService.detectLanguage(`/project/${file}`)).toBe(Language.CSharp);
+      }
+      expect(LanguageService.detectLanguage("/project/A.fsproj")).toBe(Language.Unknown);
+    });
+
+    it("projectNotes is empty for a file of no project family (#958)", async () => {
+      const service = new LanguageService("/project");
+      expect(await service.projectNotes("/project/a.ts")).toEqual({ problems: [], info: [] });
+    });
+
     it("should detect Go files", () => {
       expect(LanguageService.detectLanguage("/project/main.go")).toBe(
         Language.Go,

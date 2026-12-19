@@ -1,0 +1,10 @@
+{
+  "language": "dotnet",
+  "file": "Corpus.sln",
+  "shapes": [
+    { "name": "files", "kind": "dotnet", "command": "project-links", "layout": "files", "entry": "Corpus.csproj", "n": 1000 },
+    { "name": "projects", "kind": "dotnet", "command": "project-links", "layout": "projects", "entry": "Corpus.sln", "n": 200 },
+    { "name": "one-folder", "kind": "dotnet", "command": "project-links", "layout": "one-folder", "entry": "src/P0.csproj", "n": 200 },
+    { "name": "warm-burst", "kind": "dotnet", "command": "project-links", "layout": "warm-burst", "entry": "src/p0/P0.csproj", "n": 1000 }
+  ]
+}
