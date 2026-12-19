@@ -504,14 +504,21 @@ export class SignatureAnalyzer {
     // Two literal sets decide by their members (one spelling may change meaning, two spellings may agree); else the text.
     const literalSets = oldMember.literals !== undefined && newMember.literals !== undefined;
     const changed = literalSets ? oldMember.literals !== newMember.literals : oldMember.type !== newMember.type;
-    // An object type that only gains optional properties still accepts every value built for it and reads the same.
-    if (changed && !literalSets && this.isOptionalPropertyWidening(oldMember.type, newMember.type)) {
+    const symbolName = `${interfaceName}.${newMember.name}`;
+    // A literal set that only gains values still accepts every value built for it: only a reader that handles every value
+    // (exhaustive switch, Record keyed by it) must act, as for a union alias that gains members. The values are the
+    // literal sets: the review gate looks for a switch whose cases name the old ones.
+    const added = changed && literalSets ? addedLiterals(oldMember.literals ?? '', newMember.literals ?? '') : undefined;
+    if (added) {
+      breakingChanges.push(memberAddedChange(`Member '${symbolName}'`, symbolName, added, oldMember.literals, newMember.literals));
+    } else if (changed && !literalSets && this.isOptionalPropertyWidening(oldMember.type, newMember.type)) {
+      // An object type that only gains optional properties still accepts every value built for it and reads the same.
       nonBreakingChanges.push(`Member '${newMember.name}' gained optional properties`);
     } else if (changed) {
       const shown = (member: InterfaceMemberInfo) => (literalSets && oldMember.type === newMember.type ? `${member.type} (${member.literals})` : member.type);
       breakingChanges.push({
         type: 'member-type-changed',
-        symbolName: `${interfaceName}.${newMember.name}`,
+        symbolName,
         description: `Type of member '${newMember.name}' changed from '${shown(oldMember)}' to '${shown(newMember)}'`,
         severity: 'error',
         oldValue: oldMember.type,
@@ -1789,6 +1796,15 @@ function addedUnionMembers(oldType: TypeAliasInfo, newType: TypeAliasInfo): stri
   const after = new Set(newType.unionMembers);
   if (!before.every((member) => after.has(member))) return undefined;
   const added = newType.unionMembers.filter((member) => !before.includes(member));
+  return added.length > 0 ? added : undefined;
+}
+
+/** Literals `now` adds to the sorted set `old` (both as `literalSet` writes them); undefined unless it only adds. */
+function addedLiterals(old: string, now: string): string[] | undefined {
+  const before = new Set(old.split(' | '));
+  const after = now.split(' | ');
+  if (![...before].every((literal) => after.includes(literal))) return undefined;
+  const added = after.filter((literal) => !before.has(literal));
   return added.length > 0 ? added : undefined;
 }
 

@@ -1000,8 +1000,9 @@ export class ReviewGateAnalyzer {
     const allTestCandidates = [...new Set([...fileEvidence.testCandidates, ...impact.testDependents])];
     const consumers = markStale(await this.getConsumerStanding(impact, changedFiles), staleImporters);
     const consumersMustAct = this.requiresConsumerUpdate(errorBreakingChanges);
-    const exhaustiveConsumers = comparison.breakingChanges.some((change) => change.type === "member-added")
-      ? await this.findExhaustiveConsumers(impact, comparison.graphType?.split(".").at(-1) ?? comparison.symbolName, ref)
+    const added = comparison.breakingChanges.find((change) => change.type === "member-added");
+    const exhaustiveConsumers = added
+      ? await this.findExhaustiveConsumers(impact, comparison.graphType?.split(".").at(-1) ?? comparison.symbolName, ref, memberOf(added, comparison.symbolName))
       : undefined;
     const scoreFactors = this.getScoreFactors({
       breakingChangeCount: errorBreakingChanges.length, impact, consumers, consumersMustAct, cycles, unusedExport,
@@ -1110,28 +1111,36 @@ export class ReviewGateAnalyzer {
    * file naming T. Textual, on code with comments and strings masked: a hint to re-check, not a proof.
    * A file that cannot be read is not flagged: the consumer list already asks to re-check it.
    */
-  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef): Promise<string[]> {
+  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
     const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
     // The values one enum gains all ask for the same consumers: one scan per type and consumer set.
-    const key = `${symbolName}\0${files.join("\0")}`;
+    const key = `${symbolName}\0${member?.name ?? ""}\0${files.join("\0")}`;
     let found = ref.moves.exhaustive.get(key);
     if (!found) {
-      found = this.scanExhaustiveConsumers(files, symbolName, ref);
+      found = this.scanExhaustiveConsumers(files, symbolName, ref, member);
       ref.moves.exhaustive.set(key, found);
     }
     return found;
   }
 
-  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef): Promise<string[]> {
+  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
     // `t.Lang` too: a namespace import names the type through its namespace.
-    const name = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
-    const total = new RegExp(String.raw`\bRecord\s*<\s*${name}\b|\bin\s+${name}(?:\s*\]|\s+as\b)`);
+    const type = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
+    // A member's values are its indexed access (`T["kind"]`, strings masked to blanks); a bare `Record<T, …>` keys the type itself.
+    const name = member === undefined ? String.raw`${type}\b` : String.raw`${type}\s*\[\s*["'\x60][^\]]*\]`;
+    const total = new RegExp(String.raw`\bRecord\s*<\s*${name}|\bin\s+${name}(?:\s*\]|\s+as\b)`);
     const named = new RegExp(String.raw`(?:^|[^\w$])${escapeRegExp(symbolName)}(?:$|[^\w$])`);
-    const codes = await mapWithConcurrency(files, 8, (file) => this.consumerCode(file, ref));
-    return files.filter((_file, index) => {
-      const code = codes[index];
-      return code !== null && (total.test(code) || (/\bswitch\s*[({]/.test(code) && named.test(code)));
+    const switched = member === undefined ? /\bswitch\s*[({]/ : new RegExp(String.raw`\bswitch\s*\([^()]*\.\s*${escapeRegExp(member.name)}\s*\)`);
+    // `switch (msg.type)` over a message is no switch over `Dependency.type`: its cases must name a value the member had.
+    const cases = member && new RegExp(String.raw`\bcase\s+(?:${member.values.map(caseLabel).join("|")})\s*:`);
+    const flags = await mapWithConcurrency(files, 8, async (file) => {
+      const code = await this.consumerCode(file, ref);
+      if (code === null) return false;
+      if (total.test(code)) return true;
+      if (!switched.test(code) || !named.test(code)) return false;
+      return !cases || cases.test((await this.readConsumerContent(file, ref)) ?? "");
     });
+    return files.filter((_file, index) => flags[index]);
   }
 
   /** A consumer's code with comments and strings masked, once per review; a `.cs` file as it is (the scanner is JavaScript's: `@"C:\temp\"` would hide the code after it). */
@@ -2190,6 +2199,24 @@ function directCallersOnly(impact: SymbolImpact, changes: BreakingChange[]): Sym
     consumerFiles: keep(impact.consumerFiles),
     coveredFiles: keep(impact.coveredFiles),
   };
+}
+
+/** A member whose literal set gained values: its name and the values it had (`oldValue`, as `literalSet` writes them). */
+interface WidenedMember {
+  name: string;
+  values: string[];
+}
+
+/** The member a `member-added` change names under its type (`Dependency.type` under `Dependency`), or undefined for the type itself. */
+function memberOf(change: BreakingChange, symbolName: string): WidenedMember | undefined {
+  if (!change.symbolName.startsWith(`${symbolName}.`)) return undefined;
+  return { name: change.symbolName.slice(symbolName.length + 1), values: (change.oldValue ?? "").split(" | ") };
+}
+
+/** A `case` label pattern for one literal: a string under any quote, anything else as written. */
+function caseLabel(literal: string): string {
+  const quoted = /^"(.*)"$/s.exec(literal);
+  return quoted ? String.raw`["'\x60]${escapeRegExp(quoted[1])}["'\x60]` : String.raw`${escapeRegExp(literal)}\b`;
 }
 
 function isMemberLevelChange(type: BreakingChange["type"]): boolean {
