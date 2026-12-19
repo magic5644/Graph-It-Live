@@ -129,7 +129,7 @@ export class GraphViewService {
   private projectProblemsMessage(filePath: string, problems: readonly string[]): string {
     const relative = path.relative(this.spider.workspaceRoot, filePath).replaceAll('\\', '/');
     const command = 'graph-it tool analyze_dependencies --filePath';
-    const run = shown(relative) === relative ? `${command} '${relative.replaceAll("'", "'\\''")}'` : `${command} <path>\n${shown(path.basename(filePath))}`;
+    const run = shown(relative) === relative ? `${command} '${relative.replaceAll("'", String.raw`'\''`)}'` : `${command} <path>\n${shown(path.basename(filePath))}`;
     const count = problems.length === 1 ? '1 problem' : `${problems.length} problems`;
     return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0]}. All of them: ${run}`;
   }
