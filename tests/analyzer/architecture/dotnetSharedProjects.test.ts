@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildArchitectureGraph, type AnalyzeFile } from "@/analyzer/architecture/ArchitectureGraphBuilder";
 import { assignUnits } from "@/analyzer/architecture/architectureUnits";
 import { createFileOwners, filesOutsideProjects } from "@/analyzer/architecture/dotnetFileOwners";
+import { createFileLinks } from "@/analyzer/architecture/dotnetProjectLinks";
 import { checkGraphArchitecture, parseArchitectureConfig } from "@/analyzer/architecture/architectureRules";
 import { readDotnetGraph, type DotnetGraph, type DotnetProject, type DotnetRef } from "@/analyzer/architecture/dotnetProjects";
 import { workspaceUnits } from "@/analyzer/architecture/workspaceUnits";
@@ -469,7 +470,7 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
     });
   }, 60_000);
 
-  it("checks at most 2000 distinct .projitems: cap reads them all, cap+1 warns once", () => {
+  it("checks at most 2000 distinct .projitems: cap reads them all; 2001 .projitems: one warning, the importer past the cap has the note", () => {
     // Every .projitems sits beside the listed shared project: each import draws its edge, no warning hides the limit's.
     fresh();
     write("src/Common/Common.shproj", SHPROJ);
@@ -490,6 +491,8 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
     // C still draws its edge through the .projitems already checked.
     expect(past.sharedRefs).toHaveLength(3);
     expect(past.projects.filter((project) => project.incomplete).map((project) => project.file)).toEqual(["src/C/C.csproj"]);
+    // The file view of the importer says why its second import draws nothing (nathan #958).
+    expect(createFileLinks(past).notesOf("src/C/C.csproj").problems).toContain("1 shared project imports not read (limit 2000 distinct .projitems files); no edge drawn for them.");
   }, 60_000);
 
   it("warns on a second listed .shproj in one folder instead of letting it win silently", () => {

@@ -2503,19 +2503,34 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect(color).toMatchObject({ name: "Color", exhaustiveConsumers: ["src/paint.ts"], consumers: { unverified: ["src/paint.ts"] }, score: 10 });
   });
 
-  // #958: `Dependency.type` gained "project" | "contains"; files that only build or pass a Dependency must not act.
+  // #958: `Dependency.type` gained "project" | "contains". Every read of the member a scan cannot prove safe is unverified (theo):
+  // only builders (a key written, a member assigned) and passers stay out.
   it.each([
     ["a switch on the member", 'export function f(d: Dep): number {\n  switch (d.kind) { case "a": return 1; case "b": return 2; }\n}', true],
     ["a switch on the member with single-quoted cases", "export function f(d: Dep): number {\n  switch (d.kind) { case 'a': return 1; default: return 0; }\n}", true],
-    ["a switch on another object's member of that name", 'export function f(d: Dep, m: { kind: "init" }) {\n  switch (m.kind) { case "init": return d; }\n}', false],
+    ["a switch on another object's member of that name (cannot be told apart)", 'export function f(d: Dep, m: { kind: "init" }) {\n  switch (m.kind) { case "init": return d; }\n}', true],
     ["a Record keyed by the member", 'export const n: Record<Dep["kind"], number> = { a: 1, b: 2 };', true],
     ["satisfies a Record keyed by the member", "export const n = { a: 1, b: 2 } satisfies Record<Dep['kind'], number>;", true],
     ["a mapped type over the member", 'export type M = { [K in Dep["kind"]]: number };', true],
+    ["a narrower assignment", 'export function f(d: Dep) { const k: "a" | "b" = d.kind; return k; }', true],
+    ["a narrower parameter", 'declare function g(k: "a" | "b"): void;\nexport function f(d: Dep) { g(d.kind); }', true],
+    ["an if-chain with assertNever", 'declare function assertNever(x: never): never;\nexport function f(d: Dep) { if (d.kind === "a") return 1; if (d.kind === "b") return 2; return assertNever(d.kind); }', true],
+    ["a destructured switch", "export function f(d: Dep) { const { kind } = d; switch (kind) { default: return 1; } }", true],
+    ["a destructured parameter", "export function f({ kind }: Dep) { return kind; }", true],
+    ["a key access", 'export function f(d: Dep) { switch (d["kind"]) { default: return 1; } }', true],
+    ["a getter's switch", "const getKind = (d: Dep) => d.kind;\nexport function f(d: Dep) { switch (getKind(d)) { default: return 1; } }", true],
+    ["constant cases", 'const A = "a";\nexport function f(d: Dep) { switch (d.kind) { case A: return 1; default: return 0; } }', true],
+    ["an optional read", "export function f(d?: Dep) { return d?.kind; }", true],
+    ["a ternary read", "export function f(d: Dep, c: boolean) { return c ? d.kind : null; }", true],
+    ["a member compared", 'export function f(d: Dep) { return d.kind == "a"; }', true],
     ["a value built for the type", 'export const d: Dep = { kind: "a" };', false],
+    ["a member assigned", 'export function f(d: Dep) { d.kind = "a"; return d; }', false],
+    ["a type literal declaring the key", 'export interface Row { kind?: string; dep: Dep }', false],
     ["a value passed on", "export function f(d: Dep): Dep[] { return [d]; }", false],
     ["a Record keyed by the type itself", "export const n: Record<Dep, number> = new Map() as never;", false],
     ["a switch on another member", "export function f(d: Dep, o: { other: string }) { switch (o.other) { default: return d; } }", false],
-    ["a switch on the member in a file not naming the type", 'import { g } from "./other";\nexport function f() { switch (g().kind) { default: return 1; } }', false],
+    ["the member name only in a comment or a string", 'export function f(d: Dep) { /* d.kind */ return ["kind", d]; }', false],
+    ["a member read in a file not naming the type", 'import { g } from "./other";\nexport function f() { switch (g().kind) { default: return 1; } }', true],
   ])("flags %s as exhaustive for a member whose literals widen: %s", async (_case, consumer, exhaustive) => {
     const workspace = await workspaceWith(
       { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n', "src/use.ts": consumer.startsWith("import") ? consumer : `import type { Dep } from "./dep";\n${consumer}\n` },
@@ -2528,6 +2543,61 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     // No consumer must act on a compatible change: only an untouched exhaustive one weighs.
     expect(dep.scoreFactors).toMatchObject({ breakingChanges: 5, unverifiedConsumers: exhaustive ? 5 : 0 });
   });
+
+  const widenType = async (consumer: string) => {
+    const workspace = await workspaceWith(
+      { "src/dep.ts": 'export interface Dep { type: "a" | "b"; }\n', "src/use.ts": `import type { Dep } from "./dep";\n${consumer}\n` },
+      { "src/dep.ts": 'export interface Dep { type: "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:n"] });
+    return (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols[0];
+  };
+
+  it("a member named `type`: the keyword (alias, import type, inline type) is no read; a read is, with its own evidence line", async () => {
+    const keywords = 'import type { X } from "./x";\nimport { type Y } from "./y";\nexport type Alias = Dep | X | Y;\nexport const d: Dep = { type: "a" };';
+    expect((await widenType(keywords)).exhaustiveConsumers).toEqual([]);
+    const read = await widenType(`${keywords}\nexport const t = d.type;`);
+    expect(read.exhaustiveConsumers).toEqual(["src/use.ts"]);
+    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts.");
+  });
+
+  // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).
+  // nathan #958: the case labels were one alternation over every old value, run per `case` (values x cases).
+  it("scans 20,000 case lines against a 20,000-literal member in linear time (ratio against the same review without them)", async () => {
+    const literals = (count: number) => Array.from({ length: count }, (_, index) => `"v${index}"`).join(" | ");
+    const timed = async (cases: number) => {
+      const workspace = await workspaceWith(
+        {
+          "src/dep.ts": `export interface Dep { kind: ${literals(20_000)}; }\n`,
+          "src/use.ts": `import type { Dep } from "./dep";\nexport function f(d: Dep) {\n  switch (d.kind) {\n${Array.from({ length: cases }, (_, index) => `    case "w${index}":`).join("\n")}\n    default: return 0;\n  }\n}\n`,
+        },
+        { "src/dep.ts": `export interface Dep { kind: ${literals(20_001)}; }\n` },
+      );
+      const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:n"] });
+      const started = performance.now();
+      const [dep] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+      expect(dep.exhaustiveConsumers).toEqual(["src/use.ts"]);
+      return performance.now() - started;
+    };
+    const without = await timed(0);
+    const large = await timed(20_000);
+    expect(large / Math.max(without, 50)).toBeLessThan(4);
+  }, 180_000);
+
+  it("scans a consumer with 16,000 `Record<Dep['a',` lines without a closing bracket in linear time (ratio against the same review without them)", async () => {
+    const timed = async (count: number) => {
+      const consumer = Array.from({ length: count }, () => 'type R = Record<Dep["a", 1>;').join("\n");
+      const started = performance.now();
+      const symbol = await widenType(consumer);
+      expect(symbol.exhaustiveConsumers).toEqual([]);
+      return performance.now() - started;
+    };
+    await timed(0); // warm-up
+    const without = await timed(0);
+    const large = await timed(16_000);
+    // The review's fixed cost dominates: about 1 here. The unbounded form measured 2.7 s against 0.15 s (ratio 17).
+    expect(large / Math.max(without, 50)).toBeLessThan(4);
+  }, 120_000);
 
   it.each([
     ["TypeScript", "src/api.ts", "export function f(a: number): number { return a; }\n", "export function f(a: number, b?: number): number { return a; }\n", "src/use.ts"],

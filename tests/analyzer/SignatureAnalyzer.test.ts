@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   SignatureAnalyzer,
   SignatureInfo,
+  splitLiterals,
   InterfaceMemberInfo,
 } from '../../src/analyzer/SignatureAnalyzer';
 
@@ -1308,6 +1309,23 @@ describe('SignatureAnalyzer - Python modules (#524)', () => {
     expect(analyzer.compareMovedRemoval(file, old, 'pfn', moved)?.breakingChanges).toEqual([]);
     expect(analyzer.compareMovedRemoval(file, old, 'Box', moved)).toEqual({ symbolName: 'Box', hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges: [] });
     expect(analyzer.compareMovedRemoval(file, old, 'LIMIT', moved)).toBeUndefined();
+  });
+});
+
+describe('splitLiterals (#958)', () => {
+  it.each([
+    ['plain literals', '"a" | "b" | 1 | null', ['"a"', '"b"', '1', 'null']],
+    ['a pipe inside a string', '"x" | "x | y" | "y"', ['"x"', '"x | y"', '"y"']],
+    ['an escaped quote that does not close', '"a\\" | b" | \'c | d\'', ['"a\\" | b"', "'c | d'"]],
+    ['a template literal', '`a | b` | "c"', ['`a | b`', '"c"']],
+    ['one literal', '"a"', ['"a"']],
+  ])('splits %s', (_case, text, parts) => {
+    expect(splitLiterals(text)).toEqual(parts);
+  });
+
+  it('reports the literal holding a pipe as one added member', () => {
+    const [result] = new SignatureAnalyzer().analyzeBreakingChanges('/src/d.ts', 'export interface D { k: "x" | "y"; }', 'export interface D { k: "x" | "x | y" | "y"; }');
+    expect(result.breakingChanges).toEqual([expect.objectContaining({ type: 'member-added', description: expect.stringContaining('gained member(s) "x | y":') })]);
   });
 });
 
