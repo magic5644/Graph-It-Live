@@ -449,7 +449,7 @@ const IMPLICIT_NAMES = ["Directory.Build.props", "Directory.Packages.props", "Di
 
 /**
  * The import links of a finished run (#958): every followed import of a file the run read (a target the caps never let it
- * load gives none; one found missing is a `missing` link), then each project's nearest `Directory.*` files (implicit;
+ * load, or one it could not read, gives none; one found missing is a `missing` link), then each project's nearest `Directory.*` files (implicit;
  * `Directory.Build.targets` is never read). No second resolution: the run's own results.
  */
 export function importLinksOf(run: EvalRun, projects: readonly string[]): ProjectLink[] {
@@ -459,7 +459,8 @@ export function importLinksOf(run: EvalRun, projects: readonly string[]): Projec
     const from = key.slice(key.indexOf("\0") + 1);
     for (const target of resolved.targets) {
       const loaded = run.files.get(target.rel);
-      if (loaded === undefined) continue;
+      // A read failure (symbolic link, too large, malformed) is a note, never a link.
+      if (loaded === undefined || "unreadable" in loaded) continue;
       links.push({ from, to: target.rel, kind: "import", ...(target.conditional ? { conditional: true as const } : {}), ...("missing" in loaded ? { missing: true as const } : {}) });
     }
   }
