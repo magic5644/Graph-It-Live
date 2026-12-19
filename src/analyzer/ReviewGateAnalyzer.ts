@@ -1114,7 +1114,7 @@ export class ReviewGateAnalyzer {
    * Textual, on code with comments and strings masked: a hint to re-check, not a proof.
    * A file that cannot be read is not flagged: the consumer list already asks to re-check it.
    */
-  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
+  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, member?: string): Promise<string[]> {
     const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
     // The values one enum gains all ask for the same consumers: one scan per type and consumer set.
     const key = `${symbolName}\0${member ?? ""}\0${files.join("\0")}`;
@@ -1126,7 +1126,7 @@ export class ReviewGateAnalyzer {
     return found;
   }
 
-  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, member?: WidenedMember): Promise<string[]> {
+  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, member?: string): Promise<string[]> {
     // `t.Lang` too: a namespace import names the type through its namespace.
     const type = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
     // A member's values are its indexed access (`T["kind"]`, strings masked to blanks; bounded: no `]` must not rescan the file); a bare `Record<T, …>` keys the type itself.
@@ -2205,11 +2205,8 @@ function directCallersOnly(impact: SymbolImpact, changes: BreakingChange[]): Sym
   };
 }
 
-/** A member whose literal set gained values (`Dependency.type`): its name. */
-type WidenedMember = string;
-
 /** The member a `member-added` change names under its type (`Dependency.type` under `Dependency`), or undefined for the type itself. */
-function memberOf(change: BreakingChange, symbolName: string): WidenedMember | undefined {
+function memberOf(change: BreakingChange, symbolName: string): string | undefined {
   return change.symbolName.startsWith(`${symbolName}.`) ? change.symbolName.slice(symbolName.length + 1) : undefined;
 }
 
@@ -2221,12 +2218,13 @@ function memberOf(change: BreakingChange, symbolName: string): WidenedMember | u
  */
 function readsMember(code: string, name: string): boolean {
   for (const hit of code.matchAll(new RegExp(String.raw`(?<![\w$])${escapeRegExp(name)}(?![\w$])`, "g"))) {
-    const before = code.slice(Math.max(0, hit.index - 16), hit.index);
+    const before = code.slice(Math.max(0, hit.index - 16), hit.index).trimEnd();
     const after = code.slice(hit.index + name.length, hit.index + name.length + 16);
-    const accessed = /\.\s*$/.test(before);
-    if (accessed ? /^\s*=(?!=)/.test(after) : /^\s*\??\s*:/.test(after)) continue;
+    const rest = after.trimStart();
+    const accessed = before.endsWith(".");
+    if (accessed ? /^=(?!=)/.test(rest) : /^\??:/.test(rest)) continue;
     // `type Alias =`, `import type {`, `{ type Name }`: a keyword, never a value.
-    if (!accessed && (/^\s+[\w${]/.test(after) || /\b(?:import|export)\s+$/.test(before))) continue;
+    if (!accessed && ((rest !== after && /^[\w${]/.test(rest)) || /\b(?:import|export)$/.test(before))) continue;
     return true;
   }
   return false;
