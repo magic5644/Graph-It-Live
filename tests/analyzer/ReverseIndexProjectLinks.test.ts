@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import { MAX_PROJECT_LINK_ENTRIES, ReverseIndex } from "@/analyzer/ReverseIndex";
+import type { Dependency, ReverseIndexEntry, SerializedReverseIndex } from "@/analyzer/types";
+
+// #958 D4: project links live in their own maps; every code reader stays as it was.
+const root = "/ws";
+const hash = { mtime: 1, size: 1 };
+const code: Dependency = { path: "/ws/src/b.cs", type: "import", line: 3, module: "N.B" };
+const contains: Dependency = { path: "/ws/src/a.cs", type: "contains", line: 1, module: "src/a.cs" };
+const project: Dependency = { path: "/ws/lib/Lib.csproj", type: "project", line: 1, module: "lib/Lib.csproj" };
+
+function filled(): ReverseIndex {
+  const index = new ReverseIndex(root);
+  index.addDependencies("/ws/src/a.cs", [code], hash);
+  index.addDependencies("/ws/src/App.csproj", [contains, project], hash);
+  index.addDependencies("/ws/Shop.sln", [{ path: "/ws/src/App.csproj", type: "contains", line: 1, module: "src/App.csproj" }], hash);
+  return index;
+}
+
+describe("project maps", () => {
+  it("splits project links from code edges", () => {
+    const index = filled();
+    expect(index.getReferencingFiles("/ws/src/a.cs")).toEqual([]);
+    expect(index.getReferencingFiles("/ws/src/b.cs").map((dep) => dep.path)).toEqual(["/ws/src/a.cs"]);
+    expect(index.getProjectLinksTo("/ws/src/a.cs")).toEqual([{ path: "/ws/src/App.csproj", type: "contains", line: 1, module: "src/a.cs" }]);
+    expect(index.getProjectLinksTo("/ws/src/App.csproj").map((dep) => dep.path)).toEqual(["/ws/Shop.sln"]);
+    expect(index.getProjectLinksTo("/ws/src/b.cs")).toEqual([]);
+  });
+
+  it("keeps getCallerCount code-only and O(1); getProjectLinkCount counts project links", () => {
+    const index = filled();
+    expect(index.getCallerCount("/ws/src/a.cs")).toBe(0);
+    expect(index.getCallerCount("/ws/src/b.cs")).toBe(1);
+    expect(index.getProjectLinkCount("/ws/src/a.cs")).toBe(1);
+    expect(index.getProjectLinkCount("/ws/nowhere.cs")).toBe(0);
+  });
+
+  it("returns fresh links from a source only through the opt-in reader", async () => {
+    const index = new ReverseIndex(root);
+    index.addDependencies(__filename, [contains, code]);
+    const stat = await ReverseIndex.getFileHashFromDisk(__filename);
+    index.updateFileHash(__filename, stat!);
+    expect((await index.getFreshDependencies(__filename))?.map((dep) => dep.type)).toEqual(["import"]);
+    expect((await index.getProjectLinksFrom(__filename))?.map((dep) => dep.type)).toEqual(["contains"]);
+    expect(await index.getProjectLinksFrom("/ws/never.csproj")).toBeUndefined();
+  });
+
+  it("removeDependenciesFromSource clears both maps, empty maps cleaned lazily", () => {
+    const index = filled();
+    index.removeDependenciesFromSource("/ws/src/App.csproj");
+    expect(index.getProjectLinkCount("/ws/src/a.cs")).toBe(0);
+    expect(index.getProjectLinksTo("/ws/src/a.cs")).toEqual([]);
+    expect(index.getProjectLinksTo("/ws/src/a.cs")).toEqual([]);
+  });
+
+  it("round-trips through serialize; a code-only index writes no project section", () => {
+    const index = filled();
+    const data = index.serialize();
+    expect(data.version).toBe(12);
+    expect(Object.keys(data.projectReverseMap ?? {}).sort()).toEqual(["/ws/lib/Lib.csproj", "/ws/src/App.csproj", "/ws/src/a.cs"]);
+    expect(Object.values(data.reverseMap).flat().every((entry) => entry.type === "import")).toBe(true);
+    const back = ReverseIndex.deserialize(JSON.parse(JSON.stringify(data)) as SerializedReverseIndex, root)!;
+    expect(back.getProjectLinksTo("/ws/src/a.cs")).toEqual(index.getProjectLinksTo("/ws/src/a.cs"));
+    expect(back.getReferencingFiles("/ws/src/b.cs")).toEqual(index.getReferencingFiles("/ws/src/b.cs"));
+    const plain = new ReverseIndex(root);
+    plain.addDependencies("/ws/a.ts", [{ path: "/ws/b.ts", type: "import", line: 1, module: "./b" }]);
+    expect("projectReverseMap" in plain.serialize()).toBe(false);
+  });
+
+  it("refuses a version-11 cache: its .csproj entries have no links and look fresh", () => {
+    const data = { ...filled().serialize(), version: 11 };
+    expect(ReverseIndex.deserialize(data, root)).toBeNull();
+  });
+
+  it("re-reads the solutions and projects naming a deleted file", async () => {
+    const index = filled();
+    index.updateFileHash("/ws/src/App.csproj", hash);
+    const result = await index.validateIndex(1, undefined, ["/ws/src/App.csproj"]);
+    expect(result.missingFiles).toEqual(["/ws/src/App.csproj"]);
+    expect(result.staleFiles).toContain("/ws/Shop.sln");
+  });
+});
+
+describe("corrupt project section", () => {
+  const base = () => filled().serialize();
+  const entry = (over: Partial<Record<keyof ReverseIndexEntry, unknown>> = {}) => ({ sourcePath: "/ws/x.csproj", type: "contains", line: 1, module: "x.cs", ...over });
+  const withSection = (section: unknown) => ({ ...base(), projectReverseMap: section }) as SerializedReverseIndex;
+
+  it.each([
+    ["non-object section", "nope"],
+    ["array section", [entry()]],
+    ["non-array entries", { "/ws/x.cs": entry() }],
+    ["null entry", { "/ws/x.cs": [null] }],
+    ["wrong type", { "/ws/x.cs": [entry({ type: "import" })] }],
+    ["non-string source", { "/ws/x.cs": [entry({ sourcePath: 7 })] }],
+    ["line 0", { "/ws/x.cs": [entry({ line: 0 })] }],
+    ["infinite line", { "/ws/x.cs": [entry({ line: Number.POSITIVE_INFINITY })] }],
+    ["module over 4096 characters", { "/ws/x.cs": [entry({ module: "m".repeat(4097) })] }],
+  ])("%s: null, rebuild", (_name, section) => {
+    expect(ReverseIndex.deserialize(withSection(section), root)).toBeNull();
+  });
+
+  it(`over ${MAX_PROJECT_LINK_ENTRIES} entries: null`, () => {
+    const many = Array.from({ length: MAX_PROJECT_LINK_ENTRIES + 1 }, () => entry());
+    expect(ReverseIndex.deserialize(withSection({ "/ws/x.cs": many }), root)).toBeNull();
+  });
+
+  it("truncated JSON never reaches deserialize as a section; an absent section is fine", () => {
+    const text = JSON.stringify(base());
+    expect(() => JSON.parse(text.slice(0, text.length / 2))).toThrow();
+    const { projectReverseMap: _dropped, ...rest } = base();
+    expect(ReverseIndex.deserialize(rest, root)).not.toBeNull();
+  });
+
+  it("a project type inside the code map: null, rebuild (a forged cache never crosses the split)", () => {
+    const data = base();
+    data.reverseMap["/ws/src/a.cs"] = [{ sourcePath: "/ws/src/App.csproj", type: "contains", line: 1, module: "src/a.cs" }];
+    expect(ReverseIndex.deserialize(data, root)).toBeNull();
+  });
+});
