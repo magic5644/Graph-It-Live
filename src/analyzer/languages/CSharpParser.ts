@@ -1,9 +1,10 @@
 import path from "node:path";
 import { Parser, type Node, type Tree } from "web-tree-sitter";
+import { isProjectFamilyFile } from "../../shared/constants";
 import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
-import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode, type SymbolUse } from "../types";
+import { Dependency, ILanguageAnalyzer, SpiderError, SpiderErrorCode, type ProjectNotes, type SymbolUse } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
 import { MAX_NESTING } from "./csharpSyntax";
 import { limitError } from "./csharpLimits";
@@ -152,6 +153,8 @@ export class CSharpParser implements ILanguageAnalyzer {
    * ` | ` when the name is ambiguous. External names give none.
    */
   async parseImports(filePath: string): Promise<Dependency[]> {
+    const actualPath = extractFilePath(filePath);
+    if (isProjectFamilyFile(actualPath)) return this.projectLinksOf(normalizePath(actualPath));
     return (await this.withBoundTree(filePath, (root, actualPath, index) => bindUses(root, actualPath, index, this.projects.filterFor(normalizePath(actualPath)), this.rootDir))) ?? [];
   }
 
@@ -201,6 +204,31 @@ export class CSharpParser implements ILanguageAnalyzer {
     }
   }
 
+  /**
+   * The links of a project-family file (#958): one dependency per link of the held model, `module` = the workspace-relative
+   * target, line 1 (the model keeps no lines). Opens no file: the model was read through its bounded reader.
+   */
+  private async projectLinksOf(file: string): Promise<Dependency[]> {
+    if (!isPathWithinRootCanonical(file, this.rootDir)) return [];
+    const index = this.getIndex();
+    await index.ready();
+    return this.projects.linksFor(file, index).links.map((link) => ({
+      path: link.to,
+      type: link.kind === "solution" || link.kind === "compile" ? "contains" : "project",
+      line: 1,
+      module: link.to,
+    }));
+  }
+
+  /** Notes of a project-family file (#958); empty for any other file. */
+  async projectNotes(filePath: string): Promise<ProjectNotes> {
+    const file = normalizePath(extractFilePath(filePath));
+    if (!isProjectFamilyFile(file) || !isPathWithinRootCanonical(file, this.rootDir)) return { problems: [], info: [] };
+    const index = this.getIndex();
+    await index.ready();
+    return this.projects.linksFor(file, index).notes;
+  }
+
   /** A use of a type can sit in several files (`partial`): never asked of this method, see `resolvePaths`. */
   async resolvePath(fromFile: string, moduleSpecifier: string): Promise<string | null> {
     return (await this.resolvePaths(fromFile, moduleSpecifier))[0] ?? null;
@@ -211,6 +239,12 @@ export class CSharpParser implements ILanguageAnalyzer {
    * sites when none is (#898). All parts of a `partial` type, none when two files declare it.
    */
   async resolvePaths(fromFile: string, moduleSpecifier: string): Promise<string[]> {
+    if (isProjectFamilyFile(fromFile)) {
+      const index = this.getIndex();
+      await index.ready();
+      const target = this.projects.resolveLink(moduleSpecifier, index);
+      return target === null ? [] : [target];
+    }
     if (!parseFullName(moduleSpecifier)) return [];
     const index = this.getIndex();
     await index.ready();
@@ -222,6 +256,7 @@ export class CSharpParser implements ILanguageAnalyzer {
    * specifier names its candidates.
    */
   async ambiguityOf(fromFile: string, moduleSpecifier: string): Promise<string[] | null> {
+    if (isProjectFamilyFile(fromFile)) return null;
     const index = this.getIndex();
     await index.ready();
     const visible = this.projects.filterFor(normalizePath(fromFile));
@@ -238,10 +273,16 @@ export class CSharpParser implements ILanguageAnalyzer {
     }))].sort((a, b) => (a < b ? -1 : Number(a > b)));
   }
 
-  /** Files whose names may bind differently now that `filePath` changed (#886 D7). */
-  affectedBy(filePath: string): Promise<string[]> {
+  /**
+   * Files whose edges may change now that `filePath` changed (#886 D7). A project-family file reloads the model (#958);
+   * a `.cs` created or deleted (or `undefined`: a warm run cannot tell) also changes its projects' compiled lists.
+   */
+  async affectedBy(filePath: string, event?: "create" | "change" | "delete"): Promise<string[]> {
     const file = normalizePath(filePath);
-    return path.extname(file).toLowerCase() === ".csproj" ? this.projectChanged(file) : this.getIndex().affectedBy(file);
+    if (isProjectFamilyFile(file)) return this.projectChanged(file, event);
+    const affected = await this.getIndex().affectedBy(file);
+    if (event === "change" || !CSharpParser.isCSharpSource(file)) return affected;
+    return [...new Set([...affected, ...this.projects.projectFilesOf(file)])];
   }
 
   /**
@@ -249,20 +290,21 @@ export class CSharpParser implements ILanguageAnalyzer {
    * between scopes. The first one after a restore returns every file: restored edges were bound with a model this
    * process never read. A project file the model already holds unchanged gives [].
    */
-  private async projectChanged(file: string): Promise<string[]> {
+  private async projectChanged(file: string, event?: "create" | "change" | "delete"): Promise<string[]> {
     const index = this.getIndex();
     await index.ready();
     if (!index.inWorkspace(file)) return [];
     const everyone = this.modelUnknown;
     this.modelUnknown = false;
     const files = index.indexedFiles();
-    const { changed, scope, moved } = this.projects.reload(file, files);
+    const { changed, scope, moved, links } = this.projects.reload(file, files, event);
     if (changed) {
       this.projectRevision++;
       index.bumpRevision();
     }
     // An unusable declarations file with a restored reverse index asks for everything too (the untrusted flag).
-    return index.affectedByModel({ scope, moved, everyone });
+    const affected = await index.affectedByModel({ scope, moved, everyone });
+    return links.size === 0 ? affected : [...new Set([...affected, ...links])];
   }
 
   /** The edges of every file were just bound against the current model: nothing is unknown any more (a full build). */
@@ -311,7 +353,9 @@ export class CSharpParser implements ILanguageAnalyzer {
    * Never reported as resolving to no file (#774): a type no workspace file declares is a framework or package type,
    * and an ambiguous one is reported through `ambiguityOf`.
    */
-  localTargetOf(): Promise<string | null> {
-    return Promise.resolve(null);
+  localTargetOf(fromFile?: string, moduleSpecifier?: string): Promise<string | null> {
+    // A `missing` project link (#958) names a file inside the root: its intended path, so the row matches the link.
+    if (fromFile === undefined || moduleSpecifier === undefined || !isProjectFamilyFile(fromFile)) return Promise.resolve(null);
+    return Promise.resolve(this.projects.missingTargetOf(normalizePath(fromFile), moduleSpecifier));
   }
 }

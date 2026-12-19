@@ -1,6 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { createIgnoreMatcher, isSupportedSourceFile, shouldSkipDirectory } from './SourceFileFilters';
+import { isProjectFamilyFile } from '../shared/constants';
+import { createIgnoreMatcher, isIndexedFile, isSupportedSourceFile, shouldSkipDirectory } from './SourceFileFilters';
+import { inDotnetSkippedDirectory } from './utils/workspaceBoundary';
 import { getLogger } from '../shared/logger';
 
 const log = getLogger('SourceFileCollector');
@@ -38,6 +40,19 @@ export class SourceFileCollector {
 
   async collectAllSourceFiles(rootDir: string): Promise<string[]> {
     return this.collectFiles(rootDir, isSupportedSourceFile);
+  }
+
+  /**
+   * What the index walks (#958): the source files plus the .NET project-family files, those under `bin`, `obj`,
+   * `node_modules` or `.git` left out (build output). Only the indexers read this list; code consumers keep
+   * `collectAllSourceFiles`. Code files come first in walk order: a code file keeps its list position (it gates symbol analysis).
+   */
+  async collectIndexedFiles(rootDir: string): Promise<string[]> {
+    const files = await this.collectFiles(rootDir, isIndexedFile);
+    // `.csproj` stays where it was: it is a supported source file.
+    const isProject = (file: string) => isProjectFamilyFile(file) && !isSupportedSourceFile(path.basename(file));
+    const project = files.filter((file) => isProject(file) && !inDotnetSkippedDirectory(path.relative(rootDir, file)));
+    return [...files.filter((file) => !isProject(file)), ...project];
   }
 
   /** The files whose name `accept`s, walked like the source files (same ignore rules and order). */

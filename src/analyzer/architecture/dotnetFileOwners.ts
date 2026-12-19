@@ -14,6 +14,8 @@ import { MAX_PATH_SEGMENTS, shown, type DotnetGraph, type DotnetProject } from "
 export interface FileOwners {
   /** Sorted workspace-relative folders of the projects owning the file ("" = workspace root); empty when no project owns it. */
   ownersOf(file: string): readonly string[];
+  /** Sorted workspace-relative `.csproj` files compiling the file (#958); same memo as `ownersOf`. */
+  projectFilesOf(file: string): readonly string[];
   /** Why no project owns the file; undefined when one does. */
   reason(file: string): string | undefined;
   /** Compile items naming a file no indexed `.cs` matches, one warning per project. */
@@ -206,7 +208,7 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
   const index = indexProjects(graph);
   const indexed = new Set<string>();
   for (const file of indexedCsFiles) indexed.add(normalizePath(file).toLowerCase());
-  const memo = new Map<string, readonly string[]>();
+  const memo = new Map<string, { folders: readonly string[]; files: readonly string[] }>();
   const missingWarnings: ProjectFileWarning[] = [];
 
   // Wildcard matching is bounded twice: paths past MAX_PATH_SEGMENTS match no wildcard item, and a file that spends
@@ -241,15 +243,17 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
     });
   };
 
-  const ownersOf = (file: string): readonly string[] => {
+  const decided = (file: string) => {
     const key = normalizePath(file).toLowerCase();
     let owners = memo.get(key);
     if (owners === undefined) {
-      owners = isCs(key) ? [...new Set(owning(key).map((project) => project.folder))].toSorted(byCodeUnit) : [];
+      const projects = isCs(key) ? owning(key) : [];
+      owners = { folders: [...new Set(projects.map((project) => project.folder))].toSorted(byCodeUnit), files: projects.map((project) => project.file).toSorted(byCodeUnit) };
       memo.set(key, owners);
     }
     return owners;
   };
+  const ownersOf = (file: string): readonly string[] => decided(file).folders;
 
   const reason = (file: string): string | undefined => {
     if (ownersOf(file).length > 0) return undefined;
@@ -265,6 +269,7 @@ export function createFileOwners(graph: DotnetGraph, indexedCsFiles: Iterable<st
   }
   return {
     ownersOf,
+    projectFilesOf: (file) => decided(file).files,
     reason,
     // Read after the files were decided: the limit warnings grow as files are.
     get warnings(): readonly ProjectFileWarning[] {

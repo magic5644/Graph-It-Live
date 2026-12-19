@@ -11,6 +11,7 @@ import type { ArchitectureRuleSummary, ArchitectureStructureDiff } from "../../s
 import type { GraphEdge } from "../../shared/graph-types";
 import { normalizePath } from "../../shared/path";
 import { LanguageService } from "../LanguageService";
+import { isProjectLink } from "../types";
 import { fileEdge } from "../spider/SpiderGraphCrawler";
 import { PathResolver } from "../utils/PathResolver";
 import { resolveFileImports } from "../utils/resolveFileImports";
@@ -198,7 +199,8 @@ export function treeAnalyzer(root: string, extensionPath?: string): AnalyzeFile 
   const resolver = new PathResolver(undefined, true, root);
   return async (filePath) => {
     const analyzer = language.getAnalyzer(filePath);
-    const parsed = await analyzer.parseImports(filePath);
+    // Code edges only: .NET project links never reach the review (#958 D4).
+    const parsed = (await analyzer.parseImports(filePath)).filter((dep) => !isProjectLink(dep));
     return (await resolveFileImports(analyzer, filePath, parsed, (resolved) => resolver.isWithinWorkspace(resolved))).dependencies;
   };
 }

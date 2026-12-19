@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Core.csproj" />
+    <ProjectReference Include="..\Ghost\Ghost.csproj" />
+  </ItemGroup>
+  <Import Project="app.targets" Condition="'$(Configuration)' == 'Release'" />
+</Project>

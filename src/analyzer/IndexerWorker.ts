@@ -39,10 +39,12 @@ import * as path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { LanguageService } from "./LanguageService";
 import {
+  isIndexedFile,
   isSupportedSourceFile,
   shouldSkipDirectory,
 } from "./SourceFileFilters";
 import type { Dependency } from "./types";
+import { inDotnetSkippedDirectory } from "./utils/workspaceBoundary";
 import { isPathWithinRootCanonical } from "@/shared/pathSecurity";
 import { resolveFileImports } from "./utils/resolveFileImports";
 import { skipReason } from "./utils/skippedFiles";
@@ -105,6 +107,12 @@ function postMessage(msg: WorkerResponse): void {
   parentPort?.postMessage(msg);
 }
 
+/** Code files, and the .NET project-family files outside build output (#958), as SourceFileCollector.collectIndexedFiles. */
+function isWalkedFile(name: string, fullPath: string, root: string): boolean {
+  if (isSupportedSourceFile(name)) return true;
+  return isIndexedFile(name) && !inDotnetSkippedDirectory(path.relative(root, fullPath));
+}
+
 /**
  * Async generator that streams supported source file paths from a directory tree.
  * Never accumulates all paths in memory — yields one path at a time.
@@ -113,6 +121,7 @@ function postMessage(msg: WorkerResponse): void {
 async function* walkSourceFilesAsync(
   dir: string,
   excludeNodeModules: boolean,
+  root: string = dir,
 ): AsyncGenerator<string> {
   if (cancelled) return;
 
@@ -135,9 +144,9 @@ async function* walkSourceFilesAsync(
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!shouldSkipDirectory(entry.name, excludeNodeModules)) {
-        yield* walkSourceFilesAsync(fullPath, excludeNodeModules);
+        yield* walkSourceFilesAsync(fullPath, excludeNodeModules, root);
       }
-    } else if (entry.isFile() && isSupportedSourceFile(entry.name)) {
+    } else if (entry.isFile() && isWalkedFile(entry.name, fullPath, root)) {
       yield fullPath;
     }
   }

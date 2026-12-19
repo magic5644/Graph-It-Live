@@ -13,7 +13,7 @@ import { SourceFileCollector } from '../SourceFileCollector';
 import { createNestedGitignoreMatcher, type IgnoreMatcher } from '../SourceFileFilters';
 import { SymbolDependencyHelper } from '../SymbolDependencyHelper';
 import type { Dependency, ReferencingFile, SpiderConfig, SymbolDependency, SymbolInfo } from '../types';
-import { SpiderError, SpiderErrorCode, normalizePath } from '../types';
+import { SpiderError, SpiderErrorCode, isProjectLink, normalizePath } from '../types';
 import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { PathResolver } from '../utils/PathResolver';
 import { importBindings, namespaceUse, type ImportBinding, type NamespaceUse } from '../utils/namespaceUsage';
@@ -1260,7 +1260,7 @@ export class SpiderSymbolService {
   private async resolvedImports(source: string, keep: (dep: Dependency) => boolean = () => true): Promise<string[]> {
     const analyzer = this.languageService.getAnalyzer(source);
     const imports = await analyzer.parseImports(source);
-    const resolved = await Promise.all(imports.filter(keep).map((dep) => resolveTargets(analyzer, source, dep.module)));
+    const resolved = await Promise.all(imports.filter((dep) => !isProjectLink(dep) && keep(dep)).map((dep) => resolveTargets(analyzer, source, dep.module)));
     return resolved.flat().flatMap(({ path: target }) => (target ? [normalizePath(target)] : []));
   }
 

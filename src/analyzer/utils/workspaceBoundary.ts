@@ -50,6 +50,11 @@ export function isDotnetBuildFile(fileName: string): boolean {
 /** Folders neither the .NET project walk nor the props watcher enter: dependencies, git data, build output. */
 export const DOTNET_SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", "bin", "obj", ".git"]);
 
+/** A workspace-relative path (either separator) with a folder the .NET project walk skips (#958): build output holds generated project files. */
+export function inDotnetSkippedDirectory(relativePath: string): boolean {
+  return relativePath.split(/[/\\]/).slice(0, -1).some((segment) => DOTNET_SKIPPED_DIRECTORIES.has(segment));
+}
+
 const MARKER_FILES = new Set(Object.values(PROJECT_MARKERS).flat().filter((marker) => !marker.startsWith("*")));
 const MARKER_EXTENSIONS = Object.values(PROJECT_MARKERS)
   .flat()

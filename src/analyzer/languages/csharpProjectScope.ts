@@ -1,12 +1,33 @@
+import path from "node:path";
 import { normalizePath } from "../../shared/path";
+import type { ProjectNotes } from "../types";
 import { closureOf } from "../architecture/dotnetReferences";
 import { createFileOwners, filesOutsideProjects, type FileOwners } from "../architecture/dotnetFileOwners";
-import { getDotnetGraph, rebuildDotnetGraph, type DotnetGraph } from "../architecture/dotnetProjects";
+import { createFileLinks, type FileLinks } from "../architecture/dotnetProjectLinks";
+import { getDotnetGraph, MAX_COMPILE_LINKS_TOTAL, rebuildDotnetGraph, shown, type DotnetGraph, type ProjectLink } from "../architecture/dotnetProjects";
 
 /** Says whether a declaring file is visible from the file being read: its project is in the file's project closure (#898). */
 export type SiteFilter = (siteFile: string) => boolean;
 
 const isCs = (file: string) => file.toLowerCase().endsWith(".cs");
+
+/** Names the walk of the project model collects: only a created one of these can add a file the model does not know (#958). */
+const WALK_NAME = /(?:\.slnx?|\.csproj|\.shproj|(?:^|\/)Directory\.(?:Build\.(?:props|targets)|Packages\.props))$/i;
+
+/** What the compiled-files table needs of the declaration index (#958). */
+export interface IndexedCs {
+  indexedFiles(): string[];
+  readonly membershipRevision: number;
+}
+
+/** Compiled `.cs` per `.csproj` (workspace-relative keys, absolute normalized files) and the projects the run cap cut. */
+interface CompileTable {
+  graph: DotnetGraph;
+  revision: number;
+  byProject: Map<string, string[]>;
+  compiled: Set<string>;
+  notes: Map<string, string[]>;
+}
 
 /**
  * What a C# file can see, from the shared project model (#898): the file's owner projects plus everything they reach
@@ -17,6 +38,8 @@ export class CSharpProjects {
   private readonly root: string;
   private graph: DotnetGraph | null = null;
   private owners: FileOwners | null = null;
+  private links: FileLinks | null = null;
+  private table: CompileTable | null = null;
   private readonly ownerMemo = new Map<string, readonly string[]>();
   private readonly scopeMemo = new Map<string, ReadonlySet<string> | null>();
 
@@ -25,7 +48,7 @@ export class CSharpProjects {
   }
 
   /** The model of the root as the registry holds it now; read once. */
-  private ensure(): DotnetGraph {
+  ensure(): DotnetGraph {
     return this.graph ?? this.install(getDotnetGraph(this.root));
   }
 
@@ -33,6 +56,7 @@ export class CSharpProjects {
     this.graph = graph;
     // The indexed list only feeds the unmatched-literal warnings the units report; owners never depend on it (the work cap is per file).
     this.owners = createFileOwners(graph, []);
+    this.links = createFileLinks(graph);
     this.ownerMemo.clear();
     this.scopeMemo.clear();
     return graph;
@@ -119,36 +143,158 @@ export class CSharpProjects {
     return filesOutsideProjects(this.owners, relatives);
   }
 
-  /** Whether `file` is a project file the model was read from. */
+  /** Whether `file` (absolute, normalized) is a project-family file the model read (#958). */
   knows(file: string): boolean {
-    const graph = this.graph;
-    return graph !== null && graph.projects.some((project) => `${this.root}/${project.file}`.toLowerCase() === file.toLowerCase());
+    const relative = this.relative(file);
+    return this.graph !== null && relative !== null && this.graph.known?.has(relative.toLowerCase()) === true;
+  }
+
+  /** The file view of the held model (#958). */
+  fileLinks(): FileLinks {
+    this.ensure();
+    return this.links!;
+  }
+
+  /** Absolute path of a workspace-relative one. */
+  absolute(relative: string): string {
+    return normalizePath(path.join(this.root, relative));
+  }
+
+  /**
+   * The compiled-files table: one per (model, index membership), never per declaration change. `indexedFiles()` is read
+   * once (it sorts) and each `.cs` decided once; recording stops at MAX_COMPILE_LINKS_TOTAL and the projects left out get
+   * a note. Its FileOwners knows the indexed list, so compile items matching no analysed file become project notes.
+   */
+  private compiled(index: IndexedCs): CompileTable {
+    const graph = this.ensure();
+    if (this.table?.graph === graph && this.table.revision === index.membershipRevision) return this.table;
+    const files = index.indexedFiles().filter(isCs);
+    const relatives = files.map((file) => this.relative(file));
+    const owners = createFileOwners(graph, relatives.filter((item): item is string => item !== null));
+    const table: CompileTable = { graph, revision: index.membershipRevision, byProject: new Map(), compiled: new Set(), notes: new Map() };
+    let left = MAX_COMPILE_LINKS_TOTAL;
+    const cut = new Set<string>();
+    for (const [at, file] of files.entries()) {
+      const relative = relatives[at];
+      if (relative === null) continue;
+      for (const project of owners.projectFilesOf(relative)) {
+        if (left <= 0) {
+          cut.add(project);
+          continue;
+        }
+        left -= 1;
+        const list = table.byProject.get(project);
+        if (list === undefined) table.byProject.set(project, [file]);
+        else list.push(file);
+        table.compiled.add(file.toLowerCase());
+      }
+    }
+    const note = (project: string, text: string) => table.notes.set(project, [...(table.notes.get(project) ?? []), text]);
+    for (const project of cut) note(project, `compiled files not listed (run limit ${MAX_COMPILE_LINKS_TOTAL})`);
+    for (const warning of owners.warnings) note(warning.file, warning.reason);
+    this.table = table;
+    return table;
+  }
+
+  /** Compiled `.cs` files of each `.csproj`, workspace-relative keys (#958). */
+  compileTable(index: IndexedCs): ReadonlyMap<string, readonly string[]> {
+    return this.compiled(index).byProject;
+  }
+
+  /** Links and notes of a project-family file (absolute, normalized), compiled `.cs` included for a `.csproj` (#958). */
+  linksFor(file: string, index: IndexedCs): { links: readonly ProjectLink[]; notes: ProjectNotes } {
+    const relative = this.relative(file);
+    if (relative === null || !this.ensure().found) return { links: [], notes: { problems: [], info: [] } };
+    const fileLinks = this.fileLinks();
+    const notes = fileLinks.notesOf(relative);
+    if (!/\.csproj$/i.test(relative)) return { links: fileLinks.linksOf(relative), notes };
+    const table = this.compiled(index);
+    const compile = (table.byProject.get(relative) ?? []).map((cs): ProjectLink => ({ from: relative, to: this.relative(cs)!, kind: "compile" }));
+    const problems = [...notes.problems, ...(table.notes.get(relative) ?? []).map((text) => shown(text, 400))];
+    return { links: [...fileLinks.linksOf(relative), ...compile], notes: { problems, info: notes.info } };
+  }
+
+  /**
+   * The absolute file a project link names: a project-family file the model read, or a `.cs` of the compiled table;
+   * null for anything else (a `missing` link). Never stats.
+   */
+  resolveLink(specifier: string, index: IndexedCs): string | null {
+    const target = this.absolute(specifier);
+    if (this.relative(target) === null) return null;
+    if (this.graph?.known?.has(specifier.toLowerCase())) return target;
+    return isCs(target) && this.compiled(index).compiled.has(target.toLowerCase()) ? target : null;
+  }
+
+  /** The intended absolute path of the file's `missing` link `specifier`, or null when it is no such link (#958). */
+  missingTargetOf(file: string, specifier: string): string | null {
+    const relative = this.relative(file);
+    if (relative === null) return null;
+    const link = this.fileLinks().linksOf(relative).find((item) => item.missing && item.to === specifier);
+    return link === undefined ? null : this.absolute(link.to);
+  }
+
+  /**
+   * Whether an event on a file the model does not know must walk the root again (#958): only a created file the walk
+   * collects, or the target of a `missing` link. `undefined` = create or change (a warm run cannot tell).
+   */
+  needsWalk(file: string, event: "create" | "change" | "delete" | undefined): boolean {
+    if (this.knows(file)) return false;
+    if (event === "change" || event === "delete") return false;
+    if (WALK_NAME.test(file)) return true;
+    const relative = this.relative(file)?.toLowerCase();
+    return relative !== undefined && this.graph !== null && (this.graph.links ?? []).some((link) => link.missing && link.to.toLowerCase() === relative);
+  }
+
+  /** Sorted `.csproj` files (absolute) compiling a `.cs` file, from its path alone (a deleted file still maps). */
+  projectFilesOf(file: string): string[] {
+    const relative = this.relative(file);
+    if (relative === null || !this.ensure().found || this.owners === null) return [];
+    return this.owners.projectFilesOf(relative).map((project) => this.absolute(project));
   }
 
   /**
    * Reads the model again after a `.csproj` event and says which of `files` changed scope and which changed owners.
    * `changed` is false when the registry still holds the model this parser had (nothing to re-resolve).
    */
-  reload(file: string, files: readonly string[]): { changed: boolean; scope: Set<string>; moved: Set<string> } {
-    // A project file the model knows is re-stat'ed (no walk unless it changed); one it does not know needs the walk.
+  reload(
+    file: string,
+    files: readonly string[],
+    event?: "create" | "change" | "delete",
+  ): { changed: boolean; scope: Set<string>; moved: Set<string>; links: Set<string> } {
+    // A project file the model knows is re-stat'ed (no walk unless it changed); an unknown one walks only when it can add a file (#958).
     const before = this.graph;
-    const next = this.knows(file) ? getDotnetGraph(this.root) : rebuildDotnetGraph(this.root);
-    if (before === next) return { changed: false, scope: new Set(), moved: new Set() };
+    const beforeLinks = this.links;
+    const known = before !== null && this.knows(file);
+    let next: DotnetGraph;
+    if (known) next = getDotnetGraph(this.root);
+    else if (before === null) next = WALK_NAME.test(file) && event !== "change" && event !== "delete" ? rebuildDotnetGraph(this.root) : getDotnetGraph(this.root);
+    else if (this.needsWalk(file, event)) next = rebuildDotnetGraph(this.root);
+    else return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
+    if (before === next) return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
     // Nothing was bound with an earlier model: only edges restored from a cache are in doubt, and the caller's flag covers them.
     if (before === null) {
       this.install(next);
-      return { changed: true, scope: new Set(), moved: new Set() };
+      // shortcut: no earlier model to compare, so only the changed file is re-read (the Spider does it); upgrade if restored links prove stale.
+      return { changed: true, scope: new Set(), moved: new Set(), links: new Set() };
     }
     // shortcut: `files` is the list at call time; a file indexed while this runs keeps its old-model binding until its next change (narrow window), upgrade by re-queuing files indexed during a reload.
-    const was = new Map(files.map((item) => [item, { owners: this.ownersOf(item).join(","), fingerprint: this.fingerprintOf(item) }]));
+    const was = new Map(files.map((item) => [item, { owners: this.ownersOf(item).join(","), fingerprint: this.fingerprintOf(item), projects: this.projectFilesOf(item) }]));
     this.install(next);
     const scope = new Set<string>();
     const moved = new Set<string>();
+    const links = new Set<string>();
     for (const item of files) {
       const old = was.get(item);
       if (old?.owners !== this.ownersOf(item).join(",")) moved.add(item);
       if (old?.fingerprint !== this.fingerprintOf(item)) scope.add(item);
+      // A `.cs` that changed projects changes the compiled list of the old and the new ones.
+      const now = this.projectFilesOf(item);
+      if (old !== undefined && old.projects.join(",") !== now.join(",")) for (const project of [...old.projects, ...now]) links.add(project);
     }
-    return { changed: true, scope, moved };
+    const after = this.links!;
+    for (const item of new Set([...(beforeLinks?.files() ?? []), ...after.files()])) {
+      if (beforeLinks?.signature(item) !== after.signature(item)) links.add(this.absolute(item));
+    }
+    return { changed: true, scope, moved, links };
   }
 }

@@ -32,7 +32,7 @@ export class SpiderIndexingService {
     private readonly getConfig: () => SpiderConfig,
     private readonly yieldToEventLoop: () => Promise<void>,
     private readonly getSymbolGraph?: GetSymbolGraph,
-    private readonly affectedBy?: (filePath: string) => Promise<string[]>
+    private readonly affectedBy?: (filePath: string, event?: 'create' | 'change' | 'delete') => Promise<string[]>
   ) {}
 
   cancel(): void {
@@ -107,7 +107,7 @@ export class SpiderIndexingService {
     this.cancellation.reset();
 
     this.indexerStatus.startCounting();
-    const allFiles = await this.sourceFileCollector.collectAllSourceFiles(this.getConfig().rootDir);
+    const allFiles = await this.sourceFileCollector.collectIndexedFiles(this.getConfig().rootDir);
 
     const cancellationResult = this.checkCancellation(0);
     if (cancellationResult) {
@@ -191,7 +191,9 @@ export class SpiderIndexingService {
     const merged = new Map(staleFiles.map((file) => [normalizePath(file), file] as const));
     if (affectedBy) {
       const gone = new Set(deletedFiles.map((file) => normalizePath(file)));
-      const lists = await Promise.all([...staleFiles, ...deletedFiles].map((file) => affectedBy(file).catch((error: unknown) => {
+      // A stale file may be new or edited (a warm run cannot tell): `undefined`; a deleted one is a `delete` (#958 D8).
+      const events = [...staleFiles.map((file) => [file, undefined] as const), ...deletedFiles.map((file) => [file, 'delete'] as const)];
+      const lists = await Promise.all(events.map(([file, event]) => affectedBy(file, event).catch((error: unknown) => {
         log.warn(`Cannot list the files affected by ${file}:`, error);
         return [] as string[];
       })));

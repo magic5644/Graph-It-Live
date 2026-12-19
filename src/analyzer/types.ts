@@ -275,6 +275,8 @@ export interface SerializedReverseIndex {
   outOfRootImports?: Record<string, string[]>;
   /** Map of source path -> module specifiers that resolved to nothing (not outside the root) */
   unresolvedImports?: Record<string, string[]>;
+  /** .NET project links (#958), target path -> entries; kept apart from `reverseMap` (code edges only) */
+  projectReverseMap?: Record<string, ReverseIndexEntry[]>;
 }
 
 export interface SymbolInfo {

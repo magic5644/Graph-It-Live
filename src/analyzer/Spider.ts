@@ -10,7 +10,7 @@ import { LanguageService } from './LanguageService';
 import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
 import { SourceFileCollector } from './SourceFileCollector';
-import { createExclusionMatcher } from './SourceFileFilters';
+import { createExclusionMatcher, isSupportedSourceFile } from './SourceFileFilters';
 import { extendsConfigFiles, resolverConfigFiles } from './cache/configFingerprint';
 import { SpiderCacheCoordinator } from './spider/SpiderCacheCoordinator';
 import { SpiderDependencyAnalyzer } from './spider/SpiderDependencyAnalyzer';
@@ -23,8 +23,8 @@ import { SpiderSymbolService, type SymbolRequest } from './spider/SpiderSymbolSe
 export type { SymbolRequest } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
-import type { Dependency, ILanguageAnalyzer, IndexingProgressCallback, SpiderConfig } from './types';
-import { RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
+import { isProjectLink, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig } from './types';
+import { MAX_PROJECT_LINKS_SHOWN, RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { getLogger } from '@/shared/logger';
 import { normalizePath } from '@/shared/path';
@@ -236,6 +236,17 @@ function addReadOnlyEdge(source: string, dependencyPath: string, imported: Depen
   }
 }
 
+/** The note of an incomplete reverse project-link list (#958 D4e); every surface prints this text. */
+export const PROJECT_LINKS_INCOMPLETE = 'project links not listed: the reverse index is off (setting graph-it-live.enableBackgroundIndexing) or not built; run graph-it scan';
+
+const MAX_NOTES_SHOWN = 20;
+
+/** At most 20 lines per list, then `+N more`. */
+function capNotes(notes: ProjectNotes): ProjectNotes {
+  const cap = (lines: string[]) => (lines.length > MAX_NOTES_SHOWN ? [...lines.slice(0, MAX_NOTES_SHOWN), `+${lines.length - MAX_NOTES_SHOWN} more`] : lines);
+  return { problems: cap(notes.problems), info: cap(notes.info) };
+}
+
 export class Spider {
   private readonly activeIndexingOperations = new Set<Promise<unknown>>();
   /** Files waiting for re-analysis after a declaration change elsewhere; drained by one shared run. */
@@ -437,7 +448,7 @@ export class Spider {
         () => this.config,
         () => yieldToEventLoop(),
         (filePath) => this.symbolService.getSymbolGraph(filePath),
-        (filePath) => this.languageService.affectedBy(filePath)
+        (filePath, event) => this.languageService.affectedBy(filePath, event)
       );
 
       this.cacheCoordinator = new SpiderCacheCoordinator(this.cache, this.symbolCache, this.reverseIndexManager);
@@ -603,7 +614,7 @@ export class Spider {
     try {
       const declares = LanguageService.isSupported(filePath) && this.languageService.getAnalyzer(filePath).affectedBy !== undefined;
       if (declares) {
-        for (const file of await this.languageService.affectedBy(filePath)) queued.add(normalizePath(file));
+        for (const file of await this.languageService.affectedBy(filePath, event)) queued.add(normalizePath(file));
         if (event !== 'delete' && includeSelf) queued.add(normalizePath(filePath));
       }
     } catch (error) {
@@ -716,7 +727,7 @@ export class Spider {
   private async readResolverInputs(indexedSince: number): Promise<Map<string, string | null>> {
     const inputs = new Map<string, string | null>();
     try {
-      const files = resolverConfigFiles(this.config.rootDir, this.reverseIndexManager.getIndexedFiles());
+      const files = resolverConfigFiles(this.config.rootDir, this.codeFiles());
       this.extendsConfigs = new Set(extendsConfigFiles(this.config.rootDir, files));
       await Promise.all(files.map(async (file) => {
         // Stat after reading: an edit in between leaves the config out, so its event re-indexes.
@@ -733,11 +744,16 @@ export class Spider {
 
   private readExtendsConfigs(): Set<string> {
     try {
-      const files = resolverConfigFiles(this.config.rootDir, this.reverseIndexManager.getIndexedFiles());
+      const files = resolverConfigFiles(this.config.rootDir, this.codeFiles());
       return new Set(extendsConfigFiles(this.config.rootDir, files));
     } catch {
       return new Set();
     }
+  }
+
+  /** Indexed code files, the .NET project-family ones left out (#958): what resolver configs are looked up beside, as on main. */
+  private codeFiles(): string[] {
+    return this.reverseIndexManager.getIndexedFiles().filter((file) => isSupportedSourceFile(path.basename(file)));
   }
 
   handleFileDeleted(filePath: string): void {
@@ -970,8 +986,8 @@ export class Spider {
 
   async crawl(
     startPath: string,
-    options?: { maxDepth?: number; signal?: AbortSignal },
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string> }> {
+    options?: { maxDepth?: number; signal?: AbortSignal; projectLinks?: boolean },
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
     return this.graphCrawler.crawl(startPath, options);
   }
 
@@ -994,7 +1010,8 @@ export class Spider {
 
     try {
       const analyzer = this.languageService.getAnalyzer(filePath);
-      const parsedImports = await analyzer.parseImports(filePath);
+      // Code edges only: .NET project links have their own readers (#958 D4).
+      const parsedImports = (await analyzer.parseImports(filePath)).filter((dep) => !isProjectLink(dep));
       const seenResolvedPaths = new Map<string, GraphEdge>();
 
       const isWithinWorkspace = (resolvedPath: string) => this.resolver.isWithinWorkspace(resolvedPath);
@@ -1030,9 +1047,43 @@ export class Spider {
       batchSize?: number;
       signal?: AbortSignal;
       totalHint?: number;
+      projectLinks?: boolean;
     }
-  ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string> }> {
+  ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
     return this.graphCrawler.crawlFrom(startNode, existingNodes, extraDepth, options);
+  }
+
+  /**
+   * The .NET project links a project-family file holds (#958), with its notes: compiled files sorted by path and cut at
+   * MAX_PROJECT_LINKS_SHOWN (the note counts the rest), so every surface lists the same files. Opt-in: no other reader
+   * returns project links.
+   */
+  async getProjectLinks(filePath: string): Promise<ProjectLinksResult> {
+    const links = (await this.dependencyAnalyzer.analyze(filePath, { projectLinks: true })).filter(isProjectLink);
+    const notes = await this.languageService.projectNotes(filePath);
+    const contains = links.filter((link) => link.type === 'contains').sort((left, right) => (left.path < right.path ? -1 : Number(left.path > right.path)));
+    const kept = [...links.filter((link) => link.type !== 'contains'), ...contains.slice(0, MAX_PROJECT_LINKS_SHOWN)];
+    const problems = [...notes.problems];
+    if (contains.length > MAX_PROJECT_LINKS_SHOWN) {
+      problems.push(`${contains.length - MAX_PROJECT_LINKS_SHOWN} compiled files not listed (limit ${MAX_PROJECT_LINKS_SHOWN}); find_referencing_files on a .cs still returns its project`);
+    }
+    return { links: kept, notes: capNotes({ problems, info: notes.info }), complete: true };
+  }
+
+  /**
+   * Project links naming `target` (#958): the solutions, projects and importers of a project-family file, the projects
+   * compiling a `.cs`. Read from the reverse index only; `complete` is false (with the note) when it is off or not built.
+   */
+  findProjectLinksTo(targetPath: string): ProjectLinksResult {
+    const links = this.reverseIndexManager.getProjectLinksTo(normalizePath(targetPath)).sort((left, right) => (left.path < right.path ? -1 : Number(left.path > right.path)));
+    const complete = this.reverseIndexManager.isEnabled() && this.reverseIndexManager.hasEntries();
+    const problems = complete ? [] : [PROJECT_LINKS_INCOMPLETE];
+    return { links, notes: { problems, info: [] }, complete };
+  }
+
+  /** O(1): how many files hold a project link to `target` (#958); 0 without a reverse index. */
+  getProjectLinkCount(targetPath: string): number {
+    return this.reverseIndexManager.getProjectLinkCount(normalizePath(targetPath));
   }
 
   async findReferencingFiles(targetPath: string): Promise<Dependency[]> {

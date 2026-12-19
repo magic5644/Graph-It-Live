@@ -1,0 +1,4 @@
+<Project ToolsVersion="15.0">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" />
+  <Import Project="Common.projitems" Label="Shared" />
+</Project>

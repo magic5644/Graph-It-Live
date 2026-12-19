@@ -5,6 +5,7 @@ import {
   FileHash,
   SerializedReverseIndex,
   Dependency,
+  isProjectLink,
   normalizePath,
 } from './types';
 import { mapWithConcurrency } from '../shared/concurrency';
@@ -34,8 +35,27 @@ const log = getLogger('ReverseIndex');
  * v9: Python imports under `if TYPE_CHECKING:` carry `typeOnly` (#745).
  * v10: C# file edges come from the types a file declares and uses, not from folders (#886).
  * v11: C# names bind among the projects of the file first (owners and ProjectReference closure), then the workspace (#898).
+ * v12: .NET project-family files carry project links in `projectReverseMap`; cached `.csproj` entries had none (#958).
  */
-const INDEX_VERSION = 11;
+const INDEX_VERSION = 12;
+
+/** Project-link entries accepted from a restored index (#958, CWE-400). */
+export const MAX_PROJECT_LINK_ENTRIES = 500_000;
+const MAX_ENTRY_MODULE = 4096;
+
+/** A forward and a reverse map of one kind of edge: code edges and project links never share one (#958 D4). */
+interface EdgeMaps {
+  reverse: Map<string, Map<string, ReverseIndexEntry>>;
+  forward: Map<string, Set<string>>;
+}
+
+const toDependency = (path: string, entry: ReverseIndexEntry): Dependency => ({
+  path,
+  type: entry.type,
+  line: entry.line,
+  module: entry.module,
+  ...(entry.typeOnly ? { typeOnly: true } : {}),
+});
 
 /**
  * ReverseIndex - Maintains a mapping from target files to their referencing files
@@ -58,6 +78,10 @@ export class ReverseIndex {
    * touches only its own targets instead of scanning the whole reverseMap
    */
   private readonly forwardMap: Map<string, Set<string>> = new Map();
+
+  /** .NET project links (#958): read only by the opt-in project-link methods, so every code reader stays code-only. */
+  private readonly project: EdgeMaps = { reverse: new Map(), forward: new Map() };
+  private readonly code: EdgeMaps = { reverse: this.reverseMap, forward: this.forwardMap };
 
   /**
    * Maps file path -> FileHash for staleness detection
@@ -120,8 +144,9 @@ export class ReverseIndex {
     // Add new entries
     for (const dep of dependencies) {
       const normalizedTargetPath = normalizePath(dep.path);
-      this.addForwardEntry(normalizedSourcePath, normalizedTargetPath);
-      
+      const maps = isProjectLink(dep) ? this.project : this.code;
+      addForward(maps, normalizedSourcePath, normalizedTargetPath);
+
       const entry: ReverseIndexEntry = {
         sourcePath: normalizedSourcePath,
         type: dep.type,
@@ -130,10 +155,10 @@ export class ReverseIndex {
         ...(dep.typeOnly ? { typeOnly: true } : {}),
       };
 
-      let targetMap = this.reverseMap.get(normalizedTargetPath);
+      let targetMap = maps.reverse.get(normalizedTargetPath);
       if (!targetMap) {
         targetMap = new Map();
-        this.reverseMap.set(normalizedTargetPath, targetMap);
+        maps.reverse.set(normalizedTargetPath, targetMap);
       }
       targetMap.set(normalizedSourcePath, entry);
     }
@@ -154,12 +179,14 @@ export class ReverseIndex {
   removeDependenciesFromSource(sourcePath: string): void {
     const normalizedSourcePath = normalizePath(sourcePath);
     
-    for (const targetPath of this.forwardMap.get(normalizedSourcePath) ?? []) {
-      this.reverseMap.get(targetPath)?.delete(normalizedSourcePath);
-      // NOTE: Do NOT delete empty maps here - they will be cleaned up lazily
-      // This prevents losing references when addDependencies() is called immediately after
+    for (const maps of [this.code, this.project]) {
+      for (const targetPath of maps.forward.get(normalizedSourcePath) ?? []) {
+        maps.reverse.get(targetPath)?.delete(normalizedSourcePath);
+        // NOTE: Do NOT delete empty maps here - they will be cleaned up lazily
+        // This prevents losing references when addDependencies() is called immediately after
+      }
+      maps.forward.delete(normalizedSourcePath);
     }
-    this.forwardMap.delete(normalizedSourcePath);
     this.fileHashes.delete(normalizedSourcePath);
     this.outOfRootImports.delete(normalizedSourcePath);
     this.unresolvedImports.delete(normalizedSourcePath);
@@ -194,6 +221,25 @@ export class ReverseIndex {
     }));
   }
 
+  /** Project links (#958) naming the target: solutions, projects and importers of a project-family file, owners of a `.cs`. */
+  getProjectLinksTo(targetPath: string): Dependency[] {
+    const normalizedTargetPath = normalizePath(targetPath);
+    const sourceMap = this.project.reverse.get(normalizedTargetPath);
+    // Lazy cleanup, as getReferencingFiles.
+    if (sourceMap?.size === 0) this.project.reverse.delete(normalizedTargetPath);
+    return [...(sourceMap?.values() ?? [])].map((entry) => toDependency(entry.sourcePath, entry));
+  }
+
+  /** O(1): how many files hold a project link to the target (#958). */
+  getProjectLinkCount(targetPath: string): number {
+    return this.project.reverse.get(normalizePath(targetPath))?.size ?? 0;
+  }
+
+  /** The project links a source holds while it is unchanged on disk, as getFreshDependencies (#958). */
+  async getProjectLinksFrom(sourcePath: string): Promise<Dependency[] | undefined> {
+    return this.freshFrom(this.project, sourcePath);
+  }
+
   /**
    * Get the number of callers referencing the target file
    */
@@ -225,6 +271,10 @@ export class ReverseIndex {
    */
   // ponytail: mtime and size only, like validateIndex; an edit keeping both is missed. Hash contents if that bites.
   async getFreshDependencies(sourcePath: string): Promise<Dependency[] | undefined> {
+    return this.freshFrom(this.code, sourcePath);
+  }
+
+  private async freshFrom(maps: EdgeMaps, sourcePath: string): Promise<Dependency[] | undefined> {
     const normalizedSourcePath = normalizePath(sourcePath);
     if (!this.fileHashes.has(normalizedSourcePath)) return undefined;
     const currentHash = await ReverseIndex.getFileHashFromDisk(sourcePath);
@@ -232,9 +282,9 @@ export class ReverseIndex {
     if (!currentHash || this.isFileStale(normalizedSourcePath, currentHash)) return undefined;
 
     const dependencies: Dependency[] = [];
-    for (const targetPath of this.forwardMap.get(normalizedSourcePath) ?? []) {
-      const entry = this.reverseMap.get(targetPath)?.get(normalizedSourcePath);
-      if (entry) dependencies.push({ path: targetPath, type: entry.type, line: entry.line, module: entry.module, ...(entry.typeOnly ? { typeOnly: true } : {}) });
+    for (const targetPath of maps.forward.get(normalizedSourcePath) ?? []) {
+      const entry = maps.reverse.get(targetPath)?.get(normalizedSourcePath);
+      if (entry) dependencies.push(toDependency(targetPath, entry));
     }
     // A restored index lists targets in serialized order; analyze() lists them by line, then path.
     dependencies.sort(byLineThenPath);
@@ -295,6 +345,8 @@ export class ReverseIndex {
   clear(): void {
     this.reverseMap.clear();
     this.forwardMap.clear();
+    this.project.reverse.clear();
+    this.project.forward.clear();
     this.fileHashes.clear();
     this.outOfRootImports.clear();
     this.unresolvedImports.clear();
@@ -334,11 +386,8 @@ export class ReverseIndex {
    * @returns JSON-serializable object
    */
   serialize(): SerializedReverseIndex {
-    const reverseMapObj: Record<string, ReverseIndexEntry[]> = {};
-    for (const [targetPath, sourceMap] of this.reverseMap) {
-      if (sourceMap.size === 0) continue;
-      reverseMapObj[targetPath] = Array.from(sourceMap.values());
-    }
+    const reverseMapObj = serializeMap(this.reverseMap);
+    const projectMapObj = serializeMap(this.project.reverse);
 
     const fileHashesObj: Record<string, FileHash> = {};
     for (const [filePath, hash] of this.fileHashes) {
@@ -353,6 +402,7 @@ export class ReverseIndex {
       fileHashes: fileHashesObj,
       outOfRootImports: Object.fromEntries(this.outOfRootImports),
       unresolvedImports: Object.fromEntries(this.unresolvedImports),
+      ...(Object.keys(projectMapObj).length > 0 ? { projectReverseMap: projectMapObj } : {}),
     };
   }
 
@@ -391,20 +441,19 @@ export class ReverseIndex {
     restoreSpecifiers(data.outOfRootImports, index.outOfRootImports);
     restoreSpecifiers(data.unresolvedImports, index.unresolvedImports);
 
-    // Restore reverse map (paths are already normalized in serialized data)
-    for (const [targetPath, entries] of Object.entries(data.reverseMap)) {
-      const normalizedTargetPath = normalizePath(targetPath);
-      const sourceMap = new Map<string, ReverseIndexEntry>();
-      for (const entry of entries) {
-        const normalizedSourcePath = normalizePath(entry.sourcePath);
-        sourceMap.set(normalizedSourcePath, {
-          ...entry,
-          sourcePath: normalizedSourcePath,
-        });
-        index.addForwardEntry(normalizedSourcePath, normalizedTargetPath);
-      }
-      index.reverseMap.set(normalizedTargetPath, sourceMap);
+    // A project link in the code map would cross the storage split of #958 (a forged or foreign cache): rebuild.
+    if (Object.values(data.reverseMap).some((entries) => Array.isArray(entries) && entries.some((entry: ReverseIndexEntry | null) => entry !== null && typeof entry === 'object' && isProjectLink(entry)))) {
+      log.warn('Project link found among code edges; the cached index is rebuilt');
+      return null;
     }
+    if (!validProjectSection(data.projectReverseMap)) {
+      log.warn('Malformed project-link section; the cached index is rebuilt');
+      return null;
+    }
+
+    // Restore reverse map (paths are already normalized in serialized data)
+    restoreMap(data.reverseMap, index.code);
+    restoreMap(data.projectReverseMap ?? {}, index.project);
 
     return index;
   }
@@ -465,21 +514,13 @@ export class ReverseIndex {
     };
   }
 
-  /** Records that sourcePath imports targetPath (both already normalized). */
-  private addForwardEntry(sourcePath: string, targetPath: string): void {
-    let targets = this.forwardMap.get(sourcePath);
-    if (!targets) {
-      targets = new Set();
-      this.forwardMap.set(sourcePath, targets);
-    }
-    targets.add(targetPath);
-  }
 
   /** Appends the importers of deleted files to staleFiles: re-analysed, their import is recorded as unresolved (#774). */
   private addImportersOfDeleted(missingFiles: readonly string[], staleFiles: string[]): void {
     const skip = new Set([...missingFiles, ...staleFiles]);
     for (const missing of missingFiles) {
-      for (const importer of this.reverseMap.get(missing)?.keys() ?? []) {
+      // A deleted project or `.cs` re-reads the solutions and projects naming it too (#958).
+      for (const importer of [...(this.reverseMap.get(missing)?.keys() ?? []), ...(this.project.reverse.get(missing)?.keys() ?? [])]) {
         if (!skip.has(importer)) {
           skip.add(importer);
           staleFiles.push(importer);
@@ -583,6 +624,61 @@ export class ReverseIndex {
     }
     return importers;
   }
+}
+
+/** Records that sourcePath links to targetPath (both already normalized). */
+function addForward(maps: EdgeMaps, sourcePath: string, targetPath: string): void {
+  let targets = maps.forward.get(sourcePath);
+  if (!targets) {
+    targets = new Set();
+    maps.forward.set(sourcePath, targets);
+  }
+  targets.add(targetPath);
+}
+
+function serializeMap(reverse: ReadonlyMap<string, ReadonlyMap<string, ReverseIndexEntry>>): Record<string, ReverseIndexEntry[]> {
+  const out: Record<string, ReverseIndexEntry[]> = {};
+  for (const [targetPath, sourceMap] of reverse) {
+    if (sourceMap.size > 0) out[targetPath] = [...sourceMap.values()];
+  }
+  return out;
+}
+
+function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps): void {
+  // Paths are already normalized in serialized data.
+  for (const [targetPath, entries] of Object.entries(data)) {
+    const normalizedTargetPath = normalizePath(targetPath);
+    const sourceMap = new Map<string, ReverseIndexEntry>();
+    for (const entry of entries) {
+      const normalizedSourcePath = normalizePath(entry.sourcePath);
+      sourceMap.set(normalizedSourcePath, { ...entry, sourcePath: normalizedSourcePath });
+      addForward(maps, normalizedSourcePath, normalizedTargetPath);
+    }
+    maps.reverse.set(normalizedTargetPath, sourceMap);
+  }
+}
+
+/** A restored project section is untrusted input (#958, CWE-400): every entry a project link, bounded in count and size. */
+function validProjectSection(section: unknown): boolean {
+  if (section === undefined) return true;
+  if (section === null || typeof section !== 'object' || Array.isArray(section)) return false;
+  let count = 0;
+  for (const entries of Object.values(section)) {
+    if (!Array.isArray(entries)) return false;
+    count += entries.length;
+    if (count > MAX_PROJECT_LINK_ENTRIES) return false;
+    if (!entries.every(validProjectEntry)) return false;
+  }
+  return true;
+}
+
+function validProjectEntry(entry: unknown): boolean {
+  if (entry === null || typeof entry !== 'object') return false;
+  const { type, sourcePath, line, module } = entry as Record<string, unknown>;
+  return (type === 'project' || type === 'contains')
+    && typeof sourcePath === 'string'
+    && typeof line === 'number' && Number.isFinite(line) && line >= 1
+    && typeof module === 'string' && module.length <= MAX_ENTRY_MODULE;
 }
 
 /** Restores a serialized source path -> specifiers map, dropping malformed entries. */

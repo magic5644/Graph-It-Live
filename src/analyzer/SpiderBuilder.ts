@@ -891,7 +891,7 @@ export class SpiderBuilder {
       () => config,
       () => yieldToEventLoop(),
       (filePath) => symbolService.getSymbolGraph(filePath),
-      (filePath) => languageService.affectedBy(filePath)
+      (filePath, event) => languageService.affectedBy(filePath, event)
     );
 
     // Phase 5: Coordinator

@@ -16,6 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SourceFileCollector } from "../SourceFileCollector";
+import { isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
@@ -133,7 +134,8 @@ export class IndexCache {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.dir = IndexCache.dirFor(this.workspaceRoot);
     this.sourceFiles = sourceFiles;
-    this.fingerprint = configFingerprint(this.workspaceRoot, sourceFiles);
+    // Resolver configs sit beside code: .NET project-family files (#958) never add a folder to look in.
+    this.fingerprint = configFingerprint(this.workspaceRoot, sourceFiles.filter((file) => isSupportedSourceFile(path.basename(file))));
   }
 
   static dirFor(workspaceRoot: string): string {
@@ -149,7 +151,7 @@ export class IndexCache {
       excludeNodeModules: true,
       yieldIntervalMs: 30,
       isCancelled: () => false,
-    }).collectAllSourceFiles(workspaceRoot);
+    }).collectIndexedFiles(workspaceRoot);
     return new IndexCache(workspaceRoot, sourceFiles);
   }
 

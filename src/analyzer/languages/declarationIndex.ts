@@ -127,6 +127,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private wideCache: readonly W[] | null = null;
   private skipped = 0;
   private revisionCount = 0;
+  private membershipCount = 0;
 
   constructor(private readonly deps: DeclarationIndexDeps<W>) {
     this.root = normalizePath(deps.root);
@@ -138,6 +139,11 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   }
 
   /** Bumped on every entry replacement or removal; part of the unresolved-report cache key. */
+  /** Moves only when a file joins or leaves the index (#958): the compiled-files table keys on it, not on `revision`. */
+  get membershipRevision(): number {
+    return this.membershipCount;
+  }
+
   get revision(): number {
     return this.revisionCount;
   }
@@ -413,6 +419,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   }
 
   private clear(): void {
+    this.membershipCount++;
     this.entries.clear();
     this.sites.clear();
     this.prefixCount.clear();
@@ -455,6 +462,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     const before = new Map([...prefixes].map((prefix) => [prefix, this.hasScope(prefix)]));
     if (previous) this.unindex(file, previous);
     if (next) this.index(file, next);
+    if ((previous === undefined) !== (next === null)) this.membershipCount++;
     this.revisionCount++;
     this.dirty = true;
     this.wideCache = null;
