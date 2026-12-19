@@ -485,6 +485,7 @@ export class LmToolsService {
             const relative = (p: string) => (rootDir ? toRelativePath(p, rootDir) : p);
             // Same rule as the MCP tool (#958): a project-family target lists its project links; a `.cs` stays code-only and adds its owners.
             const projectTarget = isProjectFamilyFile(targetPath);
+            if (projectTarget && !existsSync(targetPath)) throw new Error(`File not found: ${relative(targetPath)}`);
             const projectLinks = projectTarget || /\.cs$/i.test(targetPath) ? spider.findProjectLinksTo(targetPath) : undefined;
             const references = projectTarget ? (projectLinks?.links ?? []) : await spider.findReferencingFilesThroughBarrels(targetPath);
             const owners = !projectTarget && projectLinks ? projectLinks.links.map((link) => relative(link.path)) : [];
