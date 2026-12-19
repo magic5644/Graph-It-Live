@@ -74,6 +74,18 @@ export class SpiderGraphCrawler {
 
     log.debug(`Starting crawl from: ${startPath}`);
 
+    const record = (from: string, dep: Dependency): void => {
+      const edgeId = `${from}->${dep.path}`;
+      if (!edgeIds.has(edgeId)) {
+        edgeIds.add(edgeId);
+        edges.push(fileEdge(from, dep.path, dep));
+        log.debug(`Added edge: ${from} -> ${dep.path}`);
+      }
+      if (dep.module.startsWith('@') && dep.module.includes('/') && !dep.module.startsWith('@/')) {
+        nodeLabels[dep.path] = dep.module;
+      }
+    };
+
     const crawlRecursive = async (filePath: string, depth: number) => {
       throwIfAborted();
       const normalizedFile = normalizePath(filePath);
@@ -98,16 +110,7 @@ export class SpiderGraphCrawler {
           throwIfAborted();
           if (!gate.admit(dep, !nodes.has(dep.path))) continue;
           nodes.add(dep.path);
-          const edgeId = `${normalizedFile}->${dep.path}`;
-          if (!edgeIds.has(edgeId)) {
-            edgeIds.add(edgeId);
-            edges.push(fileEdge(normalizedFile, dep.path, dep));
-            log.debug(`Added edge: ${normalizedFile} -> ${dep.path}`);
-          }
-
-          if (dep.module.startsWith('@') && dep.module.includes('/') && !dep.module.startsWith('@/')) {
-            nodeLabels[dep.path] = dep.module;
-          }
+          record(normalizedFile, dep);
 
           if (isInIgnoredDirectory(dep.path)) {
             log.debug(`Skipping ${dep.path}: in ignored directory`);

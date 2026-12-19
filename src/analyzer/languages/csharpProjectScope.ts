@@ -172,23 +172,7 @@ export class CSharpProjects {
     const relatives = files.map((file) => this.relative(file));
     const owners = createFileOwners(graph, relatives.filter((item): item is string => item !== null));
     const table: CompileTable = { graph, revision: index.membershipRevision, byProject: new Map(), compiled: new Set(), notes: new Map() };
-    let left = MAX_COMPILE_LINKS_TOTAL;
-    const cut = new Set<string>();
-    for (const [at, file] of files.entries()) {
-      const relative = relatives[at];
-      if (relative === null) continue;
-      for (const project of owners.projectFilesOf(relative)) {
-        if (left <= 0) {
-          cut.add(project);
-          continue;
-        }
-        left -= 1;
-        const list = table.byProject.get(project);
-        if (list === undefined) table.byProject.set(project, [file]);
-        else list.push(file);
-        table.compiled.add(file.toLowerCase());
-      }
-    }
+    const cut = recordCompiled(table, files, relatives, owners);
     const note = (project: string, text: string) => table.notes.set(project, [...(table.notes.get(project) ?? []), text]);
     for (const project of cut) note(project, `compiled files not listed (run limit ${MAX_COMPILE_LINKS_TOTAL})`);
     for (const warning of owners.warnings) note(warning.file, warning.reason);
@@ -264,13 +248,8 @@ export class CSharpProjects {
     // A project file the model knows is re-stat'ed (no walk unless it changed); an unknown one walks only when it can add a file (#958).
     const before = this.graph;
     const beforeLinks = this.links;
-    const known = before !== null && this.knows(file);
-    let next: DotnetGraph;
-    if (known) next = getDotnetGraph(this.root);
-    else if (before === null) next = WALK_NAME.test(file) && event !== "change" && event !== "delete" ? rebuildDotnetGraph(this.root) : getDotnetGraph(this.root);
-    else if (this.needsWalk(file, event)) next = rebuildDotnetGraph(this.root);
-    else return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
-    if (before === next) return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
+    const next = this.nextModel(file, event);
+    if (next === null || before === next) return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
     // Nothing was bound with an earlier model: only edges restored from a cache are in doubt, and the caller's flag covers them.
     if (before === null) {
       this.install(next);
@@ -291,10 +270,41 @@ export class CSharpProjects {
       const now = this.projectFilesOf(item);
       if (old !== undefined && old.projects.join(",") !== now.join(",")) for (const project of [...old.projects, ...now]) links.add(project);
     }
-    const after = this.links!;
-    for (const item of new Set([...(beforeLinks?.files() ?? []), ...after.files()])) {
-      if (beforeLinks?.signature(item) !== after.signature(item)) links.add(this.absolute(item));
-    }
+    for (const item of changedSignatures(beforeLinks, this.links!)) links.add(this.absolute(item));
     return { changed: true, scope, moved, links };
   }
+
+  /** The model after an event on `file`: re-stat'ed, walked again, or null when the event cannot change it. */
+  private nextModel(file: string, event?: "create" | "change" | "delete"): DotnetGraph | null {
+    if (this.graph !== null && this.knows(file)) return getDotnetGraph(this.root);
+    if (this.graph === null) return WALK_NAME.test(file) && event !== "change" && event !== "delete" ? rebuildDotnetGraph(this.root) : getDotnetGraph(this.root);
+    return this.needsWalk(file, event) ? rebuildDotnetGraph(this.root) : null;
+  }
+}
+
+/** Project-family files whose links or notes differ between two models (workspace-relative). */
+function changedSignatures(before: FileLinks | null, after: FileLinks): string[] {
+  return [...new Set([...(before?.files() ?? []), ...after.files()])].filter((item) => before?.signature(item) !== after.signature(item));
+}
+
+/** Fills `table` with the compiled `.cs` of each project, at most MAX_COMPILE_LINKS_TOTAL; returns the projects cut. */
+function recordCompiled(table: CompileTable, files: readonly string[], relatives: readonly (string | null)[], owners: FileOwners): Set<string> {
+  let left = MAX_COMPILE_LINKS_TOTAL;
+  const cut = new Set<string>();
+  for (const [at, file] of files.entries()) {
+    const relative = relatives[at];
+    if (relative === null) continue;
+    for (const project of owners.projectFilesOf(relative)) {
+      if (left <= 0) {
+        cut.add(project);
+        continue;
+      }
+      left -= 1;
+      const list = table.byProject.get(project);
+      if (list === undefined) table.byProject.set(project, [file]);
+      else list.push(file);
+      table.compiled.add(file.toLowerCase());
+    }
+  }
+  return cut;
 }

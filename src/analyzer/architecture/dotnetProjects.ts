@@ -590,13 +590,19 @@ function solutionProjects(
       if (linkable(resolved.rel)) link(resolved.rel, true);
     }
   }
-  const notes = { problems: [] as string[], info: [] as string[] };
-  if (unreadable.length > 0) notes.problems.push(`${unreadable.length} listed projects unreadable: ${unreadable.slice(0, MAX_NAMED).map((file) => printable(file)).join(", ")}${unreadable.length > MAX_NAMED ? ", ..." : ""}`);
-  if (notLinked > 0) notes.problems.push(`${notLinked} listed projects not linked (limit ${MAX_SOLUTION_ENTRIES} per solution, ${MAX_SOLUTION_ENTRIES_TOTAL} in all)`);
-  const others = otherTypesNote(parsed.entries);
-  if (others !== undefined) notes.info.push(others);
+  const notes = solutionNotes(unreadable, notLinked, parsed.entries);
   if (notes.problems.length + notes.info.length > 0) out.notes.set(solution, notes);
   return listed;
+}
+
+/** Notes of one solution: unreadable and unlinked projects (problems), entries of other project types (info). */
+function solutionNotes(unreadable: readonly string[], notLinked: number, entries: readonly SolutionEntry[]): LinkNotes {
+  const notes: LinkNotes = { problems: [], info: [] };
+  if (unreadable.length > 0) notes.problems.push(`${unreadable.length} listed projects unreadable: ${unreadable.slice(0, MAX_NAMED).map((file) => printable(file)).join(", ")}${unreadable.length > MAX_NAMED ? ", ..." : ""}`);
+  if (notLinked > 0) notes.problems.push(`${notLinked} listed projects not linked (limit ${MAX_SOLUTION_ENTRIES} per solution, ${MAX_SOLUTION_ENTRIES_TOTAL} in all)`);
+  const others = otherTypesNote(entries);
+  if (others !== undefined) notes.info.push(others);
+  return notes;
 }
 
 function build(root: string): Model {
@@ -649,7 +655,7 @@ function build(root: string): Model {
   // One run-wide counter for ProjectReferences and shared project imports (#957).
   const refBudget = { remaining: MAX_REFS_TOTAL };
   const links = linkRun.links;
-  const refs = projectEdges(root, projects, texts, lookup, failed, refBudget, warn, links);
+  const refs = projectEdges(root, projects, texts, lookup, failed, refBudget, { warn, links });
   const run = createEvalRun({ root, budget, warn, propsFiles: found.buildProps, truncated: found.truncated });
   const facts = new Map<string, DotnetProjectInfo>();
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
@@ -869,8 +875,7 @@ function projectEdges(
   lookup: Lookup,
   failed: ReadonlySet<string>,
   refBudget: { remaining: number },
-  warn: (file: string, reason: string) => void,
-  links: ProjectLink[],
+  { warn, links }: { warn: (file: string, reason: string) => void; links: ProjectLink[] },
 ): DotnetRef[] {
   const refs = new Map<string, DotnetRef>();
   for (const project of projects) {
@@ -1014,6 +1019,31 @@ function sharedByFolder(shared: readonly DotnetSharedProject[], warn: (file: str
  * reference findings), charged to the run's item budget. Imports share MAX_REFS_TOTAL with ProjectReferences; at most
  * MAX_PROJITEMS_FILES distinct `.projitems` are checked. `read` lists the `.projitems` files to stamp.
  */
+/** The `.projitems` found for the read imports of one project; adds their links, edges (to `refs`) and warnings. */
+function readSharedImports(
+  state: SharedState,
+  project: DotnetProject,
+  imports: readonly (SharedImport & { at: number })[],
+  refs: Map<string, DotnetRef>,
+  once: (file: string, reason: string) => void,
+): { at: number; projitems: string }[] {
+  const found: { at: number; projitems: string }[] = [];
+  for (const { importer, written, at } of imports) {
+    const { projitems, target } = sharedTarget(state, importer, project.folder, written);
+    if (projitems !== undefined) {
+      found.push({ at, projitems });
+      state.links.push({ from: importer, to: projitems, kind: "shared" });
+    }
+    // Only an import past MAX_PROJITEMS_FILES gives neither: its items are unread, like a cut ProjectReference.
+    else if (target === undefined) project.incomplete = true;
+    if (typeof target === "string") once(importer, target);
+    else if (target !== undefined && target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
+      refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
+    }
+  }
+  return found;
+}
+
 function sharedEdges(
   run: SharedRun,
   projects: readonly DotnetProject[],
@@ -1044,20 +1074,7 @@ function sharedEdges(
       project.incomplete = true;
     }
     run.refBudget.remaining -= Math.min(imports.length, allowed);
-    const found: { at: number; projitems: string }[] = [];
-    for (const { importer, written, at } of imports.slice(0, allowed)) {
-      const { projitems, target } = sharedTarget(state, importer, project.folder, written);
-      if (projitems !== undefined) {
-        found.push({ at, projitems });
-        run.links.push({ from: importer, to: projitems, kind: "shared" });
-      }
-      // Only an import past MAX_PROJITEMS_FILES gives neither: its items are unread, like a cut ProjectReference.
-      else if (target === undefined) project.incomplete = true;
-      if (typeof target === "string") once(importer, target);
-      else if (target !== undefined && target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
-        refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
-      }
-    }
+    const found = readSharedImports(state, project, imports.slice(0, allowed), refs, once);
     // Document order: a .projitems imported twice is read at its first import (MSBuild skips the second).
     const inserts = found.toSorted((left, right) => left.at - right.at).map(({ at, projitems }) => ({ at, added: sharedItems(project, projitems, state.checked, owned, itemBudget, once) }));
     project.compile.items = interleave(project.compile.items, inserts);
