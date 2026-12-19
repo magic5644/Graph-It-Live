@@ -161,7 +161,9 @@ describe("reference / import / shared / implicit", () => {
     const notes = fileLinks.notesOf("src/App/App.csproj");
     expect(notes.problems.some((line) => line.includes("$(Root)"))).toBe(true);
     expect(notes.problems.some((line) => line.includes("leaves the workspace"))).toBe(true);
-    expect(notes.problems).toContain("project links incomplete (run limit); see graph-it summary");
+    // Its own reason (the missing Ghost reference) is listed: no "run limit" note, which would be false.
+    expect(notes.problems.some((line) => line.includes("Ghost.csproj not found"))).toBe(true);
+    expect(notes.problems).not.toContain("project links incomplete (run limit); see graph-it summary");
     expect(notes.info).toEqual([
       "conditional import (not evaluated): src/App/app.targets",
       "implicit: src/Directory.Build.props",
