@@ -21,6 +21,7 @@ import {
   shown,
   leaves,
   type Budget,
+  type ProjectLink,
   type Tag,
 } from "./dotnetXml";
 
@@ -331,6 +332,12 @@ function warnOnce(run: EvalRun, key: string, file: string, reason: string): void
 /** The props files a run read or named, workspace-relative (the watcher filter). */
 export const readPropsOf = (run: EvalRun): Set<string> => new Set(run.files.keys());
 
+/** A props file the run named and found absent (#958): no file to link to. */
+export const isMissingProps = (run: EvalRun, rel: string): boolean => {
+  const loaded = run.files.get(rel);
+  return loaded !== undefined && "missing" in loaded;
+};
+
 function load(run: EvalRun, rel: string): Loaded | undefined {
   const held = run.files.get(rel);
   if (held !== undefined) return held;
@@ -436,6 +443,42 @@ function importsOf(state: ProjectState, rel: string, build: BuildFile): Resolved
   }
   run.imports.set(key, resolved);
   return resolved;
+}
+
+const IMPLICIT_NAMES = ["Directory.Build.props", "Directory.Packages.props", "Directory.Build.targets"] as const;
+
+/**
+ * The import links of a finished run (#958): every followed import of a file the run read (a target the caps never let it
+ * load gives none; one found missing is a `missing` link), then each project's nearest `Directory.*` files (implicit;
+ * `Directory.Build.targets` is never read). No second resolution: the run's own results.
+ */
+export function importLinksOf(run: EvalRun, projects: readonly string[]): ProjectLink[] {
+  const links: ProjectLink[] = [];
+  for (const [key, resolved] of run.imports) {
+    // A per-project key is `project\0file`: the importer is the file.
+    const from = key.slice(key.indexOf("\0") + 1);
+    for (const target of resolved.targets) {
+      const loaded = run.files.get(target.rel);
+      if (loaded === undefined) continue;
+      links.push({ from, to: target.rel, kind: "import", ...(target.conditional ? { conditional: true as const } : {}), ...("missing" in loaded ? { missing: true as const } : {}) });
+    }
+  }
+  for (const file of projects) {
+    for (const name of IMPLICIT_NAMES) {
+      const rel = nearest(run, name, dirOf(file));
+      if (rel !== undefined) links.push({ from: file, to: rel, kind: "import", implicit: true });
+    }
+  }
+  return links;
+}
+
+/** Why the non-shared imports of a file nobody evaluates (a `.shproj`) are not followed; the project model never warns about them (#958). */
+export function importProblemsOf(run: EvalRun, file: string, build: BuildFile): string[] {
+  const scope = { file, name: file.replace(/^.*\//, "").replace(/\.[^.]*$/, "") };
+  return build.imports.flatMap((decl) => {
+    const result = resolveImport(run, file, decl.project, scope);
+    return "warning" in result ? [result.warning] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------

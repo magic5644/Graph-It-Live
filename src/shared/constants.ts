@@ -55,6 +55,21 @@ export const SUPPORTED_SOURCE_EXTENSIONS = [
 ] as const;
 export const SUPPORTED_SOURCE_FILE_REGEX = new RegExp(String.raw`\.(${SUPPORTED_SOURCE_EXTENSIONS.join('|')})$`);
 
+// .NET solution and project-family files (#958): indexed and viewable, never code (no symbols, no call graph, no architecture node).
+export const DOTNET_PROJECT_FILE_EXTENSIONS = ['.sln', '.slnx', '.props', '.targets', '.projitems', '.shproj'] as const;
+/** What the index walks: code plus the project-family files; code consumers keep `SUPPORTED_FILE_EXTENSIONS`. */
+export const INDEXED_FILE_EXTENSIONS = [...SUPPORTED_FILE_EXTENSIONS, ...DOTNET_PROJECT_FILE_EXTENSIONS] as const;
+/** Files a file graph can be opened on; `SUPPORTED_SOURCE_FILE_REGEX` stays code-only (the review gate reads it). */
+export const VIEWABLE_SOURCE_EXTENSIONS = [...SUPPORTED_SOURCE_EXTENSIONS, 'sln', 'slnx', 'props', 'targets', 'projitems', 'shproj'] as const;
+export const VIEWABLE_SOURCE_FILE_REGEX = new RegExp(String.raw`\.(${VIEWABLE_SOURCE_EXTENSIONS.join('|')})$`);
+const PROJECT_FAMILY_FILE = /\.(?:csproj|sln|slnx|props|targets|projitems|shproj)$/i;
+/** A `.csproj` or one of the six project-family extensions, any case. */
+export const isProjectFamilyFile = (file: string): boolean => PROJECT_FAMILY_FILE.test(file);
+/** Forward `contains` links one file returns; the rest is counted in a note. */
+export const MAX_PROJECT_LINKS_SHOWN = 1000;
+/** Nodes one crawl adds through project links. */
+export const MAX_PROJECT_CRAWL_NODES = 5000;
+
 export const IGNORED_DIRECTORIES = [
     'node_modules',
     '.git',
@@ -162,6 +177,12 @@ export const EXTENSION_COLORS: Record<string, string> = {
     '.toml': LANGUAGE_COLORS.toml,
     '.cs': LANGUAGE_COLORS.csharp,
     '.csproj': LANGUAGE_COLORS.csharp,
+    '.sln': LANGUAGE_COLORS.csharp,
+    '.slnx': LANGUAGE_COLORS.csharp,
+    '.props': LANGUAGE_COLORS.csharp,
+    '.targets': LANGUAGE_COLORS.csharp,
+    '.projitems': LANGUAGE_COLORS.csharp,
+    '.shproj': LANGUAGE_COLORS.csharp,
     '.go': LANGUAGE_COLORS.go,
     '.java': LANGUAGE_COLORS.java,
 };
