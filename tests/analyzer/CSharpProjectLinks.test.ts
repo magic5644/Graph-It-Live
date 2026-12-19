@@ -31,7 +31,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...real, default: { ...real, readFileSync }, readFileSync };
 });
 
-const FIXTURE = path.resolve(__dirname, "../fixtures/dotnet-links");
+const FIXTURE = path.resolve(__dirname, "../dotnet-links");
 
 /** #958: the C# parser reads the links of a project-family file from the held project model. */
 describe("C# project links", { timeout: 60_000 }, () => {

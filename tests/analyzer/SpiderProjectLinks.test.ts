@@ -10,7 +10,7 @@ import { MAX_PROJECT_CRAWL_NODES, MAX_PROJECT_LINKS_SHOWN } from "@/shared/const
 import { normalizePath } from "@/shared/path";
 import { removeCopies, tempFolder, writeFiles } from "./csharpHarness";
 
-const FIXTURE = path.resolve(__dirname, "../fixtures/dotnet-links");
+const FIXTURE = path.resolve(__dirname, "../dotnet-links");
 
 /** #958 D4: project links come out of the opt-in readers only. */
 describe("Spider project links", { timeout: 120_000 }, () => {

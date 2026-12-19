@@ -194,7 +194,7 @@ Fresh QuikGraph clone at 9cd6b49, measured on `main` 418c4d1c with the CLI and a
 - tests/integration/ProjectLinksParity.test.ts > CLI = MCP = extension service result on the fixture (A5)
 - tests/extension/GraphViewServiceProjectLinks.test.ts > one warning per (root, revision), quoted command, parent counts only for project-family nodes (D4, D7)
 - tests/scripts/complexityProbe.test.ts > dotnet template shapes load, command `project-links` argv (A7)
-- tests/fixtures/dotnet-links/ > neutral solution, projects, `Directory.Build.props`, shared project, `Compile Remove`, malformed XML, missing reference
+- tests/dotnet-links/ (outside the E2E workspace tests/fixtures, so its malformed `.csproj` and 4 units never change the shared views) > neutral solution, projects, `Directory.Build.props`, shared project, `Compile Remove`, malformed XML, missing reference
 - tests/vscode-e2e/suite/projectLinks.test.ts > open `.sln` draws its projects; open `.csproj` draws references, imports, `.cs`; add and delete a `.cs`; malformed `.csproj` shows one warning; edges through `graph-it-live.fileGraphEdges` (A1-A4)
 - tests/vscode-e2e/suite/architectureDotnet.test.ts > unchanged units (A6)
 
