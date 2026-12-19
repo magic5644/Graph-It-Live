@@ -112,5 +112,42 @@ describe('SourceFileCollector', () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  describe('collectIndexedFiles (#958)', () => {
+    const files = {
+      'src/App.cs': '',
+      'src/App.csproj': '',
+      'Shop.sln': '',
+      'src/Directory.Build.props': '',
+      'src/Common/Common.projitems': '',
+      'src/Common/Common.shproj': '',
+      'src/app.targets': '',
+      'src/obj/App.nuget.g.props': '',
+      'src/bin/Debug/x.targets': '',
+      'src/obj/Gen.cs': '',
+      'tools/Tools.fsproj': '',
+    };
+
+    it('adds project-family files, drops the ones under bin and obj, and keeps code first in walk order', async () => {
+      const root = await createTempWorkspace(files);
+      try {
+        const collector = new SourceFileCollector({ excludeNodeModules: true, yieldCallback: noopYield });
+        const code = await collector.collectAllSourceFiles(root);
+        const indexed = await collector.collectIndexedFiles(root);
+        expect(indexed.slice(0, code.length)).toEqual(code);
+        expect(toRelativePosix(indexed.slice(code.length), root)).toEqual([
+          'Shop.sln',
+          'src/Common/Common.projitems',
+          'src/Common/Common.shproj',
+          'src/Directory.Build.props',
+          'src/app.targets',
+        ]);
+        // Code collection is unchanged: a .cs under obj stays, the six never appear.
+        expect(toRelativePosix(code, root)).toEqual(['src/App.cs', 'src/App.csproj', 'src/obj/Gen.cs']);
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    });
+  });
 });
 

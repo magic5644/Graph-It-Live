@@ -559,3 +559,27 @@ describe("compile item limits", () => {
     });
   });
 });
+
+describe("projectFilesOf (#958)", () => {
+  it("names the .csproj files, not the folders: two projects in one folder, Remove, nested, shared project", () => {
+    write("src/Pair/A.csproj", sdk());
+    write("src/Pair/B.csproj", sdk(group('<Compile Remove="Only.cs" />')));
+    write("src/Pair/Both.cs");
+    write("src/Pair/Only.cs");
+    write("src/Pair/Inner/Inner.csproj", sdk());
+    write("src/Pair/Inner/Deep.cs");
+    write("src/Common/Common.projitems", '<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Guard.cs" /></ItemGroup></Project>');
+    write("src/Common/Common.shproj", '<Project><Import Project="Common.projitems" Label="Shared" /></Project>');
+    write("src/Pair/Inner/Uses.csproj", sdk('<Import Project="..\\..\\Common\\Common.projitems" Label="Shared" />'));
+    write("src/Common/Guard.cs");
+    write("Shop.sln", 'Microsoft Visual Studio Solution File, Format Version 12.00\nProject("{D954291E-2A0B-460D-934E-DC6B0785DB48}") = "Common", "src\\Common\\Common.shproj", "{00000000-0000-0000-0000-000000000001}"\nEndProject\nGlobal\nEndGlobal\n');
+    const { owners: found } = owners([]);
+    expect(found.projectFilesOf("src/Pair/Both.cs")).toEqual(["src/Pair/A.csproj", "src/Pair/B.csproj"]);
+    expect(found.ownersOf("src/Pair/Both.cs")).toEqual(["src/Pair"]);
+    expect(found.projectFilesOf("src/Pair/Only.cs")).toEqual(["src/Pair/A.csproj"]);
+    expect(found.projectFilesOf("src/Pair/Inner/Deep.cs")).toEqual(["src/Pair/Inner/Inner.csproj", "src/Pair/Inner/Uses.csproj"]);
+    expect(found.projectFilesOf("src/Common/Guard.cs")).toEqual(["src/Pair/Inner/Uses.csproj"]);
+    expect(found.projectFilesOf("elsewhere/X.cs")).toEqual([]);
+    expect(found.projectFilesOf("src/Pair/A.csproj")).toEqual([]);
+  });
+});
