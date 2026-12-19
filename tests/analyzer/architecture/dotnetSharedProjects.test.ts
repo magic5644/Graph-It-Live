@@ -392,3 +392,129 @@ describe("complexity probes (#957): doubled input, work at most ~2x", () => {
     expect(counted(800) / counted(400)).toBeLessThanOrEqual(2.1);
   });
 });
+
+describe("shared imports are bounded run-wide (#957 r3)", () => {
+  const fresh = () => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.mkdirSync(root);
+  };
+  const importing = (count: number, name: (index: number) => string, refs: string[] = []) =>
+    csproj(refs, Array.from({ length: count }, (_, index) => `..\\Common\\${name(index)}.projitems`));
+
+  it("resolves a .projitems once: 200 importers of 20000 entries cost about 200 importers of one, cut items warned once", () => {
+    const run = (entries: number) => {
+      fresh();
+      write("src/Common/Common.shproj", SHPROJ);
+      const items = Array.from({ length: entries }, (_, index) => `    <Compile Include="$(MSBuildThisFileDirectory)D${index % 50}/F${index}.cs" />\n`).join("");
+      write("src/Common/Common.projitems", `<Project>\n  <ItemGroup>\n${items}  </ItemGroup>\n</Project>\n`);
+      const entriesOfSln: [string, string][] = [[SHARED, "src/Common/Common.shproj"]];
+      for (let index = 0; index < 200; index++) {
+        write(`src/P${index}/P${index}.csproj`, csproj([], ["..\\Common\\Common.projitems"]));
+        entriesOfSln.push([CSHARP, `src/P${index}/P${index}.csproj`]);
+      }
+      write("All.sln", sln(entriesOfSln));
+      let best = Infinity;
+      let graph = readDotnetGraph(root);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const start = performance.now();
+        graph = readDotnetGraph(root);
+        best = Math.min(best, performance.now() - start);
+      }
+      return { best, graph };
+    };
+    const one = run(1);
+    const many = run(20_000);
+    // Before the fix every importer re-resolved the 20000 raw entries: ratio about 60.
+    expect(many.best / Math.max(one.best, 50)).toBeLessThan(6);
+    // The run's item budget (100000) holds five importers; the other 195 are cut, one warning on the .projitems.
+    expect(many.graph.projects.reduce((sum, project) => sum + project.compile.items.length, 0)).toBe(100_000);
+    expect(many.graph.projects.filter((project) => project.compile.items.length === 20_000)).toHaveLength(5);
+    expect(reasons(many.graph).filter((reason) => reason.includes("compile item(s) not read"))).toEqual([
+      expect.stringMatching(/^src\/Common\/Common\.projitems: 20000 compile item\(s\) not read \(limits: 20000 per project, 100000 in all/),
+    ]);
+  }, 120_000);
+
+  it("charges a .projitems cut by the wildcard budget at the first wildcard past it", () => {
+    fresh();
+    write("src/Common/Common.shproj", SHPROJ);
+    write("src/Common/Common.projitems", `<Project>\n  <ItemGroup>\n${Array.from({ length: 200 }, (_, index) => `    <Compile Include="W${index}/*.cs" />\n    <Compile Include="L${index}.cs" />\n`).join("")}  </ItemGroup>\n</Project>\n`);
+    const entries: [string, string][] = [[SHARED, "src/Common/Common.shproj"]];
+    for (let index = 0; index < 11; index++) {
+      write(`src/P${index}/P${index}.csproj`, csproj([], ["..\\Common\\Common.projitems"]));
+      entries.push([CSHARP, `src/P${index}/P${index}.csproj`]);
+    }
+    write("All.sln", sln(entries));
+    const graph = readDotnetGraph(root);
+    // 2000 wildcard items in all: ten importers get all 400 items, the eleventh only the literal before the first wildcard (none: it starts with one).
+    expect(graph.projects.map((project) => project.compile.items.length)).toEqual([...Array.from({ length: 10 }, () => 400), 0]);
+    expect(reasons(graph).filter((reason) => reason.includes("compile item(s) not read"))).toEqual([expect.stringMatching(/^src\/Common\/Common\.projitems: 400 compile item\(s\) not read/)]);
+  });
+
+  it("counts shared imports with ProjectReferences against 20000 in all: cap reads every import, cap+1 warns", () => {
+    const run = (references: string[]) => {
+      fresh();
+      write("src/Core/Core.csproj", csproj());
+      for (let index = 0; index < 20; index++) write(`src/P${index}/P${index}.csproj`, importing(1000, () => "Missing", index === 0 ? references : []));
+      return reasons(readDotnetGraph(root)).filter((reason) => reason.includes("shared project imports not read"));
+    };
+    expect(run([])).toEqual([]);
+    // One ProjectReference read first leaves 19999 imports: the last project read (code-unit order: P9) loses its last import.
+    expect(run(["../Core/Core.csproj"])).toEqual(["src/P9/P9.csproj: 1 shared project imports not read (limit 1000 per project, 20000 project references and shared project imports in all)."]);
+  }, 60_000);
+
+  it("checks at most 2000 distinct .projitems: cap reads them all, cap+1 warns once", () => {
+    // Every .projitems sits beside the listed shared project: each import draws its edge, no warning hides the limit's.
+    fresh();
+    write("src/Common/Common.shproj", SHPROJ);
+    write("All.sln", sln([[SHARED, "src/Common/Common.shproj"]]));
+    for (const name of [..."AB"]) {
+      for (let index = 0; index < 1000; index++) write(`src/Common/${name}${index}.projitems`, PROJITEMS);
+      write(`src/${name}/${name}.csproj`, importing(1000, (index) => `${name}${index}`));
+    }
+    write("src/C/C.csproj", importing(1, () => "A0"));
+    const cap = readDotnetGraph(root);
+    expect(reasons(cap)).toEqual([]);
+    expect(cap.sharedRefs).toHaveLength(3);
+    write("src/Common/C0.projitems", PROJITEMS);
+    write("src/C/C.csproj", importing(2, (index) => ["A0", "C0"][index]));
+    const past = readDotnetGraph(root);
+    expect(reasons(past)).toEqual([".: 1 shared project imports not read (limit 2000 distinct .projitems files); no edge drawn for them."]);
+    // C still draws its edge through the .projitems already checked.
+    expect(past.sharedRefs).toHaveLength(3);
+  }, 60_000);
+
+  it("warns on a second listed .shproj in one folder instead of letting it win silently", () => {
+    layout();
+    write("src/Common/Other.shproj", SHPROJ);
+    write("App.sln", sln([[CSHARP, "src/App/App.csproj"], [SHARED, "src/Common/Common.shproj"], [SHARED, "src/Common/Other.shproj"]]));
+    const graph = readDotnetGraph(root);
+    expect(reasons(graph)).toContain("src/Common/Other.shproj: shares its folder with src/Common/Common.shproj; imports of a .projitems there draw an edge to src/Common/Common.shproj only. Keep one shared project per folder.");
+    expect(graph.sharedRefs?.map((ref) => `${ref.fromFolder}>${ref.toFolder}`).sort()).toEqual(["src/App>src/Common", "src/Core>src/Common"]);
+  });
+
+  it("says to move the file for a .projitems compile item leaving the workspace", () => {
+    layout({ projitems: '<Project>\n  <ItemGroup>\n    <Compile Include="..\\..\\..\\Out.cs" />\n  </ItemGroup>\n</Project>\n' });
+    expect(reasons(readDotnetGraph(root)).filter((reason) => reason.includes("Out.cs"))).toEqual([
+      "src/Common/Common.projitems: compile item leaves the workspace (../../../Out.cs); refused. Move the file inside the workspace.",
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32")("reads a relative root as its absolute path: a .projitems behind a link leaving the workspace is refused either way", () => {
+    layout();
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-dotnet-outside-")));
+    try {
+      fs.writeFileSync(path.join(outside, "Common.projitems"), PROJITEMS);
+      fs.symlinkSync(outside, path.join(root, "src", "Link"));
+      write("src/App/App.csproj", csproj([], ["..\\Link\\Common.projitems"]));
+      write("src/Directory.Build.props", "<Project />\n");
+      const absolute = readDotnetGraph(root);
+      const relative = readDotnetGraph(path.relative(process.cwd(), root));
+      expect(relative.warnings).toEqual(absolute.warnings);
+      expect(reasons(relative).some((reason) => reason.startsWith("src/App/App.csproj: shared project import ..\\Link\\Common.projitems"))).toBe(true);
+      expect(relative.sharedRefs).toEqual([]);
+      expect(relative.projects.find((project) => project.file === "src/App/App.csproj")!.compile.items).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});

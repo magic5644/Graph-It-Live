@@ -106,8 +106,10 @@ const MAX_PROJECT_FILES = 2000;
 const MAX_SOLUTION_FILES = 500;
 const MAX_DIRECTORIES = 20_000;
 const MAX_REFS_PER_PROJECT = 1000;
-/** `ProjectReference`s read across the workspace; the surplus is warned about and the project reads as incomplete. */
+/** `ProjectReference`s and shared project imports read across the workspace; the surplus is warned about and the project reads as incomplete. */
 const MAX_REFS_TOTAL = 20_000;
+/** Distinct `.projitems` paths checked (read or found missing) in one run (#957, CWE-400): bounds the stat calls and the stamped files. */
+const MAX_PROJITEMS_FILES = 2000;
 const MAX_WARNINGS = 500;
 // Compile items (#898, CWE-400): matching costs items x indexed files, so literals and wildcards are capped apart.
 const MAX_COMPILE_ITEMS = 20_000;
@@ -344,8 +346,11 @@ function noteTag(scan: ProjectScan, tag: Tag, body: () => string): void {
     case "Import":
       if (tag.attributes.has("Sdk")) scan.sdk = true;
       else scan.hasImport = true;
-      if (isProjitems(tag.attributes.get("Project")?.trim() ?? "")) scan.sharedImports.push({ written: tag.attributes.get("Project")!.trim(), at: scan.compile.length });
+    {
+      const written = tag.attributes.get("Project")?.trim() ?? "";
+      if (isProjitems(written)) scan.sharedImports.push({ written, at: scan.compile.length });
       return;
+    }
     case "Sdk":
       scan.sdk = true;
       return;
@@ -390,7 +395,8 @@ interface Model {
 
 function readModel(workspaceRoot: string): Model {
   try {
-    return build(workspaceRoot);
+    // Absolute from here: the canonical containment checks join a relative root twice (#957).
+    return build(path.resolve(workspaceRoot));
   } catch {
     // The message of an unexpected error can hold an absolute path: a fixed text instead.
     const warnings = [{ file: ".", reason: "project files not read (unexpected error); the project graph is unavailable." }];
@@ -541,7 +547,9 @@ function build(root: string): Model {
     };
   });
   warnSharedFolders(readable, warn);
-  const refs = projectEdges(root, projects, texts, lookup, failed, warn);
+  // One run-wide counter for ProjectReferences and shared project imports (#957).
+  const refBudget = { remaining: MAX_REFS_TOTAL };
+  const refs = projectEdges(root, projects, texts, lookup, failed, refBudget, warn);
   const run = createEvalRun({ root, budget, warn, propsFiles: found.buildProps, truncated: found.truncated });
   const facts = new Map<string, DotnetProjectInfo>();
   for (const file of readable) facts.set(file, evaluateProject(run, file, texts.get(file)!.build!));
@@ -551,7 +559,7 @@ function build(root: string): Model {
     ...texts.get(project.file)!.sharedImports.map(({ written }, index) => ({ importer: project.file, written, at: importAt.get(project.file)![index] })),
     ...sharedImportsOf(run, project.file).map((item) => ({ ...item, at: -1 })),
   ];
-  const sharedImports = sharedEdges(root, projects, importsOf, shared, budget, itemBudget, warn);
+  const sharedImports = sharedEdges({ root, budget, warn, refBudget }, projects, importsOf, shared, itemBudget);
   finishEvalRun(run);
   const read = [...new Set([...found.projects, ...found.shared, ...sharedImports.read, ...found.solutions, ...found.buildProps, ...readPropsOf(run)])];
   // Their folders and every ancestor up to the root too: a project, solution or props file created there changes a folder's mtime (no walk needed to notice, #896).
@@ -583,7 +591,7 @@ function resolvePattern(folder: string, raw: string): Resolved {
   if (firstWildcard >= 0 && segments.slice(firstWildcard).includes("..")) return { reason: `compile item leaves the workspace (${printable(raw)}); refused. A wildcard cannot be followed by "..".` };
   const prefix = (firstWildcard < 0 ? segments : segments.slice(0, firstWildcard)).join("/");
   const resolved = resolveInclude(folder, prefix);
-  if ("reason" in resolved) return { reason: resolved.reason.replace("project reference", "compile item") };
+  if ("reason" in resolved) return { reason: resolved.reason.replace("project reference", "compile item").replace("Move the project", "Move the file") };
   // `*` runs inside a segment and `**` runs between segments match what one does: collapsed, they cannot multiply matching work.
   const rest = firstWildcard < 0 ? [] : collapseWildcards(segments.slice(firstWildcard).filter((segment) => segment !== "" && segment !== "."));
   if (rest.length > MAX_PATTERN_SEGMENTS) return { reason: `compile item ${printable(raw)} has more than ${MAX_PATTERN_SEGMENTS} segments after its wildcard; skipped. Use a shorter glob.` };
@@ -614,6 +622,10 @@ interface ItemBudget {
   /** Exclude parts still carriable by kept items in all projects. */
   excludeWork: number;
 }
+
+/** The warning counting compile items the caps left out. */
+const itemsNotRead = (count: number) =>
+  `${count} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all, ${MAX_EXCLUDE_PARTS} Exclude patterns carried per project, ${MAX_EXCLUDE_WORK_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`;
 
 /** The compile items of one project as they are read: caps, warnings (10 per project, then one count) and the dropped repeat of the previous item. */
 class CompileCollector {
@@ -687,7 +699,7 @@ class CompileCollector {
 
   /** The warnings that count what the caps left out; call once, at the end. */
   finish(): CompileItem[] {
-    if (this.dropped > 0) this.note(`${this.dropped} compile item(s) not read (limits: ${MAX_COMPILE_ITEMS} per project, ${MAX_COMPILE_ITEMS_TOTAL} in all, ${MAX_WILDCARD_ITEMS} wildcard items per project, ${MAX_WILDCARD_ITEMS_TOTAL} in all, ${MAX_EXCLUDE_PARTS} Exclude patterns carried per project, ${MAX_EXCLUDE_WORK_TOTAL} in all); files they name may read as owned by no other project. Use fewer, broader globs.`);
+    if (this.dropped > 0) this.note(itemsNotRead(this.dropped));
     if (this.droppedExcludes > 0) this.note(`${this.droppedExcludes} compile item tag(s) not read: their Exclude patterns pass the limit (${MAX_EXCLUDE_PARTS} Exclude patterns per project, ${MAX_EXCLUDE_PARTS_TOTAL} in all); files they name may read as owned by no other project. Use fewer Exclude patterns.`);
     if (this.silenced > 0) this.warn(this.file, `${this.silenced} more compile item warnings not shown (limit ${MAX_ITEM_WARNINGS}).`);
     return this.items;
@@ -746,18 +758,18 @@ function projectEdges(
   texts: ReadonlyMap<string, ProjectScan>,
   lookup: Lookup,
   failed: ReadonlySet<string>,
+  refBudget: { remaining: number },
   warn: (file: string, reason: string) => void,
 ): DotnetRef[] {
   const refs = new Map<string, DotnetRef>();
-  let remaining = MAX_REFS_TOTAL;
   for (const project of projects) {
     const includes = texts.get(project.file)!.includes;
-    const allowed = Math.min(MAX_REFS_PER_PROJECT, remaining);
+    const allowed = Math.min(MAX_REFS_PER_PROJECT, refBudget.remaining);
     if (includes.length > allowed) {
       warn(project.file, `${includes.length - allowed} project references not read (limit ${MAX_REFS_PER_PROJECT} per project, ${MAX_REFS_TOTAL} in all).`);
       project.incomplete = true;
     }
-    remaining -= Math.min(includes.length, allowed);
+    refBudget.remaining -= Math.min(includes.length, allowed);
     for (const include of includes.slice(0, allowed)) {
       const reason = resolveReference(root, project, include, lookup, failed, refs);
       if (reason === undefined) continue;
@@ -832,54 +844,94 @@ function readShared(
 const THIS_FILE_FOLDER = /^\$\(MSBuildThisFileDirectory\)[/\\]?/i;
 const PROJECT_FOLDER = /^\$\(MSBuildProjectDirectory\)[/\\]?/i;
 
-/** A `.projitems` read once: why it gives nothing, or its `Compile` items with `$(MSBuildThisFileDirectory)` dropped (paths then resolve from its folder). */
-type Projitems = { problem: string } | { compile: ProjectScan["compile"] };
+/**
+ * A `.projitems` checked once: why it gives nothing, or its `Compile` items resolved once from its folder
+ * (`$(MSBuildThisFileDirectory)` dropped), with running counts of wildcard items and carried Exclude parts:
+ * `wildcards[k]` and `excludes[k]` count the first k items, so an importer is charged in O(log n), never per raw entry.
+ */
+type Projitems = { problem: string } | { items: CompileItem[]; wildcards: number[]; excludes: number[] };
 
 const fromThisFolder = (value: string) => value.split(";").map((part) => part.trim().replace(THIS_FILE_FOLDER, "")).join(";");
+
+/** What the shared-import pass of one run shares. */
+interface SharedRun {
+  root: string;
+  budget: Budget;
+  warn: (file: string, reason: string) => void;
+  /** Run-wide count of ProjectReferences and shared project imports still readable. */
+  refBudget: { remaining: number };
+}
+
+interface SharedState extends SharedRun {
+  byFolder: ReadonlyMap<string, DotnetSharedProject>;
+  checked: Map<string, Projitems>;
+  /** Budget of the one resolution of each `.projitems` (memory): importers are charged to the run's item budget apart. */
+  resolveBudget: ItemBudget;
+  /** Imports refused because MAX_PROJITEMS_FILES distinct `.projitems` were already checked. */
+  unchecked: number;
+}
+
+/** Listed shared projects by folder (lower case); a later `.shproj` in a taken folder is warned about, never a silent winner. */
+function sharedByFolder(shared: readonly DotnetSharedProject[], warn: (file: string, reason: string) => void): Map<string, DotnetSharedProject> {
+  const byFolder = new Map<string, DotnetSharedProject>();
+  for (const item of shared) {
+    const first = byFolder.get(item.folder.toLowerCase());
+    if (first === undefined) byFolder.set(item.folder.toLowerCase(), item);
+    else warn(item.file, `shares its folder with ${first.file}; imports of a .projitems there draw an edge to ${first.file} only. Keep one shared project per folder.`);
+  }
+  return byFolder;
+}
 
 /**
  * The edges of every `<Import Project="*.projitems">` (#957), in the project or in a props file it reads: project folder
  * -> the folder of the listed shared project beside the `.projitems` (Visual Studio writes both side by side). Each
- * `.projitems` is read once (bounded) to prove it exists and is a `<Project>`; what gives no edge is warned about once
- * per import. The importing project also compiles the `.projitems` items, so they join its compile items (file owners,
- * C# scope and reference findings), charged to the run's item budget. `read` lists the `.projitems` files to stamp.
+ * `.projitems` is read and its items resolved once (bounded); what gives no edge is warned about once per import. The
+ * importing project also compiles the `.projitems` items, so they join its compile items (file owners, C# scope and
+ * reference findings), charged to the run's item budget. Imports share MAX_REFS_TOTAL with ProjectReferences; at most
+ * MAX_PROJITEMS_FILES distinct `.projitems` are checked. `read` lists the `.projitems` files to stamp.
  */
 function sharedEdges(
-  root: string,
+  run: SharedRun,
   projects: readonly DotnetProject[],
   importsOf: (project: DotnetProject) => readonly (SharedImport & { at: number })[],
   shared: readonly DotnetSharedProject[],
-  budget: Budget,
   itemBudget: ItemBudget,
-  warn: (file: string, reason: string) => void,
 ): { refs: DotnetRef[]; read: string[] } {
-  const byFolder = new Map(shared.map((item) => [item.folder.toLowerCase(), item]));
-  const checked = new Map<string, Projitems>();
+  const state: SharedState = {
+    ...run,
+    byFolder: sharedByFolder(shared, run.warn),
+    checked: new Map(),
+    resolveBudget: { items: MAX_COMPILE_ITEMS_TOTAL, wildcards: MAX_WILDCARD_ITEMS_TOTAL, excludeRead: MAX_EXCLUDE_PARTS_TOTAL, excludeWork: MAX_EXCLUDE_WORK_TOTAL },
+    unchecked: 0,
+  };
   const warned = new Set<string>();
-  // A props file's import, and a .projitems item problem, is met by every project importing it: one warning each.
+  // A props file's import, and a .projitems cut by the item budget, is met by every project importing it: one warning each.
   const once = (file: string, reason: string) => {
-    if (!warned.has(`${file}\0${reason}`)) warn(file, reason);
+    if (!warned.has(`${file}\0${reason}`)) run.warn(file, reason);
     warned.add(`${file}\0${reason}`);
   };
   const owned = new Set<string>();
   const refs = new Map<string, DotnetRef>();
   for (const project of projects) {
     const imports = importsOf(project);
-    if (imports.length > MAX_REFS_PER_PROJECT) warn(project.file, `${imports.length - MAX_REFS_PER_PROJECT} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project).`);
+    const allowed = Math.min(MAX_REFS_PER_PROJECT, run.refBudget.remaining);
+    if (imports.length > allowed) run.warn(project.file, `${imports.length - allowed} shared project imports not read (limit ${MAX_REFS_PER_PROJECT} per project, ${MAX_REFS_TOTAL} project references and shared project imports in all).`);
+    run.refBudget.remaining -= Math.min(imports.length, allowed);
     const found: { at: number; projitems: string }[] = [];
-    for (const { importer, written, at } of imports.slice(0, MAX_REFS_PER_PROJECT)) {
-      const { projitems, target } = sharedTarget(root, importer, project.folder, written, byFolder, checked, budget);
+    for (const { importer, written, at } of imports.slice(0, allowed)) {
+      const { projitems, target } = sharedTarget(state, importer, project.folder, written);
       if (projitems !== undefined) found.push({ at, projitems });
       if (typeof target === "string") once(importer, target);
-      else if (target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
+      else if (target !== undefined && target.folder !== project.folder && !refs.has(`${project.folder}\0${target.folder}`)) {
         refs.set(`${project.folder}\0${target.folder}`, { fromFolder: project.folder, toFolder: target.folder, declaredIn: importer });
       }
     }
     // Document order: a .projitems imported twice is read at its first import (MSBuild skips the second).
-    const inserts = found.toSorted((left, right) => left.at - right.at).map(({ at, projitems }) => ({ at, added: sharedItems(project, projitems, checked, owned, once, itemBudget) }));
+    const inserts = found.toSorted((left, right) => left.at - right.at).map(({ at, projitems }) => ({ at, added: sharedItems(project, projitems, state.checked, owned, itemBudget, once) }));
     project.compile.items = interleave(project.compile.items, inserts);
   }
-  return { refs: [...refs.values()], read: [...checked.keys()] };
+  if (state.unchecked > 0) run.warn(".", `${state.unchecked} shared project imports not read (limit ${MAX_PROJITEMS_FILES} distinct .projitems files); no edge drawn for them.`);
+  return { refs: [...refs.values()], read: [...state.checked.keys()] };
 }
 
 /** `items` with each insert's items placed before `items[at]`, one pass; `at` is non-decreasing (MSBuild document order). */
@@ -894,55 +946,90 @@ function interleave(items: readonly CompileItem[], inserts: readonly { at: numbe
   return out;
 }
 
+/** Largest k <= limit with `counts[k] <= cap`; `counts` is non-decreasing from 0. */
+function fitting(counts: readonly number[], limit: number, cap: number): number {
+  let low = 0;
+  let high = limit;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (counts[middle] <= cap) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
 /**
- * The compile items a `.projitems` adds to one importing project, resolved from its folder; none when it gives nothing or
- * the project already has them (`owned`: project file and `.projitems`).
+ * The compile items a `.projitems` adds to one importing project (resolved once, see sharedTarget); none when it gives
+ * nothing or the project already has them (`owned`: project file and `.projitems`). The run's item budget is charged in
+ * O(log n) per importer; what it cannot hold is cut from the end, with the collector's warning on the `.projitems`.
  */
 function sharedItems(
   project: DotnetProject,
   projitems: string,
   checked: ReadonlyMap<string, Projitems>,
   owned: Set<string>,
-  warn: (file: string, reason: string) => void,
   itemBudget: ItemBudget,
+  warn: (file: string, reason: string) => void,
 ): CompileItem[] {
   const entry = checked.get(projitems);
   const key = `${project.file}\0${projitems}`;
-  if (entry === undefined || !("compile" in entry) || owned.has(key)) return [];
+  if (entry === undefined || !("items" in entry) || owned.has(key)) return [];
   owned.add(key);
-  return compileItems(projitems, dirOf(projitems), entry.compile, warn, itemBudget).items;
+  const { items, wildcards, excludes } = entry;
+  const byItems = Math.min(items.length, Math.max(0, itemBudget.items));
+  const kept = fitting(excludes, fitting(wildcards, byItems, Math.max(0, itemBudget.wildcards)), Math.max(0, itemBudget.excludeWork));
+  itemBudget.items -= kept;
+  itemBudget.wildcards -= wildcards[kept];
+  itemBudget.excludeWork -= excludes[kept];
+  if (kept < items.length) warn(projitems, itemsNotRead(items.length - kept));
+  return items.slice(0, kept);
+}
+
+/** Reads one `.projitems` and resolves its items once; problems go to `checked` as the reason it gives no edge. */
+function checkProjitems(state: SharedState, rel: string): Projitems {
+  const read = readProjectText(state.root, rel, "no edge drawn", state.budget);
+  if ("reason" in read) return { problem: read.reason };
+  const scan = scanProject(read.text);
+  if (scan.failure !== undefined) return { problem: `malformed .projitems (${scan.failure}); no edge drawn. Fix the XML.` };
+  const raw = scan.compile.map((item) => ({ ...item, value: fromThisFolder(item.value), ...(item.exclude === undefined ? {} : { exclude: fromThisFolder(item.exclude) }) }));
+  const { items } = compileItems(rel, dirOf(rel), raw, state.warn, state.resolveBudget);
+  const wildcards = [0];
+  const excludes = [0];
+  for (const item of items) {
+    wildcards.push(wildcards.at(-1)! + (WILDCARD.test(item.pattern) ? 1 : 0));
+    excludes.push(excludes.at(-1)! + (item.exclude?.length ?? 0));
+  }
+  return { items, wildcards, excludes };
 }
 
 /**
  * The `.projitems` one import names (absent when it gives nothing) and its listed shared project, or the warning saying
- * why it gives no edge. `checked` holds each `.projitems` read.
+ * why it gives no edge (undefined target: past MAX_PROJITEMS_FILES, counted in `unchecked`). `checked` holds each
+ * `.projitems` checked.
  */
 function sharedTarget(
-  root: string,
+  state: SharedState,
   importer: string,
   projectFolder: string,
   written: string,
-  byFolder: ReadonlyMap<string, DotnetSharedProject>,
-  checked: Map<string, Projitems>,
-  budget: Budget,
-): { projitems?: string; target: DotnetSharedProject | string } {
+): { projitems?: string; target: DotnetSharedProject | string | undefined } {
   const fromProject = PROJECT_FOLDER.test(written);
   const literal = written.replace(THIS_FILE_FOLDER, "").replace(PROJECT_FOLDER, "");
   if (UNRESOLVED.test(literal) && !ABSOLUTE.test(literal)) return { target: `shared project import ${printable(written)} has an unresolved MSBuild property or wildcard; no edge drawn. Import the .projitems by a literal path.` };
   const resolved = resolveInclude(fromProject ? projectFolder : dirOf(importer), literal);
   if ("reason" in resolved) return { target: resolved.reason.replace("project reference", "shared project import").replace("Move the project", "Move the shared project") };
-  if (!checked.has(resolved.rel)) {
-    const read = readProjectText(root, resolved.rel, "no edge drawn", budget);
-    const scan = "text" in read ? scanProject(read.text) : undefined;
-    if ("reason" in read) checked.set(resolved.rel, { problem: read.reason });
-    else if (scan?.failure !== undefined) checked.set(resolved.rel, { problem: `malformed .projitems (${scan.failure}); no edge drawn. Fix the XML.` });
-    else checked.set(resolved.rel, { compile: (scan?.compile ?? []).map((item) => ({ ...item, value: fromThisFolder(item.value), ...(item.exclude === undefined ? {} : { exclude: fromThisFolder(item.exclude) }) })) });
+  if (!state.checked.has(resolved.rel)) {
+    if (state.checked.size >= MAX_PROJITEMS_FILES) {
+      state.unchecked += 1;
+      return { target: undefined };
+    }
+    state.checked.set(resolved.rel, checkProjitems(state, resolved.rel));
   }
-  const entry = checked.get(resolved.rel)!;
+  const entry = state.checked.get(resolved.rel)!;
   if ("problem" in entry) return { target: `shared project import ${printable(written)}: ${entry.problem}` };
   return {
     projitems: resolved.rel,
-    target: byFolder.get(dirOf(resolved.rel).toLowerCase())
+    target: state.byFolder.get(dirOf(resolved.rel).toLowerCase())
       ?? `shared project import ${printable(written)} names no shared project listed in a solution; no edge drawn. Add its .shproj to the solution.`,
   };
 }
