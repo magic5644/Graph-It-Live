@@ -13,6 +13,7 @@ import {
   CPU_FLOOR_MS,
   ProbeError,
   checkInputSize,
+  editDotnetLayout,
   formatLine,
   loadTemplate,
   main,
@@ -27,6 +28,7 @@ import {
   runProbe,
   sumCoverage,
   verdict,
+  writeDotnetLayout,
 } from '../../scripts/complexity-probe.mjs';
 
 const REPO = path.resolve(__dirname, '..', '..');
@@ -158,7 +160,7 @@ describe('renderShape', () => {
 
   it('files: a peer is required, head and tail are not', () => {
     expect(errorOf(() => parse({ kind: 'files', head: undefined, tail: undefined, unit: 'u' })).message).toMatch(/peer is required/);
-    expect(errorOf(() => parse({ kind: 'other' })).message).toMatch(/kind must be "repeat", "nest" or "files"/);
+    expect(errorOf(() => parse({ kind: 'other' })).message).toMatch(/kind must be "repeat", "nest", "files" or "dotnet"/);
   });
 
   it('files: R3 judges the largest single file, so many small files stay under the analyzer cap', () => {
@@ -463,6 +465,17 @@ describe('measureRun', () => {
     expect(alive).toBe(false);
   }, 60_000);
 
+  it('project-links: writes the layout and runs analyze_dependencies on the entry (#958, real child)', async () => {
+    await withMode('ok', () => measureRun(request({ command: 'project-links', entry: 'Corpus.sln', file: 'Corpus.sln', text: '', layout: 'projects', size: 3 })));
+    const ws = path.join(dir, 'ws-1');
+    expect(JSON.parse(readFileSync(out, 'utf8')).argv).toEqual(['tool', 'analyze_dependencies', '--filePath', 'Corpus.sln', '-w', ws]);
+    const sln = readFileSync(path.join(ws, 'Corpus.sln'), 'utf8');
+    expect(sln.match(/^Project\(/gm)).toHaveLength(3);
+    expect(sln).toContain('"src\\p2\\P2.csproj"');
+    expect(readFileSync(path.join(ws, 'src', 'p2', 'P2.csproj'), 'utf8')).toContain('../p0/P0.csproj');
+    expect(existsSync(path.join(ws, 'src', 'p2', 'B2.cs'))).toBe(true);
+  }, 60_000);
+
   it('a missing CLI file is a child failure', async () => {
     const error = await rejection(measureRun(request({ cli: path.join(dir, 'missing.cjs') })));
     expect(error.message).toContain('exited with 1');
@@ -736,13 +749,44 @@ describe('main', () => {
   });
 });
 
+describe('dotnet shapes (#958)', () => {
+  const dotnet = (over: Record<string, unknown> = {}) => template({ language: 'dotnet', file: 'Corpus.sln' }, [{ name: 'p', kind: 'dotnet', command: 'project-links', layout: 'projects', entry: 'Corpus.sln', n: 100, ...over }]);
+
+  it('accepts a dotnet shape and keeps only its fields', () => {
+    expect(parseTemplate(dotnet(), 'dotnet').shapes[0]).toEqual({ name: 'p', kind: 'dotnet', command: 'project-links', layout: 'projects', entry: 'Corpus.sln', n: 100 });
+  });
+
+  it('rejects another command, an unknown layout, an entry climbing out and n out of range', () => {
+    expect(errorOf(() => parseTemplate(dotnet({ command: 'scan' }), 'dotnet')).message).toContain('runs the project-links command');
+    expect(errorOf(() => parseTemplate(dotnet({ layout: 'tree' }), 'dotnet')).message).toContain('layout must be one of files, projects, one-folder, warm-burst');
+    expect(errorOf(() => parseTemplate(dotnet({ entry: '../x.sln' }), 'dotnet')).message).toContain('workspace-relative');
+    expect(errorOf(() => parseTemplate(dotnet({ n: 49 }), 'dotnet')).message).toContain('n must be');
+  });
+
+  it('a project-links command on a source shape is refused', () => {
+    expect(errorOf(() => parseTemplate(template({}, [shape({ command: 'project-links' })]), 'go')).message).toContain('project-links needs a dotnet shape');
+  });
+
+  it('writes each layout: one-folder shares its files, warm-burst edits every .cs', () => {
+    writeDotnetLayout(dir, 'one-folder', 4);
+    expect(readdirSync(path.join(dir, 'src')).filter((name) => name.endsWith('.csproj'))).toHaveLength(4);
+    expect(readdirSync(path.join(dir, 'src')).filter((name) => name.endsWith('.cs'))).toHaveLength(20);
+    const burst = path.join(dir, 'burst');
+    writeDotnetLayout(burst, 'warm-burst', 100);
+    expect(readdirSync(path.join(burst, 'src')).filter((name) => /^p\d$/.test(name))).toHaveLength(5);
+    editDotnetLayout(burst);
+    expect(readFileSync(path.join(burst, 'src', 'p0', 'Core', 'Hub.cs'), 'utf8').endsWith('// edited\n')).toBe(true);
+    expect(readFileSync(path.join(burst, 'Corpus.sln'), 'utf8').match(/^Project\(/gm)).toHaveLength(5);
+  });
+});
+
 describe('templates', () => {
   const files = readdirSync(TEMPLATES).filter((name) => name.endsWith('.json')).sort();
   const loaded = files.map((name) => loadTemplate(path.join(TEMPLATES, name)));
 
-  it('ships the six languages, 36 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
-    expect(loaded.map((t) => t.language)).toEqual(['csharp', 'go', 'java', 'python', 'rust', 'typescript']);
-    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(36);
+  it('ships the six languages and dotnet, 40 shapes, each passing R1-R3 with nest depth at most 784 levels at 2N', () => {
+    expect(loaded.map((t) => t.language)).toEqual(['csharp', 'dotnet', 'go', 'java', 'python', 'rust', 'typescript']);
+    expect(loaded.flatMap((t) => t.shapes)).toHaveLength(40);
     for (const t of loaded) {
       for (const s of t.shapes) {
         expect(() => checkInputSize({ ...s, language: t.language }), `${t.language}/${s.name}`).not.toThrow();
@@ -757,7 +801,7 @@ describe('templates', () => {
   it('keeps the shipped names fixed and file names path-free', () => {
     for (const t of loaded) {
       expect(path.basename(t.file)).toBe(t.file);
-      expect(t.shapes[0].name).toBe('repeat-distinct');
+      expect(t.shapes[0].name).toBe(t.language === 'dotnet' ? 'files' : 'repeat-distinct');
     }
   });
 });

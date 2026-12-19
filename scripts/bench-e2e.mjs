@@ -168,7 +168,7 @@ export function fetchCorpus(name, corpus, corporaDir, root) {
  * every 5th has a nested class, and the third class of a folder uses a `partial` type declared in two
  * files. Deterministic: the same count gives the same files.
  */
-export function generateCsharpCorpus(root, files, { projects = 1, legacy = false } = {}) {
+export function generateCsharpCorpus(root, files, { projects = 1, legacy = false, solution = false } = {}) {
   const folders = Math.ceil(files / 100);
   const per = Math.ceil(folders / projects);
   // `src/` for one project; `src/p<k>/` for the k-th of several (a folder of classes belongs to one project).
@@ -193,6 +193,15 @@ export function generateCsharpCorpus(root, files, { projects = 1, legacy = false
     write(`${base(folder)}/d${folder}/C${i}.cs`, corpusClass(i, files));
   }
   if (projects > 1) listed.forEach((owned, k) => writeAt(`src/p${k}/P${k}.csproj`, chainedCsproj(k, owned, legacy)));
+  // #958: a solution listing every project (the project-links probe opens it).
+  if (solution) writeAt('Corpus.sln', solutionText(projects > 1 ? listed.map((_, k) => `src/p${k}/P${k}.csproj`) : ['Corpus.csproj']));
+}
+
+/** A classic `.sln` listing `projects` (workspace-relative `.csproj` files). */
+export function solutionText(projects) {
+  const guid = (k) => `00000000-0000-0000-0000-${String(k + 1).padStart(12, '0')}`;
+  const entries = projects.map((file, k) => `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P${k}", "${file.replaceAll('/', '\\')}", "{${guid(k)}}"\nEndProject\n`);
+  return `Microsoft Visual Studio Solution File, Format Version 12.00\n${entries.join('')}Global\nEndGlobal\n`;
 }
 
 /** Source of class `C<i>` in a corpus of `files` classes (see generateCsharpCorpus). */
