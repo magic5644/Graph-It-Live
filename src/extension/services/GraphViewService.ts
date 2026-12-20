@@ -21,8 +21,8 @@ export interface GraphViewServiceConfig {
   unusedAnalysisMaxEdges: number;
 }
 
-/** Path characters that mean nothing to a POSIX shell, cmd.exe or PowerShell inside double quotes. */
-const SHELL_SAFE_PATH = /^[\w./@+ -]+$/;
+/** Path characters that mean nothing to a POSIX shell, cmd.exe or PowerShell inside double quotes; no leading `-`, read as an option. */
+const SHELL_SAFE_PATH = /^(?!-)[\w./@+ -]+$/;
 
 export class GraphViewService {
   constructor(

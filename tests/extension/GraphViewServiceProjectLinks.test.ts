@@ -56,7 +56,7 @@ describe('GraphViewService project links (#958)', () => {
     expect(warn.mock.calls[0][0]).toContain('--filePath "My App/My-App.sln"');
   });
 
-  it.each(["it's.sln", 'a&calc.sln', 'a|b.sln', '%PATH%.sln', '$(x).sln', 'a`b.sln', 'a"b.sln', 'a^b.sln', 'a!b.sln'])(
+  it.each(["it's.sln", 'a&calc.sln', 'a|b.sln', '%PATH%.sln', '$(x).sln', 'a`b.sln', 'a"b.sln', 'a^b.sln', 'a!b.sln', '-x.sln'])(
     'leaves out a path that any shell (POSIX, cmd.exe, PowerShell) would read: %s',
     async (name) => {
       const warn = vi.fn();
