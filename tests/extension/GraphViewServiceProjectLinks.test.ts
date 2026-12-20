@@ -50,6 +50,12 @@ describe('GraphViewService project links (#958)', () => {
     expect(warn.mock.calls[1][0]).toContain('2 problems');
   });
 
+  it('ends a problem that already ends with a period with one period only', async () => {
+    const warn = vi.fn();
+    await make(createSpider(['referenced project Missing.csproj not found: fix the path or remove the reference.']), warn).buildGraphData(SLN);
+    expect(warn.mock.calls[0][0]).toContain('remove the reference. All of them: ');
+  });
+
   it('inlines a path of shell-neutral characters in double quotes, spaces included', async () => {
     const warn = vi.fn();
     await make(createSpider([PROBLEM]), warn).buildGraphData('/ws/My App/My-App.sln');
