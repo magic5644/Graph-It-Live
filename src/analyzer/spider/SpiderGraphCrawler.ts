@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import type { Dependency, SpiderConfig } from '../types';
-import { isProjectLink, normalizePath } from '../types';
+import { isProjectLink, normalizePath, SpiderError, SpiderErrorCode } from '../types';
 import { MAX_PROJECT_CRAWL_NODES } from '../../shared/constants';
 import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { isIndexedFile } from '../SourceFileFilters';
@@ -49,6 +49,15 @@ class ProjectLinkGate {
  * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
  * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
  */
+/** Why the start file failed, never its raw message: an fs or parser message carries the absolute path (user contract). */
+function failureReason(error: Error): string {
+  const code = error instanceof SpiderError ? error.code : undefined;
+  if (code === SpiderErrorCode.FILE_NOT_FOUND) return 'file not found';
+  if (code === SpiderErrorCode.PERMISSION_DENIED) return 'permission denied';
+  if (code === SpiderErrorCode.PARSE_ERROR) return 'parse error';
+  return 'see the Graph-It-Live output for details';
+}
+
 function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
   const left = [...new Set([...nodes].map((node) => normalizePath(node)))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
   return left.length > 0 ? { unexpandedNodes: left } : {};
@@ -276,7 +285,7 @@ export class SpiderGraphCrawler {
         if (depth === 0) {
           const reason = error instanceof Error ? error : new Error(String(error));
           if (reason.name === 'AbortError') throw reason;
-          throw new Error(`Could not analyse ${path.basename(filePath)}: ${reason.message}`, { cause: error });
+          throw new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
         }
         // External package/unreadable: skip
       }

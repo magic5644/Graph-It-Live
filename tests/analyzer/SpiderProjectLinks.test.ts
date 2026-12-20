@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROJECT_LINKS_INCOMPLETE, Spider } from "@/analyzer/Spider";
 import { SpiderGraphCrawler } from "@/analyzer/spider/SpiderGraphCrawler";
 import type { SpiderDependencyAnalyzer } from "@/analyzer/spider/SpiderDependencyAnalyzer";
-import { isProjectLink, type Dependency } from "@/analyzer/types";
+import { isProjectLink, SpiderError, SpiderErrorCode, type Dependency } from "@/analyzer/types";
 import { detectCycles } from "@/shared/cycleUtils";
 import { MAX_PROJECT_CRAWL_NODES, MAX_PROJECT_LINKS_SHOWN } from "@/shared/constants";
 import { normalizePath } from "@/shared/path";
@@ -135,12 +135,24 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       expect(await crawler.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 5)).not.toHaveProperty("unexpandedNodes");
     });
 
+    it.each([
+      [new SpiderError("ENOENT: no such file or directory, open '/ws/secret/a.ts'", SpiderErrorCode.FILE_NOT_FOUND, { filePath: "/ws/secret/a.ts" }), "file not found"],
+      [new SpiderError("EACCES: permission denied, open '/ws/secret/a.ts'", SpiderErrorCode.PERMISSION_DENIED, { filePath: "/ws/secret/a.ts" }), "permission denied"],
+      [new SpiderError("Unexpected token in /ws/secret/a.ts", SpiderErrorCode.PARSE_ERROR, { filePath: "/ws/secret/a.ts" }), "parse error"],
+      [new Error("EIO: i/o error, read '/ws/secret/a.ts'"), "see the Graph-It-Live output for details"],
+    ])("an expansion failure names the reason, never the absolute path of the raw message (%#) (#958)", async (failure, reason) => {
+      const crawler = new SpiderGraphCrawler({ analyze: async () => { throw failure; } } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
+      const error: Error = await crawler.crawlFrom("/ws/secret/a.ts", new Set(["/ws/secret/a.ts"]), 3).catch((caught: Error) => caught);
+      expect(error.message).toBe(`Could not analyse a.ts: ${reason}`);
+      expect(error.message).not.toContain("/ws/");
+    });
+
     it("an expansion whose start file cannot be analysed fails with the file name; a deeper failure is skipped (#958)", async () => {
       const failing = (bad: string) => new SpiderGraphCrawler({ analyze: async (file: string) => {
         if (file === bad) throw new Error("boom");
         return file === "/ws/a.ts" ? [{ path: "/ws/b.ts", type: "import", line: 1, module: "./b" }] : [];
       } } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
-      await expect(failing("/ws/a.ts").crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3)).rejects.toThrow("Could not analyse a.ts: boom");
+      await expect(failing("/ws/a.ts").crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3)).rejects.toThrow("Could not analyse a.ts: see the Graph-It-Live output for details");
       expect((await failing("/ws/b.ts").crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3)).nodes).toEqual(["/ws/b.ts"]);
       // Cancelled while a.ts is analysed: the child crawl throws AbortError inside a.ts's catch, which must not wrap it.
       const controller = new AbortController();
