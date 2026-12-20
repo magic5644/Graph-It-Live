@@ -858,6 +858,8 @@ describe('templates', () => {
 
 describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(path.join(REPO, 'dist', 'astWorker.js')))('real build', () => {
   const cli = path.join(REPO, 'dist', 'graph-it.js');
+  // The probe runs every size CPU_SAMPLES times; 150 s was sized for one run on the slowest runner (Windows).
+  const REAL_BUILD_TIMEOUT_MS = 150_000 * CPU_SAMPLES;
 
   /**
    * Verdict on V8 counts only: CPU time on a loaded CI runner crosses the 500 ms floor with noisy ratios (go/nest, rust/repeat-distinct
@@ -887,7 +889,7 @@ describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(
     const { report } = await probeLanguage('typescript', { shape: 'repeat-distinct', n: 100 });
     expect(report.shapes).toHaveLength(1);
     expect(v8Status(report.shapes[0]), JSON.stringify(report.shapes[0])).toBe('pass');
-  }, 150_000);
+  }, REAL_BUILD_TIMEOUT_MS);
 
   // One test per shape: a language of 12 shapes takes about a minute locally, several on a Windows runner.
   const shapes = ['csharp', 'go', 'java', 'python', 'rust', 'typescript'].flatMap((language) =>
@@ -899,5 +901,5 @@ describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(
     expect(report.shapes).toHaveLength(1);
     expect(v8Status(report.shapes[0]), JSON.stringify(report.shapes[0])).toBe('pass');
     expect(bestNet(0), `${language}/${shape} best netN`).toBeGreaterThanOrEqual(500_000);
-  }, 150_000);
+  }, REAL_BUILD_TIMEOUT_MS);
 });
