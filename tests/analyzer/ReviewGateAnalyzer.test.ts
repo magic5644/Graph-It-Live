@@ -2523,7 +2523,12 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     ["an optional read", "export function f(d?: Dep) { return d?.kind; }", true],
     ["a ternary read", "export function f(d: Dep, c: boolean) { return c ? d.kind : null; }", true],
     ["a member compared", 'export function f(d: Dep) { return d.kind == "a"; }', true],
+    ["a renamed destructuring read", "export function f(d: Dep) { const { kind: k } = d; return k; }", true],
+    ["a renamed destructured parameter", "export const f = ({ kind: k }: Dep) => k;", true],
+    ["a renamed destructured parameter with a default", "export function f({ other = 1, kind: k = 'a' }: Dep & { other?: number }) { return k; }", true],
     ["a value built for the type", 'export const d: Dep = { kind: "a" };', false],
+    ["a value built with a variable as the member", 'const k = "a";\nexport const d: Dep = { kind: k };', false],
+    ["a value passed to a call with a variable as the member", 'declare function g(x: Dep): void;\nconst k = "a";\ng({ kind: k });', false],
     ["a member assigned", 'export function f(d: Dep) { d.kind = "a"; return d; }', false],
     ["a type literal declaring the key", 'export interface Row { kind?: string; dep: Dep }', false],
     ["a value passed on", "export function f(d: Dep): Dep[] { return [d]; }", false],
@@ -2557,6 +2562,48 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect(dep.risk).not.toBe("high");
   });
 
+  it("scans every widened member: two members, each with its own reader file, are both counted and named", async () => {
+    const dep = (kind: string, type: string) => `export interface Dep { kind: ${kind}; type: ${type}; }\n`;
+    const workspace = await workspaceWith(
+      {
+        "src/dep.ts": dep('"a" | "b"', '"x" | "y"'),
+        "src/useKind.ts": 'import type { Dep } from "./dep";\nexport const k = (d: Dep) => d.kind === "a";\n',
+        "src/useType.ts": 'import type { Dep } from "./dep";\nexport const t = (d: Dep) => d.type === "x";\n',
+        "src/other.ts": 'import type { Dep } from "./dep";\nexport const o = (d: Dep) => [d];\n',
+      },
+      { "src/dep.ts": dep('"a" | "b" | "c"', '"x" | "y" | "z"') },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/useKind.ts:k", "src/useType.ts:t", "src/other.ts:o"] });
+    const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    expect(symbol.breakingChanges.filter((change) => change.type === "member-added")).toHaveLength(2);
+    expect(symbol.exhaustiveConsumers).toEqual(["src/useKind.ts", "src/useType.ts"]);
+    expect(symbol.scoreFactors).toMatchObject({ unverifiedConsumers: 2 });
+    expect(symbol.evidence.map((item) => item.detail).join("\n")).toContain("read 'kind', 'type' (switch");
+  });
+
+  it("weighs 5 per reader when a whole-type widening (no member) comes with a member widening (#546)", async () => {
+    const workspace = await workspaceWith(
+      {
+        "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n',
+        "src/use.ts": 'import type { Dep } from "./dep";\nexport const k = (d: Dep) => d.kind === "a";\n',
+      },
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:k"] });
+    const analyzer = new ReviewGateAnalyzer(workspace, index);
+    // No real diff names a member and a whole type for one symbol: add the whole-type change to the member one.
+    const signatures = (analyzer as unknown as { signatures: { analyzeBreakingChanges: (...args: unknown[]) => Array<{ breakingChanges: unknown[] }> } }).signatures;
+    const real = signatures.analyzeBreakingChanges.bind(signatures);
+    signatures.analyzeBreakingChanges = (...args) => real(...args).map((comparison) => ({
+      ...comparison,
+      breakingChanges: [{ type: "member-added", symbolName: "Dep", description: "Dep gained a member", severity: "warning" }, ...comparison.breakingChanges],
+    }));
+    const [symbol] = (await analyzer.analyze({ baseRef: "main" })).symbols;
+    expect(symbol.breakingChanges.map((change) => change.symbolName)).toEqual(["Dep", "Dep.kind"]);
+    expect(symbol.exhaustiveConsumers).toEqual(["src/use.ts"]);
+    expect(symbol.scoreFactors).toMatchObject({ unverifiedConsumers: 5 });
+  });
+
   it("keeps 5 per untouched consumer that handles every value of a widened union (#546)", async () => {
     const names = Array.from({ length: 3 }, (_value, index) => `src/use${index}.ts`);
     const readers = Object.fromEntries(names.map((name) => [name, 'import type { Lang } from "./lang";\nexport const n: Record<Lang, number> = { a: 1, b: 2 };\n']));
@@ -2580,7 +2627,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect((await widenType(keywords)).exhaustiveConsumers).toEqual([]);
     const read = await widenType(`${keywords}\nexport const t = d.type;`);
     expect(read.exhaustiveConsumers).toEqual(["src/use.ts"]);
-    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it is not checked.");
+    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it, or imports it under an alias (import { T as U }), is not checked.");
   });
 
   // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).

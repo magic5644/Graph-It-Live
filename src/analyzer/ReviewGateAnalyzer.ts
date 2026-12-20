@@ -1000,17 +1000,21 @@ export class ReviewGateAnalyzer {
     const allTestCandidates = [...new Set([...fileEvidence.testCandidates, ...impact.testDependents])];
     const consumers = markStale(await this.getConsumerStanding(impact, changedFiles), staleImporters);
     const consumersMustAct = this.requiresConsumerUpdate(errorBreakingChanges);
-    const added = comparison.breakingChanges.find((change) => change.type === "member-added");
-    const widened = added && memberOf(added, comparison.symbolName);
-    const exhaustiveConsumers = added
-      ? await this.findExhaustiveConsumers(impact, comparison.graphType?.split(".").at(-1) ?? comparison.symbolName, ref, widened)
+    // One change per widened member (SignatureAnalyzer): scan every one. A change naming no member widens the whole type (#546).
+    const added = comparison.breakingChanges.filter((change) => change.type === "member-added").map((change) => memberOf(change, comparison.symbolName));
+    const widened = [...new Set(added)];
+    const members = widened.filter((member): member is string => member !== undefined);
+    const readsMembersOnly = widened.length > 0 && members.length === widened.length;
+    const typeName = comparison.graphType?.split(".").at(-1) ?? comparison.symbolName;
+    const exhaustiveConsumers = widened.length > 0
+      ? [...new Set((await Promise.all(widened.map((member) => this.findExhaustiveConsumers(impact, typeName, ref, member)))).flat())].sort((left, right) => left.localeCompare(right))
       : undefined;
     const scoreFactors = this.getScoreFactors({
       breakingChangeCount: errorBreakingChanges.length, impact, consumers, consumersMustAct, cycles, unusedExport,
       testCandidateCount: allTestCandidates.length, hasConfirmedZeroImpact, hasTestCoverage,
       moved: comparison.movedTo !== undefined,
       untouchedExhaustiveConsumers: exhaustiveConsumers?.filter((file) => !changedFiles.has(file)).length ?? 0,
-      exhaustiveConsumersReadMember: widened !== undefined,
+      exhaustiveConsumersReadMember: readsMembersOnly,
     });
     const score = Math.min(100, Object.values(scoreFactors).reduce((total, value) => total + value, 0));
     return {
@@ -1021,7 +1025,7 @@ export class ReviewGateAnalyzer {
       testCandidates: allTestCandidates, scoreFactors,
       evidence: this.getEvidence({
         breakingChanges: comparison.breakingChanges, impact, consumers, consumersMustAct, cycles, unusedExport,
-        testCandidates: allTestCandidates, hasTestCoverage, exhaustiveConsumers: exhaustiveConsumers ?? [], widened,
+        testCandidates: allTestCandidates, hasTestCoverage, exhaustiveConsumers: exhaustiveConsumers ?? [], widened: readsMembersOnly ? members : [],
         lookup: { symbolName: comparison.symbolName, relativePath, dependents: Boolean(this.dependents) },
       }),
     };
@@ -1323,8 +1327,8 @@ export class ReviewGateAnalyzer {
     testCandidates: string[];
     hasTestCoverage: boolean;
     exhaustiveConsumers: string[];
-    /** The member whose literals widened, when the change names one: its exhaustive consumers are the files reading it. */
-    widened?: string;
+    /** The members whose literals widened, when every widening names one: their exhaustive consumers are the files reading them. */
+    widened?: string[];
     /** What the test lookup searched, named when it found nothing. */
     lookup: { symbolName: string; relativePath: string; dependents: boolean };
   }): ReviewEvidence[] {
@@ -1932,7 +1936,7 @@ function isPytestFile(filePath: string): boolean {
 }
 
 /** Where the consumers of a changed contract stand, and which of them may handle every member of a widened union or enum. */
-function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean, changes: BreakingChange[], exhaustive: string[], hasReferences: boolean, member?: string): ReviewEvidence[] {
+function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean, changes: BreakingChange[], exhaustive: string[], hasReferences: boolean, members: string[] = []): ReviewEvidence[] {
   const { updated, covered, unverified } = consumers;
   const evidence: ReviewEvidence[] = [];
   const total = updated.length + covered.length + unverified.length;
@@ -1947,9 +1951,9 @@ function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean
   if (exhaustive.length > 0) {
     evidence.push({
       kind: "consumers",
-      detail: member === undefined
+      detail: members.length === 0
         ? `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`
-        : `${exhaustive.length} file(s) read '${member}' (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it is not checked.`,
+        : `${exhaustive.length} file(s) read ${members.map((member) => `'${member}'`).join(", ")} (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it, or imports it under an alias (import { T as U }), is not checked.`,
     });
   }
   return evidence;
@@ -2229,12 +2233,21 @@ function readsMember(code: string, name: string): boolean {
     const after = code.slice(hit.index + name.length, hit.index + name.length + 16);
     const rest = after.trimStart();
     const accessed = before.endsWith(".");
-    if (accessed ? /^=(?!=)/.test(rest) : /^\??:/.test(rest)) continue;
+    if (accessed ? /^=(?!=)/.test(rest) : /^\??:/.test(rest)) {
+      // `{ name: alias }` of a pattern reads the member; `{ name: "x" }` of a literal writes it.
+      if (!accessed && isRenamedPatternKey(code.slice(hit.index + name.length, hit.index + name.length + 160))) return true;
+      continue;
+    }
     // `type Alias =`, `import type {`, `{ type Name }`: a keyword, never a value.
     if (!accessed && ((rest !== after && /^[\w${]/.test(rest)) || /\b(?:import|export)$/.test(before))) continue;
     return true;
   }
   return false;
+}
+
+/** Text after a key `name`: `: alias` inside a `{ … }` that a parameter annotation, an `=` or a parameter list closes. Bounded: 160 chars, no nesting. */
+function isRenamedPatternKey(tail: string): boolean {
+  return /^\s*:\s*[\w$]+(?![\w$])[^{}]{0,120}\}\s*(?:[:=](?!=)|\)\s*(?::[^=;{]{0,32})?(?:=>|\{))/.test(tail);
 }
 
 /** `d["name"]`, read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check. */
