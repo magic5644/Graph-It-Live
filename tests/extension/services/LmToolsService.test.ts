@@ -39,7 +39,7 @@ const projectFileExists = vi.hoisted(() => ({ value: true }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   // Only the project-file existence check is faked: /workspace/*.sln does not exist on disk.
-  return { ...actual, existsSync: (file: string) => (/\.(sln|csproj)$/i.test(String(file)) && file.startsWith('/workspace/') ? projectFileExists.value : actual.existsSync(file)) };
+  return { ...actual, existsSync: (file: string) => (/\.(sln|csproj)$/i.test(String(file)) && /^(?:[a-z]:)?[/\\]workspace[/\\]/i.test(file) ? projectFileExists.value : actual.existsSync(file)) };
 });
 vi.mock('vscode', () => {
   class LanguageModelTextPart {
@@ -1470,7 +1470,7 @@ describe('LmToolsService', () => {
 
       const result = await invokeTool('graph-it-live_analyze_dependencies', { filePath: SLN });
 
-      expect(getProjectLinks).toHaveBeenCalledWith(SLN);
+      expect(getProjectLinks).toHaveBeenCalledWith(path.resolve(SLN));
       expect(analyze).not.toHaveBeenCalled();
       expect(result).toMatchObject({ dependencyCount: 1, notes: ['1 listed project unreadable: Bad.csproj', '1 .fsproj entry not listed'] });
       expect((result as { dependencies: { type: string }[] }).dependencies[0].type).toBe('contains');

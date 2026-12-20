@@ -28,13 +28,15 @@ async function outputs(files: Record<string, string>) {
   const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
   try {
     await spider.buildFullIndex();
+    // The analyzer writes ids and paths normalizePath'd (forward slashes, lower-case drive): strip the root in that form too.
+    const strip = (text: string) => text.replaceAll(normalizePath(root), "<root>").replaceAll(root, "<root>");
     const rel = (file: string) => normalizePath(path.relative(root, file));
     const unreferenced = await spider.scanUnreferencedFiles(root);
     const dead = await spider.scanDeadCode(root);
     const graph = await buildArchitectureGraph(root, (file) => spider.analyzeFromIndex(file));
     return {
-      unreferenced: JSON.parse(JSON.stringify(unreferenced).replaceAll(root, "<root>")),
-      dead: dead.entries.map((entry) => ({ file: rel(entry.filePath), symbols: entry.unusedSymbols.map((symbol) => JSON.stringify(symbol).replaceAll(root, "<root>")) })),
+      unreferenced: JSON.parse(strip(JSON.stringify(unreferenced))),
+      dead: dead.entries.map((entry) => ({ file: rel(entry.filePath), symbols: entry.unusedSymbols.map((symbol) => strip(JSON.stringify(symbol))) })),
       nodes: graph.nodes.map((node) => rel(node.id)).sort(),
       edges: graph.edges.map((edge) => `${edge.sourceRelative} -> ${edge.targetRelative}`).sort(),
       unmatched: "unmatchedFiles" in graph ? graph.unmatchedFiles : undefined,
