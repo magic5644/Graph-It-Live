@@ -135,6 +135,22 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       expect(await crawler.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 5)).not.toHaveProperty("unexpandedNodes");
     });
 
+    it("an expansion whose start file cannot be analysed fails with the file name; a deeper failure is skipped (#958)", async () => {
+      const failing = (bad: string) => new SpiderGraphCrawler({ analyze: async (file: string) => {
+        if (file === bad) throw new Error("boom");
+        return file === "/ws/a.ts" ? [{ path: "/ws/b.ts", type: "import", line: 1, module: "./b" }] : [];
+      } } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
+      await expect(failing("/ws/a.ts").crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3)).rejects.toThrow("Could not analyse a.ts: boom");
+      expect((await failing("/ws/b.ts").crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3)).nodes).toEqual(["/ws/b.ts"]);
+      // Cancelled while a.ts is analysed: the child crawl throws AbortError inside a.ts's catch, which must not wrap it.
+      const controller = new AbortController();
+      const cancelling = new SpiderGraphCrawler({ analyze: async (file: string) => {
+        controller.abort();
+        return file === "/ws/a.ts" ? [{ path: "/ws/b.ts", type: "import", line: 1, module: "./b" }] : [];
+      } } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
+      await expect(cancelling.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 3, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    });
+
     const mockCrawler = (deps: Record<string, Dependency[]>) =>
       new SpiderGraphCrawler({ analyze: async (file: string) => deps[file] ?? [] } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
     const dep = (target: string, type: Dependency["type"] = "import"): Dependency => ({ path: target, type, line: 1, module: target });

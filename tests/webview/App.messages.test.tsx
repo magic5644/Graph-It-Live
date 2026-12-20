@@ -57,9 +57,10 @@ vi.mock("../../src/webview/components/architecture/ArchitectureGraph", () => ({
 }));
 
 let App: ComponentType;
+let EXPANSION_MESSAGE_MS: number;
 beforeAll(async () => {
   Object.defineProperty(globalThis, "acquireVsCodeApi", { configurable: true, value: () => ({ postMessage }) });
-  ({ default: App } = await import("../../src/webview/App"));
+  ({ default: App, EXPANSION_MESSAGE_MS } = await import("../../src/webview/App"));
 });
 afterEach(() => {
   cleanup();
@@ -147,7 +148,10 @@ describe("App extension to webview messages", () => {
     send({ command: "expansionProgress", nodeId: "n", status: "completed" });
     send({ command: "expansionProgress", nodeId: "n", status: "error" });
     expect(state().status).toBe("error");
-    act(() => { vi.advanceTimersByTime(1600); });
+    expect(EXPANSION_MESSAGE_MS).toBe(3000);
+    act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS - 1); });
+    expect(state().status).toBe("error");
+    act(() => { vi.advanceTimersByTime(1); });
     expect(state().status).toBeNull();
   });
 
@@ -229,9 +233,9 @@ describe("App extension to webview messages", () => {
     document.body.insertAdjacentHTML("beforeend", '<div class="react-flow__node" data-id="/p/b.ts"><button aria-label="Expand node"></button></div><div class="react-flow__node" data-id="/p/a.ts"><button aria-label="Collapse node"></button></div>');
     for (const button of document.querySelectorAll<HTMLButtonElement>(".react-flow__node button")) button.addEventListener("click", () => clicked.push(button.closest<HTMLElement>(".react-flow__node")!.dataset.id!));
     send({ command: "fileGraphControls", expand: "/p/a.ts" });
-    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", clicked: false });
+    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", expand: "/p/a.ts", clicked: false });
     send({ command: "fileGraphControls", expand: "/p/b.ts" });
-    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", clicked: true });
+    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", expand: "/p/b.ts", clicked: true });
     expect(clicked).toEqual(["/p/b.ts"]);
     for (const node of document.querySelectorAll(".react-flow__node")) node.remove();
   });

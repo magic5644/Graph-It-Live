@@ -126,8 +126,11 @@ const vscode = (function () {
 function clickExpandButton(nodeId: string): void {
   const button = document.querySelector<HTMLButtonElement>(`.react-flow__node[data-id="${CSS.escape(normalizePath(nodeId))}"] button[aria-label="Expand node"]`);
   button?.click();
-  vscode?.postMessage({ command: "fileGraphControlsResult", clicked: Boolean(button) });
+  vscode?.postMessage({ command: "fileGraphControlsResult", expand: nodeId, clicked: Boolean(button) });
 }
+
+/** How long the expansion overlay keeps its outcome (completed, cancelled, error, "No dependencies found"). */
+export const EXPANSION_MESSAGE_MS = 3000;
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -627,7 +630,7 @@ const App: React.FC = () => {
       clearExpansionTimeoutRef.current = setTimeout(() => {
         setExpansionState(null);
         clearExpansionTimeoutRef.current = null;
-      }, 1500);
+      }, EXPANSION_MESSAGE_MS);
     }
   }, []);
 

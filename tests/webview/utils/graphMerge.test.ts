@@ -71,6 +71,31 @@ describe('mergeGraphDataUnion', () => {
     });
   });
 
+  it('a base edge from a Find References file does not drop its button; only incoming edges prove analysis (#958)', () => {
+    const merged = mergeGraphDataUnion(
+      { nodes: ['/p/r.ts', '/p/t.ts'], edges: [{ source: '/p/r.ts', target: '/p/t.ts' }], unexpandedNodes: ['/p/r.ts'] },
+      { nodes: [], edges: [] },
+    );
+    expect(merged.unexpandedNodes).toEqual(['/p/r.ts']);
+    expect(mergeGraphDataUnion(
+      { nodes: ['/p/r.ts'], edges: [], unexpandedNodes: ['/p/r.ts'] },
+      { nodes: ['/p/x.ts'], edges: [{ source: '/p/r.ts', target: '/p/x.ts' }] },
+    ).unexpandedNodes).toEqual([]);
+  });
+
+  it('an incoming refresh does not re-list a node the user already expanded, but keeps new ones (#958)', () => {
+    const merged = mergeGraphDataUnion(
+      { nodes: ['/p/a.ts', '/p/b.ts'], edges: [], unexpandedNodes: [] },
+      { nodes: ['/p/a.ts', '/p/b.ts', '/p/n.ts'], edges: [], unexpandedNodes: ['/p/b.ts', '/p/n.ts'] },
+    );
+    expect(merged.unexpandedNodes).toEqual(['/p/n.ts']);
+    // The base still lists b: an incoming entry for it stays listed once.
+    expect(mergeGraphDataUnion(
+      { nodes: ['/p/b.ts'], edges: [], unexpandedNodes: ['/p/b.ts'] },
+      { nodes: ['/p/b.ts'], edges: [], unexpandedNodes: ['/p/b.ts'] },
+    ).unexpandedNodes).toEqual(['/p/b.ts']);
+  });
+
   it('unions the unexpanded nodes (#958)', () => {
     const merged = mergeGraphDataUnion({ nodes: ['a', 'b'], edges: [], unexpandedNodes: ['b'] }, { nodes: ['c'], edges: [], unexpandedNodes: ['b', 'c'] });
     expect(merged.unexpandedNodes).toEqual(['b', 'c']);

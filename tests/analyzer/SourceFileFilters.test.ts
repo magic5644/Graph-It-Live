@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
-import { createExclusionMatcher, createIgnoreMatcher, createNestedGitignoreMatcher, isSupportedSourceFile, shouldSkipDirectory } from '../../src/analyzer/SourceFileFilters';
+import { createExclusionMatcher, createIgnoreMatcher, createNestedGitignoreMatcher, isIndexedFile, isSupportedSourceFile, shouldSkipDirectory } from '../../src/analyzer/SourceFileFilters';
 
 describe('SourceFileFilters', () => {
   it('detects supported file extensions', () => {
@@ -109,5 +109,14 @@ describe('SourceFileFilters', () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('isIndexedFile', () => {
+  it('matches what the indexer analyses: lower-case extensions only, so the expand button never offers an unindexed X.CS (#958)', () => {
+    expect(isIndexedFile('Program.cs')).toBe(true);
+    expect(isIndexedFile('App.csproj')).toBe(true);
+    expect(isIndexedFile('Program.CS')).toBe(false);
+    expect(isIndexedFile('logo.png')).toBe(false);
   });
 });
