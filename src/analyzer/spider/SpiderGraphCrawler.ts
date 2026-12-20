@@ -56,7 +56,8 @@ function failureReason(error: Error): string {
 
 /** The error an expansion reports for its start file; a cancellation passes through unchanged. */
 function expansionFailure(filePath: string, error: unknown): Error {
-  const reason = error instanceof Error ? error : new Error(String(error));
+  // A non-Error throw has no message worth showing: the overlay gives the generic reason, the log keeps the value.
+  const reason = error instanceof Error ? error : new Error('non-Error thrown', { cause: error });
   if (reason.name === 'AbortError') return reason;
   // The overlay names a reason only: the full error, path included, goes to the output channel.
   log.error(`Expansion of ${filePath} failed:`, reason);
