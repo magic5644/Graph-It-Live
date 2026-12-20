@@ -99,7 +99,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastFileGraphUnexpanded: string[] = [];
   private _lastExpansion: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[]; message?: string } | undefined;
   /** Resolves the pending E2E expand click with the webview ack (#958). */
-  private _expandClickAck: ((clicked: boolean) => void) | undefined;
+  private _expandClickAck: { nodeId: string; resolve: (clicked: boolean) => void } | undefined;
   private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
   private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
@@ -452,7 +452,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         handleOpenFile: this.handleOpenFile.bind(this),
         handleExpandNode: this.handleExpandNode.bind(this),
         handleCancelExpandNode: this.handleCancelExpandNode.bind(this),
-        handleFileGraphControlsResult: (clicked) => this.ackFileGraphExpand(clicked),
+        handleFileGraphControlsResult: (clicked, nodeId) => this.ackFileGraphExpand(clicked, nodeId),
         handleFindReferencingFiles: this.handleFindReferencingFiles.bind(this),
         handleDrillDown: this.handleDrillDown.bind(this),
         updateGraph: this.updateGraph.bind(this),
@@ -1526,21 +1526,27 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   public clickFileGraphExpand(nodeId: string): Promise<boolean> {
     if (!this._view) return Promise.resolve(false);
     this.ackFileGraphExpand(false);
-    const message: FileGraphControlsMessage = { command: "fileGraphControls", expand: normalizePath(nodeId) };
+    const expand = normalizePath(nodeId);
+    const message: FileGraphControlsMessage = { command: "fileGraphControls", expand };
     return new Promise<boolean>((resolve) => {
       // No ack (webview not mounted): fail in seconds, not at the test timeout.
       const timer = setTimeout(() => this.ackFileGraphExpand(false), 5_000);
-      this._expandClickAck = (clicked) => {
-        clearTimeout(timer);
-        this._expandClickAck = undefined;
-        resolve(clicked);
+      this._expandClickAck = {
+        nodeId: expand,
+        resolve: (clicked) => {
+          clearTimeout(timer);
+          this._expandClickAck = undefined;
+          resolve(clicked);
+        },
       };
       this._view?.webview.postMessage(message);
     });
   }
 
-  private ackFileGraphExpand(clicked: boolean): void {
-    this._expandClickAck?.(clicked);
+  /** `nodeId` omitted = internal (timeout, superseded click); an ack for another node than the pending click is dropped. */
+  private ackFileGraphExpand(clicked: boolean, nodeId?: string): void {
+    if (nodeId !== undefined && nodeId !== this._expandClickAck?.nodeId) return;
+    this._expandClickAck?.resolve(clicked);
   }
 
   /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */

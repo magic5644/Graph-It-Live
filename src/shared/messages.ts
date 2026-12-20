@@ -226,6 +226,8 @@ export interface FileGraphControlsMessage {
 /** E2E driver ack (#958): whether the webview found and clicked the expand button it was asked for. */
 export interface FileGraphControlsResultMessage {
   command: "fileGraphControlsResult";
+  /** The node the click was asked for, so a late ack of an earlier click is ignored. */
+  expand: string;
   clicked: boolean;
 }
 

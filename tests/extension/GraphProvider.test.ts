@@ -1466,6 +1466,34 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       await expect(clicked).resolves.toBe(true);
     });
 
+    it("an analysis failure reports an error, never the no-dependency message (#958)", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn().mockRejectedValue(new Error("Could not analyse a.cs: boom"));
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "error", message: "Could not analyse a.cs: boom" }));
+      expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ message: NO_DEPENDENCIES_FOUND }));
+    });
+
+    it("a cancelled expansion reports cancelled, never the no-dependency message (#958)", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn(async (_id: string, _k: unknown, opts: { signal: AbortSignal }) => {
+        self.handleCancelExpandNode("/a.cs");
+        expect(opts.signal.aborted).toBe(true);
+        return { command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [] } };
+      });
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+      expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ message: NO_DEPENDENCIES_FOUND }));
+    });
+
+    it("ignores the ack of another node than the pending click (#958)", async () => {
+      const { self } = makeView();
+      const clicked = self.clickFileGraphExpand("/w/a.cs");
+      self.ackFileGraphExpand(false, "/w/other.cs");
+      self.ackFileGraphExpand(true, "/w/a.cs");
+      await expect(clicked).resolves.toBe(true);
+    });
+
     it("an expansion that draws nothing completes with the no-dependency message (#958)", async () => {
       const { self, webview } = makeView();
       service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [] } });

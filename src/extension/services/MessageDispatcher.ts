@@ -19,7 +19,7 @@ interface MessageDispatcherDependencies {
   handleOpenFile(filePath: string, line?: number): Promise<void>;
   handleExpandNode(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleCancelExpandNode(nodeId?: string): Promise<void>;
-  handleFileGraphControlsResult?: (clicked: boolean) => void;
+  handleFileGraphControlsResult?: (clicked: boolean, nodeId: string) => void;
   handleFindReferencingFiles(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleDrillDown(filePath: string): Promise<void>;
   updateGraph(): Promise<void>;
@@ -57,7 +57,7 @@ export class MessageDispatcher {
           await deps.handleCancelExpandNode(m.nodeId);
         },
         fileGraphControlsResult: (m) => {
-          deps.handleFileGraphControlsResult?.(m.clicked);
+          deps.handleFileGraphControlsResult?.(m.clicked === true, m.expand);
           return Promise.resolve();
         },
         setExpandAll: async (m) => {

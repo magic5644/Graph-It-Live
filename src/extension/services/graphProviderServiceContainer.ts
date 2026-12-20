@@ -61,7 +61,7 @@ export interface MessageDispatcherCallbacks {
   handleOpenFile(filePath: string, line?: number): Promise<void>;
   handleExpandNode(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleCancelExpandNode(nodeId?: string): Promise<void>;
-  handleFileGraphControlsResult?: (clicked: boolean) => void;
+  handleFileGraphControlsResult?: (clicked: boolean, nodeId: string) => void;
   handleFindReferencingFiles(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleDrillDown(
     filePath: string,

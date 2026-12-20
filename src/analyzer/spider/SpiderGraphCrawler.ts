@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import type { Dependency, SpiderConfig } from '../types';
 import { isProjectLink, normalizePath } from '../types';
 import { MAX_PROJECT_CRAWL_NODES } from '../../shared/constants';
@@ -270,7 +271,13 @@ export class SpiderGraphCrawler {
         if (batchNodes.size + batchEdges.length >= batchSize) {
           await flushBatch();
         }
-      } catch {
+      } catch (error) {
+        // The node the user asked to expand failing is an error, not an empty expansion; deeper files are skipped.
+        if (depth === 0) {
+          const reason = error instanceof Error ? error : new Error(String(error));
+          if (reason.name === 'AbortError') throw reason;
+          throw new Error(`Could not analyse ${path.basename(filePath)}: ${reason.message}`, { cause: error });
+        }
         // External package/unreadable: skip
       }
     };

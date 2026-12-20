@@ -36,13 +36,24 @@ export function mergeGraphDataUnion(base: GraphData, incoming: GraphData): Graph
     parentCounts: Object.keys(parentCounts).length > 0 ? parentCounts : undefined,
     nodeMetadata: Object.keys(nodeMetadata).length > 0 ? nodeMetadata : undefined,
     unusedEdges: [...new Set([...(base.unusedEdges || []), ...(incoming.unusedEdges || [])])],
-    unexpandedNodes: unexpandedAfterMerge(base, incoming, edges),
+    unexpandedNodes: unexpandedAfterMerge(base, incoming),
   };
 }
 
 
-/** Union of the unexpanded nodes, minus any node a merged edge leaves from: that node has been analysed (#958). */
-function unexpandedAfterMerge(base: GraphData, incoming: GraphData, edges: Array<{ source: string }>): string[] {
-  const analysed = new Set(edges.map((edge) => normalizePath(edge.source)));
-  return [...new Set([...(base.unexpandedNodes ?? []), ...(incoming.unexpandedNodes ?? [])])].filter((node) => !analysed.has(normalizePath(node)));
+/**
+ * Unexpanded nodes after a merge (#958). Only an incoming edge proves a node was analysed (a base edge may come from
+ * Find References, which draws a file without analysing it). An incoming entry for a node the base already holds
+ * only survives when the base still lists it: the user expanded it since.
+ */
+function unexpandedAfterMerge(base: GraphData, incoming: GraphData): string[] {
+  const analysed = new Set((incoming.edges ?? []).map((edge) => normalizePath(edge.source)));
+  const baseNodes = new Set((base.nodes ?? []).map((node) => normalizePath(node)));
+  const baseLeft = new Set((base.unexpandedNodes ?? []).map((node) => normalizePath(node)));
+  const fromBase = (base.unexpandedNodes ?? []).filter((node) => !analysed.has(normalizePath(node)));
+  const fromIncoming = (incoming.unexpandedNodes ?? []).filter((node) => {
+    const key = normalizePath(node);
+    return !analysed.has(key) && (!baseNodes.has(key) || baseLeft.has(key));
+  });
+  return [...new Set([...fromBase, ...fromIncoming])];
 }
