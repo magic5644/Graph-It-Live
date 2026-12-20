@@ -1,7 +1,7 @@
 /**
  * Complexity probes P1-P7 of the #925 spec (section 7): each input at N and 2N, the counted work must at most double
- * (plus a constant). Rows are forged straight into the index, so 20,000 classes cost milliseconds. Times are recorded
- * to `PROBE_TIMES_FILE` when it is set (the hand-back reads them); the assertions are on counted work, never on a clock.
+ * (plus a constant). Rows are forged straight into the index, so 20,000 classes cost milliseconds. The counted work is recorded
+ * to `PROBE_COUNTS_FILE` when it is set (the hand-back reads it); the assertions are on counted work, never on a clock.
  */
 import { appendFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -29,7 +29,6 @@ interface Probe {
   stats: CheckStats;
   isMatch: number;
   statements: number;
-  ms: number;
   result: CheckDecoratorsResult;
 }
 
@@ -46,15 +45,13 @@ async function probe(build: (forge: Forge, n: number) => void, query: Parameters
   db.exec = ((sql: string, params?: never) => { statements += 1; return exec(sql, params); }) as typeof db.exec;
   counted.isMatch = 0;
   const stats: CheckStats = { judgeCalls: 0, expansions: 0, edgeVisits: 0, partialGroups: 0 };
-  const started = performance.now();
   const result = checkDecoratorsInDb(db, root, query, CLI, { stats });
-  const ms = performance.now() - started;
   db.exec = exec;
-  return { stats, isMatch: counted.isMatch, statements, ms, result };
+  return { stats, isMatch: counted.isMatch, statements, result };
 }
 
 const record = (name: string, small: Probe, big: Probe) => {
-  if (process.env.PROBE_TIMES_FILE) appendFileSync(process.env.PROBE_TIMES_FILE, `${JSON.stringify({ probe: name, ms: [small.ms, big.ms], ratio: big.ms / Math.max(small.ms, 1), small: { ...small.stats, isMatch: small.isMatch, statements: small.statements }, big: { ...big.stats, isMatch: big.isMatch, statements: big.statements } })}\n`);
+  if (process.env.PROBE_COUNTS_FILE) appendFileSync(process.env.PROBE_COUNTS_FILE, `${JSON.stringify({ probe: name, small: { ...small.stats, isMatch: small.isMatch, statements: small.statements }, big: { ...big.stats, isMatch: big.isMatch, statements: big.statements } })}\n`);
 };
 
 /** Doubling the input at most doubles the counted work (plus a constant). */

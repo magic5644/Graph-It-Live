@@ -2,6 +2,7 @@ import { normalizePath } from "@/shared/path";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Node } from "web-tree-sitter";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { readDirectives, readGlobalFacts, usingFacts } from "@/analyzer/callgraph/csharpAttributeFacts";
 import { readResolveState } from "@/analyzer/callgraph/csharpResolveState";
@@ -173,26 +174,59 @@ describe("B10: the dirty state keeps a pass proportional to what changed", () =>
   });
   const classNode = (path: string, name: string) => ({ id: `${path}:${name}:1`, name, type: "class" as const, lang: "csharp" as const, path, folder: root(), startLine: 1, endLine: 1, startCol: 0, isExported: true, owner: "" });
 
-  it("20,000 rows over 20,000 distinct names resolve in under a second; a second pass writes 0 rows", async () => {
+  /** Indexes `files` x 100 rows over distinct names, then counts what one resolve pass does: SQL statements and walks of a collection of >= 1,000 entries. */
+  const work = async (files: number) => {
     const indexer = await harness.newIndexer();
     open.push(indexer);
     indexer.beginBatch();
-    for (let f = 0; f < 200; f++) {
+    for (let f = 0; f < files; f++) {
       const path = fileOf(`f${f}.cs`);
       const names = Array.from({ length: 100 }, (_, i) => `N${f}_${i}Attribute`);
       indexer.indexFile(names.map((name) => classNode(path, name)), [], path, "csharp", 1, file(names.map((name, i) => rowAt(i, name.replace("Attribute", "")))));
     }
     indexer.commitBatch();
-    const started = performance.now();
-    const first = indexer.resolveCsharpAttributeIdentities();
-    const elapsed = performance.now() - started;
-    expect(first).toMatchObject({ mode: "all", rows: 20_000, changed: 20_000 });
-    expect(elapsed).toBeLessThan(5_000);
-    const run = vi.spyOn(indexer.getDb(), "run");
-    const second = indexer.resolveCsharpAttributeIdentities();
-    expect(second).toMatchObject({ mode: "clean", rows: 0, changed: 0 });
+    const db = indexer.getDb();
+    let statements = 0;
+    let walks = 0;
+    const restore: Array<() => void> = [];
+    for (const m of ["exec", "run", "prepare"] as const) {
+      const orig = db[m].bind(db) as (...a: unknown[]) => unknown;
+      (db as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => { statements += 1; return orig(...a); };
+      restore.push(() => { (db as unknown as Record<string, unknown>)[m] = orig; });
+    }
+    for (const name of ["entries", "values", "keys", "forEach"] as const) {
+      const orig = Map.prototype[name] as (...a: unknown[]) => unknown;
+      const spy = vi.spyOn(Map.prototype, name).mockImplementation(function (this: Map<unknown, unknown>, ...a: unknown[]) { if (this.size >= 1_000) walks += 1; return orig.apply(this, a); } as never);
+      restore.push(() => spy.mockRestore());
+    }
+    for (const name of ["filter", "find", "some", "forEach", "values", "map", "reduce"] as const) {
+      const orig = Array.prototype[name] as (...a: unknown[]) => unknown;
+      const spy = vi.spyOn(Array.prototype, name).mockImplementation(function (this: unknown[], ...a: unknown[]) { if (this.length >= 1_000) walks += 1; return orig.apply(this, a); } as never);
+      restore.push(() => spy.mockRestore());
+    }
+    let first: ReturnType<typeof indexer.resolveCsharpAttributeIdentities>;
+    try {
+      first = indexer.resolveCsharpAttributeIdentities();
+    } finally {
+      restore.forEach((r) => r());
+    }
+    return { indexer, first, statements, walks, rows: files * 100 };
+  };
+
+  it("5,000 vs 20,000 rows over distinct names: statements and big-collection walks do not grow per row; a second pass writes 0 rows", async () => {
+    const small = await work(50);
+    const big = await work(200);
+    expect(small.first).toMatchObject({ mode: "all", rows: 5_000, changed: 5_000 });
+    expect(big.first).toMatchObject({ mode: "all", rows: 20_000, changed: 20_000 });
+    // One write per distinct name is inherent (<= 1 statement per row); a read per row would add a second one. A walk of a big collection per row is the quadratic scan.
+    expect(big.statements).toBeLessThanOrEqual(big.rows + 16);
+    expect(big.statements).toBeLessThanOrEqual(4 * small.statements + 16);
+    expect(big.walks).toBeLessThanOrEqual(small.walks + 16);
+    expect(big.walks).toBeLessThan(big.rows / 100);
+    const run = vi.spyOn(big.indexer.getDb(), "run");
+    expect(big.indexer.resolveCsharpAttributeIdentities()).toMatchObject({ mode: "clean", rows: 0, changed: 0 });
     expect(run).not.toHaveBeenCalled();
-  }, 60_000);
+  }, 120_000);
 
   it("a clean pass reads one key; a save changing no class or global fact resolves only that file's rows; memo hits are counted", async () => {
     const indexer = await harness.newIndexer();
@@ -243,13 +277,24 @@ describe("B11/B12/B14/B18: extraction stays bounded", () => {
     expect(result.decorators?.parseError).toBe("more than 500 attributes; first 500 listed");
   }, 120_000);
 
-  it("B12: 500 owners at AST depth ~900 extract with parents read per owner only", async () => {
-    const lambdas = Array.from({ length: 500 }, () => "[A] (int x) => x").join(", ");
-    const source = `class C { void M() { F(${"(".repeat(900)}N(${lambdas})${")".repeat(900)}); } }\n`;
-    const started = performance.now();
-    const result = await harness.extractor.extractSource(fileOf("deep.cs"), "csharp", source);
-    expect(result.decorators?.applications.length).toBe(500);
-    expect(performance.now() - started).toBeLessThan(20_000);
+  it("B12: 500 owners at AST depth ~900 extract with parents read per owner only (250 vs 500 owners: parent reads at most double)", async () => {
+    const parentReads = vi.spyOn(Node.prototype, "parent", "get");
+    const reads = async (owners: number) => {
+      const lambdas = Array.from({ length: owners }, () => "[A] (int x) => x").join(", ");
+      const source = `class C { void M() { F(${"(".repeat(900)}N(${lambdas})${")".repeat(900)}); } }\n`;
+      parentReads.mockClear();
+      const result = await harness.extractor.extractSource(fileOf("deep.cs"), "csharp", source);
+      expect(result.decorators?.applications.length).toBe(owners);
+      return parentReads.mock.calls.length;
+    };
+    try {
+      const small = await reads(250);
+      const big = await reads(500);
+      expect(big).toBeLessThanOrEqual(2 * small + 64);
+      expect(big).toBeLessThan(500 * 10); // a climb to the root per owner reads ~900 parents each
+    } finally {
+      parentReads.mockRestore();
+    }
   }, 60_000);
 
   it("B14: csharp.scm has no attribute or using capture; an attribute-heavy file adds the same nodes", async () => {
@@ -260,13 +305,24 @@ describe("B11/B12/B14/B18: extraction stays bounded", () => {
     expect(a.nodes.map((n) => n.name)).toEqual(b.nodes.map((n) => n.name));
   });
 
-  it("B18: 30,000 duplicated usings extract, with the facts refused and no attribute work past 257", async () => {
-    const source = "using A;\n".repeat(30_000) + "[X] class C {}\n";
-    const started = performance.now();
-    const result = await harness.extractor.extractSource(fileOf("dup.cs"), "csharp", source);
-    expect(result.decorators?.applications[0].identity.reason).toBe("more than 256 using directives; identity not resolved");
-    expect(result.decorators?.csharp?.global?.notRead).toBe("more than 256 using directives");
-    expect(performance.now() - started).toBeLessThan(60_000);
+  it("B18: 30,000 duplicated usings extract, with the facts refused and node reads linear in the usings (about 2 each)", async () => {
+    const getters = (["text", "namedChildren", "children", "parent"] as const).map((name) => vi.spyOn(Node.prototype, name, "get"));
+    const extract = async (usings: number) => {
+      getters.forEach((g) => g.mockClear());
+      const result = await harness.extractor.extractSource(fileOf("dup.cs"), "csharp", "using A;\n".repeat(usings) + "[X] class C {}\n");
+      return { result, reads: getters.reduce((sum, g) => sum + g.mock.calls.length, 0) };
+    };
+    try {
+      const small = await extract(300);
+      const big = await extract(30_000);
+      expect(big.result.decorators?.applications[0].identity.reason).toBe("more than 256 using directives; identity not resolved");
+      expect(big.result.decorators?.csharp?.global?.notRead).toBe("more than 256 using directives");
+      // The walk reads each directive node a constant number of times (about 2): 100x the usings is 100x the reads, never more, and no per-directive attribute work past the cap.
+      expect(big.reads).toBeLessThanOrEqual(100 * small.reads + 1_000);
+      expect(big.reads).toBeLessThanOrEqual(3 * 30_000);
+    } finally {
+      getters.forEach((g) => g.mockRestore());
+    }
   }, 120_000);
 });
 
