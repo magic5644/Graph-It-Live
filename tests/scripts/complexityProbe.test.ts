@@ -11,9 +11,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   CPU_FLOOR_MS,
+  CPU_SAMPLES,
   ProbeError,
   checkInputSize,
   editDotnetLayout,
+  fastest,
   formatLine,
   loadTemplate,
   main,
@@ -569,9 +571,9 @@ describe('runProbe', () => {
       return { counts: { 'a.js': req.files.length * 10_000 }, cpuMs: 0 };
     } }));
     expect(report.ok).toBe(true);
-    expect(seen.map(({ files }) => files.length)).toEqual([100, 200, 400]);
-    expect(seen[1].file).toBe('u0.go');
-    expect(seen[1].files[3]).toEqual(['p1.go', 'peer1']);
+    expect(seen.map(({ files }) => files.length)).toEqual([100, 100, 100, 200, 200, 200, 400, 400, 400]);
+    expect(seen[CPU_SAMPLES].file).toBe('u0.go');
+    expect(seen[CPU_SAMPLES].files[3]).toEqual(['p1.go', 'peer1']);
   });
 
   it('a linear stub passes with ok true and one result per shape', async () => {
@@ -590,10 +592,26 @@ describe('runProbe', () => {
     expect(report.shapes[0].ratio).toBeGreaterThan(3);
   });
 
+  it('fastest keeps the first run counts and the minimum CPU time', () => {
+    expect(fastest([{ counts: { 'a.js': 1 }, cpuMs: 30 }, { counts: { 'a.js': 2 }, cpuMs: 10 }, { counts: { 'a.js': 3 }, cpuMs: 20 }])).toEqual({ counts: { 'a.js': 1 }, cpuMs: 10 });
+    expect(fastest([{ counts: {}, cpuMs: 0 }])).toEqual({ counts: {}, cpuMs: 0 });
+  });
+
+  it('a load spike on one run of each size does not fail a linear shape', async () => {
+    useTemplate();
+    let call = 0;
+    // Fastest per size: 0, 600, 1200 (linear, ratio 1); each size has one run 10 s slower.
+    const cpu = [10_000, 0, 5, 600, 10_600, 610, 1200, 1210, 11_200];
+    const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
+    expect(call).toBe(3 * CPU_SAMPLES);
+    expect(report.shapes[0]).toMatchObject({ status: 'pass', cpuNetN: 600, cpuNet2N: 600, cpuRatio: 1 });
+  });
+
   it('linear V8 counts with a quadratic cpuMs fail with cause cpu', async () => {
     useTemplate();
     let call = 0;
-    const cpu = [0, 600, 2400];
+    // Three runs per size; one slow run per size (load) never decides: the fastest of the three does.
+    const cpu = [50, 0, 9000, 600, 9000, 700, 2400, 2500, 9000];
     const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
     expect(report.ok).toBe(false);
     // base N/2 = 0, N = 600, 2N = 2400: netN 600, net2N 1800, ratio 3
@@ -614,7 +632,7 @@ describe('runProbe', () => {
         return linear(req);
       },
     }));
-    expect(sizes).toEqual([150, 300, 600, 150, 300, 600]);
+    expect(sizes).toEqual([150, 150, 150, 300, 300, 300, 600, 600, 600, 150, 150, 150, 300, 300, 300, 600, 600, 600]);
     expect(overlap).toBe(false);
   });
 
@@ -859,7 +877,7 @@ describe.runIf(existsSync(path.join(REPO, 'dist', 'graph-it.js')) && existsSync(
       },
     });
     const bestNet = (index: number) => {
-      const [base, atN] = [runs[index * 3], runs[index * 3 + 1]];
+      const [base, atN] = [runs[index * 3 * CPU_SAMPLES], runs[(index * 3 + 1) * CPU_SAMPLES]];
       return Math.max(...Object.entries(atN).map(([script, count]) => count - (base[script] ?? 0)));
     };
     return { report, bestNet };
