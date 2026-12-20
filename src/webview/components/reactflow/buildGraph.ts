@@ -512,6 +512,8 @@ export function buildReactFlowGraph(params: {
     into.add(target);
   }
 
+  const unexpanded = new Set((data.unexpandedNodes ?? []).map(normalizePath));
+
   const getLabel = (path: string) =>
     data.nodeLabels?.[path] || path.split(/[/\\]/).pop() || path;
 
@@ -637,8 +639,9 @@ export function buildReactFlowGraph(params: {
       isRoot: path === normalizedCurrentPath,
       isParent: fileParentsSet.has(path),
       isInCycle: cycles.has(path),
-      hasChildren: (children.get(path) || []).length > 0,
-      isExpanded: expandedNodes.has(path) || path === normalizedCurrentPath,
+      // A node the crawl never analysed (#958) offers to expand, and its click asks the extension for its dependencies.
+      hasChildren: (children.get(path) || []).length > 0 || unexpanded.has(path),
+      isExpanded: (expandedNodes.has(path) || path === normalizedCurrentPath) && !unexpanded.has(path),
       hasReferencingFiles: hasParents,
       parentCount,
       isParentsVisible: showParents,

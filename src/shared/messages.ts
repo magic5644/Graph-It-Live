@@ -217,9 +217,16 @@ export interface ShowSymbolListMessage {
   type: "showSymbolList";
 }
 
+/** E2E driver (#958): the webview clicks the expand button of this file graph node, which tests cannot reach. */
+export interface FileGraphControlsMessage {
+  command: "fileGraphControls";
+  expand: string;
+}
+
 export type ExtensionToWebviewMessage =
   | ShowGraphMessage
   | ExpandedGraphMessage
+  | FileGraphControlsMessage
   | ReferencingFilesMessage
   | ClearReverseDependenciesMessage
   | IndexingProgressMessage

@@ -70,5 +70,10 @@ describe('mergeGraphDataUnion', () => {
       c: { hubScore: 0.1, communityId: 3 },
     });
   });
-});
 
+  it('unions the unexpanded nodes (#958)', () => {
+    const merged = mergeGraphDataUnion({ nodes: ['a', 'b'], edges: [], unexpandedNodes: ['b'] }, { nodes: ['c'], edges: [], unexpandedNodes: ['b', 'c'] });
+    expect(merged.unexpandedNodes).toEqual(['b', 'c']);
+    expect(mergeGraphDataUnion({ nodes: ['a'], edges: [] }, { nodes: [], edges: [] }).unexpandedNodes).toEqual([]);
+  });
+});

@@ -60,4 +60,6 @@ export interface GraphData {
   unusedEdges?: string[];
   /** Optional per-node metadata. Key = normalizePath(filePath). */
   nodeMetadata?: Record<string, GraphNodeMetadata>;
+  /** Drawn nodes the crawl never analysed (normalizePath'd), e.g. a project's compiled files (#958): each gets an expand button that loads it on demand. */
+  unexpandedNodes?: string[];
 }

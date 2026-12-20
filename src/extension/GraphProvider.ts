@@ -3,7 +3,7 @@ import * as path from "node:path";
 import type { BranchWatchSnapshot } from "../analyzer/BranchWatchAnalyzer";
 import type { BranchWatchRegistration } from "./services/BranchWatchTypes";
 import { LanguageService } from "../analyzer/LanguageService";
-import { relativizeWorkspacePaths } from "../shared/path";
+import { normalizePath, relativizeWorkspacePaths } from "../shared/path";
 import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
@@ -12,6 +12,7 @@ import { VIEWABLE_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../share
 import type {
   EmptyStateMessage,
   ExtensionToWebviewMessage,
+  FileGraphControlsMessage,
   GraphData,
   WebviewToExtensionMessage,
 } from "../shared/types";
@@ -94,6 +95,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   /** Edges and project-link problems of the last file graph, for the E2E context (#958). */
   private _lastFileGraphEdges: { source: string; target: string; relationType?: string }[] = [];
   private _lastFileGraphProblems: string[] = [];
+  /** Nodes of the last file graph left unanalysed, and the last expansion sent (E2E context, #958). */
+  private _lastFileGraphUnexpanded: string[] = [];
+  private _lastExpansion: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[] } | undefined;
   private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
   private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
@@ -676,6 +680,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       }
 
       this._view.webview.postMessage(result);
+      this._lastExpansion = { nodeId, nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })) };
       sendProgress("completed", result.data.nodes.length);
     } catch (e) {
       if (abortController.signal.aborted) {
@@ -1502,8 +1507,20 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   }
 
   /** Edges (with their relation type) and project-link problems of the last file graph (E2E context, #958). */
-  public getFileGraphEdges(): { edges: { source: string; target: string; relationType?: string }[]; problems: string[]; referencing?: { target: string; files: string[]; notes: string[] } } {
-    return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing };
+  public getFileGraphEdges(): {
+    edges: { source: string; target: string; relationType?: string }[];
+    problems: string[];
+    referencing?: { target: string; files: string[]; notes: string[] };
+    unexpanded: string[];
+    expansion?: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[] };
+  } {
+    return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing, unexpanded: this._lastFileGraphUnexpanded, expansion: this._lastExpansion };
+  }
+
+  /** E2E driver (#958): asks the webview to click the expand button of a file graph node. */
+  public clickFileGraphExpand(nodeId: string): void {
+    const message: FileGraphControlsMessage = { command: "fileGraphControls", expand: normalizePath(nodeId) };
+    this._view?.webview.postMessage(message);
   }
 
   /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */
@@ -1788,6 +1805,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this._lastFileGraphCycles = this.scopeCycleEdges(initialGraphData);
     this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
     this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
+    this._lastFileGraphUnexpanded = [...(initialGraphData.unexpandedNodes ?? [])];
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {

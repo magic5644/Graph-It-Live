@@ -29,6 +29,13 @@ describe('GraphViewService project links (#958)', () => {
     expect(spider.getProjectLinkCount).toHaveBeenCalledTimes(1);
   });
 
+  it('passes the unexpanded nodes of the crawl through, and leaves the field out without them', async () => {
+    const spider = createSpider([]);
+    expect(await make(spider, vi.fn()).buildGraphData(SLN)).not.toHaveProperty('unexpandedNodes');
+    (spider.crawl as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [SLN, '/ws/src/a.cs'], edges: [], unexpandedNodes: ['/ws/src/a.cs'] });
+    expect((await make(spider, vi.fn()).buildGraphData(SLN)).unexpandedNodes).toEqual(['/ws/src/a.cs']);
+  });
+
   it('shows one warning per root and problem set, with the quoted command', async () => {
     const warn = vi.fn();
     const service = make(createSpider([PROBLEM]), warn);

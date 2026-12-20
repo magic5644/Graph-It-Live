@@ -35,6 +35,7 @@ export function mergeGraphDataUnion(base: GraphData, incoming: GraphData): Graph
     parentCounts: Object.keys(parentCounts).length > 0 ? parentCounts : undefined,
     nodeMetadata: Object.keys(nodeMetadata).length > 0 ? nodeMetadata : undefined,
     unusedEdges: [...new Set([...(base.unusedEdges || []), ...(incoming.unusedEdges || [])])],
+    unexpandedNodes: [...new Set([...(base.unexpandedNodes ?? []), ...(incoming.unexpandedNodes ?? [])])],
   };
 }
 
