@@ -3,7 +3,13 @@ import * as vscode from 'vscode';
 import { getContextKey, openGraphFor, settleFileEvents, waitUntil } from './_helpers';
 
 type Edge = { source: string; target: string; relationType?: string };
-type FileGraphEdges = { edges: Edge[]; problems: string[]; referencing?: { target: string; files: string[]; notes: string[] } };
+type FileGraphEdges = {
+  edges: Edge[];
+  problems: string[];
+  referencing?: { target: string; files: string[]; notes: string[] };
+  unexpanded?: string[];
+  expansion?: { nodeId: string; nodes: string[]; edges: Edge[] };
+};
 
 /** #958: a solution or a project file is a node of the file graph; its links are edges, a `.cs` finds its owning project. */
 const UNIT = 'zz-pl-e2e';
@@ -78,6 +84,18 @@ suite('Project files in the file graph (#958)', function () {
       'src/App/Program.cs:containment',
       'src/Lib/Lib.csproj:dependency',
     ]);
+  });
+
+  test('a compiled .cs of the opened .csproj has an expand button that draws its own dependencies', async () => {
+    const graph = await openedGraph('src/App/App.csproj', (g) => edgesFrom(g, 'src/App/App.csproj').length > 0, 'the project edges');
+    // Compiled files are leaves of the crawl; a followed project (Lib.csproj) is analysed, so it is not listed.
+    assert.deepStrictEqual((graph.unexpanded ?? []).map(relative).sort(), ['src/App/Program.cs', 'src/Lib/Util.cs']);
+    const program = graph.unexpanded!.find((node) => relative(node) === 'src/App/Program.cs')!;
+    // A real click on the node's expand button: without the button the expansion never comes.
+    await vscode.commands.executeCommand('graph-it-live.e2eFileGraphExpand', program);
+    await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/App/Program.cs', 'the expansion of Program.cs', 60_000);
+    const { expansion } = await state();
+    assert.deepStrictEqual(expansion!.edges.map((edge) => `${relative(edge.source)} -> ${relative(edge.target)}`), ['src/App/Program.cs -> src/Lib/Util.cs']);
   });
 
   test('Find References: a .cs keeps its importers and adds its owning project; a project lists its solution and projects', async () => {

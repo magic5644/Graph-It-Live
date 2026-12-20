@@ -103,6 +103,7 @@ export class NodeInteractionService {
         edges: aggregatedEdges,
         nodeLabels: Object.keys(aggregatedLabels).length > 0 ? aggregatedLabels : undefined,
         nodeMetadata,
+        ...(newGraphData.unexpandedNodes ? { unexpandedNodes: newGraphData.unexpandedNodes } : {}),
       },
     };
   }

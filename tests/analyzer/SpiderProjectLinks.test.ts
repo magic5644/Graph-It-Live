@@ -113,6 +113,28 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       expect(project.notes).toBeUndefined();
     });
 
+    it("reports the contains leaves as unexpanded, never a followed project target", async () => {
+      const project = await spider.crawl(abs("src/App/App.csproj"), { projectLinks: true, maxDepth: 5 });
+      const unexpanded = (project.unexpandedNodes ?? []).map(rel).sort();
+      expect(unexpanded).toEqual(expect.arrayContaining(["src/App/Checkout.cs", "src/Common/Guard.cs", "src/Core/Order.cs"]));
+      for (const followed of ["src/App/App.csproj", "src/Core/Core.csproj", "src/Directory.Build.props"]) expect(unexpanded).not.toContain(followed);
+      expect(project.unexpandedNodes!.every((node) => node === normalizePath(node))).toBe(true);
+    });
+
+    it("reports a node left unanalysed (depth cut) and leaves out an analysed one, an ignored one and a TS root's", async () => {
+      const deps: Record<string, Dependency[]> = {
+        "/ws/a.ts": [{ path: "/ws/b.ts", type: "import", line: 1, module: "./b" }, { path: "/ws/node_modules/x/index.js", type: "import", line: 2, module: "x" }],
+        "/ws/b.ts": [{ path: "/ws/c.ts", type: "import", line: 1, module: "./c" }],
+      };
+      const analyzer = { analyze: async (file: string) => deps[file] ?? [] } as unknown as SpiderDependencyAnalyzer;
+      const crawler = new SpiderGraphCrawler(analyzer, () => ({ rootDir: "/ws" }));
+      // c.ts is analysed with no dependency: no entry, and the field is absent.
+      expect(await crawler.crawl("/ws/a.ts", { maxDepth: 5 })).not.toHaveProperty("unexpandedNodes");
+      expect((await crawler.crawl("/ws/a.ts", { maxDepth: 1 })).unexpandedNodes).toEqual(["/ws/c.ts"]);
+      expect((await crawler.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 0)).unexpandedNodes).toEqual(["/ws/b.ts"]);
+      expect(await crawler.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 5)).not.toHaveProperty("unexpandedNodes");
+    });
+
     it("draws no cycle from contains links: a solution, its projects and their files stay acyclic", async () => {
       for (const start of ["Shop.sln", "src/App/App.csproj", "src/Directory.Build.props"]) {
         const graph = await spider.crawl(abs(start), { projectLinks: true, maxDepth: 10 });
@@ -128,8 +150,12 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       const graph = await crawler.crawl("/ws/P.csproj", { projectLinks: true });
       expect(graph.nodes).toHaveLength(MAX_PROJECT_CRAWL_NODES + 2);
       expect(graph.notes).toEqual([`crawl stopped at ${MAX_PROJECT_CRAWL_NODES} files reached through project links (limit); open one project for the rest`]);
+      // The drawn contains leaves stay expandable; a.ts was analysed (no dependency) and the cut files are not drawn.
+      expect(graph.unexpandedNodes).toHaveLength(MAX_PROJECT_CRAWL_NODES);
+      expect(graph.unexpandedNodes).not.toContain("/ws/a.ts");
       const expanded = await crawler.crawlFrom("/ws/P.csproj", new Set(), 10, { projectLinks: true });
       expect(expanded.notes).toEqual(graph.notes);
+      expect(expanded.unexpandedNodes).toEqual(graph.unexpandedNodes);
       expect((await crawler.crawl("/ws/P.csproj")).nodes).toEqual(["/ws/P.csproj"]);
     });
   });

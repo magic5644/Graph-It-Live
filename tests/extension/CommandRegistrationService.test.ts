@@ -75,6 +75,7 @@ function createProviderMock(): GraphProvider {
     setArchitectureControls: vi.fn(),
     getCallGraphE2EGraph: vi.fn().mockReturnValue({ rootSymbolId: 'a', nodes: [], edges: [] }),
     clickCallGraphNode: vi.fn().mockResolvedValue(true),
+    clickFileGraphExpand: vi.fn(),
     fileChangeScheduler: { whenIdle: vi.fn().mockResolvedValue(undefined) },
   } as unknown as GraphProvider;
 }
@@ -125,8 +126,8 @@ describe('CommandRegistrationService', () => {
 
     const disposables = service.registerAll();
 
-    expect(disposables).toHaveLength(19); // getContext is shared; filter and diagram export commands share one disposable each
-    expect(registerCommand).toHaveBeenCalledTimes(21);
+    expect(disposables).toHaveLength(20); // getContext is shared; filter and diagram export commands share one disposable each
+    expect(registerCommand).toHaveBeenCalledTimes(22);
     expect(registeredHandlers.has('graph-it-live.showGraph')).toBe(true);
     expect(registeredHandlers.has('graph-it-live.forceReindex')).toBe(true);
     expect(registeredHandlers.has('graph-it-live.expandAllNodes')).toBe(true);
@@ -203,6 +204,10 @@ describe('CommandRegistrationService', () => {
     expect(await click('/w/a.tsx:Card:0')).toBe(true);
     expect(provider.clickCallGraphNode).toHaveBeenCalledWith('/w/a.tsx:Card:0');
     expect(await click({ path: '/etc/passwd' })).toBe(false);
+    const expand = registeredHandlers.get('graph-it-live.e2eFileGraphExpand')!;
+    await expand('/w/App/Program.cs');
+    await expand({ path: '/etc/passwd' });
+    expect(provider.clickFileGraphExpand).toHaveBeenCalledExactlyOnceWith('/w/App/Program.cs');
     await registeredHandlers.get('graph-it-live.e2eFileUpdatesIdle')!();
     expect(provider.fileChangeScheduler.whenIdle).toHaveBeenCalledTimes(1);
     expect(provider.clickCallGraphNode).toHaveBeenCalledTimes(1);

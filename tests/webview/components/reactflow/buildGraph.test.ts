@@ -1914,4 +1914,34 @@ describe("buildReactFlowGraph", () => {
       expect((orphanNode?.data as any).hubScore).toBe(0);
     });
   });
+
+  describe("unexpanded nodes (#958)", () => {
+    const build = (unexpandedNodes: string[] | undefined, expandedNodes = new Set(["/w/App.csproj"]), callbacks = createMockCallbacks()) => buildReactFlowGraph({
+      data: { nodes: ["/w/App.csproj", "/w/Program.cs", "/w/Empty.cs"], edges: [{ source: "/w/App.csproj", target: "/w/Program.cs" }, { source: "/w/App.csproj", target: "/w/Empty.cs" }], unexpandedNodes },
+      currentFilePath: "/w/App.csproj",
+      expandAll: false,
+      expandedNodes,
+      showParents: false,
+      callbacks,
+    });
+    const dataOf = (result: ReturnType<typeof build>, id: string) => result.nodes.find((node) => node.id === id)!.data as { hasChildren: boolean; isExpanded: boolean; onExpandRequest: () => void };
+
+    it("gives a leaf listed as unexpanded an expand control that requests its dependencies", () => {
+      const callbacks = createMockCallbacks();
+      const program = dataOf(build(["/w/Program.cs"], undefined, callbacks), "/w/Program.cs");
+      expect(program).toMatchObject({ hasChildren: true, isExpanded: false });
+      program.onExpandRequest();
+      expect(callbacks.onExpandRequest).toHaveBeenCalledWith("/w/Program.cs");
+    });
+
+    it("gives a leaf analysed with no dependency no control", () => {
+      expect(dataOf(build(["/w/Program.cs"]), "/w/Empty.cs").hasChildren).toBe(false);
+      expect(dataOf(build(undefined), "/w/Program.cs").hasChildren).toBe(false);
+    });
+
+    it("offers Expand, never Collapse, on an unexpanded node already in the expanded set", () => {
+      const program = dataOf(build(["/w/Program.cs"], new Set(["/w/App.csproj", "/w/Program.cs"])), "/w/Program.cs");
+      expect(program).toMatchObject({ hasChildren: true, isExpanded: false });
+    });
+  });
 });

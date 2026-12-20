@@ -1431,6 +1431,16 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       expect(self._graphState.getExpansionController("/a")).toBeUndefined();
     });
 
+    it("records the last expansion for the E2E context and relays the expand click to the webview (#958)", async () => {
+      const { self, webview } = makeView();
+      expect(self.getFileGraphEdges()).toMatchObject({ unexpanded: [], expansion: undefined });
+      service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs", relationType: "dependency" }] } });
+      await self.handleExpandNode("/a.cs", []);
+      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs" }] });
+      self.clickFileGraphExpand("C:\\w\\Program.cs");
+      expect(webview.postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControls", expand: "c:/w/Program.cs" });
+    });
+
     it("reports an error with the failure message", async () => {
       const { self, webview } = makeView();
       service(self).expandNode = vi.fn().mockRejectedValue(new Error("parse failed"));

@@ -43,6 +43,12 @@ class ProjectLinkGate {
   }
 }
 
+/** Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand them (#958). */
+function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
+  const left = [...new Set([...nodes].map(normalizePath))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node));
+  return left.length > 0 ? { unexpandedNodes: left } : {};
+}
+
 /**
  * Single responsibility: traverse the dependency graph and build (or extend) a graph view model.
  */
@@ -55,7 +61,7 @@ export class SpiderGraphCrawler {
   async crawl(
     startPath: string,
     options?: { maxDepth?: number; signal?: AbortSignal; projectLinks?: boolean },
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     const gate = new ProjectLinkGate();
     const nodes = new Set<string>();
     const edges: GraphEdge[] = [];
@@ -136,6 +142,7 @@ export class SpiderGraphCrawler {
       edges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
       ...(notes ? { notes } : {}),
+      ...unexpanded(nodes, visited),
     };
   }
 
@@ -150,7 +157,7 @@ export class SpiderGraphCrawler {
       totalHint?: number;
       projectLinks?: boolean;
     }
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     const gate = new ProjectLinkGate();
     const newNodes = new Set<string>();
     const newEdges: GraphEdge[] = [];
@@ -273,6 +280,7 @@ export class SpiderGraphCrawler {
       edges: newEdges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
       ...(notes ? { notes } : {}),
+      ...unexpanded(newNodes, visited),
     };
   }
 }

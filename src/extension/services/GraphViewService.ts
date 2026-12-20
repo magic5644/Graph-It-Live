@@ -89,6 +89,7 @@ export class GraphViewService {
       nodes: filteredNodes,
       edges: filteredEdges,
       nodeLabels: graphData.nodeLabels,
+      ...(graphData.unexpandedNodes ? { unexpandedNodes: graphData.unexpandedNodes } : {}),
     };
 
     if (checkUsage) {

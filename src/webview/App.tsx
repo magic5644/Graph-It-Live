@@ -440,9 +440,12 @@ const App: React.FC = () => {
   // Handler for expandedGraph message
   const handleExpandedGraphMessage = React.useCallback(
     (message: ExpandedGraphMessage) => {
-      setGraphData((current) =>
-        current ? mergeGraphDataUnion(current, message.data) : message.data,
-      );
+      setGraphData((current) => {
+        const merged = current ? mergeGraphDataUnion(current, message.data) : message.data;
+        // The expanded node is analysed now: it keeps a button only if it has dependencies (#958).
+        const expanded = normalizePath(message.nodeId);
+        return { ...merged, unexpandedNodes: merged.unexpandedNodes?.filter((node) => node !== expanded) };
+      });
       setLastExpandedNode(message.nodeId);
     },
     [],
@@ -667,6 +670,10 @@ const App: React.FC = () => {
           break;
         case "expandedGraph":
           handleExpandedGraphMessage(message);
+          break;
+        case "fileGraphControls":
+          // E2E driver (#958): a real click, so a node without an expand button fails the test.
+          document.querySelector<HTMLButtonElement>(`.react-flow__node[data-id="${CSS.escape(normalizePath(message.expand))}"] button[aria-label="Expand node"]`)?.click();
           break;
         case "referencingFiles":
           handleReferencingFilesMessage(message);

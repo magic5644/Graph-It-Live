@@ -987,7 +987,7 @@ export class Spider {
   async crawl(
     startPath: string,
     options?: { maxDepth?: number; signal?: AbortSignal; projectLinks?: boolean },
-  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+  ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     return this.graphCrawler.crawl(startPath, options);
   }
 
@@ -1049,7 +1049,7 @@ export class Spider {
       totalHint?: number;
       projectLinks?: boolean;
     }
-  ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string>; notes?: string[] }> {
+  ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     return this.graphCrawler.crawlFrom(startNode, existingNodes, extraDepth, options);
   }
 

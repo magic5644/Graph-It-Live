@@ -47,6 +47,7 @@ export class CommandRegistrationService {
       this.registerGetContextCommand(), // For E2E testing
       this.registerArchitectureControlsCommand(), // For E2E testing
       this.registerCallGraphClickCommand(), // For E2E testing
+      this.registerFileGraphExpandCommand(), // For E2E testing
       this.registerFileUpdatesIdleCommand(), // For E2E testing
     ];
   }
@@ -300,6 +301,14 @@ export class CommandRegistrationService {
     return vscode.commands.registerCommand(
       'graph-it-live.e2eCallGraphClick',
       (nodeId: unknown) => (typeof nodeId === 'string' ? this.provider.clickCallGraphNode(nodeId) : false)
+    );
+  }
+
+  /** E2E test helper: clicks the expand button of a file graph node, which tests cannot reach in the webview (#958). */
+  private registerFileGraphExpandCommand(): vscode.Disposable {
+    return vscode.commands.registerCommand(
+      'graph-it-live.e2eFileGraphExpand',
+      (nodeId: unknown) => (typeof nodeId === 'string' ? this.provider.clickFileGraphExpand(nodeId) : undefined)
     );
   }
 
