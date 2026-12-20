@@ -115,6 +115,8 @@ export class AstWorkerHost {
     try {
       this.worker = new Worker(this.workerPath, {
         workerData: { extensionPath: this.extensionPath, rootDir: this.rootDir },
+        // Not the parent's flags: under a debugger its --inspect-brk holds the worker before its first line.
+        execArgv: [],
       });
 
       this.worker.on('message', (response: WorkerResponse) => {
