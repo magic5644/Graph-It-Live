@@ -1,10 +1,11 @@
 import { normalizePath } from "@/shared/path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { AttributeLookup, type ClassRef, type GlobalFacts } from "@/analyzer/callgraph/csharpAttributeIdentity";
 import { resolveCsharpAttributeIdentitiesInDb } from "@/analyzer/callgraph/csharpAttributeResolve";
 import { markAllDirty } from "@/analyzer/callgraph/csharpResolveState";
 import { indexed, rowsOf, type Harness } from "./csharpAttributeHarness";
+import { countBigWalks } from "./bigWalkCounter";
 import { createTreeSitterHarness } from "./treeSitterHarness";
 
 let harness: Harness;
@@ -21,8 +22,6 @@ async function run(files: Record<string, string>) {
 
 describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
   it("50k same-named classes are never walked by a lookup (work counter, not a wall-clock bound)", async () => {
-    // shortcut: a scan written as a for...of loop is not counted (spying on Symbol.iterator hangs vitest); upgrade to a
-    // counter inside the class index if a for...of scan ever lands in bulkClasses/lazyClasses.
     // 10 files x 500 namespaces: every row is its own memo key, every row asks for `Foo`.
     const files: Record<string, string> = { "foo.cs": "namespace Z0 { public class Foo {} }\n" };
     for (let f = 0; f < 10; f++) files[`f${f}.cs`] = Array.from({ length: 500 }, (_, j) => `namespace P.Q.R.N${j} { [Foo] class C {} }`).join("\n") + "\n";
@@ -34,30 +33,9 @@ describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
     for (let i = 0; i < 50_000; i++) insert.run([`foo#${i}`, path, `Many.Z${i}`]);
     db.run("COMMIT");
     insert.free();
-    // Walking the 50k classes of one name (a per-name scan) means calling an iteration method on a Map or an Array of that size: count each such call.
-    const BIG = 10_000;
-    let bigWalks = 0;
-    const spies = (["entries", "values", "keys", "forEach"] as const).map((name) => {
-      const orig = Map.prototype[name] as (...a: unknown[]) => unknown;
-      return vi.spyOn(Map.prototype, name).mockImplementation(function (this: Map<unknown, unknown>, ...args: unknown[]) {
-        if (this.size >= BIG && ++bigWalks > 0) throw new Error("a lookup walked a same-name class collection");
-        return orig.apply(this, args);
-      } as never);
-    });
-    for (const name of ["filter", "find", "some", "forEach", "values", "map", "reduce"] as const) {
-      const orig = Array.prototype[name] as (...a: unknown[]) => unknown;
-      spies.push(vi.spyOn(Array.prototype, name).mockImplementation(function (this: unknown[], ...args: unknown[]) {
-        if (this.length >= BIG && ++bigWalks > 0) throw new Error("a lookup walked a same-name class collection");
-        return orig.apply(this, args);
-      } as never));
-    }
+    // Walking the 50k classes of one name (a per-name scan, for...of and spread included) iterates a Map, Set or Array of that size: any such walk fails at once.
     markAllDirty(db);
-    let stats: ReturnType<typeof resolveCsharpAttributeIdentitiesInDb>;
-    try {
-      stats = resolveCsharpAttributeIdentitiesInDb(db);
-    } finally {
-      spies.forEach((s) => s.mockRestore());
-    }
+    const { result: stats, walks: bigWalks } = countBigWalks(10_000, () => resolveCsharpAttributeIdentitiesInDb(db), true);
     expect(stats.rows).toBe(5000);
     expect(rows("f0.cs")).toHaveLength(500);
     expect(bigWalks).toBe(0);
