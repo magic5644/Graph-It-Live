@@ -29,6 +29,7 @@ export function countBigWalks<T>(threshold: number, fn: () => T, failFast = fals
     for (const key of ["filter", "find", "some", "forEach", "values", "map", "reduce", Symbol.iterator]) patch(Array.prototype, key, "length");
     return { result: fn(), walks };
   } finally {
-    restore.reverse().forEach((r) => r());
+    restore.reverse();
+    restore.forEach((r) => r());
   }
 }
