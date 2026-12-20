@@ -1949,11 +1949,12 @@ function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean
     evidence.push({ kind: "consumers", detail: `${total} consumer file(s): ${updated.length} updated in this diff, ${standing}.` });
   }
   if (exhaustive.length > 0) {
+    const read = members.map((member) => `'${member}'`).join(", ");
     evidence.push({
       kind: "consumers",
       detail: members.length === 0
         ? `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`
-        : `${exhaustive.length} file(s) read ${members.map((member) => `'${member}'`).join(", ")} (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it, or imports it under an alias (import { T as U }), is not checked.`,
+        : `${exhaustive.length} file(s) read ${read} (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it, or imports it under an alias (import { T as U }), is not checked.`,
     });
   }
   return evidence;
@@ -2247,7 +2248,11 @@ function readsMember(code: string, name: string): boolean {
 
 /** Text after a key `name`: `: alias` inside a `{ … }` that a parameter annotation, an `=` or a parameter list closes. Bounded: 160 chars, no nesting. */
 function isRenamedPatternKey(tail: string): boolean {
-  return /^\s*:\s*[\w$]+(?![\w$])[^{}]{0,120}\}\s*(?:[:=](?!=)|\)\s*(?::[^=;{]{0,32})?(?:=>|\{))/.test(tail);
+  // `[^{}]` cannot pass the `}`, so the two steps match exactly what one regex would.
+  const pattern = /^\s*:\s*[\w$]+(?![\w$])[^{}]{0,120}\}\s*/.exec(tail);
+  if (pattern === null) return false;
+  const closer = tail.slice(pattern[0].length);
+  return /^[:=](?!=)/.test(closer) || /^\)\s*(?::[^=;{]{0,32})?(?:=>|\{)/.test(closer);
 }
 
 /** `d["name"]`, read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check. */
