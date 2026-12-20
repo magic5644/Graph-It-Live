@@ -1007,7 +1007,7 @@ export class ReviewGateAnalyzer {
     const readsMembersOnly = widened.length > 0 && members.length === widened.length;
     const typeName = comparison.graphType?.split(".").at(-1) ?? comparison.symbolName;
     const exhaustiveConsumers = widened.length > 0
-      ? [...new Set((await Promise.all(widened.map((member) => this.findExhaustiveConsumers(impact, typeName, ref, member)))).flat())].sort((left, right) => left.localeCompare(right))
+      ? [...new Set((await Promise.all(widened.map((member) => this.findExhaustiveConsumers(impact, typeName, ref, member)))).flat())].sort(byCodeUnit)
       : undefined;
     const scoreFactors = this.getScoreFactors({
       breakingChangeCount: errorBreakingChanges.length, impact, consumers, consumersMustAct, cycles, unusedExport,
@@ -2246,18 +2246,32 @@ function readsMember(code: string, name: string): boolean {
   return false;
 }
 
-/** Text after a key `name`: `: alias` inside a `{ … }` that a parameter annotation, an `=` or a parameter list closes. Bounded: 160 chars, no nesting. */
+/**
+ * What follows the `}` of a destructuring pattern: an annotation or `=`, the end of a parameter list (after more parameters
+ * or not), or `of`/`in` of a for loop.
+ * shortcut: a ternary branch `c ? { k: v } : x` or a default `f(x = { k: v }) {` reads as a pattern (weight 1, the file names
+ * the type), and a nested pattern is missed; parse the file if a gate ever needs exact readers.
+ */
+const PATTERN_CLOSERS = [/^[:=](?!=)/, /^(?:of|in)\b/, /^(?:,[^(){};]{0,64})?\)\s*(?::[^=;{]{0,32})?(?:=>|\{)/];
+
+/** Text after a key `name`: `: alias` inside a `{ … }` that PATTERN_CLOSERS close. Bounded: 160 chars, no nesting. */
 function isRenamedPatternKey(tail: string): boolean {
   // `[^{}]` cannot pass the `}`, so the two steps match exactly what one regex would.
   const pattern = /^\s*:\s*[\w$]+(?![\w$])[^{}]{0,120}\}\s*/.exec(tail);
   if (pattern === null) return false;
   const closer = tail.slice(pattern[0].length);
-  return /^[:=](?!=)/.test(closer) || /^\)\s*(?::[^=;{]{0,32})?(?:=>|\{)/.test(closer);
+  return PATTERN_CLOSERS.some((closes) => closes.test(closer));
 }
 
 /** `d["name"]`, read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check. */
 function readsMemberByKey(content: string, name: string): boolean {
   return new RegExp(String.raw`\[\s*(["'\x60])${escapeRegExp(name)}\1\s*\]`).test(content);
+}
+
+/** Code-unit order: unlike `localeCompare`, the same on every machine (S2871 wants an explicit comparator). */
+function byCodeUnit(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 }
 
 function isMemberLevelChange(type: BreakingChange["type"]): boolean {
