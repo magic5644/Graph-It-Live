@@ -1122,7 +1122,7 @@ export class ReviewGateAnalyzer {
   private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, widened: Array<string | undefined>): Promise<string[]> {
     const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort(byCodeUnit);
     // One scan per type, widened members and consumer set; keyed by a digest, never the lists (6,000 members x 1,000 consumers held 3.7 GB).
-    const key = `${symbolName}\0${createHash("sha1").update(JSON.stringify([widened, files])).digest("hex")}`;
+    const key = `${symbolName}\0${createHash("sha256").update(JSON.stringify([widened, files])).digest("hex")}`;
     let found = ref.moves.exhaustive.get(key);
     if (!found) {
       found = this.scanExhaustiveConsumers(files, symbolName, ref, widened);
