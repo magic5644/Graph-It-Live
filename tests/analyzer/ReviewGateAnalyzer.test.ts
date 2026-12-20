@@ -2718,7 +2718,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect((await widenType(keywords)).exhaustiveConsumers).toEqual([]);
     const read = await widenType(`${keywords}\nexport const t = d.type;`);
     expect(read.exhaustiveConsumers).toEqual(["src/use.ts"]);
-    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it, or only under a name a barrel re-exports (export { T as U }), is not checked.");
+    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference, or only under another name (a barrel's export { T as U }, a default import), is not checked, and an imported alias is checked for member reads only, not in a Record, switch or indexed access.");
   });
 
   // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).
