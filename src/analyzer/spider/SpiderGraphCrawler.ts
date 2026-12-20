@@ -55,7 +55,7 @@ function failureReason(error: Error): string {
 }
 
 /** The error an expansion reports for its start file; a cancellation passes through unchanged. */
-function expansionFailure(filePath: string, error: unknown): Error {
+export function expansionFailure(filePath: string, error: unknown): Error {
   // A non-Error throw has no message worth showing: the overlay gives the generic reason, the log keeps the value.
   const reason = error instanceof Error ? error : new Error('non-Error thrown', { cause: error });
   if (reason.name === 'AbortError') return reason;
