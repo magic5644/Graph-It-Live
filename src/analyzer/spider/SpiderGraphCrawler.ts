@@ -49,7 +49,7 @@ class ProjectLinkGate {
  * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
  */
 function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
-  const left = [...new Set([...nodes].map(normalizePath))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
+  const left = [...new Set([...nodes].map((node) => normalizePath(node)))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
   return left.length > 0 ? { unexpandedNodes: left } : {};
 }
 

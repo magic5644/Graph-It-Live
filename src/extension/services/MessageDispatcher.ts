@@ -56,8 +56,9 @@ export class MessageDispatcher {
         cancelExpandNode: async (m) => {
           await deps.handleCancelExpandNode(m.nodeId);
         },
-        fileGraphControlsResult: async (m) => {
+        fileGraphControlsResult: (m) => {
           deps.handleFileGraphControlsResult?.(m.clicked);
+          return Promise.resolve();
         },
         setExpandAll: async (m) => {
           await this.handleSetExpandAll(m);
