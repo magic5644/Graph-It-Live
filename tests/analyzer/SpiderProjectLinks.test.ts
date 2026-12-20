@@ -22,7 +22,8 @@ describe("Spider project links", { timeout: 120_000 }, () => {
 
   beforeAll(async () => {
     root = tempFolder();
-    fs.cpSync(FIXTURE, root, { recursive: true });
+    // A CLI run on the fixture leaves its index cache in it: never copy it as a fixture file.
+    fs.cpSync(FIXTURE, root, { recursive: true, filter: (source) => path.basename(source) !== ".graph-it" });
     spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
     await spider.buildFullIndex();
   });
@@ -140,11 +141,15 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       [new SpiderError("EACCES: permission denied, open '/ws/secret/a.ts'", SpiderErrorCode.PERMISSION_DENIED, { filePath: "/ws/secret/a.ts" }), "permission denied"],
       [new SpiderError("Unexpected token in /ws/secret/a.ts", SpiderErrorCode.PARSE_ERROR, { filePath: "/ws/secret/a.ts" }), "parse error"],
       [new Error("EIO: i/o error, read '/ws/secret/a.ts'"), "see the Graph-It-Live output for details"],
+      ["EIO /ws/secret/a.ts", "see the Graph-It-Live output for details"],
+      [{ path: "/ws/secret/a.ts" }, "see the Graph-It-Live output for details"],
     ])("an expansion failure names the reason, never the absolute path of the raw message (%#) (#958)", async (failure, reason) => {
       const crawler = new SpiderGraphCrawler({ analyze: async () => { throw failure; } } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
       const error: Error = await crawler.crawlFrom("/ws/secret/a.ts", new Set(["/ws/secret/a.ts"]), 3).catch((caught: Error) => caught);
       expect(error.message).toBe(`Could not analyse a.ts: ${reason}`);
       expect(error.message).not.toContain("/ws/");
+      // The thrown value stays reachable for the log, even when it is not an Error.
+      expect(error.cause).toBe(failure);
     });
 
     it("an expansion whose start file cannot be analysed fails with the file name; a deeper failure is skipped (#958)", async () => {
