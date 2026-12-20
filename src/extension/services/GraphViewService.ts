@@ -137,7 +137,7 @@ export class GraphViewService {
     const command = 'graph-it tool analyze_dependencies --filePath';
     const run = SHELL_SAFE_PATH.test(relative) ? `${command} "${relative}"` : `${command} <path>\n${shown(path.basename(filePath))}`;
     const count = problems.length === 1 ? '1 problem' : `${problems.length} problems`;
-    return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0]}. All of them: ${run}`;
+    return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0].replace(/\.$/, '')}. All of them: ${run}`;
   }
 
   private async hasParentCounts(): Promise<boolean> {
