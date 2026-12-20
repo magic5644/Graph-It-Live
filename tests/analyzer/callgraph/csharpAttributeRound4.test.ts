@@ -1,5 +1,5 @@
 import { normalizePath } from "@/shared/path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { AttributeLookup, type ClassRef, type GlobalFacts } from "@/analyzer/callgraph/csharpAttributeIdentity";
 import { resolveCsharpAttributeIdentitiesInDb } from "@/analyzer/callgraph/csharpAttributeResolve";
@@ -20,32 +20,45 @@ async function run(files: Record<string, string>) {
 }
 
 describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
-  it("50k same-named classes add no per-row work to 5,000 distinct-site rows (time ratio, not a wall-clock bound)", async () => {
+  it("50k same-named classes are never walked by a lookup (work counter, not a wall-clock bound)", async () => {
     // 10 files x 500 namespaces: every row is its own memo key, every row asks for `Foo`.
     const files: Record<string, string> = { "foo.cs": "namespace Z0 { public class Foo {} }\n" };
     for (let f = 0; f < 10; f++) files[`f${f}.cs`] = Array.from({ length: 500 }, (_, j) => `namespace P.Q.R.N${j} { [Foo] class C {} }`).join("\n") + "\n";
     const { indexer, rows } = await run(files);
     const db = indexer.getDb();
-    const timeResolve = () => {
-      markAllDirty(db);
-      const started = performance.now();
-      const stats = resolveCsharpAttributeIdentitiesInDb(db);
-      return { stats, elapsed: performance.now() - started };
-    };
-    // Both runs load the same 50k extra class rows (a full resolve reads every C# class), so the ratio isolates the lookup.
-    const insert = db.prepare("INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, owner, indexed_at) VALUES (?, 'Bar', 'class', 'csharp', ?, '', 1, 1, 0, ?, 0)");
+    const insert = db.prepare("INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, owner, indexed_at) VALUES (?, 'Foo', 'class', 'csharp', ?, '', 1, 1, 0, ?, 0)");
     const path = `${root()}/foo.cs`;
     db.run("BEGIN");
     for (let i = 0; i < 50_000; i++) insert.run([`foo#${i}`, path, `Many.Z${i}`]);
     db.run("COMMIT");
     insert.free();
-    const baseline = timeResolve();
-    db.run("UPDATE nodes SET name = 'Foo' WHERE id LIKE 'foo#%'");
-    const { stats, elapsed } = timeResolve();
+    // Walking the 50k classes of one name (a per-name scan) means calling an iteration method on a Map or an Array of that size: count each such call.
+    const BIG = 10_000;
+    let bigWalks = 0;
+    const spies = (["entries", "values", "keys", "forEach"] as const).map((name) => {
+      const orig = Map.prototype[name] as (...a: unknown[]) => unknown;
+      return vi.spyOn(Map.prototype, name).mockImplementation(function (this: Map<unknown, unknown>, ...args: unknown[]) {
+        if (this.size >= BIG && ++bigWalks > 0) throw new Error("a lookup walked a same-name class collection");
+        return orig.apply(this, args);
+      } as never);
+    });
+    for (const name of ["filter", "find", "some", "forEach", "values", "map", "reduce"] as const) {
+      const orig = Array.prototype[name] as (...a: unknown[]) => unknown;
+      spies.push(vi.spyOn(Array.prototype, name).mockImplementation(function (this: unknown[], ...args: unknown[]) {
+        if (this.length >= BIG && ++bigWalks > 0) throw new Error("a lookup walked a same-name class collection");
+        return orig.apply(this, args);
+      } as never));
+    }
+    markAllDirty(db);
+    let stats: ReturnType<typeof resolveCsharpAttributeIdentitiesInDb>;
+    try {
+      stats = resolveCsharpAttributeIdentitiesInDb(db);
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
     expect(stats.rows).toBe(5000);
     expect(rows("f0.cs")).toHaveLength(500);
-    // A per-name scan compares every lookup with the 50k same-named classes; the keyed lookup costs what `Bar` cost.
-    expect(elapsed / Math.max(baseline.elapsed, 50)).toBeLessThan(2);
+    expect(bigWalks).toBe(0);
   }, 120_000);
 
   it("gives the same resolutions as a scan over every class of the name (mixed owners, duplicates, a static type)", () => {
