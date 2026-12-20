@@ -2649,7 +2649,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
       expect(symbol.exhaustiveConsumers).toHaveLength(200);
       const memoKeys = sets.mock.calls.map(([key]) => key).filter((key): key is string => typeof key === "string" && key.startsWith("Dep\0"));
       expect(memoKeys).toHaveLength(1);
-      expect(memoKeys[0]).toMatch(/^Dep\0[0-9a-f]{40}$/);
+      expect(memoKeys[0]).toMatch(/^Dep\0[0-9a-f]{64}$/);
     } finally {
       sets.mockRestore();
     }
