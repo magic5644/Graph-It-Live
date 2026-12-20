@@ -45,10 +45,6 @@ class ProjectLinkGate {
   }
 }
 
-/**
- * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
- * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
- */
 /** Why the start file failed, never its raw message: an fs or parser message carries the absolute path (user contract). */
 function failureReason(error: Error): string {
   const code = error instanceof SpiderError ? error.code : undefined;
@@ -58,6 +54,10 @@ function failureReason(error: Error): string {
   return 'see the Graph-It-Live output for details';
 }
 
+/**
+ * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
+ * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
+ */
 function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
   const left = [...new Set([...nodes].map((node) => normalizePath(node)))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
   return left.length > 0 ? { unexpandedNodes: left } : {};
@@ -285,6 +285,8 @@ export class SpiderGraphCrawler {
         if (depth === 0) {
           const reason = error instanceof Error ? error : new Error(String(error));
           if (reason.name === 'AbortError') throw reason;
+          // The overlay names a reason only: the full error, path included, goes to the output channel.
+          log.error(`Expansion of ${filePath} failed:`, reason);
           throw new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
         }
         // External package/unreadable: skip
