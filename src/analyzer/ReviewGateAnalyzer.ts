@@ -284,6 +284,8 @@ interface MoveIndex {
   /** Exhaustive consumers per type and consumer set, and each consumer's masked code. */
   exhaustive: Map<string, Promise<string[]>>;
   code: Map<string, Promise<string | null>>;
+  /** The names each consumer reads as a member, for every widened member of the review. */
+  reads: Map<string, Promise<ReadonlySet<string>>>;
   /** Open-paren index to argument count, per consumer file; one linear pass per file for the whole review. */
   parens: Map<string, Map<number, number>>;
   /** What the review learned about its C# files; reported once at the end. */
@@ -369,7 +371,7 @@ export class ReviewGateAnalyzer {
     let targets: ReturnType<MoveIndex["targets"]> | undefined;
     const moves: MoveIndex = {
       sources, targets: () => (targets ??= this.collectMoveTargets(sources)), stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
-      walks: new Map(), exhaustive: new Map(), code: new Map(), parens: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
+      walks: new Map(), exhaustive: new Map(), code: new Map(), reads: new Map(), parens: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
     };
     await this.prepareCSharp(changedFiles, moves, headRef, limitations);
     // Each file gets its own limitations, merged in file order, so the report matches a sequential run.
@@ -396,7 +398,7 @@ export class ReviewGateAnalyzer {
     // Both checks read the same trees: their reading limitations are reported once.
     limitations.push(...architecture.limitations.filter((limitation) => !fileCycles.limitations.includes(limitation)));
 
-    symbols.sort((a, b) => b.score - a.score || a.filePath.localeCompare(b.filePath) || a.name.localeCompare(b.name));
+    symbols.sort((a, b) => b.score - a.score || byCodeUnit(a.filePath, b.filePath) || a.name.localeCompare(b.name));
     const symbolScore = symbols.reduce((highest, symbol) => Math.max(highest, symbol.score), 0);
     const score = architecture.review?.newErrors ? Math.max(symbolScore, ARCHITECTURE_ERROR_SCORE) : symbolScore;
     const result: ReviewGateResult = {
@@ -697,7 +699,7 @@ export class ReviewGateAnalyzer {
     try {
       const { stdout } = await this.runGit(grepArgs(names, headRef), CSHARP_GREP_MAX_BUFFER);
       const prefix = headRef === "HEAD" ? "" : `${headRef}:`;
-      return stdout.split("\0").filter(Boolean).map((hit) => normalizePath(hit.startsWith(prefix) ? hit.slice(prefix.length) : hit)).sort((left, right) => left.localeCompare(right));
+      return stdout.split("\0").filter(Boolean).map((hit) => normalizePath(hit.startsWith(prefix) ? hit.slice(prefix.length) : hit)).sort(byCodeUnit);
     } catch (error) {
       // git grep exits 1 when nothing matches.
       if ((error as { code?: unknown }).code === 1) return [];
@@ -904,7 +906,7 @@ export class ReviewGateAnalyzer {
     }
     const candidates = new Set([...scope.changedFiles, ...referrers]);
     candidates.delete(scope.relativePath);
-    const sorted = [...candidates].sort((left, right) => left.localeCompare(right));
+    const sorted = [...candidates].sort(byCodeUnit);
     // Candidates can be every importer in the index: read a bounded number at a time.
     const imports = await mapWithConcurrency(sorted, 8, (file) => this.mayImportFromModule(file, exportedName, scope));
     return sorted.filter((_file, index) => imports[index]);
@@ -1006,9 +1008,7 @@ export class ReviewGateAnalyzer {
     const members = widened.filter((member): member is string => member !== undefined);
     const readsMembersOnly = widened.length > 0 && members.length === widened.length;
     const typeName = comparison.graphType?.split(".").at(-1) ?? comparison.symbolName;
-    const exhaustiveConsumers = widened.length > 0
-      ? [...new Set((await Promise.all(widened.map((member) => this.findExhaustiveConsumers(impact, typeName, ref, member)))).flat())].sort(byCodeUnit)
-      : undefined;
+    const exhaustiveConsumers = widened.length > 0 ? await this.findExhaustiveConsumers(impact, typeName, ref, widened) : undefined;
     const scoreFactors = this.getScoreFactors({
       breakingChangeCount: errorBreakingChanges.length, impact, consumers, consumersMustAct, cycles, unusedExport,
       testCandidateCount: allTestCandidates.length, hasConfirmedZeroImpact, hasTestCoverage,
@@ -1115,39 +1115,56 @@ export class ReviewGateAnalyzer {
    * Consumers and tests that may handle every member of `symbolName`, so a member added breaks
    * them: `Record<T, …>` (also under `satisfies`), a mapped type `[K in T]`, or a `switch` in a
    * file naming T. For a widened member (`T.m`), every file reading m outside the forms proven safe
-   * (`readsMember`), or keying a Record or mapped type by `T["m"]`: unverified, not must-act (#958).
+   * (`readsMemberAt`), or keying a Record or mapped type by `T["m"]`: unverified, not must-act (#958).
    * Textual, on code with comments and strings masked: a hint to re-check, not a proof.
    * A file that cannot be read is not flagged: the consumer list already asks to re-check it.
    */
-  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, member?: string): Promise<string[]> {
-    const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort((left, right) => left.localeCompare(right));
-    // The values one enum gains all ask for the same consumers: one scan per type and consumer set.
-    const key = `${symbolName}\0${member ?? ""}\0${files.join("\0")}`;
+  private findExhaustiveConsumers(impact: SymbolImpact, symbolName: string, ref: ReviewRef, widened: Array<string | undefined>): Promise<string[]> {
+    const files = [...new Set([...impact.consumerFiles, ...impact.testDependents])].sort(byCodeUnit);
+    // One scan per type, widened members and consumer set; keyed by a digest, never the lists (6,000 members x 1,000 consumers held 3.7 GB).
+    const key = `${symbolName}\0${createHash("sha1").update(JSON.stringify([widened, files])).digest("hex")}`;
     let found = ref.moves.exhaustive.get(key);
     if (!found) {
-      found = this.scanExhaustiveConsumers(files, symbolName, ref, member);
+      found = this.scanExhaustiveConsumers(files, symbolName, ref, widened);
       ref.moves.exhaustive.set(key, found);
     }
     return found;
   }
 
-  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, member?: string): Promise<string[]> {
+  /** One pass per consumer for every widened member: the members a file reads are listed once per review, then looked up (members x bytes took 148 s). */
+  private async scanExhaustiveConsumers(files: string[], symbolName: string, ref: ReviewRef, widened: Array<string | undefined>): Promise<string[]> {
     // `t.Lang` too: a namespace import names the type through its namespace.
     const type = String.raw`(?:[\w$]+\s*\.\s*)?${escapeRegExp(symbolName)}`;
-    // A member's values are its indexed access (`T["kind"]`, strings masked to blanks; bounded: no `]` must not rescan the file); a bare `Record<T, …>` keys the type itself.
-    const name = member === undefined ? String.raw`${type}\b` : String.raw`${type}\s*\[\s*["'\x60][^\]\n]{0,256}\]`;
-    const total = new RegExp(String.raw`\bRecord\s*<\s*${name}|\bin\s+${name}(?:\s*\]|\s+as\b)`);
+    const total = (name: string) => new RegExp(String.raw`\bRecord\s*<\s*${name}|\bin\s+${name}(?:\s*\]|\s+as\b)`);
+    // A bare `Record<T, …>` keys the type itself. A member's values are its indexed access (`T["kind"]`, strings masked to blanks; bounded: no `]` must not rescan the file).
+    const typeTotal = total(String.raw`${type}\b`);
+    const memberTotal = total(String.raw`${type}\s*\[\s*["'\x60][^\]\n]{0,256}\]`);
     const named = new RegExp(String.raw`(?:^|[^\w$])${escapeRegExp(symbolName)}(?:$|[^\w$])`);
+    const wholeType = widened.includes(undefined);
+    const members = widened.filter((member): member is string => member !== undefined);
     const flags = await mapWithConcurrency(files, 8, async (file) => {
       const code = await this.consumerCode(file, ref);
       if (code === null) return false;
-      if (total.test(code)) return true;
-      if (member === undefined) return /\bswitch\s*[({]/.test(code) && named.test(code);
+      if (wholeType && (typeTotal.test(code) || (/\bswitch\s*[({]/.test(code) && named.test(code)))) return true;
+      if (members.length === 0) return false;
+      if (memberTotal.test(code)) return true;
       // Only a file naming T: a consumer that receives T by inference reads `.m` of anything, and is not counted (stated in the evidence).
       if (!named.test(code)) return false;
-      return readsMember(code, member) || readsMemberByKey((await this.readConsumerContent(file, ref)) ?? "", member);
+      const read = await this.membersRead(file, code, ref);
+      // A member that is no identifier (a quoted key) is not tokenized: a file naming T counts as its reader.
+      return members.some((member) => !IDENTIFIER.test(member) || read.has(member));
     });
     return files.filter((_file, index) => flags[index]);
+  }
+
+  /** The names a consumer reads as a member (`readsMemberAt`) or by key (`d["name"]`), one linear pass per file for the whole review. */
+  private membersRead(file: string, code: string, ref: ReviewRef): Promise<ReadonlySet<string>> {
+    let read = ref.moves.reads.get(file);
+    if (!read) {
+      read = this.readConsumerContent(file, ref).then((content) => namesRead(code, content ?? ""));
+      ref.moves.reads.set(file, read);
+    }
+    return read;
   }
 
   /** A consumer's code with comments and strings masked, once per review; a `.cs` file as it is (the scanner is JavaScript's: `@"C:\temp\"` would hide the code after it). */
@@ -1172,7 +1189,7 @@ export class ReviewGateAnalyzer {
   ): Promise<ConsumerStanding> {
     const covered = new Set(impact.coveredFiles);
     const standing: ConsumerStanding = { updated: [], covered: [], unverified: [] };
-    const files = [...impact.consumerFiles].sort((a, b) => a.localeCompare(b));
+    const files = [...impact.consumerFiles].sort(byCodeUnit);
     // Only consumers neither changed nor already covered ask the reverse index; the lookups are independent.
     const tested = await mapWithConcurrency(files, 8, async (file) =>
       !changedFiles.has(file) && (covered.has(file) || await this.hasTestDependent(file)));
@@ -1389,7 +1406,7 @@ export class ReviewGateAnalyzer {
       .filter(Boolean)
       .slice(0, maxFiles)
       .map((filePath) => normalizePath(filePath))
-      .sort((left, right) => left.localeCompare(right));
+      .sort(byCodeUnit);
   }
 
   /** Render an absolute path the way the rest of the report does: workspace-relative. */
@@ -1752,13 +1769,12 @@ export class ReviewGateAnalyzer {
     };
     const frontier = await this.walkDependentLevel([{ filePath, symbolName }], maxDepth, state);
     // Sorted: the walk fills the sets in lookup completion order, which made the report differ between runs (#840).
-    const byPath = (left: string, right: string): number => left.localeCompare(right);
 
     return {
       count: state.seen.size,
       partial: frontier.length > 0,
-      testDependents: [...state.testDependents].sort(byPath),
-      consumerFiles: [...state.consumerFiles].sort(byPath),
+      testDependents: [...state.testDependents].sort(byCodeUnit),
+      consumerFiles: [...state.consumerFiles].sort(byCodeUnit),
       coveredFiles: [...state.consumerFiles].filter((file) => this.reachesTestFile(file, state.edges)),
       references: state.references,
       directFiles: [...state.direct],
@@ -1909,7 +1925,7 @@ export class ReviewGateAnalyzer {
         path.join("tests", mirroredDir, `test_${baseName}.py`),
       ] : []),
     ].map((candidate) => normalizePath(candidate));
-    const sorted = [...new Set(candidates)].sort((left, right) => left.localeCompare(right));
+    const sorted = [...new Set(candidates)].sort(byCodeUnit);
     const exists = await Promise.all(sorted.map(async (candidate) => {
       try {
         await fs.access(this.resolveWorkspacePath(candidate));
@@ -2121,7 +2137,7 @@ function markStale(standing: ConsumerStanding, staleImporters: string[]): Consum
   return {
     updated: standing.updated.filter((file) => !stale.has(file)),
     covered: standing.covered.filter((file) => !stale.has(file)),
-    unverified: [...new Set([...standing.unverified, ...staleImporters])].sort((left, right) => left.localeCompare(right)),
+    unverified: [...new Set([...standing.unverified, ...staleImporters])].sort(byCodeUnit),
   };
 }
 
@@ -2222,35 +2238,44 @@ function memberOf(change: BreakingChange, symbolName: string): string | undefine
   return change.symbolName.startsWith(`${symbolName}.`) ? change.symbolName.slice(symbolName.length + 1) : undefined;
 }
 
+const IDENTIFIER = /^[\w$]+$/;
+
+/** Every identifier of masked `code` that `readsMemberAt` reads, and every `d["name"]` key of the unmasked `content`. Linear. */
+function namesRead(code: string, content: string): Set<string> {
+  const read = new Set<string>();
+  for (const hit of code.matchAll(/[\w$]+/g)) {
+    if (!read.has(hit[0]) && readsMemberAt(code, hit.index, hit[0].length)) read.add(hit[0]);
+  }
+  // Read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check.
+  for (const key of content.matchAll(/\[\s*(["'\x60])([\w$]+)\1\s*\]/g)) read.add(key[2]);
+  return read;
+}
+
 /**
- * Whether masked code may read member `name` of a value (#958): a narrower assignment or parameter, an if-chain or switch, a
+ * Whether the identifier at `index` of masked code may read that member of a value (#958): a narrower assignment or parameter, an if-chain or switch, a
  * destructuring, a helper's return all start from a read, and a text scan cannot tell which ones still compile. Only the
  * forms proven to leave the widened type unread do not count: a key written (`name: v`, also an annotation `name?: T`), a
- * member assigned (`d.name = v`), and the `type` keyword of a declaration or import. Linear: one pass, a bounded look around each hit.
+ * member assigned (`d.name = v`), and the `type` keyword of a declaration or import. Bounded: a 16-char look around the hit (160 for a pattern key).
  */
-function readsMember(code: string, name: string): boolean {
-  for (const hit of code.matchAll(new RegExp(String.raw`(?<![\w$])${escapeRegExp(name)}(?![\w$])`, "g"))) {
-    const before = code.slice(Math.max(0, hit.index - 16), hit.index).trimEnd();
-    const after = code.slice(hit.index + name.length, hit.index + name.length + 16);
-    const rest = after.trimStart();
-    const accessed = before.endsWith(".");
-    if (accessed ? /^=(?!=)/.test(rest) : /^\??:/.test(rest)) {
-      // `{ name: alias }` of a pattern reads the member; `{ name: "x" }` of a literal writes it.
-      if (!accessed && isRenamedPatternKey(code.slice(hit.index + name.length, hit.index + name.length + 160))) return true;
-      continue;
-    }
-    // `type Alias =`, `import type {`, `{ type Name }`: a keyword, never a value.
-    if (!accessed && ((rest !== after && /^[\w${]/.test(rest)) || /\b(?:import|export)$/.test(before))) continue;
-    return true;
+function readsMemberAt(code: string, index: number, length: number): boolean {
+  const before = code.slice(Math.max(0, index - 16), index).trimEnd();
+  const after = code.slice(index + length, index + length + 16);
+  const rest = after.trimStart();
+  const accessed = before.endsWith(".");
+  if (accessed ? /^=(?!=)/.test(rest) : /^\??:/.test(rest)) {
+    // `{ name: alias }` of a pattern reads the member; `{ name: "x" }` of a literal writes it.
+    return !accessed && isRenamedPatternKey(code.slice(index + length, index + length + 160));
   }
-  return false;
+  // `type Alias =`, `import type {`, `{ type Name }`: a keyword, never a value.
+  return accessed || !((rest !== after && /^[\w${]/.test(rest)) || /\b(?:import|export)$/.test(before));
 }
 
 /**
  * What follows the `}` of a destructuring pattern: an annotation or `=`, the end of a parameter list (after more parameters
  * or not), or `of`/`in` of a for loop.
  * shortcut: a ternary branch `c ? { k: v } : x` or a default `f(x = { k: v }) {` reads as a pattern (weight 1, the file names
- * the type), and a nested pattern is missed; parse the file if a gate ever needs exact readers.
+ * the type); a nested pattern is missed, and so is a later parameter whose default holds a parenthesis
+ * (`({ kind: k }, h = (a) => a) => k`); parse the file if a gate ever needs exact readers.
  */
 const PATTERN_CLOSERS = [/^[:=](?!=)/, /^(?:of|in)\b/, /^(?:,[^(){};]{0,64})?\)\s*(?::[^=;{]{0,32})?(?:=>|\{)/];
 
@@ -2263,12 +2288,7 @@ function isRenamedPatternKey(tail: string): boolean {
   return PATTERN_CLOSERS.some((closes) => closes.test(closer));
 }
 
-/** `d["name"]`, read on the unmasked text (masking blanks the key); a key in a comment only adds a re-check. */
-function readsMemberByKey(content: string, name: string): boolean {
-  return new RegExp(String.raw`\[\s*(["'\x60])${escapeRegExp(name)}\1\s*\]`).test(content);
-}
-
-/** Code-unit order: unlike `localeCompare`, the same on every machine (S2871 wants an explicit comparator). */
+/** Code-unit order for every path sort of the review: unlike `localeCompare`, the same on every machine and locale (`B` before `a`; S2871 wants an explicit comparator). */
 function byCodeUnit(left: string, right: string): number {
   if (left === right) return 0;
   return left < right ? -1 : 1;

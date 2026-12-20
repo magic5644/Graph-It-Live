@@ -2510,6 +2510,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     ["a switch on the member with single-quoted cases", "export function f(d: Dep): number {\n  switch (d.kind) { case 'a': return 1; default: return 0; }\n}", true],
     ["a switch on another object's member of that name (cannot be told apart)", 'export function f(d: Dep, m: { kind: "init" }) {\n  switch (m.kind) { case "init": return d; }\n}', true],
     ["a Record keyed by the member", 'export const n: Record<Dep["kind"], number> = { a: 1, b: 2 };', true],
+    ["a Record keyed by a union of keys holding the member", 'export const n: Record<Dep["kind" | "other"], number> = { a: 1 };', true],
     ["satisfies a Record keyed by the member", "export const n = { a: 1, b: 2 } satisfies Record<Dep['kind'], number>;", true],
     ["a mapped type over the member", 'export type M = { [K in Dep["kind"]]: number };', true],
     ["a narrower assignment", 'export function f(d: Dep) { const k: "a" | "b" = d.kind; return k; }', true],
@@ -2606,6 +2607,81 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect(symbol.breakingChanges.map((change) => change.symbolName)).toEqual(["Dep", "Dep.kind"]);
     expect(symbol.exhaustiveConsumers).toEqual(["src/use.ts"]);
     expect(symbol.scoreFactors).toMatchObject({ unverifiedConsumers: 5 });
+  });
+
+  // nathan #958: one scan of every consumer per widened member (members x bytes: 148 s at 20,000 x 100 x 100 KB).
+  it("scans each consumer once for every widened member: the work does not grow with the member count", async () => {
+    const readers = Array.from({ length: 6 }, (_value, index) => `src/use${index}.ts`);
+    const work = async (count: number) => {
+      const members = Array.from({ length: count }, (_value, index) => `m${index}`);
+      const dep = (values: string) => `export interface Dep { ${members.map((member) => `${member}: ${values};`).join(" ")} }\n`;
+      const reader = 'import type { Dep } from "./dep";\nexport const f = (d: Dep) => d.m0 === "a";\n';
+      const workspace = await workspaceWith(
+        { "src/dep.ts": dep('"a" | "b"'), ...Object.fromEntries(readers.map((name) => [name, reader])) },
+        { "src/dep.ts": dep('"a" | "b" | "c"') },
+      );
+      const index = importIndex(workspace, {}, { "src/dep.ts:Dep": readers.map((name) => `${name}:f`) });
+      const scans = vi.spyOn(String.prototype, "matchAll");
+      try {
+        const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+        expect(symbol.exhaustiveConsumers).toEqual(readers);
+        expect(symbol.scoreFactors).toMatchObject({ unverifiedConsumers: 6 });
+        return scans.mock.calls.length;
+      } finally {
+        scans.mockRestore();
+      }
+    };
+    // 89c7a110 ran one member scan per member and reader: 30 members more added 180 scans.
+    expect(await work(40)).toBe(await work(10));
+  }, 60_000);
+
+  it("keys the exhaustive-consumer memo by a digest, never the consumer list (6,000 members x 1,000 consumers held 3.7 GB)", async () => {
+    const readers = Array.from({ length: 200 }, (_value, index) => `src/a-consumer-with-a-rather-long-file-name-${index}.ts`);
+    const reader = 'import type { Dep } from "./dep";\nexport const f = (d: Dep) => d.kind === "a";\n';
+    const workspace = await workspaceWith(
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n', ...Object.fromEntries(readers.map((name) => [name, reader])) },
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": readers.map((name) => `${name}:f`) });
+    const sets = vi.spyOn(Map.prototype, "set");
+    try {
+      const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+      expect(symbol.exhaustiveConsumers).toHaveLength(200);
+      const memoKeys = sets.mock.calls.map(([key]) => key).filter((key): key is string => typeof key === "string" && key.startsWith("Dep\0"));
+      expect(memoKeys).toHaveLength(1);
+      expect(memoKeys[0]).toMatch(/^Dep\0[0-9a-f]{40}$/);
+    } finally {
+      sets.mockRestore();
+    }
+  }, 60_000);
+
+  it("lists the readers of a widened member in code-unit order: an upper-case path before a lower-case one", async () => {
+    const reader = 'import type { Dep } from "./dep";\nexport const f = (d: Dep) => d.kind === "a";\n';
+    const workspace = await workspaceWith(
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n', "src/b.ts": reader, "src/C.ts": reader, "src/a.ts": reader },
+      { "src/dep.ts": 'export interface Dep { kind: "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/b.ts:f", "src/a.ts:f", "src/C.ts:f"] });
+    const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    // localeCompare puts src/a.ts first.
+    expect(symbol.exhaustiveConsumers).toEqual(["src/C.ts", "src/a.ts", "src/b.ts"]);
+    expect(symbol.consumers.unverified).toEqual(["src/C.ts", "src/a.ts", "src/b.ts"]);
+  });
+
+  it("counts a file naming the type as a reader of a widened quoted-key member it cannot tokenize", async () => {
+    const workspace = await workspaceWith(
+      {
+        "src/dep.ts": 'export interface Dep { "my-kind": "a" | "b"; }\n',
+        "src/use.ts": 'import type { Dep } from "./dep";\nexport const f = (d: Dep) => [d];\n',
+        "src/other.ts": 'export const g = (d: { x: 1 }) => d.x;\n',
+      },
+      { "src/dep.ts": 'export interface Dep { "my-kind": "a" | "b" | "c"; }\n' },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:f", "src/other.ts:g"] });
+    const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    expect(symbol.breakingChanges).toEqual([expect.objectContaining({ type: "member-added", symbolName: 'Dep."my-kind"' })]);
+    expect(symbol.exhaustiveConsumers).toEqual(["src/use.ts"]);
+    expect(symbol.scoreFactors).toMatchObject({ unverifiedConsumers: 1 });
   });
 
   it("keeps 5 per untouched consumer that handles every value of a widened union (#546)", async () => {
