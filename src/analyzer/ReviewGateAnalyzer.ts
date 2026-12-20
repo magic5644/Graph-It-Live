@@ -1970,7 +1970,7 @@ function consumerEvidence(consumers: ConsumerStanding, consumersMustAct: boolean
       kind: "consumers",
       detail: members.length === 0
         ? `${exhaustive.length} file(s) may handle every member (switch, Record, mapped type) and likely stop compiling: ${exhaustive.join(", ")}.`
-        : `${exhaustive.length} file(s) read ${read} (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference without naming it, or only under a name a barrel re-exports (export { T as U }), is not checked.`,
+        : `${exhaustive.length} file(s) read ${read} (switch, if-chain, narrower type, Record): unverified, may stop compiling: ${exhaustive.join(", ")}. Only files naming the type are counted: a file that receives it by inference, or only under another name (a barrel's export { T as U }, a default import), is not checked, and an imported alias is checked for member reads only, not in a Record, switch or indexed access.`,
     });
   }
   return evidence;
