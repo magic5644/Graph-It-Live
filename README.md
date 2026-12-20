@@ -143,6 +143,8 @@ Full setup, the 26 MCP tools, the native Copilot tools, and ready-to-copy config
 
 Vue single-file components, React components, and the limits per language: [Supported languages](docs/features.md#supported-languages).
 
+In .NET workspaces, a `.sln` or `.csproj` opens on its projects, imports and compiled files: [details](docs/architecture-view.md#net-solutions-and-projects).
+
 ## Configuration
 
 Settings live under `graph-it-live.*` (performance profile, MCP server, traversal depth, unused-dependency mode, communities). Indexing skips paths in the root `.gitignore`; add a `.graphitignore` to exclude more. **Branch Watch**, off by default, inspects the changes of a branch automatically in a native view. See [Configuration](docs/configuration.md).
