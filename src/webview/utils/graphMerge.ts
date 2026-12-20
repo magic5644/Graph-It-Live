@@ -1,4 +1,5 @@
 import type { GraphData, GraphNodeMetadata } from '../../shared/types';
+import { normalizePath } from './path';
 
 export function mergeEdgesUnique(
   base: Array<{ source: string; target: string }>,
@@ -35,7 +36,13 @@ export function mergeGraphDataUnion(base: GraphData, incoming: GraphData): Graph
     parentCounts: Object.keys(parentCounts).length > 0 ? parentCounts : undefined,
     nodeMetadata: Object.keys(nodeMetadata).length > 0 ? nodeMetadata : undefined,
     unusedEdges: [...new Set([...(base.unusedEdges || []), ...(incoming.unusedEdges || [])])],
-    unexpandedNodes: [...new Set([...(base.unexpandedNodes ?? []), ...(incoming.unexpandedNodes ?? [])])],
+    unexpandedNodes: unexpandedAfterMerge(base, incoming, edges),
   };
 }
 
+
+/** Union of the unexpanded nodes, minus any node a merged edge leaves from: that node has been analysed (#958). */
+function unexpandedAfterMerge(base: GraphData, incoming: GraphData, edges: Array<{ source: string }>): string[] {
+  const analysed = new Set(edges.map((edge) => normalizePath(edge.source)));
+  return [...new Set([...(base.unexpandedNodes ?? []), ...(incoming.unexpandedNodes ?? [])])].filter((node) => !analysed.has(normalizePath(node)));
+}

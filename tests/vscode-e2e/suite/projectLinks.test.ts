@@ -8,7 +8,7 @@ type FileGraphEdges = {
   problems: string[];
   referencing?: { target: string; files: string[]; notes: string[] };
   unexpanded?: string[];
-  expansion?: { nodeId: string; nodes: string[]; edges: Edge[] };
+  expansion?: { nodeId: string; nodes: string[]; edges: Edge[]; message?: string };
 };
 
 /** #958: a solution or a project file is a node of the file graph; its links are edges, a `.cs` finds its owning project. */
@@ -86,16 +86,27 @@ suite('Project files in the file graph (#958)', function () {
     ]);
   });
 
-  test('a compiled .cs of the opened .csproj has an expand button that draws its own dependencies', async () => {
+  test('a compiled .cs of the opened .csproj has an expand button that draws its own dependencies; one without says so and loses it', async () => {
     const graph = await openedGraph('src/App/App.csproj', (g) => edgesFrom(g, 'src/App/App.csproj').length > 0, 'the project edges');
     // Compiled files are leaves of the crawl; a followed project (Lib.csproj) is analysed, so it is not listed.
     assert.deepStrictEqual((graph.unexpanded ?? []).map(relative).sort(), ['src/App/Program.cs', 'src/Lib/Util.cs']);
     const program = graph.unexpanded!.find((node) => relative(node) === 'src/App/Program.cs')!;
-    // A real click on the node's expand button: without the button the expansion never comes.
-    await vscode.commands.executeCommand('graph-it-live.e2eFileGraphExpand', program);
+    // A real click on the node's expand button; the webview acks whether it had one, so a missing button fails at once.
+    assert.strictEqual(await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', program), true, 'Program.cs has an expand button');
     await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/App/Program.cs', 'the expansion of Program.cs', 60_000);
     const { expansion } = await state();
     assert.deepStrictEqual(expansion!.edges.map((edge) => `${relative(edge.source)} -> ${relative(edge.target)}`), ['src/App/Program.cs -> src/Lib/Util.cs']);
+    assert.strictEqual(expansion!.message, undefined);
+
+    // Failure case: Util.cs, now drawn under Program.cs, has no dependency. Its expansion says so and its button goes.
+    const util = graph.unexpanded!.find((node) => relative(node) === 'src/Lib/Util.cs')!;
+    const expandUtil = async () => (await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', util)) === true;
+    await waitUntil(expandUtil, 'the expand button of Util.cs under Program.cs', 15_000);
+    await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Lib/Util.cs', 'the expansion of Util.cs', 60_000);
+    // NO_DEPENDENCIES_FOUND in src/shared/constants.ts (the E2E build cannot import src/).
+    assert.deepStrictEqual((await state()).expansion, { nodeId: util, nodes: [], edges: [], message: 'No dependencies found' });
+    // The webview re-renders after the expansion: the button goes, and the ack then says there is none.
+    await waitUntil(async () => !(await expandUtil()), 'the expand button of Util.cs to disappear', 15_000);
   });
 
   test('Find References: a .cs keeps its importers and adds its owning project; a project lists its solution and projects', async () => {

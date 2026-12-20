@@ -54,7 +54,7 @@ vi.mock(
 // ---------------------------------------------------------------------------
 
 // eslint-disable-next-line import/order
-import { FileNode } from "../../../../src/webview/components/reactflow/FileNode";
+import { FileNode, LOAD_DEPENDENCIES_TOOLTIP } from "../../../../src/webview/components/reactflow/FileNode";
 import type { FileNodeData } from "../../../../src/webview/components/reactflow/FileNode";
 
 afterEach(() => cleanup());
@@ -232,6 +232,14 @@ describe("FileNode", () => {
       );
       const btn = container.querySelector('[aria-label="Expand node"]');
       expect(btn).not.toBeNull();
+    });
+
+    it("titles the expand button of a node never analysed, and only that one (#958)", () => {
+      const unexpanded = renderNode(makeData({ hasChildren: true, isUnexpanded: true }));
+      expect(unexpanded.container.querySelector('[aria-label="Expand node"]')!.getAttribute("title")).toBe(LOAD_DEPENDENCIES_TOOLTIP);
+      cleanup();
+      const known = renderNode(makeData({ hasChildren: true }));
+      expect(known.container.querySelector('[aria-label="Expand node"]')!.hasAttribute("title")).toBe(false);
     });
 
     it("renders Collapse node aria-label when hasChildren and expanded", () => {

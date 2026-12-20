@@ -67,6 +67,8 @@ const PROJECT_FAMILY_FILE = /\.(?:csproj|sln|slnx|props|targets|projitems|shproj
 export const isProjectFamilyFile = (file: string): boolean => PROJECT_FAMILY_FILE.test(file);
 /** Forward `contains` links one file returns; the rest is counted in a note. */
 export const MAX_PROJECT_LINKS_SHOWN = 1000;
+/** Expansion progress message when expanding a node drew no new node and no new edge (#958). */
+export const NO_DEPENDENCIES_FOUND = 'No dependencies found';
 /** Nodes one crawl adds through project links. */
 export const MAX_PROJECT_CRAWL_NODES = 5000;
 

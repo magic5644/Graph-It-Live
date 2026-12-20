@@ -206,13 +206,32 @@ describe("App extension to webview messages", () => {
     expect(unexpanded()).toEqual(["/p/d.ts"]);
   });
 
+  it("Find References keeps the unexpanded nodes of the graph (#958)", () => {
+    render(React.createElement(App));
+    send({ command: "updateGraph", filePath: "/p/a.ts", data: { ...graph, unexpandedNodes: ["/p/b.ts"] } });
+    send({ command: "referencingFiles", nodeId: "/p/a.ts", data: { nodes: ["/p/a.ts", "/p/r.ts"], edges: [] } });
+    const data = captured.flow.data as { nodes: string[]; unexpandedNodes?: string[] };
+    expect(data.nodes).toContain("/p/r.ts");
+    expect(data.unexpandedNodes).toEqual(["/p/b.ts"]);
+  });
+
+  it("an expansion also clears a listed node it analysed on the way, compared normalized (#958)", () => {
+    render(React.createElement(App));
+    send({ command: "updateGraph", filePath: "/p/a.ts", data: { ...graph, unexpandedNodes: ["/p/b.ts", "C:\\p\\c.ts", "/p/e.ts"] } });
+    // Expanding b reaches the drawn c (Windows spelling, other drive case) and analyses it: c leaves its dependency.
+    send({ command: "expandedGraph", nodeId: "/p/b.ts", data: { nodes: ["/p/d.ts"], edges: [{ source: "/p/b.ts", target: "c:/p/c.ts" }, { source: "c:/p/c.ts", target: "/p/d.ts" }] } });
+    expect((captured.flow.data as { unexpandedNodes?: string[] }).unexpandedNodes).toEqual(["/p/e.ts"]);
+  });
+
   it("fileGraphControls clicks the expand button of the named node only (#958 E2E driver)", () => {
     open();
     const clicked: string[] = [];
     document.body.insertAdjacentHTML("beforeend", '<div class="react-flow__node" data-id="/p/b.ts"><button aria-label="Expand node"></button></div><div class="react-flow__node" data-id="/p/a.ts"><button aria-label="Collapse node"></button></div>');
     for (const button of document.querySelectorAll<HTMLButtonElement>(".react-flow__node button")) button.addEventListener("click", () => clicked.push(button.closest<HTMLElement>(".react-flow__node")!.dataset.id!));
     send({ command: "fileGraphControls", expand: "/p/a.ts" });
+    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", clicked: false });
     send({ command: "fileGraphControls", expand: "/p/b.ts" });
+    expect(postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", clicked: true });
     expect(clicked).toEqual(["/p/b.ts"]);
     for (const node of document.querySelectorAll(".react-flow__node")) node.remove();
   });

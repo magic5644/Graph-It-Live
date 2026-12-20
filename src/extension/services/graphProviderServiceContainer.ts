@@ -61,6 +61,7 @@ export interface MessageDispatcherCallbacks {
   handleOpenFile(filePath: string, line?: number): Promise<void>;
   handleExpandNode(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleCancelExpandNode(nodeId?: string): Promise<void>;
+  handleFileGraphControlsResult?: (clicked: boolean) => void;
   handleFindReferencingFiles(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleDrillDown(
     filePath: string,
@@ -303,6 +304,7 @@ export function createGraphProviderServiceContainer(
         handleOpenFile: options.callbacks.handleOpenFile,
         handleExpandNode: options.callbacks.handleExpandNode,
         handleCancelExpandNode: options.callbacks.handleCancelExpandNode,
+        handleFileGraphControlsResult: options.callbacks.handleFileGraphControlsResult,
         handleFindReferencingFiles: options.callbacks.handleFindReferencingFiles,
         handleDrillDown: options.callbacks.handleDrillDown,
         updateGraph: options.callbacks.updateGraph,

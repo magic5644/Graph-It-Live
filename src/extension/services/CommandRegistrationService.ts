@@ -304,11 +304,11 @@ export class CommandRegistrationService {
     );
   }
 
-  /** E2E test helper: clicks the expand button of a file graph node, which tests cannot reach in the webview (#958). */
+  /** E2E test helper: clicks the expand button of a file graph node, which tests cannot reach in the webview; returns whether it had one (#958). */
   private registerFileGraphExpandCommand(): vscode.Disposable {
     return vscode.commands.registerCommand(
       'graph-it-live.e2eFileGraphExpand',
-      (nodeId: unknown) => (typeof nodeId === 'string' ? this.provider.clickFileGraphExpand(nodeId) : undefined)
+      (nodeId: unknown) => (typeof nodeId === 'string' ? this.provider.clickFileGraphExpand(nodeId) : false)
     );
   }
 

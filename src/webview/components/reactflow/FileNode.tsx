@@ -6,6 +6,9 @@ import { actionButtonSize, cycleIndicatorSize } from '../../utils/nodeUtils';
 import { communityColor } from '../../utils/communityColor';
 import { frameworkIdentity, frameworkName, frameworkSelectionOutline, LanguageIcon } from './LanguageIcon';
 
+/** Tooltip of the expand button of a node the crawl never analysed (#958). */
+export const LOAD_DEPENDENCIES_TOOLTIP = 'Load dependencies';
+
 export interface FileNodeData {
   label: string;
   fullPath: string;
@@ -15,6 +18,8 @@ export interface FileNodeData {
   isInCycle: boolean;
   hasChildren: boolean;
   isExpanded: boolean;
+  /** Never analysed by the crawl (#958): its expand button loads its dependencies. */
+  isUnexpanded?: boolean;
   hasReferencingFiles: boolean;
   parentCount?: number;
   isParentsVisible: boolean;
@@ -185,6 +190,7 @@ export const FileNode = React.memo<NodeProps<FileNodeData>>(function FileNode({ 
             else data.onExpandRequest();
           }}
           aria-label={data.isExpanded ? 'Collapse node' : 'Expand node'}
+          title={data.isUnexpanded ? LOAD_DEPENDENCIES_TOOLTIP : undefined}
           style={{
             position: 'absolute',
             right: -(actionButtonSize / 2),

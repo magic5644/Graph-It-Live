@@ -7,6 +7,7 @@ import { Spider } from "../../src/analyzer/Spider";
 import { normalizePath } from "../../src/analyzer/types";
 import { GraphProvider } from "../../src/extension/GraphProvider";
 import { graphProviderServiceTokens } from "../../src/extension/services/graphProviderServiceContainer";
+import { NO_DEPENDENCIES_FOUND } from "../../src/shared/constants";
 
 const testRootDir = path.resolve(process.cwd(), "temp-test-root");
 const np = (p: string) => normalizePath(p);
@@ -997,6 +998,28 @@ describe("GraphProvider", () => {
     expect(provider.getFileGraphCycles()).toEqual({ show: false, intraEdges: [], defectEdges: [] });
   });
 
+  it("a new file graph resets the last expansion together with its unexpanded nodes (#958)", async () => {
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    (provider as any)._lastExpansion = { nodeId: "/w/A.cs", nodes: [], edges: [] };
+    (provider as any)._container.register(graphProviderServiceTokens.graphViewService, () => ({
+      buildGraphData: vi.fn().mockResolvedValue({ nodes: ["/w/P.csproj", "/w/A.cs"], edges: [], unexpandedNodes: ["/w/A.cs"] }),
+    }));
+    const main = path.join(testRootDir, "src", "main.ts");
+    await (provider as any)._sendGraphUpdate(main, false, "unknown");
+    expect(provider.getFileGraphEdges()).toMatchObject({ unexpanded: ["/w/A.cs"], expansion: undefined });
+    // A same-file indexing refresh is merged by the webview: the drawn expansion stays, so does its record.
+    const expansion = { nodeId: "/w/A.cs", nodes: [], edges: [] };
+    (provider as any)._lastExpansion = expansion;
+    await (provider as any)._sendGraphUpdate(main, true, "indexing");
+    expect(provider.getFileGraphEdges().expansion).toBe(expansion);
+    await (provider as any)._sendGraphUpdate(main, true, "fileChange");
+    expect(provider.getFileGraphEdges().expansion).toBeUndefined();
+    (provider as any)._lastExpansion = expansion;
+    await (provider as any)._sendGraphUpdate(path.join(testRootDir, "src", "other.ts"), true, "indexing");
+    expect(provider.getFileGraphEdges().expansion).toBeUndefined();
+  });
+
   // #770: a failed analysis replaces the stale graph with an error state and one notification, with relative paths.
   it("shows an analysis error in the view and in one notification", async () => {
     const mainTsPath = path.join(testRootDir, "src", "main.ts");
@@ -1437,8 +1460,41 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs", relationType: "dependency" }] } });
       await self.handleExpandNode("/a.cs", []);
       expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs" }] });
-      self.clickFileGraphExpand("C:\\w\\Program.cs");
+      const clicked = self.clickFileGraphExpand("C:\\w\\Program.cs");
       expect(webview.postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControls", expand: "c:/w/Program.cs" });
+      self.ackFileGraphExpand(true);
+      await expect(clicked).resolves.toBe(true);
+    });
+
+    it("an expansion that draws nothing completes with the no-dependency message (#958)", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [] } });
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "completed", message: NO_DEPENDENCIES_FOUND }));
+      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", nodes: [], edges: [], message: NO_DEPENDENCIES_FOUND });
+      // An edge to a drawn node is a dependency: no message.
+      service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [{ source: "/a.cs", target: "/b.cs" }] } });
+      await self.handleExpandNode("/a.cs", ["/a.cs", "/b.cs"]);
+      expect(webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: "completed", message: undefined }));
+    });
+
+    it("the expand click resolves false without an ack, a second click or a view (#958)", async () => {
+      vi.useFakeTimers();
+      try {
+        const { self } = makeView();
+        const unanswered = self.clickFileGraphExpand("/a.cs");
+        const superseded = self.clickFileGraphExpand("/b.cs");
+        await expect(unanswered).resolves.toBe(false);
+        self.ackFileGraphExpand(false);
+        await expect(superseded).resolves.toBe(false);
+        const timedOut = self.clickFileGraphExpand("/c.cs");
+        vi.advanceTimersByTime(5_000);
+        await expect(timedOut).resolves.toBe(false);
+        self._view = undefined;
+        await expect(self.clickFileGraphExpand("/d.cs")).resolves.toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("reports an error with the failure message", async () => {
