@@ -1924,12 +1924,13 @@ describe("buildReactFlowGraph", () => {
       showParents: false,
       callbacks,
     });
-    const dataOf = (result: ReturnType<typeof build>, id: string) => result.nodes.find((node) => node.id === id)!.data as { hasChildren: boolean; isExpanded: boolean; onExpandRequest: () => void };
+    const dataOf = (result: ReturnType<typeof build>, id: string) => result.nodes.find((node) => node.id === id)!.data as { hasChildren: boolean; isExpanded: boolean; isUnexpanded?: boolean; onExpandRequest: () => void };
 
     it("gives a leaf listed as unexpanded an expand control that requests its dependencies", () => {
       const callbacks = createMockCallbacks();
       const program = dataOf(build(["/w/Program.cs"], undefined, callbacks), "/w/Program.cs");
-      expect(program).toMatchObject({ hasChildren: true, isExpanded: false });
+      expect(program).toMatchObject({ hasChildren: true, isExpanded: false, isUnexpanded: true });
+      expect(dataOf(build(["/w/Program.cs"]), "/w/Empty.cs")).toMatchObject({ isUnexpanded: false });
       program.onExpandRequest();
       expect(callbacks.onExpandRequest).toHaveBeenCalledWith("/w/Program.cs");
     });

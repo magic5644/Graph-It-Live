@@ -17,7 +17,7 @@ vi.mock('reactflow', async (importOriginal) => {
   };
 });
 vi.mock('reactflow/dist/style.css', () => ({ default: '' }));
-import ReactFlowGraph from '../../../src/webview/components/ReactFlowGraph';
+import ReactFlowGraph, { RECURSIVE_EDGE_LABEL } from '../../../src/webview/components/ReactFlowGraph';
 import * as builder from '../../../src/webview/components/reactflow/buildGraph';
 
 const paths = ['a', 'b', 'c', 'd', 'x'].map(name => `/p/src/${name}/${name}.ts`);
@@ -209,7 +209,7 @@ describe('file graph interactions', () => {
   it('retains existing symbol highlighting and recursive edge styling', () => {
     const symbols = { ...data, nodes: [a, b, x], edges: [{ source: a, target: b }, { source: a, target: a }] };
     render(<ReactFlowGraph {...props} data={symbols} mode="symbol" symbolData={{ symbols: [], dependencies: [] }} />);
-    expect(edge(a, a).label).toBe('🔄 récursif');
+    expect(edge(a, a).label).toBe(RECURSIVE_EDGE_LABEL);
     act(() => node(a).data.onHighlight(a));
     expect(flow.props.nodes?.map(n => n.id)).toEqual([a, b]);
     expect(edge(a, b).style?.strokeWidth).toBe(2.5);

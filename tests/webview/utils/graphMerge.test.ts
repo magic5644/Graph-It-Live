@@ -76,4 +76,13 @@ describe('mergeGraphDataUnion', () => {
     expect(merged.unexpandedNodes).toEqual(['b', 'c']);
     expect(mergeGraphDataUnion({ nodes: ['a'], edges: [] }, { nodes: [], edges: [] }).unexpandedNodes).toEqual([]);
   });
+
+  it('drops a listed node that a merged edge leaves from: it has been analysed (#958)', () => {
+    // An indexing refresh re-lists b, already expanded in the drawn graph (base edge b -> d), and c, analysed by the incoming crawl.
+    const merged = mergeGraphDataUnion(
+      { nodes: ['/p/a.ts', '/p/b.ts', '/p/d.ts'], edges: [{ source: '/p/b.ts', target: '/p/d.ts' }], unexpandedNodes: ['/p/e.ts'] },
+      { nodes: ['/p/b.ts', 'C:\\p\\c.ts', '/p/e.ts'], edges: [{ source: 'c:/p/c.ts', target: '/p/e.ts' }], unexpandedNodes: ['/p/b.ts', 'C:\\p\\c.ts', '/p/e.ts'] },
+    );
+    expect(merged.unexpandedNodes).toEqual(['/p/e.ts']);
+  });
 });

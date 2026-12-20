@@ -28,6 +28,7 @@ import { AtomicSymbolGraph } from "./components/AtomicSymbolGraph";
 import { ArchitectureGraph } from "./components/architecture/ArchitectureGraph";
 import { CytoscapeGraph } from "./components/cytoscape/CytoscapeGraph";
 import { LoadingState } from "./components/LoadingState";
+import { EXPANSION_TEXT } from "./components/reactflow/ExpansionOverlay";
 import { SUPPORTED_SOURCE_EXTENSIONS } from "../shared/constants";
 import ReactFlowGraph from "./components/ReactFlowGraph";
 import SymbolCardView from "./components/SymbolCardView";
@@ -121,6 +122,13 @@ const vscode = (function () {
   }
 })();
 
+/** E2E driver (#958): a real click, acked with whether the button exists, so a node without one fails the test at once. */
+function clickExpandButton(nodeId: string): void {
+  const button = document.querySelector<HTMLButtonElement>(`.react-flow__node[data-id="${CSS.escape(normalizePath(nodeId))}"] button[aria-label="Expand node"]`);
+  button?.click();
+  vscode?.postMessage({ command: "fileGraphControlsResult", clicked: Boolean(button) });
+}
+
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean; message?: string }
@@ -159,7 +167,7 @@ class ErrorBoundary extends React.Component<
         }}
       >
         <div style={{ fontSize: 16, fontWeight: 700 }}>
-          Graph-It-Live: la webview a rencontré une erreur
+          Graph-It-Live: the webview hit an error
         </div>
         <div
           style={{
@@ -168,7 +176,7 @@ class ErrorBoundary extends React.Component<
             maxWidth: 520,
           }}
         >
-          {this.state.message || "Erreur inconnue"}
+          {this.state.message || "Unknown error"}
         </div>
         <button
           type="button"
@@ -195,7 +203,7 @@ class ErrorBoundary extends React.Component<
             fontWeight: 600,
           }}
         >
-          Recharger la vue
+          Reload the view
         </button>
       </div>
     );
@@ -444,7 +452,7 @@ const App: React.FC = () => {
         const merged = current ? mergeGraphDataUnion(current, message.data) : message.data;
         // The expanded node is analysed now: it keeps a button only if it has dependencies (#958).
         const expanded = normalizePath(message.nodeId);
-        return { ...merged, unexpandedNodes: merged.unexpandedNodes?.filter((node) => node !== expanded) };
+        return { ...merged, unexpandedNodes: merged.unexpandedNodes?.filter((node) => normalizePath(node) !== expanded) };
       });
       setLastExpandedNode(message.nodeId);
     },
@@ -522,6 +530,8 @@ const App: React.FC = () => {
               ),
             ],
             nodeLabels: { ...currentGraphData.nodeLabels, ...newLabels },
+            // Referencing files add parents only: the nodes left unanalysed keep their expand button (#958).
+            unexpandedNodes: currentGraphData.unexpandedNodes,
             unusedEdges: [
               ...new Set([
                 ...(currentGraphData.unusedEdges || []),
@@ -591,7 +601,7 @@ const App: React.FC = () => {
         status: "in-progress",
         processed: undefined,
         total: undefined,
-        message: "Expansion globale en cours…",
+        message: EXPANSION_TEXT.expandingAll,
       });
     } else {
       setExpansionState(null);
@@ -672,8 +682,7 @@ const App: React.FC = () => {
           handleExpandedGraphMessage(message);
           break;
         case "fileGraphControls":
-          // E2E driver (#958): a real click, so a node without an expand button fails the test.
-          document.querySelector<HTMLButtonElement>(`.react-flow__node[data-id="${CSS.escape(normalizePath(message.expand))}"] button[aria-label="Expand node"]`)?.click();
+          clickExpandButton(message.expand);
           break;
         case "referencingFiles":
           handleReferencingFilesMessage(message);
@@ -841,7 +850,7 @@ const App: React.FC = () => {
       return {
         nodeId: "expandAll",
         status: "in-progress",
-        message: "Expansion globale en cours…",
+        message: EXPANSION_TEXT.expandingAll,
       };
     });
 

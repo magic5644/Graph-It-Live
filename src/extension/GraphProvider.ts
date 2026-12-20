@@ -8,7 +8,7 @@ import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
 import { Spider } from "../analyzer/Spider";
-import { VIEWABLE_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
+import { NO_DEPENDENCIES_FOUND, VIEWABLE_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
 import type {
   EmptyStateMessage,
   ExtensionToWebviewMessage,
@@ -97,7 +97,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastFileGraphProblems: string[] = [];
   /** Nodes of the last file graph left unanalysed, and the last expansion sent (E2E context, #958). */
   private _lastFileGraphUnexpanded: string[] = [];
-  private _lastExpansion: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[] } | undefined;
+  private _lastExpansion: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[]; message?: string } | undefined;
+  /** Resolves the pending E2E expand click with the webview ack (#958). */
+  private _expandClickAck: ((clicked: boolean) => void) | undefined;
   private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
   private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
@@ -450,6 +452,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         handleOpenFile: this.handleOpenFile.bind(this),
         handleExpandNode: this.handleExpandNode.bind(this),
         handleCancelExpandNode: this.handleCancelExpandNode.bind(this),
+        handleFileGraphControlsResult: (clicked) => this.ackFileGraphExpand(clicked),
         handleFindReferencingFiles: this.handleFindReferencingFiles.bind(this),
         handleDrillDown: this.handleDrillDown.bind(this),
         updateGraph: this.updateGraph.bind(this),
@@ -680,8 +683,10 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       }
 
       this._view.webview.postMessage(result);
-      this._lastExpansion = { nodeId, nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })) };
-      sendProgress("completed", result.data.nodes.length);
+      // An expansion that draws nothing says so: the button vanishes, the overlay tells why (#958).
+      const message = result.data.nodes.length === 0 && result.data.edges.length === 0 ? NO_DEPENDENCIES_FOUND : undefined;
+      this._lastExpansion = { nodeId, nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })), ...(message ? { message } : {}) };
+      sendProgress("completed", result.data.nodes.length, undefined, message);
     } catch (e) {
       if (abortController.signal.aborted) {
         sendProgress("cancelled", undefined, undefined, "Cancelled");
@@ -1512,15 +1517,30 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     problems: string[];
     referencing?: { target: string; files: string[]; notes: string[] };
     unexpanded: string[];
-    expansion?: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[] };
+    expansion?: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[]; message?: string };
   } {
     return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing, unexpanded: this._lastFileGraphUnexpanded, expansion: this._lastExpansion };
   }
 
-  /** E2E driver (#958): asks the webview to click the expand button of a file graph node. */
-  public clickFileGraphExpand(nodeId: string): void {
+  /** E2E driver (#958): asks the webview to click the expand button of a file graph node; resolves with whether it had one. */
+  public clickFileGraphExpand(nodeId: string): Promise<boolean> {
+    if (!this._view) return Promise.resolve(false);
+    this.ackFileGraphExpand(false);
     const message: FileGraphControlsMessage = { command: "fileGraphControls", expand: normalizePath(nodeId) };
-    this._view?.webview.postMessage(message);
+    return new Promise<boolean>((resolve) => {
+      // No ack (webview not mounted): fail in seconds, not at the test timeout.
+      const timer = setTimeout(() => this.ackFileGraphExpand(false), 5_000);
+      this._expandClickAck = (clicked) => {
+        clearTimeout(timer);
+        this._expandClickAck = undefined;
+        resolve(clicked);
+      };
+      this._view?.webview.postMessage(message);
+    });
+  }
+
+  private ackFileGraphExpand(clicked: boolean): void {
+    this._expandClickAck?.(clicked);
   }
 
   /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */
@@ -1799,6 +1819,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       };
       this._view.webview.postMessage(initialMessage);
       this._lastFileGraphMetadata = initialGraphData.nodeMetadata;
+    // The webview merges a same-file indexing refresh into the drawn graph (applyUpdateGraph): its expansion stays.
+    const mergedRefresh = isRefresh && refreshReason === "indexing" && normalizePath(this._lastFileGraphRoot ?? "") === normalizePath(filePath);
     this._lastFileGraphRoot = filePath;
     this._lastEmptyState = undefined;
     this._lastFileGraphTypeOnlyEdges = initialGraphData.edges.filter((edge) => edge.typeOnly).map((edge) => `${edge.source}->${edge.target}`);
@@ -1806,6 +1828,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
     this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
     this._lastFileGraphUnexpanded = [...(initialGraphData.unexpandedNodes ?? [])];
+    if (!mergedRefresh) this._lastExpansion = undefined;
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {

@@ -2,6 +2,7 @@ import type { Dependency, SpiderConfig } from '../types';
 import { isProjectLink, normalizePath } from '../types';
 import { MAX_PROJECT_CRAWL_NODES } from '../../shared/constants';
 import { isInIgnoredDirectory } from '../utils/PathPredicates';
+import { isIndexedFile } from '../SourceFileFilters';
 import { SpiderDependencyAnalyzer } from './SpiderDependencyAnalyzer';
 import { getLogger } from '../../shared/logger';
 import type { GraphEdge } from '../../shared/graph-types';
@@ -43,9 +44,12 @@ class ProjectLinkGate {
   }
 }
 
-/** Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand them (#958). */
+/**
+ * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
+ * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
+ */
 function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
-  const left = [...new Set([...nodes].map(normalizePath))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node));
+  const left = [...new Set([...nodes].map(normalizePath))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
   return left.length > 0 ? { unexpandedNodes: left } : {};
 }
 

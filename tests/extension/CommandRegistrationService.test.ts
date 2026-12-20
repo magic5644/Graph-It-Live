@@ -75,7 +75,7 @@ function createProviderMock(): GraphProvider {
     setArchitectureControls: vi.fn(),
     getCallGraphE2EGraph: vi.fn().mockReturnValue({ rootSymbolId: 'a', nodes: [], edges: [] }),
     clickCallGraphNode: vi.fn().mockResolvedValue(true),
-    clickFileGraphExpand: vi.fn(),
+    clickFileGraphExpand: vi.fn().mockResolvedValue(true),
     fileChangeScheduler: { whenIdle: vi.fn().mockResolvedValue(undefined) },
   } as unknown as GraphProvider;
 }
@@ -205,8 +205,8 @@ describe('CommandRegistrationService', () => {
     expect(provider.clickCallGraphNode).toHaveBeenCalledWith('/w/a.tsx:Card:0');
     expect(await click({ path: '/etc/passwd' })).toBe(false);
     const expand = registeredHandlers.get('graph-it-live.e2eFileGraphExpand')!;
-    await expand('/w/App/Program.cs');
-    await expand({ path: '/etc/passwd' });
+    expect(await expand('/w/App/Program.cs')).toBe(true);
+    expect(await expand({ path: '/etc/passwd' })).toBe(false);
     expect(provider.clickFileGraphExpand).toHaveBeenCalledExactlyOnceWith('/w/App/Program.cs');
     await registeredHandlers.get('graph-it-live.e2eFileUpdatesIdle')!();
     expect(provider.fileChangeScheduler.whenIdle).toHaveBeenCalledTimes(1);

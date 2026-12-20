@@ -8,6 +8,18 @@ export interface ExpansionState {
   message?: string;
 }
 
+/** User-facing texts of the expansion overlay. */
+export const EXPANSION_TEXT = {
+  running: 'Expanding',
+  completed: 'Expansion complete',
+  cancelled: 'Expansion cancelled',
+  error: 'Expansion failed',
+  idle: 'Expansion',
+  discovering: 'Discovering dependencies…',
+  cancel: 'Cancel',
+  expandingAll: 'Expanding all nodes…',
+} as const;
+
 export const ExpansionOverlay: React.FC<{
   state: ExpansionState;
   onCancel?: (nodeId?: string) => void;
@@ -21,15 +33,15 @@ export const ExpansionOverlay: React.FC<{
     switch (state.status) {
       case 'started':
       case 'in-progress':
-        return 'Expansion en cours';
+        return EXPANSION_TEXT.running;
       case 'completed':
-        return 'Expansion terminée';
+        return EXPANSION_TEXT.completed;
       case 'cancelled':
-        return 'Expansion annulée';
+        return EXPANSION_TEXT.cancelled;
       case 'error':
-        return 'Erreur pendant l’expansion';
+        return EXPANSION_TEXT.error;
       default:
-        return 'Expansion';
+        return EXPANSION_TEXT.idle;
     }
   })();
 
@@ -75,7 +87,7 @@ export const ExpansionOverlay: React.FC<{
           )}
           {!showTotals && isRunning && (
             <span style={{ fontSize: 12, color: 'var(--vscode-descriptionForeground)' }}>
-              Découverte des dépendances…
+              {EXPANSION_TEXT.discovering}
             </span>
           )}
           {state.message && (
@@ -105,7 +117,7 @@ export const ExpansionOverlay: React.FC<{
           fontWeight: 600,
         }}
       >
-        Annuler
+        {EXPANSION_TEXT.cancel}
       </button>
     </div>
   );

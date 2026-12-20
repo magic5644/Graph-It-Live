@@ -135,6 +135,39 @@ describe("Spider project links", { timeout: 120_000 }, () => {
       expect(await crawler.crawlFrom("/ws/a.ts", new Set(["/ws/a.ts"]), 5)).not.toHaveProperty("unexpandedNodes");
     });
 
+    const mockCrawler = (deps: Record<string, Dependency[]>) =>
+      new SpiderGraphCrawler({ analyze: async (file: string) => deps[file] ?? [] } as unknown as SpiderDependencyAnalyzer, () => ({ rootDir: "/ws" }));
+    const dep = (target: string, type: Dependency["type"] = "import"): Dependency => ({ path: target, type, line: 1, module: target });
+
+    it.each([
+      ["a Windows path, mixed-case drive letter", { "C:\\ws\\a.ts": [dep("C:\\ws\\b.ts")], "C:\\ws\\b.ts": [dep("c:\\WS\\c.ts")] }, "C:\\ws\\a.ts", ["c:/WS/c.ts"]],
+      ["a cycle", { "/ws/a.ts": [dep("/ws/b.ts")], "/ws/b.ts": [dep("/ws/a.ts"), dep("/ws/c.ts")] }, "/ws/a.ts", ["/ws/c.ts"]],
+    ])("lists only the unanalysed nodes of %s, normalized (#958)", async (_name, deps, start, cutAtOne) => {
+      const crawler = mockCrawler(deps);
+      // Fully crawled: every drawn node was analysed, whatever its spelling.
+      expect(await crawler.crawl(start, { maxDepth: 5 })).not.toHaveProperty("unexpandedNodes");
+      expect(await crawler.crawlFrom(start, new Set([start]), 5)).not.toHaveProperty("unexpandedNodes");
+      expect((await crawler.crawl(start, { maxDepth: 1 })).unexpandedNodes).toEqual(cutAtOne);
+    });
+
+    it("leaves out a node reached by both a project link and a code edge, in either order (#958)", async () => {
+      const project = { "/ws/P.csproj": [dep("/ws/A.cs", "contains"), dep("/ws/B.cs", "contains")] };
+      for (const main of [[dep("/ws/P.csproj", "project"), dep("/ws/A.cs")], [dep("/ws/A.cs"), dep("/ws/P.csproj", "project")]]) {
+        const graph = await mockCrawler({ ...project, "/ws/Main.cs": main }).crawl("/ws/Main.cs", { projectLinks: true, maxDepth: 5 });
+        expect(graph.nodes).toEqual(expect.arrayContaining(["/ws/A.cs", "/ws/B.cs"]));
+        expect(graph.unexpandedNodes).toEqual(["/ws/B.cs"]);
+      }
+    });
+
+    it("lists a compiled code leaf, never a resource, data or image leaf that would expand to nothing (#958)", async () => {
+      const leaves = ["/ws/B.cs", "/ws/Strings.resx", "/ws/MainWindow.xaml", "/ws/appsettings.json", "/ws/logo.png"];
+      const crawler = mockCrawler({ "/ws/P.csproj": leaves.map((leaf) => dep(leaf, "contains")) });
+      const graph = await crawler.crawl("/ws/P.csproj", { projectLinks: true });
+      expect(graph.nodes).toEqual(expect.arrayContaining(leaves));
+      expect(graph.unexpandedNodes).toEqual(["/ws/B.cs"]);
+      expect((await crawler.crawlFrom("/ws/P.csproj", new Set(), 10, { projectLinks: true })).unexpandedNodes).toEqual(["/ws/B.cs"]);
+    });
+
     it("draws no cycle from contains links: a solution, its projects and their files stay acyclic", async () => {
       for (const start of ["Shop.sln", "src/App/App.csproj", "src/Directory.Build.props"]) {
         const graph = await spider.crawl(abs(start), { projectLinks: true, maxDepth: 10 });

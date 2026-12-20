@@ -353,6 +353,8 @@ function useAutoFitView(params: {
   }, [nodesInitialized, nodeCount, fitView, containerRef]);
 }
 
+/** Label of a self-loop edge (a recursive call). */
+export const RECURSIVE_EDGE_LABEL = "🔄 recursive";
 const CYCLE_BADGE_TITLE = "Distinct cycle participants in the analyzed graph, including collapsed or hidden nodes. This is not the number of cycles.";
 
 /** Cycle badge tooltip; says why a C# edge can be red although it sits on an intra-project cycle (#899). */
@@ -672,7 +674,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
               strokeWidth: 3,
             },
             animated: true,
-            label: "🔄 récursif",
+            label: RECURSIVE_EDGE_LABEL,
             labelStyle: {
               fill: "#FF6B6B",
               fontWeight: "bold",

@@ -223,6 +223,12 @@ export interface FileGraphControlsMessage {
   expand: string;
 }
 
+/** E2E driver ack (#958): whether the webview found and clicked the expand button it was asked for. */
+export interface FileGraphControlsResultMessage {
+  command: "fileGraphControlsResult";
+  clicked: boolean;
+}
+
 export type ExtensionToWebviewMessage =
   | ShowGraphMessage
   | ExpandedGraphMessage
@@ -255,6 +261,7 @@ export type WebviewToExtensionMessage =
   | SwitchModeMessage
   | WebviewLogMessage
   | CancelExpandNodeMessage
+  | FileGraphControlsResultMessage
   | EnableUnusedFilterMessage
   | DisableUnusedFilterMessage
   | SelectSymbolMessage

@@ -642,6 +642,7 @@ export function buildReactFlowGraph(params: {
       // A node the crawl never analysed (#958) offers to expand, and its click asks the extension for its dependencies.
       hasChildren: (children.get(path) || []).length > 0 || unexpanded.has(path),
       isExpanded: (expandedNodes.has(path) || path === normalizedCurrentPath) && !unexpanded.has(path),
+      isUnexpanded: unexpanded.has(path),
       hasReferencingFiles: hasParents,
       parentCount,
       isParentsVisible: showParents,
