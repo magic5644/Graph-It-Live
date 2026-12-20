@@ -54,6 +54,15 @@ function failureReason(error: Error): string {
   return 'see the Graph-It-Live output for details';
 }
 
+/** The error an expansion reports for its start file; a cancellation passes through unchanged. */
+function expansionFailure(filePath: string, error: unknown): Error {
+  const reason = error instanceof Error ? error : new Error(String(error));
+  if (reason.name === 'AbortError') return reason;
+  // The overlay names a reason only: the full error, path included, goes to the output channel.
+  log.error(`Expansion of ${filePath} failed:`, reason);
+  return new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
+}
+
 /**
  * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
  * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
@@ -282,13 +291,7 @@ export class SpiderGraphCrawler {
         }
       } catch (error) {
         // The node the user asked to expand failing is an error, not an empty expansion; deeper files are skipped.
-        if (depth === 0) {
-          const reason = error instanceof Error ? error : new Error(String(error));
-          if (reason.name === 'AbortError') throw reason;
-          // The overlay names a reason only: the full error, path included, goes to the output channel.
-          log.error(`Expansion of ${filePath} failed:`, reason);
-          throw new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
-        }
+        if (depth === 0) throw expansionFailure(filePath, error);
         // External package/unreadable: skip
       }
     };
