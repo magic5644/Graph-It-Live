@@ -22,6 +22,8 @@ export const MAX_INPUT_BYTES = 900 * KIB; // the analyzer refuses a source over 
 export const MIN_SCRIPT_WORK = 200_000;
 export const CPU_FLOOR_MS = 500;
 export const CPU_MAX_RATIO = 2.5;
+/** Runs per size: the CPU time of a size is the fastest of them (machine load only ever adds time). */
+export const CPU_SAMPLES = 3;
 export const DEFAULT_MAX_RATIO = 2.2;
 const MIN_WORK_RATIO = 1.5; // below this the analyzer refused the input or did nothing
 const MAX_COVERAGE_FILES = 64;
@@ -29,7 +31,8 @@ const MAX_COVERAGE_FILE = 128 * MIB;
 const MAX_COVERAGE_TOTAL = 256 * MIB;
 const MAX_STDERR = MIB;
 const RUN_TIMEOUT_MS = 120_000;
-const DEADLINE_MS = 600_000;
+// About 520 s for the 40 shapes at CPU_SAMPLES runs per size on a recent laptop: the budget only stops a runaway.
+const DEADLINE_MS = 1_800_000;
 
 export class ProbeError extends Error {
   exitCode = 2;
@@ -257,6 +260,11 @@ export function pairNets(netN, net2N) {
 const round2 = (value) => Math.round(value * 100) / 100;
 
 /** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
+/** One size's measure from its runs: V8 counts are deterministic (the first run's), the CPU time is the minimum. */
+export function fastest(runs) {
+  return { counts: runs[0].counts, cpuMs: Math.min(...runs.map((r) => r.cpuMs)) };
+}
+
 export function verdict(scripts, { maxRatio, cpu }) {
   const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: s.net2N / Math.max(s.netN, 1) }));
   const worst = considered.reduce((best, s) => (best === null || s.ratio > best.ratio ? s : best), null);
@@ -362,7 +370,7 @@ function selectShapes(templates, languages, shape, n) {
   return selected;
 }
 
-/** Runs every selected shape at sizes 1, N and 2N, sequentially, and returns the report. */
+/** Runs every selected shape at sizes N/2, N and 2N, CPU_SAMPLES times each, sequentially, and returns the report. */
 export async function runProbe(options) {
   const { cli, maxRatio, languages, shape, n, keep, templatesDir = DEFAULT_TEMPLATES, deadlineMs = DEADLINE_MS, signal, measure = measureRun, log = () => {} } = options;
   const start = Date.now();
@@ -395,9 +403,14 @@ export async function runProbe(options) {
       const size = n ?? s.n;
       // Successive differences: netN = W(N) - W(N/2), net2N = W(2N) - W(N), so any a + b*n gives exactly 2 whatever the
       // startup cost; a size-1 base sits off that line and made linear work read above 2.
-      const base = await run(template, s, Math.max(1, Math.floor(size / 2))); // NOSONAR: sequential on purpose, one child at a time
-      const atN = await run(template, s, size); // NOSONAR
-      const at2N = await run(template, s, 2 * size); // NOSONAR
+      const sample = async (at) => {
+        const runs = [];
+        for (let i = 0; i < CPU_SAMPLES; i++) runs.push(await run(template, s, at)); // NOSONAR: sequential on purpose, one child at a time
+        return fastest(runs);
+      };
+      const base = await sample(Math.max(1, Math.floor(size / 2))); // NOSONAR: sequential on purpose
+      const atN = await sample(size); // NOSONAR
+      const at2N = await sample(2 * size); // NOSONAR
       const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, atN.counts));
       const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - atN.cpuMs) };
       results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu }) });
