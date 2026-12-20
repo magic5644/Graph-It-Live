@@ -7,6 +7,7 @@ import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { readDirectives, readGlobalFacts, usingFacts } from "@/analyzer/callgraph/csharpAttributeFacts";
 import { readResolveState } from "@/analyzer/callgraph/csharpResolveState";
 import type { DecoratorApplicationRow, FileDecorators } from "@/analyzer/callgraph/decoratorTypes";
+import { countBigWalks } from "./bigWalkCounter";
 import { indexed, rowsOf, stateOf, type Harness } from "./csharpAttributeHarness";
 import { createTreeSitterHarness } from "./treeSitterHarness";
 
@@ -187,26 +188,16 @@ describe("B10: the dirty state keeps a pass proportional to what changed", () =>
     indexer.commitBatch();
     const db = indexer.getDb();
     let statements = 0;
-    let walks = 0;
     const restore: Array<() => void> = [];
     for (const m of ["exec", "run", "prepare"] as const) {
       const orig = db[m].bind(db) as (...a: unknown[]) => unknown;
       (db as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => { statements += 1; return orig(...a); };
       restore.push(() => { (db as unknown as Record<string, unknown>)[m] = orig; });
     }
-    for (const name of ["entries", "values", "keys", "forEach"] as const) {
-      const orig = Map.prototype[name] as (...a: unknown[]) => unknown;
-      const spy = vi.spyOn(Map.prototype, name).mockImplementation(function (this: Map<unknown, unknown>, ...a: unknown[]) { if (this.size >= 1_000) walks += 1; return orig.apply(this, a); } as never);
-      restore.push(() => spy.mockRestore());
-    }
-    for (const name of ["filter", "find", "some", "forEach", "values", "map", "reduce"] as const) {
-      const orig = Array.prototype[name] as (...a: unknown[]) => unknown;
-      const spy = vi.spyOn(Array.prototype, name).mockImplementation(function (this: unknown[], ...a: unknown[]) { if (this.length >= 1_000) walks += 1; return orig.apply(this, a); } as never);
-      restore.push(() => spy.mockRestore());
-    }
+    let walks = 0;
     let first: ReturnType<typeof indexer.resolveCsharpAttributeIdentities>;
     try {
-      first = indexer.resolveCsharpAttributeIdentities();
+      ({ result: first, walks } = countBigWalks(1_000, () => indexer.resolveCsharpAttributeIdentities()));
     } finally {
       restore.forEach((r) => r());
     }
@@ -290,6 +281,7 @@ describe("B11/B12/B14/B18: extraction stays bounded", () => {
     try {
       const small = await reads(250);
       const big = await reads(500);
+      expect(small).toBeGreaterThan(0);
       expect(big).toBeLessThanOrEqual(2 * small + 64);
       expect(big).toBeLessThan(500 * 10); // a climb to the root per owner reads ~900 parents each
     } finally {
@@ -318,6 +310,7 @@ describe("B11/B12/B14/B18: extraction stays bounded", () => {
       expect(big.result.decorators?.applications[0].identity.reason).toBe("more than 256 using directives; identity not resolved");
       expect(big.result.decorators?.csharp?.global?.notRead).toBe("more than 256 using directives");
       // The walk reads each directive node a constant number of times (about 2): 100x the usings is 100x the reads, never more, and no per-directive attribute work past the cap.
+      expect(small.reads).toBeGreaterThan(0);
       expect(big.reads).toBeLessThanOrEqual(100 * small.reads + 1_000);
       expect(big.reads).toBeLessThanOrEqual(3 * 30_000);
     } finally {
