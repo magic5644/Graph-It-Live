@@ -21,6 +21,8 @@ async function run(files: Record<string, string>) {
 
 describe("R4-1: class lookup is keyed by name then owner (B10)", () => {
   it("50k same-named classes are never walked by a lookup (work counter, not a wall-clock bound)", async () => {
+    // shortcut: a scan written as a for...of loop is not counted (spying on Symbol.iterator hangs vitest); upgrade to a
+    // counter inside the class index if a for...of scan ever lands in bulkClasses/lazyClasses.
     // 10 files x 500 namespaces: every row is its own memo key, every row asks for `Foo`.
     const files: Record<string, string> = { "foo.cs": "namespace Z0 { public class Foo {} }\n" };
     for (let f = 0; f < 10; f++) files[`f${f}.cs`] = Array.from({ length: 500 }, (_, j) => `namespace P.Q.R.N${j} { [Foo] class C {} }`).join("\n") + "\n";
