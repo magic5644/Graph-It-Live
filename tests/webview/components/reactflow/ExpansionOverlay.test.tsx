@@ -40,6 +40,12 @@ describe("ExpansionOverlay", () => {
     expect((getByText(EXPANSION_TEXT.cancel) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it.each([
+    ["started", true], ["in-progress", true], ["completed", false], ["cancelled", false], ["error", false],
+  ] as const)("shows the spinner only while running (%s) (#958)", (status, running) => {
+    expect(overlay({ status }).queryByTestId("expansion-spinner") !== null).toBe(running);
+  });
+
   it("counts processed nodes over the total", () => {
     expect(overlay({ status: "in-progress", processed: 3, total: 9 }).getByText("3 / 9")).toBeTruthy();
   });

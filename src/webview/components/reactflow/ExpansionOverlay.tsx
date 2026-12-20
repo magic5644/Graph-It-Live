@@ -66,16 +66,19 @@ export const ExpansionOverlay: React.FC<{
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
-        <div
-          style={{
-            width: 14,
-            height: 14,
-            borderRadius: '50%',
-            border: '2px solid var(--vscode-editor-foreground)',
-            borderTopColor: 'transparent',
-            animation: isRunning ? 'gil-spin 0.9s linear infinite' : 'none',
-          }}
-        />
+        {isRunning && (
+          <div
+            data-testid="expansion-spinner"
+            style={{
+              width: 14,
+              height: 14,
+              borderRadius: '50%',
+              border: '2px solid var(--vscode-editor-foreground)',
+              borderTopColor: 'transparent',
+              animation: 'gil-spin 0.9s linear infinite',
+            }}
+          />
+        )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <span style={{ fontWeight: 600 }}>{statusLabel}</span>
           <span style={{ fontSize: 12, color: 'var(--vscode-descriptionForeground)' }}>{fileLabel}</span>
