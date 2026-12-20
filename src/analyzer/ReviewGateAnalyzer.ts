@@ -1010,6 +1010,7 @@ export class ReviewGateAnalyzer {
       testCandidateCount: allTestCandidates.length, hasConfirmedZeroImpact, hasTestCoverage,
       moved: comparison.movedTo !== undefined,
       untouchedExhaustiveConsumers: exhaustiveConsumers?.filter((file) => !changedFiles.has(file)).length ?? 0,
+      exhaustiveConsumersReadMember: widened !== undefined,
     });
     const score = Math.min(100, Object.values(scoreFactors).reduce((total, value) => total + value, 0));
     return {
@@ -1262,11 +1263,15 @@ export class ReviewGateAnalyzer {
     moved: boolean;
     /** Consumers this diff does not touch that may handle every member of a union or enum that gained members. */
     untouchedExhaustiveConsumers: number;
+    /** The consumers above read a widened member (a compatible change), not every value of a union or enum. */
+    exhaustiveConsumersReadMember?: boolean;
   }): ReviewScoreFactors {
     // Residual weight: the change is real and worth a look, but nothing downstream
     // has to be edited for it, so it must not drown the findings that do need work.
     // Kept non-zero on purpose — at zero the symbol would vanish from the report.
     const RESIDUAL_WEIGHT = 5;
+    // A reader of a widened member may stop compiling, unverified (human decision, #958): 1, not the 5 of a likely break.
+    const MEMBER_READER_WEIGHT = 1;
     // When call sites must change, a consumer this diff does not touch is broken
     // whether or not a test reaches it — the test only makes the breakage fail
     // later, in CI. So only a diff that updates every consumer is residual work.
@@ -1281,7 +1286,7 @@ export class ReviewGateAnalyzer {
       // likely broken, so only those weigh as consumers (#546).
       const recheck = input.moved || untouchedConsumers > 0 || input.untouchedExhaustiveConsumers > 0;
       return {
-        breakingChanges: Number(recheck) * RESIDUAL_WEIGHT, unverifiedConsumers: input.untouchedExhaustiveConsumers * 5,
+        breakingChanges: Number(recheck) * RESIDUAL_WEIGHT, unverifiedConsumers: input.untouchedExhaustiveConsumers * (input.exhaustiveConsumersReadMember ? MEMBER_READER_WEIGHT : 5),
         cycles: 0, unusedExport: 0, missingTestCandidate: 0, partialImpact: 0,
       };
     }

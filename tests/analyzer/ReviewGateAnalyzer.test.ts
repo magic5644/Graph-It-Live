@@ -2540,8 +2540,30 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     const [dep] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
     expect(dep.breakingChanges).toEqual([expect.objectContaining({ type: "member-added", symbolName: "Dep.kind", severity: "warning" })]);
     expect(dep.exhaustiveConsumers).toEqual(exhaustive ? ["src/use.ts"] : []);
-    // No consumer must act on a compatible change: only an untouched exhaustive one weighs.
-    expect(dep.scoreFactors).toMatchObject({ breakingChanges: 5, unverifiedConsumers: exhaustive ? 5 : 0 });
+    // No consumer must act on a compatible change: only an untouched reader of the member weighs, 1 (human decision, #958).
+    expect(dep.scoreFactors).toMatchObject({ breakingChanges: 5, unverifiedConsumers: exhaustive ? 1 : 0 });
+  });
+
+  it("weighs each untouched reader of a widened member 1: 12 readers stay below high (#958)", async () => {
+    const names = Array.from({ length: 12 }, (_value, index) => `src/use${index}.ts`);
+    const before = { "src/dep.ts": 'export interface Dep { kind: "a" | "b"; }\n' };
+    const readers = Object.fromEntries(names.map((name) => [name, 'import type { Dep } from "./dep";\nexport const f = (d: Dep) => d.kind === "a";\n']));
+    const workspace = await workspaceWith({ ...before, ...readers }, { "src/dep.ts": 'export interface Dep { kind: "a" | "b" | "c"; }\n' });
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": names.map((name) => `${name}:f`) });
+    const [dep] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    expect(dep.exhaustiveConsumers).toHaveLength(12);
+    expect(dep.scoreFactors).toMatchObject({ breakingChanges: 5, unverifiedConsumers: 12 });
+    expect(dep.score).toBe(17);
+    expect(dep.risk).not.toBe("high");
+  });
+
+  it("keeps 5 per untouched consumer that handles every value of a widened union (#546)", async () => {
+    const names = Array.from({ length: 3 }, (_value, index) => `src/use${index}.ts`);
+    const readers = Object.fromEntries(names.map((name) => [name, 'import type { Lang } from "./lang";\nexport const n: Record<Lang, number> = { a: 1, b: 2 };\n']));
+    const workspace = await workspaceWith({ "src/lang.ts": 'export type Lang = "a" | "b";\n', ...readers }, { "src/lang.ts": 'export type Lang = "a" | "b" | "c";\n' });
+    const index = importIndex(workspace, {}, { "src/lang.ts:Lang": names.map((name) => `${name}:n`) });
+    const [lang] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    expect(lang.scoreFactors).toMatchObject({ unverifiedConsumers: 15 });
   });
 
   const widenType = async (consumer: string) => {
