@@ -398,7 +398,7 @@ export class ReviewGateAnalyzer {
     // Both checks read the same trees: their reading limitations are reported once.
     limitations.push(...architecture.limitations.filter((limitation) => !fileCycles.limitations.includes(limitation)));
 
-    symbols.sort((a, b) => b.score - a.score || byCodeUnit(a.filePath, b.filePath) || a.name.localeCompare(b.name));
+    symbols.sort((a, b) => b.score - a.score || byCodeUnit(a.filePath, b.filePath) || byCodeUnit(a.name, b.name));
     const symbolScore = symbols.reduce((highest, symbol) => Math.max(highest, symbol.score), 0);
     const score = architecture.review?.newErrors ? Math.max(symbolScore, ARCHITECTURE_ERROR_SCORE) : symbolScore;
     const result: ReviewGateResult = {
@@ -619,7 +619,7 @@ export class ReviewGateAnalyzer {
    */
   private async findRemovedConsumers(removed: RemovedType[], declared: ReadonlyMap<string, string[]>, moves: MoveIndex, headRef: string, limitations: string[]): Promise<void> {
     this.noteDeclaredElsewhere(removed, declared, moves);
-    const { found, contents } = await this.searchRemovedTypes([...new Set(removed.map((entry) => entry.search.name))].sort((left, right) => left.localeCompare(right)), { headRef, moves }, limitations);
+    const { found, contents } = await this.searchRemovedTypes([...new Set(removed.map((entry) => entry.search.name))].sort(byCodeUnit), { headRef, moves }, limitations);
     const globalImports = removed.some((entry) => entry.namespace) ? await this.grepGlobalImports(headRef) : [];
     const failed = new Map<string, string[]>();
     const clean = new Map<string, string[]>();
@@ -2039,7 +2039,7 @@ const NOTE_LABELS = {
 
 /** `'A', 'B', 'C' and N more`: at most three type names, visible and capped. */
 function quotedNames(names: readonly string[]): string {
-  const sorted = [...names].sort((left, right) => left.localeCompare(right));
+  const sorted = [...names].sort(byCodeUnit);
   const head = sorted.slice(0, 3).map((name) => `'${shown(name)}'`).join(", ");
   return sorted.length > 3 ? `${head} and ${sorted.length - 3} more` : head;
 }
@@ -2288,7 +2288,7 @@ function isRenamedPatternKey(tail: string): boolean {
   return PATTERN_CLOSERS.some((closes) => closes.test(closer));
 }
 
-/** Code-unit order for every path sort of the review: unlike `localeCompare`, the same on every machine and locale (`B` before `a`; S2871 wants an explicit comparator). */
+/** Code-unit order for every path and name sort of the review: unlike `localeCompare`, the same on every machine and locale (`B` before `a`; S2871 wants an explicit comparator). */
 function byCodeUnit(left: string, right: string): number {
   if (left === right) return 0;
   return left < right ? -1 : 1;
