@@ -23,7 +23,7 @@ import { SpiderSymbolService, type SymbolRequest } from './spider/SpiderSymbolSe
 export type { SymbolRequest } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
-import { isProjectLink, SpiderError, SpiderErrorCode, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig } from './types';
+import { isProjectLink, SpiderError, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig } from './types';
 import { MAX_PROJECT_LINKS_SHOWN, RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { getLogger } from '@/shared/logger';
@@ -1050,9 +1050,10 @@ export class Spider {
       projectLinks?: boolean;
     }
   ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
-    // The dependency cache outlives a rename until the watcher event: a file gone from disk is an error, not a cached success (#958).
-    await fs.access(startNode).catch((error: unknown) => {
-      throw expansionFailure(startNode, new SpiderError(String(error), SpiderErrorCode.FILE_NOT_FOUND, { filePath: startNode }));
+    // The dependency cache outlives a rename or a chmod until the watcher event: a file gone or unreadable is an error,
+    // not a cached success (#958). fromError maps ENOENT and EACCES/EPERM to their reason.
+    await fs.access(startNode, fs.constants.R_OK).catch((error: unknown) => {
+      throw expansionFailure(startNode, SpiderError.fromError(error, startNode));
     });
     return this.graphCrawler.crawlFrom(startNode, existingNodes, extraDepth, options);
   }

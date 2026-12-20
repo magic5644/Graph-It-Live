@@ -216,6 +216,25 @@ describe('Spider - crawlFrom', () => {
       fsSync.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // chmod does not deny reads on Windows, nor to root.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('fails with permission denied when the start file became unreadable, even if cached (#958)', async () => {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'gil-denied-'));
+    const a = path.join(dir, 'a.ts');
+    try {
+      fsSync.writeFileSync(path.join(dir, 'b.ts'), 'export const b = 1;\n');
+      fsSync.writeFileSync(a, "import { b } from './b';\nexport const a = b;\n");
+      const local = new SpiderBuilder().withRootDir(dir).build();
+      expect((await local.crawlFrom(a, new Set(), 3)).nodes).toContain(np(path.join(dir, 'b.ts')));
+      fsSync.chmodSync(a, 0o000);
+      const error: Error = await local.crawlFrom(a, new Set(), 3).catch((caught: Error) => caught);
+      expect(error.message).toBe('Could not analyse a.ts: permission denied');
+      expect(error.message).not.toContain(dir);
+    } finally {
+      fsSync.chmodSync(a, 0o644);
+      fsSync.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Spider - File Invalidation', () => {
