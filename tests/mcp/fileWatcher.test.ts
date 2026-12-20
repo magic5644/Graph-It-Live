@@ -255,7 +255,7 @@ describe('MCP file watcher', () => {
   }, testTimeout);
 
   // #958: project links come from .sln/.props/...; a long-lived server must see their edits.
-  it.each(['solution.sln', 'Directory.Build.props'])('re-resolves the dependents on create, change and delete of %s', async (name) => {
+  it.each(['solution.sln', 'Directory.Build.props', 'X.SLN', 'Directory.Build.PROPS'])('re-resolves the dependents on create, change and delete of %s', async (name) => {
     const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeDependentsOf').mockResolvedValue(undefined as never);
     const file = normalizePath(path.join(root, name));
     await fs.writeFile(file, '<Project />');
@@ -274,6 +274,47 @@ describe('MCP file watcher', () => {
     await fs.writeFile(sentinel, 'export const s = 1;');
     await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(sentinel, 'create'), { timeout: eventTimeout });
     expect(reanalyze.mock.calls.some(([file]) => String(file).endsWith('.nuget.g.props'))).toBe(false);
+  }, testTimeout);
+
+  it('keeps edits of a watch root that sits under a bin folder, and still skips its obj files', async () => {
+    await stopFileWatcher();
+    // The configured root is a link under `bin`, the watched one is its real target: restored paths climb through `bin`.
+    const realRoot = path.join(root, 'real');
+    const binRoot = path.join(root, 'bin', 'link');
+    await fs.mkdir(path.join(realRoot, 'obj'), { recursive: true });
+    await fs.mkdir(path.dirname(binRoot));
+    await fs.symlink(realRoot, binRoot, 'junction');
+    workerState.config = { ...workerState.config!, rootDir: binRoot };
+    const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeDependentsOf').mockResolvedValue(undefined as never);
+    setupFileWatcher(postMessage);
+    await once(workerState.fileWatcher!, 'ready');
+    await fs.writeFile(path.join(binRoot, 'obj/x.nuget.g.props'), '<Project />');
+    const props = normalizePath(path.join(binRoot, 'Directory.Build.props'));
+    await fs.writeFile(props, '<Project />');
+    await vi.waitFor(() => expect(reanalyze).toHaveBeenCalledWith(props, 'create'), { timeout: eventTimeout });
+    expect(reanalyze.mock.calls.some(([file]) => String(file).endsWith('.nuget.g.props'))).toBe(false);
+  }, testTimeout);
+
+  it('invalidates the call graph for .ts and .csproj edits but not for a .props edit', async () => {
+    await ensureCallGraphReady();
+    const stale = vi.spyOn(workerState, 'markCallGraphStale');
+    const invalidate = vi.spyOn(workerState.callGraphIndexer!, 'invalidateFile');
+    const props = normalizePath(path.join(root, 'Directory.Build.props'));
+    const csproj = normalizePath(path.join(root, 'App.csproj'));
+    const ts = normalizePath(path.join(root, 'src/old.ts'));
+    await fs.writeFile(props, '<Project />');
+    await fs.writeFile(csproj, '<Project />');
+    await fs.writeFile(ts, 'export function helper() { return 2; }');
+    await vi.waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ filePath: props }));
+      expect(stale).toHaveBeenCalledWith([ts]);
+      expect(stale).toHaveBeenCalledWith([csproj]);
+    }, { timeout: eventTimeout });
+    await fs.rm(props);
+    await fs.rm(ts);
+    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledWith(ts), { timeout: eventTimeout });
+    expect(stale).not.toHaveBeenCalledWith([props]);
+    expect(invalidate).not.toHaveBeenCalledWith(props);
   }, testTimeout);
 
   it('ignores unsupported files, excluded and gitignored directories but watches new nested source files', async () => {

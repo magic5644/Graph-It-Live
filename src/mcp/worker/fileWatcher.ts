@@ -46,6 +46,8 @@ const FILE_CHANGE_DEBOUNCE_MS = 300;
 /** Extensions to watch for changes */
 const WATCHED_EXTENSIONS = INDEXED_FILE_EXTENSIONS;
 
+const CSPROJ_FILE = /\.csproj$/i;
+
 /** A Vue `<template src>` candidate: kept only when the index knows a `.vue` reading it. */
 const HTML_FILE = /\.html?$/i;
 
@@ -54,7 +56,7 @@ const HTML_FILE = /\.html?$/i;
  * `extends` targets named otherwise (#431). Which JSON file counts is decided per event, as the set follows `extends`.
  */
 const isWatchedFile = (filePath: string): boolean =>
-  WATCHED_EXTENSIONS.some(ext => filePath.endsWith(ext)) || filePath.endsWith(".json") || HTML_FILE.test(filePath);
+  WATCHED_EXTENSIONS.some(ext => filePath.endsWith(ext)) || isProjectFamilyFile(filePath) || filePath.endsWith(".json") || HTML_FILE.test(filePath);
 
 /**
  * Setup chokidar file watcher for automatic cache invalidation
@@ -233,9 +235,10 @@ function handleFileChange(
   filePath: string,
   watchRoot: string,
 ): void {
-  filePath = restoreConfiguredPath(filePath, watchRoot);
   // Generated project files (obj/x.nuget.g.props) are no project links; chokidar may call `ignored` without stats, so check here too.
+  // On the raw chokidar path: after restoreConfiguredPath an 8.3 root would give `..` segments, and a root under `bin` is not build output.
   if (isProjectFamilyFile(filePath) && inDotnetSkippedDirectory(path.relative(watchRoot, filePath))) return;
+  filePath = restoreConfiguredPath(filePath, watchRoot);
   filePath = normalizePath(filePath);
   // Clear any pending invalidation for this file
   const existingTimeout = workerState.pendingInvalidations.get(filePath);
@@ -316,9 +319,12 @@ function performFileInvalidation(
 
   // The call graph has its own database; Spider invalidation does not refresh it.
   // Re-extract the file on the next graph query, even if its mtime did not move.
-  workerState.markCallGraphStale([filePath]);
-  if (event === "unlink") {
-    workerState.callGraphIndexer?.invalidateFile(filePath);
+  // Solution, props, targets and shared-project files hold no code: only .csproj (read as C#) reaches it.
+  if (!isProjectFamilyFile(filePath) || CSPROJ_FILE.test(filePath)) {
+    workerState.markCallGraphStale([filePath]);
+    if (event === "unlink") {
+      workerState.callGraphIndexer?.invalidateFile(filePath);
+    }
   }
 
   switch (event) {
