@@ -34,7 +34,6 @@ export default defineConfig({
         /*'**.test.ts',*/ "**/*.d.ts",
         "src/shared/types.ts",
         "src/analyzer/IndexerWorker.ts",
-        "src/analyzer/IndexerWorkerHost.ts",
       ],
       thresholds: {
         lines: 80,

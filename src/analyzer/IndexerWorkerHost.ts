@@ -197,6 +197,8 @@ export class IndexerWorkerHost {
         // Create the worker with the config as workerData
         this.worker = new Worker(this.workerPath, {
           workerData: config,
+          // Not the parent's flags: under a debugger its --inspect-brk holds the worker before its first line.
+          execArgv: [],
         });
 
         let result: IndexingResult = {
