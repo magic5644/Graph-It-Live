@@ -91,8 +91,9 @@ suite('Project files in the file graph (#958)', function () {
     // Compiled files are leaves of the crawl; a followed project (Lib.csproj) is analysed, so it is not listed.
     assert.deepStrictEqual((graph.unexpanded ?? []).map(relative).sort(), ['src/App/Program.cs', 'src/Lib/Util.cs']);
     const program = graph.unexpanded!.find((node) => relative(node) === 'src/App/Program.cs')!;
-    // A real click on the node's expand button; the webview acks whether it had one, so a missing button fails at once.
-    assert.strictEqual(await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', program), true, 'Program.cs has an expand button');
+    // A real click on the node's expand button; the webview acks whether it had one. The extension state is ready before the
+    // webview renders it (a slow Linux runner acked false once), so wait for the button; a missing one still fails here.
+    await waitUntil(async () => (await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', program)) === true, 'the expand button of Program.cs', 15_000);
     await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/App/Program.cs', 'the expansion of Program.cs', 60_000);
     const { expansion } = await state();
     assert.deepStrictEqual(expansion!.edges.map((edge) => `${relative(edge.source)} -> ${relative(edge.target)}`), ['src/App/Program.cs -> src/Lib/Util.cs']);
