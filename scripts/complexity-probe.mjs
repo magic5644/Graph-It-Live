@@ -259,12 +259,12 @@ export function pairNets(netN, net2N) {
 
 const round2 = (value) => Math.round(value * 100) / 100;
 
-/** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
 /** One size's measure from its runs: V8 counts are deterministic (the first run's), the CPU time is the minimum. */
 export function fastest(runs) {
   return { counts: runs[0].counts, cpuMs: Math.min(...runs.map((r) => r.cpuMs)) };
 }
 
+/** Verdict of one shape: V8 work ratio per considered script, then the CPU criterion; a refused or flat run is `no-work`. */
 export function verdict(scripts, { maxRatio, cpu }) {
   const considered = scripts.filter((s) => Math.max(s.netN, s.net2N) >= MIN_SCRIPT_WORK).map((s) => ({ ...s, ratio: s.net2N / Math.max(s.netN, 1) }));
   const worst = considered.reduce((best, s) => (best === null || s.ratio > best.ratio ? s : best), null);

@@ -108,6 +108,13 @@ describe('SpiderError', () => {
             expect(result.code).toBe(SpiderErrorCode.TIMEOUT);
         });
 
+        it.each(['ENOTDIR', 'ELOOP', 'ENAMETOOLONG'])('classifies a %s system error by its code, never by words of its path (#958)', (errno) => {
+            const nodeError = new Error(`${errno}: open '/ws/parse/timeout/too large/a.ts'`) as NodeJS.ErrnoException;
+            nodeError.code = errno;
+
+            expect(SpiderError.fromError(nodeError).code).toBe(SpiderErrorCode.UNKNOWN);
+        });
+
         it('should default to UNKNOWN for unclassified errors', () => {
             const error = new Error('Something went wrong');
 

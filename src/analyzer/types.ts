@@ -86,11 +86,18 @@ export class SpiderError extends Error {
         code = SpiderErrorCode.FILE_NOT_FOUND;
       } else if (errCode === "EACCES" || errCode === "EPERM") {
         code = SpiderErrorCode.PERMISSION_DENIED;
-      } else if (message.includes("too large") || errCode === "EFBIG") {
+      } else if (errCode === "EFBIG") {
+        code = SpiderErrorCode.FILE_TOO_LARGE;
+      } else if (errCode === "ETIMEDOUT") {
+        code = SpiderErrorCode.TIMEOUT;
+      } else if (errCode !== undefined) {
+        // A system error names its path in the message: a folder called `parse` must not make it a parse error.
+        code = SpiderErrorCode.UNKNOWN;
+      } else if (message.includes("too large")) {
         code = SpiderErrorCode.FILE_TOO_LARGE;
       } else if (message.includes("parse") || message.includes("syntax")) {
         code = SpiderErrorCode.PARSE_ERROR;
-      } else if (message.includes("timeout") || errCode === "ETIMEDOUT") {
+      } else if (message.includes("timeout")) {
         code = SpiderErrorCode.TIMEOUT;
       }
     }
