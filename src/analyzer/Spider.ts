@@ -10,7 +10,7 @@ import { LanguageService } from './LanguageService';
 import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
 import { SourceFileCollector } from './SourceFileCollector';
-import { createExclusionMatcher, isSupportedSourceFile } from './SourceFileFilters';
+import { createExclusionMatcher, isIndexedFile, isSupportedSourceFile } from './SourceFileFilters';
 import { extendsConfigFiles, resolverConfigFiles } from './cache/configFingerprint';
 import { SpiderCacheCoordinator } from './spider/SpiderCacheCoordinator';
 import { SpiderDependencyAnalyzer } from './spider/SpiderDependencyAnalyzer';
@@ -1051,10 +1051,13 @@ export class Spider {
     }
   ): Promise<{ nodes: string[]; edges: { source: string; target: string }[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     // The dependency cache outlives a rename or a chmod until the watcher event: a file gone or unreadable is an error,
-    // not a cached success (#958). fromError maps ENOENT and EACCES/EPERM to their reason.
-    await fs.access(startNode, fs.constants.R_OK).catch((error: unknown) => {
-      throw expansionFailure(startNode, SpiderError.fromError(error, startNode));
-    });
+    // not a cached success (#958). fromError maps ENOENT and EACCES/EPERM to their reason. Only a file the index can
+    // analyse is probed: any other path keeps failing with the generic reason, without telling whether it exists.
+    if (isIndexedFile(startNode)) {
+      await fs.access(startNode, fs.constants.R_OK).catch((error: unknown) => {
+        throw expansionFailure(startNode, SpiderError.fromError(error, startNode));
+      });
+    }
     return this.graphCrawler.crawlFrom(startNode, existingNodes, extraDepth, options);
   }
 

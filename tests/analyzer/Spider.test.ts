@@ -217,6 +217,17 @@ describe('Spider - crawlFrom', () => {
     }
   });
 
+  it('a missing file the index cannot analyse keeps the generic reason, never saying whether it exists (#958)', async () => {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'gil-unsupported-'));
+    try {
+      const local = new SpiderBuilder().withRootDir(dir).build();
+      const error: Error = await local.crawlFrom(path.join(dir, 'missing.cfg'), new Set(), 3).catch((caught: Error) => caught);
+      expect(error.message).toBe('Could not analyse missing.cfg: see the Graph-It-Live output for details');
+    } finally {
+      fsSync.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // chmod does not deny reads on Windows, nor to root.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('fails with permission denied when the start file became unreadable, even if cached (#958)', async () => {
     const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'gil-denied-'));
