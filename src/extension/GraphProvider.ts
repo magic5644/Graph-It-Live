@@ -1819,16 +1819,16 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       };
       this._view.webview.postMessage(initialMessage);
       this._lastFileGraphMetadata = initialGraphData.nodeMetadata;
-    // The webview merges a same-file indexing refresh into the drawn graph (applyUpdateGraph): its expansion stays.
-    const mergedRefresh = isRefresh && refreshReason === "indexing" && normalizePath(this._lastFileGraphRoot ?? "") === normalizePath(filePath);
-    this._lastFileGraphRoot = filePath;
-    this._lastEmptyState = undefined;
-    this._lastFileGraphTypeOnlyEdges = initialGraphData.edges.filter((edge) => edge.typeOnly).map((edge) => `${edge.source}->${edge.target}`);
-    this._lastFileGraphCycles = this.scopeCycleEdges(initialGraphData);
-    this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
-    this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
-    this._lastFileGraphUnexpanded = [...(initialGraphData.unexpandedNodes ?? [])];
-    if (!mergedRefresh) this._lastExpansion = undefined;
+      // The webview merges a same-file indexing refresh into the drawn graph (applyUpdateGraph): its expansion stays.
+      const mergedRefresh = isRefresh && refreshReason === "indexing" && normalizePath(this._lastFileGraphRoot ?? "") === normalizePath(filePath);
+      this._lastFileGraphRoot = filePath;
+      this._lastEmptyState = undefined;
+      this._lastFileGraphTypeOnlyEdges = initialGraphData.edges.filter((edge) => edge.typeOnly).map((edge) => `${edge.source}->${edge.target}`);
+      this._lastFileGraphCycles = this.scopeCycleEdges(initialGraphData);
+      this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
+      this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
+      this._lastFileGraphUnexpanded = [...(initialGraphData.unexpandedNodes ?? [])];
+      if (!mergedRefresh) this._lastExpansion = undefined;
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {
