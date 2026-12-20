@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
+import * as fsSync from 'node:fs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
@@ -197,6 +198,23 @@ describe('Spider - crawlFrom', () => {
     // but shouldn't recurse into children (depth 1)
     // main.ts has 2 immediate dependencies (utils, Button)
     expect(result.edges.length).toBe(2);
+  });
+
+  it('fails with the file name when the start file is gone, even if its dependencies are cached (#958)', async () => {
+    const dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'gil-gone-'));
+    try {
+      fsSync.writeFileSync(path.join(dir, 'b.ts'), 'export const b = 1;\n');
+      const a = path.join(dir, 'a.ts');
+      fsSync.writeFileSync(a, "import { b } from './b';\nexport const a = b;\n");
+      const local = new SpiderBuilder().withRootDir(dir).build();
+      expect((await local.crawlFrom(a, new Set(), 3)).nodes).toContain(np(path.join(dir, 'b.ts')));
+      fsSync.renameSync(a, path.join(dir, 'a2.ts'));
+      const error: Error = await local.crawlFrom(a, new Set(), 3).catch((caught: Error) => caught);
+      expect(error.message).toBe('Could not analyse a.ts: file not found');
+      expect(error.message).not.toContain(dir);
+    } finally {
+      fsSync.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
