@@ -2668,6 +2668,17 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect(symbol.consumers.unverified).toEqual(["src/C.ts", "src/a.ts", "src/b.ts"]);
   });
 
+  it("orders symbols tied on score and file by name in code-unit order: an upper-case name before a lower-case one", async () => {
+    const workspace = await workspaceWith(
+      { "src/dep.ts": 'export interface alpha { kind: "a"; }\nexport interface Beta { kind: "a"; }\n' },
+      { "src/dep.ts": 'export interface alpha { kind: "a" | "b"; }\nexport interface Beta { kind: "a" | "b"; }\n' },
+    );
+    const { symbols } = await new ReviewGateAnalyzer(workspace, importIndex(workspace, {})).analyze({ baseRef: "main" });
+    expect(symbols[0].score).toBe(symbols[1].score);
+    // localeCompare puts alpha first.
+    expect(symbols.map((symbol) => symbol.name)).toEqual(["Beta", "alpha"]);
+  });
+
   it("counts a file naming the type as a reader of a widened quoted-key member it cannot tokenize", async () => {
     const workspace = await workspaceWith(
       {
@@ -2707,7 +2718,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
     expect((await widenType(keywords)).exhaustiveConsumers).toEqual([]);
     const read = await widenType(`${keywords}\nexport const t = d.type;`);
     expect(read.exhaustiveConsumers).toEqual(["src/use.ts"]);
-    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it, or imports it under an alias (import { T as U }), is not checked.");
+    expect(read.evidence.map((item) => item.detail)).toContain("1 file(s) read 'type' (switch, if-chain, narrower type, Record): unverified, may stop compiling: src/use.ts. Only files naming the type are counted: a file that receives it by inference without naming it, or only under a name a barrel re-exports (export { T as U }), is not checked.");
   });
 
   // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).
