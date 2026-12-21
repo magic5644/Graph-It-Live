@@ -28,7 +28,8 @@ export function createProjectProblemsNotifier(deps: ProjectProblemsNotifierDeps)
   return {
     notify(message: string, report: ProjectProblemsReport): void {
       const count = report.problems.length;
-      const lines = [`[Graph-It-Live] ${count === 1 ? '1 problem' : `${count} problems`} in the project links of ${report.file}:`];
+      const counted = count === 1 ? '1 problem' : `${count} problems`;
+      const lines = [`[Graph-It-Live] ${counted} in the project links of ${report.file}:`];
       for (const problem of report.problems.slice(0, MAX_CHANNEL_PROBLEMS)) lines.push(`  - ${line(problem)}`);
       if (count > MAX_CHANNEL_PROBLEMS) lines.push(`  - +${count - MAX_CHANNEL_PROBLEMS} more`);
       const [command, ...rest] = report.cli.split('\n');

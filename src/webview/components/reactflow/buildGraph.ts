@@ -47,8 +47,10 @@ export interface BuildGraphCallbacks {
   onHighlight?: (symbolId: string) => void; // Étape 4: Highlight callback for symbol double-click
 }
 
+type GraphNodeData = FileNodeData | SymbolNodeData | GroupNodeData;
+
 export interface BuildGraphResult {
-  nodes: Node<FileNodeData | SymbolNodeData | GroupNodeData>[];
+  nodes: Node<GraphNodeData>[];
   edges: Edge[];
   /** Folder grouping of big project files: banner counts (#960). */
   grouping: GroupingSummary;
@@ -694,7 +696,7 @@ export function buildReactFlowGraph(params: {
     } as FileNodeData;
   };
 
-  const nodes: Node<FileNodeData | SymbolNodeData | GroupNodeData>[] = Array.from(
+  const nodes: Node<GraphNodeData>[] = Array.from(
     visibleNodes,
   ).map((path) => {
     const group = groupNodes.get(path);
@@ -753,7 +755,7 @@ export function buildReactFlowGraph(params: {
   );
 
   return {
-    nodes: layouted.nodes as Node<FileNodeData | SymbolNodeData | GroupNodeData>[],
+    nodes: layouted.nodes as Node<GraphNodeData>[],
     edges: layouted.edges,
     grouping: grouped?.summary ?? NO_GROUPING,
     cycles,
