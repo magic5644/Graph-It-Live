@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { NodeInteractionService } from '../../src/extension/services/NodeInteractionService';
 import type { Spider } from '../../src/analyzer/Spider';
 
@@ -30,11 +33,11 @@ describe('NodeInteractionService', () => {
     (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [] });
 
     const service = new NodeInteractionService(spider, logger);
-    const result = await service.expandNode('fileA.ts', ['fileA.ts']);
+    const result = await service.expandNode('/workspace/fileA.ts', ['/workspace/fileA.ts']);
 
     expect(result.command).toBe('expandedGraph');
     expect(spider.crawlFrom).toHaveBeenCalledWith(
-      'fileA.ts',
+      '/workspace/fileA.ts',
       expect.any(Set),
       10,
       expect.objectContaining({
@@ -70,11 +73,57 @@ describe('NodeInteractionService', () => {
       await refuses('/workspace/src/a.ts', [], /not in the current graph/);
     });
 
-    it('accepts a known node whose id differs only by separators and drive-letter case (Windows)', async () => {
-      (spider as unknown as { workspaceRoot: string }).workspaceRoot = 'C:\\ws';
+    it('a relative id, which the crawl would read against the process directory', async () => {
+      await refuses('src/a.ts', ['src/a.ts'], /^Cannot expand a file outside the workspace/);
+      await refuses('../outside/peek.ts', ['../outside/peek.ts'], /^Cannot expand a file outside the workspace/);
+    });
+
+    // Windows needs a privilege to create a symlink.
+    it.skipIf(process.platform === 'win32')('a symlink that leads out of the workspace', async () => {
+      const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'gitl-expand-'));
+      try {
+        fs.mkdirSync(path.join(ws, 'ws', 'src'), { recursive: true });
+        fs.writeFileSync(path.join(ws, 'secret.ts'), 'export const s = 1;');
+        fs.symlinkSync(path.join(ws, 'secret.ts'), path.join(ws, 'ws', 'src', 'link.ts'));
+        (spider as unknown as { workspaceRoot: string }).workspaceRoot = path.join(ws, 'ws');
+        const link = path.join(ws, 'ws', 'src', 'link.ts');
+        await refuses(link, [link], /^Cannot expand a file outside the workspace/);
+      } finally {
+        fs.rmSync(ws, { recursive: true, force: true });
+      }
+    });
+
+    it('an id over 4,096 characters or with a NUL byte, before any path check', async () => {
+      const long = `/workspace/${'a/'.repeat(2050)}x.ts`;
+      await refuses(long, [long], /^Cannot expand this node: its id is not a file path of at most 4096 characters\.$/);
+      await refuses('/workspace/a\0.ts', ['/workspace/a\0.ts'], /at most 4096 characters/);
+    });
+
+    it.runIf(process.platform === 'darwin' || process.platform === 'win32')('an ignored directory written in another case', async () => {
+      await refuses('/workspace/NODE_MODULES/lib/index.js', ['/workspace/NODE_MODULES/lib/index.js'], /in an ignored directory/);
+    });
+  });
+
+  describe('accepts an expansion of a workspace file the graph shows', () => {
+    const accepts = async (root: string, nodeId: string, knownNodes: string[]) => {
+      (spider as unknown as { workspaceRoot: string }).workspaceRoot = root;
       (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [] });
-      await new NodeInteractionService(spider, logger).expandNode('C:\\ws\\src\\a.ts', ['c:/ws/src/a.ts']);
+      await new NodeInteractionService(spider, logger).expandNode(nodeId, knownNodes);
       expect(spider.crawlFrom).toHaveBeenCalledOnce();
+    };
+
+    it('an id of exactly 4,096 characters', async () => {
+      const id = `/workspace/${'a'.repeat(4096 - '/workspace/'.length - 3)}.ts`;
+      expect(id).toHaveLength(4096);
+      await accepts('/workspace', id, [id]);
+    });
+
+    it('in a workspace that itself sits under a directory named like an ignored one', async () => {
+      await accepts('/home/me/build/project', '/home/me/build/project/src/a.ts', ['/home/me/build/project/src/a.ts']);
+    });
+
+    it.runIf(process.platform === 'win32')('a known node whose id differs only by separators and drive-letter case', async () => {
+      await accepts('C:\\ws', 'C:\\ws\\src\\a.ts', ['c:/ws/src/a.ts']);
     });
   });
 
@@ -96,18 +145,18 @@ describe('NodeInteractionService', () => {
 
   it('expandNode computes nodeMetadata (communityId) over the full known+new node union (GH #122)', async () => {
     (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({
-      nodes: ['src/analyzer/newFile.ts'],
-      edges: [{ source: 'src/analyzer/root.ts', target: 'src/analyzer/newFile.ts' }],
+      nodes: ['/workspace/src/analyzer/newFile.ts'],
+      edges: [{ source: '/workspace/src/analyzer/root.ts', target: '/workspace/src/analyzer/newFile.ts' }],
     });
 
     const service = new NodeInteractionService(spider, logger);
-    const result = await service.expandNode('src/analyzer/root.ts', ['src/analyzer/root.ts']);
+    const result = await service.expandNode('/workspace/src/analyzer/root.ts', ['/workspace/src/analyzer/root.ts']);
 
     expect(result.data.nodeMetadata).toBeDefined();
     // Both the already-known node and the newly-expanded node must get metadata —
     // otherwise the newly expanded node renders with no cluster color.
     expect(Object.keys(result.data.nodeMetadata ?? {})).toEqual(
-      expect.arrayContaining(['src/analyzer/root.ts', 'src/analyzer/newFile.ts']),
+      expect.arrayContaining(['/workspace/src/analyzer/root.ts', '/workspace/src/analyzer/newFile.ts']),
     );
   });
 
