@@ -309,13 +309,16 @@ const App: React.FC = () => {
   const [lastExpandedNode, setLastExpandedNode] = React.useState<string | null>(
     null,
   );
-  const [expansionState, setExpansionState] = React.useState<{
+  type ExpansionSlot = {
     nodeId: string;
     status: "started" | "in-progress" | "completed" | "cancelled" | "error" | "skipped";
     processed?: number;
     total?: number;
     message?: string;
-  } | null>(null);
+  };
+  const [expansionState, setExpansionState] = React.useState<ExpansionSlot | null>(null);
+  // error/skipped notice: kept apart from the transient progress so another node's progress cannot erase it
+  const [expansionNotice, setExpansionNotice] = React.useState<ExpansionSlot | null>(null);
 
   const clearExpansionTimeoutRef = React.useRef<ReturnType<
     typeof setTimeout
@@ -380,6 +383,7 @@ const App: React.FC = () => {
       if (message.isRefresh && message.refreshReason === "manual") {
         setLastExpandedNode(null);
         setExpansionState(null);
+        setExpansionNotice(null);
         setResetToken((v) => v + 1);
       }
 
@@ -641,6 +645,7 @@ const App: React.FC = () => {
       });
     } else {
       setExpansionState(null);
+      setExpansionNotice(null);
     }
   }, []);
 
@@ -651,15 +656,24 @@ const App: React.FC = () => {
       clearExpansionTimeoutRef.current = null;
     }
 
-    setExpansionState({
+    const slot: ExpansionSlot = {
       nodeId: message.nodeId,
       status: message.status,
       processed: message.processed,
       total: message.total,
       message: message.message,
-    });
+    };
 
     // error and skipped stay until Dismiss: the user must read why (#960)
+    if (message.status === "error" || message.status === "skipped") {
+      setExpansionNotice(slot);
+      setExpansionState((prev) => (prev?.nodeId === message.nodeId ? null : prev));
+      return;
+    }
+
+    // a new progress for the same node supersedes its notice
+    setExpansionNotice((prev) => (prev?.nodeId === message.nodeId ? null : prev));
+    setExpansionState(slot);
     if (message.status === "completed" || message.status === "cancelled") {
       clearExpansionTimeoutRef.current = setTimeout(() => {
         setExpansionState(null);
@@ -847,7 +861,7 @@ const App: React.FC = () => {
     }
   };
 
-  const handleDismissExpansion = React.useCallback(() => setExpansionState(null), []);
+  const handleDismissExpansion = React.useCallback(() => setExpansionNotice(null), []);
 
   const handleCancelExpansion = (nodeId?: string) => {
     if (!vscode) return;
@@ -1049,6 +1063,7 @@ const App: React.FC = () => {
             onSwitchToSymbol={() => handleSwitchMode("symbol")}
             onSwitchToListView={() => setSymbolViewMode("list")}
             expansionState={expansionState}
+            expansionNotice={expansionNotice}
             onCancelExpand={handleCancelExpansion}
             onDismissExpansion={handleDismissExpansion}
             resetToken={resetToken}
