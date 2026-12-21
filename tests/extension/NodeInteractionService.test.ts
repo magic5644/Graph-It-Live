@@ -30,7 +30,7 @@ describe('NodeInteractionService', () => {
     (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [] });
 
     const service = new NodeInteractionService(spider, logger);
-    const result = await service.expandNode('fileA.ts', []);
+    const result = await service.expandNode('fileA.ts', ['fileA.ts']);
 
     expect(result.command).toBe('expandedGraph');
     expect(spider.crawlFrom).toHaveBeenCalledWith(
@@ -42,6 +42,40 @@ describe('NodeInteractionService', () => {
         signal: undefined,
       }),
     );
+  });
+
+  describe('refuses an expansion the webview must not ask for', () => {
+    const refuses = async (nodeId: string, knownNodes: string[], message: RegExp) => {
+      await expect(new NodeInteractionService(spider, logger).expandNode(nodeId, knownNodes)).rejects.toThrow(message);
+      expect(spider.crawlFrom).not.toHaveBeenCalled();
+    };
+
+    it('a file outside the workspace, without naming it', async () => {
+      await refuses('/etc/passwd', ['/etc/passwd'], /^Cannot expand a file outside the workspace: only workspace files are analyzed\.$/);
+    });
+
+    it('a path that climbs out of the workspace', async () => {
+      await refuses('/workspace/../secret/a.ts', ['/workspace/../secret/a.ts'], /outside the workspace/);
+    });
+
+    it('a file in an ignored directory', async () => {
+      await refuses('/workspace/node_modules/lib/index.js', ['/workspace/node_modules/lib/index.js'], /^Cannot expand node_modules\/lib\/index\.js: it is in an ignored directory/);
+    });
+
+    it('a workspace file the current graph does not show', async () => {
+      await refuses('/workspace/src/other.ts', ['/workspace/src/a.ts'], /^Cannot expand src\/other\.ts: it is not in the current graph\./);
+    });
+
+    it('no known node at all', async () => {
+      await refuses('/workspace/src/a.ts', [], /not in the current graph/);
+    });
+
+    it('accepts a known node whose id differs only by separators and drive-letter case (Windows)', async () => {
+      (spider as unknown as { workspaceRoot: string }).workspaceRoot = 'C:\\ws';
+      (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [] });
+      await new NodeInteractionService(spider, logger).expandNode('C:\\ws\\src\\a.ts', ['c:/ws/src/a.ts']);
+      expect(spider.crawlFrom).toHaveBeenCalledOnce();
+    });
   });
 
   it('computes referencing files and parent counts', async () => {

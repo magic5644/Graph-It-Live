@@ -282,6 +282,8 @@ const log = getLogger("SymbolAnalyzer");
 export interface SymbolAnalyzerOptions {
   /** Maximum number of source files to keep in memory (default: 100) */
   maxFiles?: number;
+  /** Maximum characters parsed before the project is reset (default: 4,000,000): a few large files hold as much as many small ones. */
+  maxChars?: number;
 }
 
 /**
@@ -333,6 +335,8 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   private project: Project;
   private readonly maxFiles: number;
   private fileCount = 0;
+  private readonly maxChars: number;
+  private charCount = 0;
   private readonly fileReader: FileReader;
   /** Bounds the external `<template src>` files a Vue template analysis reads. */
   private readonly rootDir?: string;
@@ -340,6 +344,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   constructor(_rootDir?: string, options: SymbolAnalyzerOptions = {}) {
     this.rootDir = _rootDir;
     this.maxFiles = options.maxFiles ?? 100;
+    this.maxChars = options.maxChars ?? 4_000_000;
     this.project = this.createProject();
     this.fileReader = new FileReader();
   }
@@ -373,15 +378,14 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   }
 
   /**
-   * Reset the project after maxFiles parses to prevent memory bloat
+   * Reset the project after maxFiles parses or maxChars parsed characters to prevent memory bloat
    */
   private maybeResetProject(): void {
-    if (this.fileCount >= this.maxFiles) {
+    if (this.fileCount >= this.maxFiles || this.charCount >= this.maxChars) {
       log.debug(
-        `Resetting ts-morph project (${this.fileCount} parses since last reset)`,
+        `Resetting ts-morph project (${this.fileCount} parses, ${this.charCount} characters since last reset)`,
       );
-      this.project = this.createProject();
-      this.fileCount = 0;
+      this.reset();
     }
   }
 
@@ -399,6 +403,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     log.debug("Forcing ts-morph project reset");
     this.project = this.createProject();
     this.fileCount = 0;
+    this.charCount = 0;
   }
 
   /**
@@ -463,6 +468,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
    */
   private getOrCreateSourceFile(filePath: string, content: string): SourceFile {
     this.fileCount++;
+    this.charCount += content.length;
     return this.upsertSourceFile(filePath, content);
   }
 
@@ -1276,7 +1282,8 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
    * Get all exported symbols from a file (simplified version)
    */
   public getExportedSymbols(filePath: string, content: string): SymbolInfo[] {
-    const sourceFile = this.upsertSourceFile(filePath, content);
+    this.maybeResetProject();
+    const sourceFile = this.getOrCreateSourceFile(filePath, content);
 
     const symbols: SymbolInfo[] = [];
     const defaultName = defaultExportListedName(sourceFile);

@@ -1474,6 +1474,14 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ message: NO_DEPENDENCIES_FOUND }));
     });
 
+    it("an expansion error shows workspace paths relative to the root", async () => {
+      const { self, webview } = makeView();
+      service(self).expandNode = vi.fn().mockRejectedValue(new Error(`EACCES: permission denied, open '${mainTs}'`));
+      await self.handleExpandNode(mainTs, [mainTs]);
+      const posted = webview.postMessage.mock.calls.map(([m]: [{ status?: string; message?: string }]) => m).find((m: { status?: string }) => m.status === "error");
+      expect(posted?.message).toBe("EACCES: permission denied, open 'src/main.ts'");
+    });
+
     it("a cancelled expansion reports cancelled, never the no-dependency message (#958)", async () => {
       const { self, webview } = makeView();
       service(self).expandNode = vi.fn(async (_id: string, _k: unknown, opts: { signal: AbortSignal }) => {
