@@ -1,5 +1,7 @@
 import { CSHARP_FILE, verifyCsharpUsage } from "./csharpCallGraph";
-import { validateFileExists } from "../../shared/pathSecurity";
+import { isSkipError, skipSentence } from "../../analyzer/utils/skippedFiles";
+import { SpiderError } from "../../analyzer/types";
+import { toWorkspaceRelativePath, validateFileExists } from "../../shared/pathSecurity";
 import { isProjectFamilyFile } from "../../shared/constants";
 import { projectNotesField } from "../shared/helpers";
 import { workerState } from "../shared/state";
@@ -35,7 +37,14 @@ export async function executeAnalyzeDependencies(
     };
   }
 
-  const dependencies = await spider.analyze(filePath);
+  // Strict: a file too large or timed out is an error here, never an empty list that reads as "no imports" (#960).
+  const dependencies = await spider.analyze(filePath, { strict: true }).catch((error: unknown) => {
+    if (!isSkipError(error)) throw error;
+    throw new SpiderError(
+      `Cannot analyse dependencies: ${skipSentence(error, toWorkspaceRelativePath(filePath, config.rootDir))}.`,
+      error.code,
+    );
+  });
 
   return {
     filePath,

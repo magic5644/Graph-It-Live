@@ -13,6 +13,8 @@ vi.mock('../../src/mcp/tools', () => ({
   executeFindReferencingFiles: mocks.executeFindReferencingFiles,
 }));
 
+import { SpiderError, SpiderErrorCode } from '../../src/analyzer/types.js';
+import { classifyError } from '../../src/cli/errors.js';
 import { run } from '../../src/cli/commands/checkDependencies.js';
 
 /** A real workspace holding the target files: the command refuses a missing file. */
@@ -86,5 +88,20 @@ describe('check-dependencies command', () => {
     const output = await run(['src/index.ts'], runtime as never, 'mermaid');
     expect(output).toContain('graph LR');
     expect(output).toContain('-->');
+  });
+
+  it('exits 1 with the skip sentence when the file is too large', async () => {
+    const workspaceRoot = tempWorkspace();
+    mocks.executeAnalyzeDependencies.mockRejectedValueOnce(
+      new SpiderError('Cannot analyse dependencies: src/index.ts is too large to analyse.', SpiderErrorCode.FILE_TOO_LARGE),
+    );
+    mocks.executeFindReferencingFiles.mockResolvedValue({ referencingFileCount: 0, referencingFiles: [] });
+    const runtime = { workspaceRoot, ensureIndexed: vi.fn().mockResolvedValue(undefined) };
+
+    const failure = await run(['src/index.ts'], runtime as never, 'json').catch((e: unknown) => e);
+    expect(classifyError(failure)).toEqual({
+      message: 'Cannot analyse dependencies: src/index.ts is too large to analyse.',
+      exitCode: 1,
+    });
   });
 });
