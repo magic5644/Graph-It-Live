@@ -67,6 +67,15 @@ const PROJECT_FAMILY_FILE = /\.(?:csproj|sln|slnx|props|targets|projitems|shproj
 export const isProjectFamilyFile = (file: string): boolean => PROJECT_FAMILY_FILE.test(file);
 /** Forward `contains` links one file returns; the rest is counted in a note. */
 export const MAX_PROJECT_LINKS_SHOWN = 1000;
+/** `contains` links of one project above which the file graph groups compiled files by folder (#960). */
+export const CONTAINS_GROUP_THRESHOLD = 30;
+/** Folder depth past which deeper folders merge into their ancestor group: bounds the grouping work (#960). */
+export const CONTAINS_GROUP_MAX_DEPTH = 8;
+/** Groups shown per level; the smallest folders past it merge into one "Other folders" group, never dropped (#960). */
+export const MAX_GROUPS_PER_PROJECT = 100;
+/** The List and Symbol views refuse a .NET project file; `name` is already escaped by the caller (#960). */
+export const PROJECT_FILE_VIEW_TEXT = (name: string): string =>
+  `Graph-It-Live: the List View and Symbol View list the symbols of source files. ${name} is a project file: the File View shows its project links.`;
 /** Expansion progress message when expanding a node drew no new node and no new edge (#958). */
 export const NO_DEPENDENCIES_FOUND = 'No dependencies found';
 /** Nodes one crawl adds through project links. */

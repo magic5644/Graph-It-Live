@@ -129,7 +129,7 @@ export interface ClearReverseDependenciesMessage {
 export interface ExpansionProgressMessage {
   command: "expansionProgress";
   nodeId: string;
-  status: "started" | "in-progress" | "completed" | "cancelled" | "error";
+  status: "started" | "in-progress" | "completed" | "cancelled" | "error" | "skipped";
   processed?: number;
   total?: number;
   message?: string;
@@ -220,19 +220,36 @@ export interface ShowSymbolListMessage {
 /** E2E driver (#958): the webview clicks the expand button of this file graph node, which tests cannot reach. */
 export interface FileGraphControlsMessage {
   command: "fileGraphControls";
-  expand: string;
+  /** One of the two is set: the node whose expand button to click, or the folder group to toggle (#960). */
+  expand?: string;
+  toggleGroup?: string;
 }
 
 /** E2E driver ack (#958): whether the webview found and clicked the expand button it was asked for. */
 export interface FileGraphControlsResultMessage {
   command: "fileGraphControlsResult";
   /** The node the click was asked for, so a late ack of an earlier click is ignored. */
-  expand: string;
+  expand?: string;
+  toggleGroup?: string;
   clicked: boolean;
+  /** Read-out on every ack (#960): the folder groups drawn and the file nodes visible. */
+  groups?: { label: string; files: number; expanded: boolean }[];
+  visibleFileNodes?: number;
+}
+
+/** The List or Symbol view was asked for a file it cannot list (a .NET project file, #960): the view says so. */
+export interface ViewUnsupportedMessage {
+  command: "viewUnsupported";
+  /** Absolute, as `symbolGraph.filePath`. */
+  filePath: string;
+  requestedMode: "list" | "symbol";
+  /** The toast sentence, with the workspace-relative file name escaped. */
+  message: string;
 }
 
 export type ExtensionToWebviewMessage =
   | ShowGraphMessage
+  | ViewUnsupportedMessage
   | ExpandedGraphMessage
   | FileGraphControlsMessage
   | ReferencingFilesMessage
