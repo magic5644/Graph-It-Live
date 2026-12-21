@@ -177,6 +177,22 @@ suite('Project files in the file graph (#958)', function () {
     }
   });
 
+  test('a folder created with its files at once is indexed, even when the files get no event of their own (#960)', async () => {
+    // Linux: files written right after their folder is created get no event; the extension lists the created folder.
+    // Waits on the folder event and the extension's idle signal only (the listing is part of it), never on time.
+    const dir = uri('src/NewDir');
+    try {
+      await settleFileEvents([dir], async () => {
+        await vscode.workspace.fs.createDirectory(dir);
+        await vscode.workspace.fs.writeFile(uri('src/NewDir/b.ts'), Buffer.from('export const b = 1;\n'));
+        await vscode.workspace.fs.writeFile(uri('src/NewDir/a.ts'), Buffer.from("import { b } from './b';\nexport const a = b;\n"));
+      });
+      assert.deepStrictEqual((await findReferences('src/NewDir/b.ts')).files, ['src/NewDir/a.ts']);
+    } finally {
+      await settleFileEvents([dir], () => vscode.workspace.fs.delete(dir, { recursive: true, useTrash: false }));
+    }
+  });
+
   test('with background indexing off, Find References of a project says the links are not listed', async () => {
     const config = vscode.workspace.getConfiguration('graph-it-live');
     const previous = config.inspect<boolean>('enableBackgroundIndexing')?.globalValue;
