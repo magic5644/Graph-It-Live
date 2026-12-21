@@ -21,6 +21,8 @@ export interface NodeExpansionResult {
   data: Awaited<ReturnType<Spider['crawlFrom']>> & {
     nodeMetadata?: Record<string, GraphNodeMetadata>;
   };
+  /** Not sent to the webview: what the crawl skipped (#960). GraphProvider shows them as one warning. */
+  notes?: string[];
 }
 
 export interface ReferencingFilesResult {
@@ -142,6 +144,7 @@ export class NodeInteractionService {
         nodeMetadata,
         ...(newGraphData.unexpandedNodes ? { unexpandedNodes: newGraphData.unexpandedNodes } : {}),
       },
+      ...(newGraphData.notes?.length ? { notes: newGraphData.notes } : {}),
     };
   }
 

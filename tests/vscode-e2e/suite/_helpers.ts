@@ -119,6 +119,11 @@ export async function openGraphFor(
   await vscode.commands.executeCommand('graph-it-live.graphView.focus');
   await vscode.commands.executeCommand('graph-it-live.setViewModeFile');
   await waitForViewMode('file');
+  // viewMode may already read `file`: the graph is this file's once the file graph state names it as its root.
+  await waitUntil(async () => {
+    const root = (await getContextKey<{ root?: string }>('graph-it-live.fileGraphEdges'))?.root;
+    return root !== undefined && path.relative(root, file.fsPath) === '';
+  }, `the file graph of ${file.fsPath}`, 60_000);
 
   return doc;
 }

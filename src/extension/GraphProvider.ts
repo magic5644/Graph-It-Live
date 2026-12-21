@@ -71,6 +71,9 @@ type GraphRefreshReason =
   | "usage-analysis"
   | "unknown";
 
+/** Outcome of one node expansion, kept for the E2E context. */
+type ExpansionState = { nodeId: string; status: "completed" | "skipped" | "error"; nodes: string[]; edges: { source: string; target: string }[]; message?: string };
+
 /** How long revealView() waits for VS Code to resolve the view it focused. */
 const VIEW_RESOLVE_TIMEOUT_MS = 10_000;
 
@@ -104,7 +107,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastFileGraphProblems: string[] = [];
   /** Nodes of the last file graph left unanalysed, and the last expansion sent (E2E context, #958). */
   private _lastFileGraphUnexpanded: string[] = [];
-  private _lastExpansion: { nodeId: string; status: "completed" | "skipped" | "error"; nodes: string[]; edges: { source: string; target: string }[]; message?: string } | undefined;
+  private _lastExpansion: ExpansionState | undefined;
+  /** Every expansion of the current file graph by node id: concurrent expansions must not overwrite each other (E2E context). */
+  private readonly _expansions = new Map<string, ExpansionState>();
+  /** Request counter of the file graph builds: a superseded build writes no state and posts nothing. */
+  private _graphUpdateSeq = 0;
   /** Resolves the pending E2E expand click with the webview ack (#958). */
   private _controlsAck: { expand?: string; toggleGroup?: string; resolve: (result: FileGraphControlsResultMessage | undefined) => void } | undefined;
   private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
@@ -689,11 +696,13 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      this._view.webview.postMessage(result);
+      const { notes, ...message } = result;
+      this._view.webview.postMessage(message);
+      this.warnNotes(notes);
       // An expansion that draws nothing says so: the button vanishes, the overlay tells why (#958).
-      const message = result.data.nodes.length === 0 && result.data.edges.length === 0 ? NO_DEPENDENCIES_FOUND : undefined;
-      this._lastExpansion = { nodeId, status: "completed", nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })), ...(message ? { message } : {}) };
-      sendProgress("completed", result.data.nodes.length, undefined, message);
+      const empty = result.data.nodes.length === 0 && result.data.edges.length === 0 ? NO_DEPENDENCIES_FOUND : undefined;
+      this.recordExpansion({ nodeId, status: "completed", nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })), ...(empty ? { message: empty } : {}) });
+      sendProgress("completed", result.data.nodes.length, undefined, empty);
     } catch (e) {
       if (abortController.signal.aborted) {
         sendProgress("cancelled", undefined, undefined, "Cancelled");
@@ -702,13 +711,13 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       // A file the analysis skips on purpose (too large, read timed out) is not a failure: the node stays expandable (#960).
       if (e instanceof Error && isSkipError(e.cause)) {
         const text = this.relativize(e.message);
-        this._lastExpansion = { nodeId, status: "skipped", nodes: [], edges: [], message: text };
+        this.recordExpansion({ nodeId, status: "skipped", nodes: [], edges: [], message: text });
         sendProgress("skipped", undefined, undefined, text);
         return;
       }
       log.error("Error expanding node:", e);
       const failure = this.relativize(e instanceof Error ? e.message : "Unknown error");
-      this._lastExpansion = { nodeId, status: "error", nodes: [], edges: [], message: failure };
+      this.recordExpansion({ nodeId, status: "error", nodes: [], edges: [], message: failure });
       sendProgress("error", undefined, undefined, failure);
     } finally {
       const current = this._graphState.getExpansionController(nodeId);
@@ -730,12 +739,23 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     controller?.abort();
   }
 
-  /** One warning for the notes of a project-link lookup (the index-off text, problems); kept for the E2E context (#958). */
+  private recordExpansion(expansion: ExpansionState): void {
+    this._lastExpansion = expansion;
+    this._expansions.set(normalizePath(expansion.nodeId), expansion);
+  }
+
+  /** One warning for a list of notes (the index-off text, problems, files a crawl skipped). */
+  private warnNotes(notes: readonly string[] | undefined): void {
+    if (!notes || notes.length === 0) return;
+    const more = notes.length > 1 ? ` (+${notes.length - 1} more)` : "";
+    void vscode.window.showWarningMessage(`Graph-It-Live: ${notes[0]}${more}`);
+  }
+
+  /** One warning for the notes of a project-link lookup; kept for the E2E context (#958). */
   private warnReferenceNotes(result: ReferencingFilesResult): void {
     const notes = result.notes ?? [];
     this._lastReferencing = { target: result.nodeId, files: [...result.data.nodes], notes: [...notes] };
-    const more = notes.length > 1 ? ` (+${notes.length - 1} more)` : "";
-    if (notes.length > 0) void vscode.window.showWarningMessage(`Graph-It-Live: ${notes[0]}${more}`);
+    this.warnNotes(notes);
   }
 
   /**
@@ -1163,7 +1183,10 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     // remain alive so VS Code can recreate the view without reactivating extension.
     webviewView.onDidDispose(() => {
       messageListener.dispose();
-      if (this._view === webviewView) this._view = undefined;
+      if (this._view === webviewView) {
+        this._view = undefined;
+        this.ackFileGraphControls(undefined);
+      }
       this._callGraphViewService?.setSidebarWebview(null);
     });
 
@@ -1566,9 +1589,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     problems: string[];
     referencing?: { target: string; files: string[]; notes: string[] };
     unexpanded: string[];
-    expansion?: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[]; message?: string };
+    expansion?: ExpansionState;
+    expansions: Record<string, ExpansionState>;
+    root?: string;
   } {
-    return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing, unexpanded: this._lastFileGraphUnexpanded, expansion: this._lastExpansion };
+    return { edges: this._lastFileGraphEdges, problems: this._lastFileGraphProblems, referencing: this._lastReferencing, unexpanded: this._lastFileGraphUnexpanded, expansion: this._lastExpansion, expansions: Object.fromEntries(this._expansions), root: this._lastFileGraphRoot && normalizePath(this._lastFileGraphRoot) };
   }
 
   /** E2E driver (#958): asks the webview to click the expand button of a file graph node; resolves with whether it had one. */
@@ -1586,13 +1611,11 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this.ackFileGraphControls(undefined);
     const message: FileGraphControlsMessage = { command: "fileGraphControls", ...request };
     return new Promise((resolve) => {
-      // No ack (webview not mounted): fail in seconds, not at the test timeout.
-      const timer = setTimeout(() => this.ackFileGraphControls(undefined), 5_000);
+      // No timer: the click can still land later, so "not clicked" is only said when the view is gone (onDidDispose) or a newer request supersedes this one.
       this._controlsAck = {
         expand: request.expand,
         toggleGroup: request.toggleGroup,
         resolve: (result) => {
-          clearTimeout(timer);
           this._controlsAck = undefined;
           resolve(result);
         },
@@ -1601,7 +1624,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /** `undefined` = internal (timeout, superseded click); an ack for another target than the pending one is dropped. */
+  /** `undefined` = internal (view disposed, superseded click); an ack for another target than the pending one is dropped. */
   private ackFileGraphControls(result: FileGraphControlsResultMessage | undefined): void {
     const pending = this._controlsAck;
     if (result && (result.expand !== pending?.expand || result.toggleGroup !== pending?.toggleGroup)) return;
@@ -1836,6 +1859,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (!this.graphViewService || !this._view) {
       return;
     }
+    const seq = ++this._graphUpdateSeq;
 
     // Active editor, refresh and indexing paths reach here with no symbol: a project file in List or Symbol View is refused, not drawn as a file graph (#960).
     const mode = this._stateManager.viewMode;
@@ -1868,6 +1892,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         undefined,
         referencingFiles,
       );
+      // A newer build started while this one crawled: it owns the view and the state.
+      if (seq !== this._graphUpdateSeq) return;
 
       const expandAll = this._stateManager.getExpandAll();
 
@@ -1900,7 +1926,10 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       this._lastFileGraphEdges = initialGraphData.edges.map(({ source, target, relationType }) => ({ source, target, ...(relationType ? { relationType } : {}) }));
       this._lastFileGraphProblems = [...(this.graphViewService?.lastProjectProblems ?? [])];
       this._lastFileGraphUnexpanded = [...(initialGraphData.unexpandedNodes ?? [])];
-      if (!mergedRefresh) this._lastExpansion = undefined;
+      if (!mergedRefresh) {
+        this._lastExpansion = undefined;
+        this._expansions.clear();
+      }
 
       // Step 2: If usage check is required, perform it and send update
       if (checkUsage) {
@@ -1912,6 +1941,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
           initialGraphData,
           referencingFiles,
         );
+        if (seq !== this._graphUpdateSeq) return;
 
         // Only send update if unused edges were found (or if we need to confirm they are empty?)
         // Actually, we should confirm if they are computed.
@@ -1940,6 +1970,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         this._view.webview.postMessage(enrichedMessage);
       }
     } catch (error) {
+      if (seq !== this._graphUpdateSeq) return;
       log.error("Failed to analyze file:", error);
       const reason = this.relativize(error instanceof Error ? error.message : String(error));
       const label = vscode.workspace.asRelativePath(filePath);
