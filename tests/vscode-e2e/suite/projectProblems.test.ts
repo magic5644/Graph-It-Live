@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { openGraphFor, settleFileEvents, waitUntil } from './_helpers';
+import { openGraphFor, settleFileEvents, waitUntil, writeFixture } from './_helpers';
 
 interface Toast { message: string; buttons: string[]; channelLines: string[]; picked: boolean }
 
@@ -18,9 +18,7 @@ suite('Project problems toast (#960)', function () {
 
   suiteSetup(async () => {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
-    await settleFileEvents(Object.keys(FILES).map(uri), async () => {
-      for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
-    });
+    await writeFixture(folder(), FILES);
   });
 
   suiteTeardown(async () => {
