@@ -1854,6 +1854,14 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     await this._sendGraphUpdate(filePath, isRefresh, refreshReason);
   }
 
+  /** Active editor, refresh and indexing paths reach here with no symbol: a project file in List or Symbol View is refused, not drawn as a file graph (#960). */
+  private async refusedProjectFileView(filePath: string, isRefresh: boolean): Promise<boolean> {
+    const mode = this._stateManager.viewMode;
+    if ((mode !== "list" && mode !== "symbol") || !isProjectFamilyFile(filePath)) return false;
+    await this.handleDrillDown(filePath, isRefresh, mode);
+    return true;
+  }
+
   private async _sendGraphUpdate(
     filePath: string,
     isRefresh: boolean,
@@ -1871,12 +1879,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     }
     const seq = ++this._graphUpdateSeq;
 
-    // Active editor, refresh and indexing paths reach here with no symbol: a project file in List or Symbol View is refused, not drawn as a file graph (#960).
-    const mode = this._stateManager.viewMode;
-    if ((mode === "list" || mode === "symbol") && isProjectFamilyFile(filePath)) {
-      await this.handleDrillDown(filePath, isRefresh, mode);
-      return;
-    }
+    if (await this.refusedProjectFileView(filePath, isRefresh)) return;
 
     try {
       // Step 1: Send immediate graph (fast, no usage check)

@@ -80,7 +80,8 @@ export class SourceFileWatcher {
       if (isIgnored(uri)) return;
       void this.fileChangeScheduler.enqueueListed(uri.fsPath, async () => {
         const stat = await vscode.workspace.fs.stat(uri).then(undefined, () => undefined);
-        if (stat === undefined || (stat.type & vscode.FileType.Directory) === 0) return [];
+        // FileType is a bit set: a symlinked folder is Directory | SymbolicLink.
+        if (stat === undefined || (stat.type & vscode.FileType.Directory) === 0) return []; // NOSONAR typescript:S1529 bit test on purpose
         try {
           const found = await Promise.all(globs.map((glob) => vscode.workspace.findFiles(new vscode.RelativePattern(uri, glob), exclude)));
           return found.flat().filter((file) => !isIgnored(file)).map((file) => file.fsPath);
