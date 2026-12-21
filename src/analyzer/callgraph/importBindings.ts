@@ -573,7 +573,7 @@ function resolveImportOnce(specifier: string, context: IdentityContext): Promise
 async function importIdentity(specifier: string, imported: string, context: IdentityContext): Promise<DecoratorIdentity> {
   const resolution = await resolveImportOnce(specifier, context);
   const target = resolution.path ? normalizePath(resolution.path) : null;
-  if (target && !target.split("/").includes("node_modules") && !isInIgnoredDirectory(target)) {
+  if (target && !target.split("/").includes("node_modules") && !isInIgnoredDirectory(target, context.workspaceRoot)) {
     return workspaceIdentity(target, specifier, imported, context);
   }
   const package_ = { kind: "imported" as const, name: imported, module: specifier, moduleIsPackage: true, importedFrom: specifier, specifier };

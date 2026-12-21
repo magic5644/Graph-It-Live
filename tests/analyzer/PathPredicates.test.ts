@@ -3,6 +3,38 @@ import { isInIgnoredDirectory } from '../../src/analyzer/utils/PathPredicates';
 
 describe('PathPredicates', () => {
     describe('isInIgnoredDirectory', () => {
+        describe('with the workspace root', () => {
+            it('reads only the part under the root: a checkout in a build directory is analyzed', () => {
+                expect(isInIgnoredDirectory('/opt/agent/build/src/a.ts', '/opt/agent/build')).toBe(false);
+                expect(isInIgnoredDirectory('/opt/agent/build/src/a.ts', '/opt/agent/build/')).toBe(false);
+                expect(isInIgnoredDirectory('/home/me/out/app/lib/b.ts')).toBe(true);
+                expect(isInIgnoredDirectory('/home/me/out/app/lib/b.ts', '/home/me/out/app')).toBe(false);
+            });
+
+            it('still ignores an ignored directory inside the root', () => {
+                expect(isInIgnoredDirectory('/opt/agent/build/node_modules/p/index.js', '/opt/agent/build')).toBe(true);
+                expect(isInIgnoredDirectory('/opt/agent/build/src/dist/x.js', '/opt/agent/build')).toBe(true);
+            });
+
+            it('reads a path outside the root whole (a hoisted node_modules)', () => {
+                expect(isInIgnoredDirectory('/repo/node_modules/p/index.js', '/repo/packages/app')).toBe(true);
+                expect(isInIgnoredDirectory('/repo/build-tools/a.ts', '/repo/build')).toBe(false);
+                expect(isInIgnoredDirectory('/repo/buildx/dist/a.ts', '/repo/build')).toBe(true);
+            });
+
+            it('matches a Windows root whatever its separators and drive-letter case', () => {
+                expect(isInIgnoredDirectory('C:\\ci\\build\\src\\a.ts', 'c:/ci/build')).toBe(false);
+                expect(isInIgnoredDirectory('c:/ci/build/src/a.ts', 'C:\\ci\\build')).toBe(false);
+                expect(isInIgnoredDirectory('C:\\ci\\build\\node_modules\\a.js', 'C:\\ci\\build')).toBe(true);
+            });
+
+            it('switches between roots', () => {
+                expect(isInIgnoredDirectory('/a/build/src/x.ts', '/a/build')).toBe(false);
+                expect(isInIgnoredDirectory('/a/build/src/x.ts', '/b')).toBe(true);
+                expect(isInIgnoredDirectory('/a/build/src/x.ts', '/a/build')).toBe(false);
+            });
+        });
+
         it('should detect files in node_modules', () => {
             expect(isInIgnoredDirectory('/project/node_modules/package/index.js')).toBe(true);
             expect(isInIgnoredDirectory('/project/src/node_modules/package/index.js')).toBe(true);

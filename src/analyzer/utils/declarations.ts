@@ -170,7 +170,7 @@ export async function findDeclaration(
     return null;
   };
   if (visited.has(key)) return stop("loop");
-  if (isInIgnoredDirectory(normalized)) return stop("ignored-directory");
+  if (isInIgnoredDirectory(normalized, resolver.workspaceRoot)) return stop("ignored-directory");
   visited.add(key);
   const content = await readModule(filePath, reads);
   if (content === null) return stop("not-exported");

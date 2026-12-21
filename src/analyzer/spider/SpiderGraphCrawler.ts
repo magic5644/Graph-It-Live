@@ -68,8 +68,8 @@ export function expansionFailure(filePath: string, error: unknown): Error {
  * Drawn nodes the crawl never analysed (a `contains` target, a node past the depth limit): the webview offers to expand
  * them (#958). Only files the index can analyse: a `.resx`, `.json` or image leaf would expand to nothing.
  */
-function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>): { unexpandedNodes?: string[] } {
-  const left = [...new Set([...nodes].map((node) => normalizePath(node)))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node) && isIndexedFile(node));
+function unexpanded(nodes: Iterable<string>, visited: ReadonlySet<string>, rootDir: string): { unexpandedNodes?: string[] } {
+  const left = [...new Set([...nodes].map((node) => normalizePath(node)))].filter((node) => !visited.has(node) && !isInIgnoredDirectory(node, rootDir) && isIndexedFile(node));
   return left.length > 0 ? { unexpandedNodes: left } : {};
 }
 
@@ -142,7 +142,7 @@ export class SpiderGraphCrawler {
           nodes.add(dep.path);
           record(normalizedFile, dep);
 
-          if (isInIgnoredDirectory(dep.path)) {
+          if (isInIgnoredDirectory(dep.path, this.getConfig().rootDir)) {
             log.debug(`Skipping ${dep.path}: in ignored directory`);
           } else if (ProjectLinkGate.expands(dep)) {
             // eslint-disable-next-line no-await-in-loop -- depth-first crawl: the shared visited set and maxDepth make the reached nodes and edge order depend on this sequential order
@@ -166,7 +166,7 @@ export class SpiderGraphCrawler {
       edges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
       ...(notes ? { notes } : {}),
-      ...unexpanded(nodes, visited),
+      ...unexpanded(nodes, visited, this.getConfig().rootDir),
     };
   }
 
@@ -281,7 +281,7 @@ export class SpiderGraphCrawler {
           if (!gate.admit(dep, !visited.has(dep.path) && !normalizedExisting.has(dep.path) && !newNodes.has(dep.path))) continue;
           processDependency(dep, normalizedFile);
 
-          if (!isInIgnoredDirectory(dep.path) && ProjectLinkGate.expands(dep)) {
+          if (!isInIgnoredDirectory(dep.path, this.getConfig().rootDir) && ProjectLinkGate.expands(dep)) {
             // eslint-disable-next-line no-await-in-loop -- depth-first crawl: the shared visited set, depth limit and onBatch flushes depend on this sequential order
             await crawlRecursive(dep.path, depth + 1);
           }
@@ -306,7 +306,7 @@ export class SpiderGraphCrawler {
       edges: newEdges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
       ...(notes ? { notes } : {}),
-      ...unexpanded(newNodes, visited),
+      ...unexpanded(newNodes, visited, this.getConfig().rootDir),
     };
   }
 }
