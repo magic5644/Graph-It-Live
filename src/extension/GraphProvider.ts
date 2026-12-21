@@ -364,7 +364,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private isDrawnFile(filePath: string): boolean {
     if (!this._lastFileGraphRoot) return true;
     const key = normalizePath(filePath);
-    return [this._lastFileGraphRoot, ...this._lastFileGraphUnexpanded, ...this._lastFileGraphEdges.flatMap((e) => [e.source, e.target])]
+    // The Find References list is drawn too: a change to one of its files refreshes it.
+    return [this._lastFileGraphRoot, ...this._lastFileGraphUnexpanded, ...(this._lastReferencing?.files ?? []), ...this._lastFileGraphEdges.flatMap((e) => [e.source, e.target])]
       .some((node) => normalizePath(node) === key);
   }
 
