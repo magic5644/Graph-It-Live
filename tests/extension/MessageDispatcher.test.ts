@@ -168,7 +168,7 @@ describe("MessageDispatcher", () => {
       await dispatcher.handle({ command: "cancelExpandNode", nodeId: "/a.ts" });
       await dispatcher.handle({ command: "fileGraphControlsResult", expand: "/a.ts", clicked: true });
       await dispatcher.handle({ command: "fileGraphControlsResult", expand: "/a.ts", clicked: "yes" } as never);
-      expect(deps.handleFileGraphControlsResult).toHaveBeenLastCalledWith(false, "/a.ts");
+      expect(deps.handleFileGraphControlsResult).toHaveBeenLastCalledWith({ command: "fileGraphControlsResult", expand: "/a.ts", clicked: "yes" });
       await dispatcher.handle({ command: "refreshGraph" });
       await dispatcher.handle({ command: "findReferencingFiles", nodeId: "/a.ts" });
       await dispatcher.handle({ command: "drillDown", filePath: "/a.ts" });
@@ -192,7 +192,7 @@ describe("MessageDispatcher", () => {
       expect(deps.handleOpenFile.mock.calls).toEqual([["/a.ts", 3], ["/a.ts", 2]]);
       expect(deps.handleExpandNode).toHaveBeenCalledWith("/a.ts", ["/b.ts"]);
       expect(deps.handleCancelExpandNode).toHaveBeenCalledWith("/a.ts");
-      expect(deps.handleFileGraphControlsResult).toHaveBeenCalledWith(true, "/a.ts");
+      expect(deps.handleFileGraphControlsResult).toHaveBeenCalledWith({ command: "fileGraphControlsResult", expand: "/a.ts", clicked: true });
       expect(deps.refreshGraph).toHaveBeenCalledOnce();
       expect(deps.handleFindReferencingFiles).toHaveBeenCalledWith("/a.ts", undefined);
       expect(deps.handleDrillDown).toHaveBeenCalledWith("/a.ts");

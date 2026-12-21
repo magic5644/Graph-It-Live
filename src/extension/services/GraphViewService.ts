@@ -21,6 +21,19 @@ export interface GraphViewServiceConfig {
   unusedAnalysisMaxEdges: number;
 }
 
+/** Facts behind one project-problems toast, for the output channel (#960). */
+export interface ProjectProblemsReport {
+  /** Workspace-relative with `/`, escaped. */
+  file: string;
+  problems: readonly string[];
+  /** The CLI command that lists them; a path that is not shell-safe is `<path>` and the basename follows on its own line. */
+  cli: string;
+}
+type WarnProjectProblems = (message: string, report: ProjectProblemsReport) => void;
+const MAX_FIRST_PROBLEM = 400;
+/** `warnedProblems` is cleared above this many keys: one entry per (root, problem set) must not grow without bound. */
+const MAX_WARNED_KEYS = 256;
+
 /** Path characters that mean nothing to a POSIX shell, cmd.exe or PowerShell inside double quotes; no leading `-`, read as an option. */
 const SHELL_SAFE_PATH = /^(?!-)[\w./@+ -]+$/;
 
@@ -32,7 +45,7 @@ export class GraphViewService {
     private readonly unusedCache?: UnusedAnalysisCache,
     private readonly getCommunityMode: () => CommunityMode = () => 'path',
     /** Shows one warning for a project-family root whose links are incomplete (#958); the service keeps it to one per root and problem set. */
-    private readonly warnProjectProblems?: (message: string) => void
+    private readonly warnProjectProblems?: WarnProjectProblems
   ) {}
 
   /** Problems of the last project-family root built (empty for any other root), read by the E2E context. */
@@ -125,20 +138,23 @@ export class GraphViewService {
     this.lastProjectProblems = problems;
     const key = `${normalizePath(filePath)}\n${problems.join('\n')}`;
     if (problems.length === 0 || !this.warnProjectProblems || this.warnedProblems.has(key)) return;
+    if (this.warnedProblems.size >= MAX_WARNED_KEYS) this.warnedProblems.clear();
     this.warnedProblems.add(key);
-    this.warnProjectProblems(this.projectProblemsMessage(filePath, problems));
+    const { message, report } = this.projectProblemsReport(filePath, problems);
+    this.warnProjectProblems(message, report);
   }
 
   /**
-   * Count, first problem and the command that lists them all. The path is inlined in double quotes only when it holds
-   * characters no shell reads (POSIX shells, cmd.exe, PowerShell alike); any other path is left out, as one whose display would change.
+   * Count and first problem (no command: the toast stays short, the channel holds the rest). The CLI path is inlined in double
+   * quotes only when it holds characters no shell reads (POSIX shells, cmd.exe, PowerShell alike); any other path is `<path>`.
    */
-  private projectProblemsMessage(filePath: string, problems: readonly string[]): string {
+  private projectProblemsReport(filePath: string, problems: readonly string[]): { message: string; report: ProjectProblemsReport } {
     const relative = path.relative(this.spider.workspaceRoot, filePath).replaceAll('\\', '/');
     const command = 'graph-it tool analyze_dependencies --filePath';
-    const run = SHELL_SAFE_PATH.test(relative) ? `${command} "${relative}"` : `${command} <path>\n${shown(path.basename(filePath))}`;
+    const cli = SHELL_SAFE_PATH.test(relative) ? `${command} "${relative}"` : `${command} <path>\n${shown(path.basename(filePath))}`;
     const count = problems.length === 1 ? '1 problem' : `${problems.length} problems`;
-    return `Graph-It-Live: ${count} in the project links of ${shown(relative)}: ${problems[0].replace(/\.$/, '')}. All of them: ${run}`;
+    const first = shown(problems[0].slice(0, MAX_FIRST_PROBLEM)).replace(/\.$/, '');
+    return { message: `Graph-It-Live: ${count} in the project links of ${shown(relative)}. First: ${first}`, report: { file: shown(relative), problems, cli } };
   }
 
   private async hasParentCounts(): Promise<boolean> {

@@ -6,6 +6,7 @@ import { SpiderBuilder } from "../../analyzer/SpiderBuilder";
 import type { ArchitectureWebviewCommand } from "../../shared/architecture-types";
 import type { CallGraphWebviewCommand } from "../../shared/callgraph-types";
 import type { CommunityMode } from "../../shared/graph-types";
+import type { FileGraphControlsResultMessage } from "../../shared/messages";
 import type { VsCodeLogger } from "../extensionLogger";
 import { WebviewManager } from "../WebviewManager";
 import { resolvePreferredWorkspaceFolder } from "../workspaceFolder";
@@ -19,6 +20,7 @@ import type { EventType } from "./FileChangeScheduler";
 import { FileChangeScheduler } from "./FileChangeScheduler";
 import { GraphState } from "./GraphState";
 import { GraphViewService } from "./GraphViewService";
+import { createProjectProblemsNotifier } from "./projectProblemsNotifier";
 import { MessageDispatcher } from "./MessageDispatcher";
 import { NodeInteractionService } from "./NodeInteractionService";
 import {
@@ -37,6 +39,8 @@ function readCommunityMode(): CommunityMode {
   return mode === "louvain" ? "louvain" : "path";
 }
 
+export type ProjectProblemsNotifier = ReturnType<typeof createProjectProblemsNotifier>;
+
 export const graphProviderServiceTokens = {
   spider: Symbol("Spider") as ServiceToken<Spider>,
   webviewManager: Symbol("WebviewManager") as ServiceToken<WebviewManager>,
@@ -44,6 +48,7 @@ export const graphProviderServiceTokens = {
   graphState: Symbol("GraphState") as ServiceToken<GraphState>,
   unusedAnalysisCache: Symbol("UnusedAnalysisCache") as ServiceToken<UnusedAnalysisCache>,
   graphViewService: Symbol("GraphViewService") as ServiceToken<GraphViewService>,
+  projectProblemsNotifier: Symbol("ProjectProblemsNotifier") as ServiceToken<ProjectProblemsNotifier>,
   symbolViewService: Symbol("SymbolViewService") as ServiceToken<SymbolViewService>,
   nodeInteractionService: Symbol("NodeInteractionService") as ServiceToken<NodeInteractionService>,
   navigationService: Symbol("EditorNavigationService") as ServiceToken<EditorNavigationService>,
@@ -61,7 +66,7 @@ export interface MessageDispatcherCallbacks {
   handleOpenFile(filePath: string, line?: number): Promise<void>;
   handleExpandNode(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleCancelExpandNode(nodeId?: string): Promise<void>;
-  handleFileGraphControlsResult?: (clicked: boolean, nodeId: string) => void;
+  handleFileGraphControlsResult?: (result: FileGraphControlsResultMessage) => void;
   handleFindReferencingFiles(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleDrillDown(
     filePath: string,
@@ -164,7 +169,12 @@ export function createGraphProviderServiceContainer(
         ),
     );
 
+    container.register(graphProviderServiceTokens.projectProblemsNotifier, () =>
+      createProjectProblemsNotifier({ channel: options.logger, showWarning: vscode.window.showWarningMessage }),
+    );
+
     container.register(graphProviderServiceTokens.graphViewService, () => {
+      const notifier = container.get(graphProviderServiceTokens.projectProblemsNotifier);
       return new GraphViewService(
         container.get(graphProviderServiceTokens.spider),
         options.logger,
@@ -174,7 +184,7 @@ export function createGraphProviderServiceContainer(
         },
         container.get(graphProviderServiceTokens.unusedAnalysisCache),
         readCommunityMode,
-        (message) => void vscode.window.showWarningMessage(message),
+        (message, report) => notifier.notify(message, report),
       );
     });
 

@@ -67,4 +67,12 @@ describe("classifyError", () => {
     }
     expect(classifyError(new Error("C# analysis limit exceeded: x in outside workspace/A.cs")).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
   });
+  it("maps a skipped file to exit 1 even when its name reads as a path violation, and only a real skip error (#960 A13)", () => {
+    const skip = new SpiderError("Cannot analyse dependencies: outside workspace.cs is too large to analyse.", SpiderErrorCode.FILE_TOO_LARGE);
+    expect(classifyError(skip)).toEqual({ message: skip.message, exitCode: ExitCode.GENERAL_ERROR });
+    expect(classifyError(new SpiderError("Read of outside workspace.cs timed out", SpiderErrorCode.TIMEOUT)).exitCode).toBe(ExitCode.GENERAL_ERROR);
+    // Opposite: a code guessed from a message, or a plain Error naming a timeout folder, is no skip.
+    expect(classifyError(new Error("File path is outside workspace: /ws/timeout/a.cs")).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
+    expect(classifyError(new SpiderError("File path is outside the workspace: /ws/a.cs", SpiderErrorCode.PERMISSION_DENIED)).exitCode).toBe(ExitCode.SECURITY_VIOLATION);
+  });
 });

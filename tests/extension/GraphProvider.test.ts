@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import { Spider } from "../../src/analyzer/Spider";
-import { normalizePath } from "../../src/analyzer/types";
+import { normalizePath, SpiderError, SpiderErrorCode } from "../../src/analyzer/types";
 import { GraphProvider } from "../../src/extension/GraphProvider";
 import { graphProviderServiceTokens } from "../../src/extension/services/graphProviderServiceContainer";
 import { NO_DEPENDENCIES_FOUND } from "../../src/shared/constants";
@@ -1437,6 +1437,71 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
     });
   });
 
+  describe("project files in List and Symbol View (#960)", () => {
+    const csproj = path.join(testRootDir, "src", "App.csproj");
+    const sln = path.join(testRootDir, "src", "App.sln");
+    const svc = (self: any, token: symbol) => self._container.get(token);
+    const setup = () => {
+      const made = makeView();
+      const symbolView = svc(made.self, graphProviderServiceTokens.symbolViewService);
+      symbolView.buildSymbolGraph = vi.fn().mockRejectedValue(new Error("stop after the guard"));
+      const navigation = svc(made.self, graphProviderServiceTokens.navigationService);
+      navigation.resolveDrillDownPath = vi.fn(async (p: string) => p);
+      return { ...made, symbolView };
+    };
+    const refusals = (webview: { postMessage: ReturnType<typeof vi.fn> }) =>
+      webview.postMessage.mock.calls.map(([m]) => m).filter((m: { command?: string }) => m.command === "viewUnsupported");
+
+    it.each([["list"], ["symbol"]] as const)(".csproj and .sln are refused in %s mode: no symbol build, no cache write, a message and a toast", async (mode) => {
+      const { self, webview, symbolView, state } = setup();
+      for (const file of [csproj, sln]) await self.handleDrillDown(file, false, mode);
+      expect(symbolView.buildSymbolGraph).not.toHaveBeenCalled();
+      expect(self._symbolGraphCache).toBeNull();
+      expect(state.viewMode).toBe(mode);
+      const sent = refusals(webview);
+      expect(sent).toHaveLength(2);
+      expect(sent[0]).toMatchObject({ filePath: csproj, requestedMode: mode, message: expect.stringContaining("src/App.csproj is a project file") });
+      expect(self.getViewUnsupported()).toMatchObject({ filePath: sln });
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it("the toast shows once per file and mode until the file changes, and its action switches to the File View", async () => {
+      const { self } = setup();
+      (vscode.window.showInformationMessage as any).mockResolvedValue("Show File View");
+      await self.handleDrillDown(csproj, false, "list");
+      await self.handleDrillDown(csproj, true, "list");
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(1);
+      await self.handleDrillDown(csproj, true, "symbol");
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(2);
+      await self.handleDrillDown(sln, false, "list");
+      await self.handleDrillDown(csproj, false, "list");
+      expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(4);
+      await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("graph-it-live.setViewModeFile"));
+      (vscode.window.showInformationMessage as any).mockReset();
+    });
+
+    it("a source file still builds its symbol graph", async () => {
+      const { self, symbolView } = setup();
+      await self.handleDrillDown(mainTs, false, "list");
+      expect(symbolView.buildSymbolGraph).toHaveBeenCalledOnce();
+    });
+
+    it("an active editor on a project file in list mode reaches the guard; in file mode it builds the file graph", async () => {
+      const { self, state } = setup();
+      const graphView = svc(self, graphProviderServiceTokens.graphViewService);
+      graphView.buildGraphData = vi.fn().mockRejectedValue(new Error("file graph built"));
+      self.handleDrillDown = vi.fn().mockResolvedValue(undefined);
+      await state.setViewMode("list");
+      await self._sendGraphUpdate(csproj, true, "navigation");
+      expect(self.handleDrillDown).toHaveBeenCalledWith(csproj, true, "list");
+      expect(graphView.buildGraphData).not.toHaveBeenCalled();
+      await state.setViewMode("file");
+      await self._sendGraphUpdate(csproj, true, "navigation");
+      expect(self.handleDrillDown).toHaveBeenCalledOnce();
+      expect(graphView.buildGraphData).toHaveBeenCalledOnce();
+    });
+  });
+
   describe("node expansion messages", () => {
     const service = (self: any) => getServiceOf<any>(self, graphProviderServiceTokens.nodeInteractionService);
     const getServiceOf = <T,>(self: any, token: symbol): T => self._container.get(token);
@@ -1459,10 +1524,10 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       expect(self.getFileGraphEdges()).toMatchObject({ unexpanded: [], expansion: undefined });
       service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs", relationType: "dependency" }] } });
       await self.handleExpandNode("/a.cs", []);
-      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs" }] });
+      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", status: "completed", nodes: ["/b.cs"], edges: [{ source: "/a.cs", target: "/b.cs" }] });
       const clicked = self.clickFileGraphExpand("C:\\w\\Program.cs");
       expect(webview.postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControls", expand: "c:/w/Program.cs" });
-      self.ackFileGraphExpand(true);
+      self.ackFileGraphControls({ command: "fileGraphControlsResult", expand: "c:/w/Program.cs", clicked: true });
       await expect(clicked).resolves.toBe(true);
     });
 
@@ -1472,6 +1537,44 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       await self.handleExpandNode("/a.cs", ["/a.cs"]);
       expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "error", message: "Could not analyse a.cs: boom" }));
       expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ message: NO_DEPENDENCIES_FOUND }));
+    });
+
+    it("a skipped file posts status skipped with the sentence and is recorded as skipped; a plain failure stays an error (#960)", async () => {
+      const { self, webview } = makeView();
+      const cause = new SpiderError("too big", SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: 6_000_000, limitBytes: 5_242_880 });
+      service(self).expandNode = vi.fn().mockRejectedValue(new Error("Skipped: Big.cs is too large to analyse. Its dependencies are not shown.", { cause }));
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "skipped", message: expect.stringContaining("too large") }));
+      expect(webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ status: "error" }));
+      expect(self.getFileGraphEdges().expansion).toMatchObject({ nodeId: "/a.cs", status: "skipped", nodes: [] });
+      service(self).expandNode = vi.fn().mockRejectedValue(new Error("boom", { cause: new Error("not a skip") }));
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(self.getFileGraphEdges().expansion).toMatchObject({ status: "error", message: "boom" });
+    });
+
+    it("a second expand click while the first runs aborts the first (#960 A14)", async () => {
+      const { self } = makeView();
+      const signals: AbortSignal[] = [];
+      service(self).expandNode = vi.fn((_id: string, _k: unknown, opts: { signal: AbortSignal }) => {
+        signals.push(opts.signal);
+        return new Promise(() => {});
+      });
+      void self.handleExpandNode("/a.cs", []);
+      void self.handleExpandNode("/a.cs", []);
+      expect(signals[0].aborted).toBe(true);
+      expect(signals[1].aborted).toBe(false);
+    });
+
+    it("toggling a group relays its id and resolves with the webview read-out; a missing view resolves undefined (#960)", async () => {
+      const { self, webview } = makeView();
+      const toggled = self.toggleFileGraphGroup("group:/w/A.csproj/src");
+      expect(webview.postMessage).toHaveBeenLastCalledWith({ command: "fileGraphControls", toggleGroup: "group:/w/A.csproj/src" });
+      const ack = { command: "fileGraphControlsResult", toggleGroup: "group:/w/A.csproj/src", clicked: true, groups: [{ label: "src", files: 3, expanded: true }], visibleFileNodes: 5 };
+      self.ackFileGraphControls({ ...ack, toggleGroup: "group:/w/other" });
+      self.ackFileGraphControls(ack);
+      await expect(toggled).resolves.toEqual(ack);
+      self._view = undefined;
+      await expect(self.toggleFileGraphGroup("group:x")).resolves.toBeUndefined();
     });
 
     it("an expansion error shows workspace paths relative to the root", async () => {
@@ -1497,8 +1600,8 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
     it("ignores the ack of another node than the pending click (#958)", async () => {
       const { self } = makeView();
       const clicked = self.clickFileGraphExpand("/w/a.cs");
-      self.ackFileGraphExpand(false, "/w/other.cs");
-      self.ackFileGraphExpand(true, "/w/a.cs");
+      self.ackFileGraphControls({ command: "fileGraphControlsResult", expand: "/w/other.cs", clicked: false });
+      self.ackFileGraphControls({ command: "fileGraphControlsResult", expand: "/w/a.cs", clicked: true });
       await expect(clicked).resolves.toBe(true);
     });
 
@@ -1507,7 +1610,7 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [] } });
       await self.handleExpandNode("/a.cs", ["/a.cs"]);
       expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: "expansionProgress", status: "completed", message: NO_DEPENDENCIES_FOUND }));
-      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", nodes: [], edges: [], message: NO_DEPENDENCIES_FOUND });
+      expect(self.getFileGraphEdges().expansion).toEqual({ nodeId: "/a.cs", status: "completed", nodes: [], edges: [], message: NO_DEPENDENCIES_FOUND });
       // An edge to a drawn node is a dependency: no message.
       service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: [], edges: [{ source: "/a.cs", target: "/b.cs" }] } });
       await self.handleExpandNode("/a.cs", ["/a.cs", "/b.cs"]);
@@ -1521,7 +1624,7 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
         const unanswered = self.clickFileGraphExpand("/a.cs");
         const superseded = self.clickFileGraphExpand("/b.cs");
         await expect(unanswered).resolves.toBe(false);
-        self.ackFileGraphExpand(false);
+        self.ackFileGraphControls(undefined);
         await expect(superseded).resolves.toBe(false);
         const timedOut = self.clickFileGraphExpand("/c.cs");
         vi.advanceTimersByTime(5_000);
