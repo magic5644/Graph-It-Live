@@ -81,8 +81,14 @@ export class SourceFileWatcher {
       void this.fileChangeScheduler.enqueueListed(uri.fsPath, async () => {
         const stat = await vscode.workspace.fs.stat(uri).then(undefined, () => undefined);
         if (stat === undefined || (stat.type & vscode.FileType.Directory) === 0) return [];
-        const found = await Promise.all(globs.map((glob) => vscode.workspace.findFiles(new vscode.RelativePattern(uri, glob), exclude)));
-        return found.flat().filter((file) => !isIgnored(file)).map((file) => file.fsPath);
+        try {
+          const found = await Promise.all(globs.map((glob) => vscode.workspace.findFiles(new vscode.RelativePattern(uri, glob), exclude)));
+          return found.flat().filter((file) => !isIgnored(file)).map((file) => file.fsPath);
+        } catch (error) {
+          // Deleted between the stat and the search (the search spawn fails on a missing cwd): its delete event follows.
+          if (await vscode.workspace.fs.stat(uri).then(() => false, () => true)) return [];
+          throw error;
+        }
       });
     });
     this.watchers.push(watcher);
