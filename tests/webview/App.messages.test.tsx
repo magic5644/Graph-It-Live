@@ -19,6 +19,7 @@ vi.mock("../../src/webview/components/ReactFlowGraph", () => ({
     captured.flow = props;
     const data = props.data as { nodes: string[] } | null;
     const expansion = props.expansionState as { status: string } | null;
+    const notice = props.expansionNotice as { status: string } | null;
     return (
       <output data-testid="rf">
         {JSON.stringify({
@@ -26,6 +27,7 @@ vi.mock("../../src/webview/components/ReactFlowGraph", () => ({
           showParents: props.showParents,
           expandAll: props.expandAll,
           status: expansion?.status ?? null,
+          notice: notice?.status ?? null,
           layout: props.layout,
           mode: props.mode,
           auto: props.autoExpandNodeId,
@@ -156,23 +158,37 @@ describe("App extension to webview messages", () => {
     expect(state().status).toBeNull();
   });
 
-  it.each(["error", "skipped"])("keeps a %s expansion past the delay until Dismiss, a new progress or Collapse All (#960)", (status) => {
+  it.each(["error", "skipped"])("keeps a %s notice past the delay until Dismiss, a new progress of its node or Collapse All (#960)", (status) => {
     vi.useFakeTimers();
     open();
     send({ command: "expansionProgress", nodeId: "n", status: "completed" });
     send({ command: "expansionProgress", nodeId: "n", status, message: "why" });
     act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS * 10); });
-    expect(state().status).toBe(status);
+    expect(state().notice).toBe(status);
     flow("onDismissExpansion");
-    expect(state().status).toBeNull();
+    expect(state().notice).toBeNull();
 
     send({ command: "expansionProgress", nodeId: "n", status });
     send({ command: "expansionProgress", nodeId: "m", status: "started" });
-    expect(state().status).toBe("started");
+    expect(state()).toMatchObject({ notice: status, status: "started" });
+    send({ command: "expansionProgress", nodeId: "n", status: "started" });
+    expect(state()).toMatchObject({ notice: null, status: "started" });
 
     send({ command: "expansionProgress", nodeId: "n", status });
     send({ command: "setExpandAll", expandAll: false });
-    expect(state().status).toBeNull();
+    expect(state()).toMatchObject({ notice: null, status: null });
+  });
+
+  it("a skipped notice survives another node's completed progress and its clear timer (#960)", () => {
+    vi.useFakeTimers();
+    open();
+    send({ command: "expansionProgress", nodeId: "/p/big.ts", status: "skipped", message: "too large" });
+    send({ command: "expansionProgress", nodeId: "/p/mid.ts", status: "completed" });
+    act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS); });
+    expect(state()).toMatchObject({ notice: "skipped", status: null });
+    expect((captured.flow.expansionNotice as { message: string }).message).toBe("too large");
+    flow("onDismissExpansion");
+    expect(state().notice).toBeNull();
   });
 
   it("setExpandAll message drives the overlay both ways", () => {

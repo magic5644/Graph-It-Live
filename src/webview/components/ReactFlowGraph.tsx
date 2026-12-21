@@ -93,6 +93,7 @@ interface ReactFlowGraphProps {
   showParents?: boolean;
   onToggleParents?: (path: string) => void;
   expansionState?: ExpansionState | null;
+  expansionNotice?: ExpansionState | null;
   onCancelExpand?: (nodeId?: string) => void;
   /** Close a sticky expansion error or skip card (#960). */
   onDismissExpansion?: () => void;
@@ -444,6 +445,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   showParents = false,
   onToggleParents,
   expansionState,
+  expansionNotice,
   onCancelExpand,
   onDismissExpansion,
   resetToken,
@@ -1415,6 +1417,9 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
           pointerEvents: "none",
         }}
       >
+        {expansionNotice && (
+          <ExpansionOverlay state={expansionNotice} onDismiss={onDismissExpansion} />
+        )}
         {expansionState && (
           <ExpansionOverlay state={expansionState} onCancel={onCancelExpand} onDismiss={onDismissExpansion} />
         )}
