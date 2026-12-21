@@ -68,8 +68,9 @@ export class NodeInteractionService {
       return `Cannot expand this node: its id is not a file path of at most ${MAX_NODE_ID_CHARS} characters.`;
     }
     const root = this.spider.workspaceRoot;
-    // The crawl reads the id as given: a relative one would resolve against the process directory, not the root.
-    if (!path.isAbsolute(nodeId) || !isPathWithinRootCanonical(nodeId, root)) {
+    // The crawl reads the id as given: a relative id (or a drive-less one on Windows) would resolve against the
+    // process directory or drive, not the root, so the id must resolve to the same path from both.
+    if (path.resolve(nodeId) !== path.resolve(root, nodeId) || !isPathWithinRootCanonical(nodeId, root)) {
       return 'Cannot expand a file outside the workspace: only workspace files are analyzed.';
     }
     const relative = getRelativePath(nodeId, root);
