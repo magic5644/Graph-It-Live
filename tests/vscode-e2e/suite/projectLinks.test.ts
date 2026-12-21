@@ -8,7 +8,7 @@ type FileGraphEdges = {
   problems: string[];
   referencing?: { target: string; files: string[]; notes: string[] };
   unexpanded?: string[];
-  expansion?: { nodeId: string; nodes: string[]; edges: Edge[]; message?: string };
+  expansion?: { nodeId: string; status?: string; nodes: string[]; edges: Edge[]; message?: string };
 };
 
 /** #958: a solution or a project file is a node of the file graph; its links are edges, a `.cs` finds its owning project. */
@@ -105,7 +105,7 @@ suite('Project files in the file graph (#958)', function () {
     await waitUntil(expandUtil, 'the expand button of Util.cs under Program.cs', 15_000);
     await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Lib/Util.cs', 'the expansion of Util.cs', 60_000);
     // NO_DEPENDENCIES_FOUND in src/shared/constants.ts (the E2E build cannot import src/).
-    assert.deepStrictEqual((await state()).expansion, { nodeId: util, nodes: [], edges: [], message: 'No dependencies found' });
+    assert.deepStrictEqual((await state()).expansion, { nodeId: util, status: 'completed', nodes: [], edges: [], message: 'No dependencies found' });
     // The webview re-renders after the expansion: the button goes, and the ack then says there is none.
     await waitUntil(async () => !(await expandUtil()), 'the expand button of Util.cs to disappear', 15_000);
   });
@@ -131,6 +131,40 @@ suite('Project files in the file graph (#958)', function () {
     assert.ok(edgesFrom(added, 'src/Lib/Lib.csproj').includes('src/Lib/Util.cs:containment'));
     await settleFileEvents([extra], () => vscode.workspace.fs.delete(extra, { useTrash: false }));
     await openedGraph('src/Lib/Lib.csproj', (g) => !edgesFrom(g, 'src/Lib/Lib.csproj').includes('src/Lib/Extra.cs:containment'), 'Extra.cs to leave the compiled files');
+  });
+
+  test('a file over the size limit says so when expanded: status skipped, never "No dependencies found" (#960)', async () => {
+    // A TypeScript chain at depth 1: the C# project listing leaves a file over the limit out (see the hand-back note), while an import chain
+    // past the depth limit leaves it drawn and expandable.
+    const files = { entry: uri('src/Big/entry.ts'), mid: uri('src/Big/mid.ts'), big: uri('src/Big/big.ts') };
+    const config = vscode.workspace.getConfiguration('graph-it-live');
+    const previous = config.inspect<number>('maxDepth')?.globalValue;
+    await settleFileEvents([uri('src/Big')], () => vscode.workspace.fs.createDirectory(uri('src/Big')));
+    await settleFileEvents(Object.values(files), async () => {
+      await vscode.workspace.fs.writeFile(files.entry, Buffer.from("import './mid';\n"));
+      await vscode.workspace.fs.writeFile(files.mid, Buffer.from("import './big';\nexport const mid = 1;\n"));
+      // Just over the 5 MiB read limit: a comment line repeated, so the file stays valid TypeScript.
+      await vscode.workspace.fs.writeFile(files.big, Buffer.from(`export const big = 1;\n${'// padding padding padding padding padding\n'.repeat(130_000)}`));
+    }, 60_000);
+    const expands = async (node: string) => (await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', node)) === true;
+    try {
+      await config.update('maxDepth', 1, vscode.ConfigurationTarget.Global);
+      const graph = await openedGraph('src/Big/entry.ts', (g) => edgesFrom(g, 'src/Big/entry.ts').includes('src/Big/mid.ts:dependency'), 'the import of mid.ts');
+      const mid = graph.edges.find((edge) => relative(edge.target) === 'src/Big/mid.ts')!.target;
+      // Depth 1 may leave mid.ts unread (expand it) or read (big.ts is already drawn): the next wait covers both.
+      if (await expands(mid)) await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Big/mid.ts', 'the expansion of mid.ts', 60_000);
+      await waitUntil(async () => (await state()).edges.some((edge) => relative(edge.target) === 'src/Big/big.ts'), 'big.ts drawn', 60_000);
+      const big = (await state()).edges.find((edge) => relative(edge.target) === 'src/Big/big.ts')!.target;
+      await waitUntil(() => expands(big), 'the expand button of big.ts', 15_000);
+      await waitUntil(async () => (await state()).expansion?.status === 'skipped', 'the skipped expansion of big.ts', 60_000);
+      const { expansion } = await state();
+      assert.match(expansion!.message ?? '', /big\.ts is too large to analyse \(.*limit 5\.0MB\)/);
+      assert.deepStrictEqual(expansion!.nodes, []);
+      assert.ok(!(expansion!.message ?? '').includes('No dependencies found'));
+    } finally {
+      await config.update('maxDepth', previous, vscode.ConfigurationTarget.Global);
+      await settleFileEvents([uri('src/Big')], () => vscode.workspace.fs.delete(uri('src/Big'), { recursive: true, useTrash: false }), 60_000);
+    }
   });
 
   test('with background indexing off, Find References of a project says the links are not listed', async () => {

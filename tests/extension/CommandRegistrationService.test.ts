@@ -76,6 +76,9 @@ function createProviderMock(): GraphProvider {
     getCallGraphE2EGraph: vi.fn().mockReturnValue({ rootSymbolId: 'a', nodes: [], edges: [] }),
     clickCallGraphNode: vi.fn().mockResolvedValue(true),
     clickFileGraphExpand: vi.fn().mockResolvedValue(true),
+    toggleFileGraphGroup: vi.fn().mockResolvedValue({ clicked: true, visibleFileNodes: 4 }),
+    projectProblems: vi.fn().mockResolvedValue({ message: 'm', picked: false }),
+    getViewUnsupported: vi.fn().mockReturnValue({ command: 'viewUnsupported' }),
     fileChangeScheduler: { whenIdle: vi.fn().mockResolvedValue(undefined) },
   } as unknown as GraphProvider;
 }
@@ -126,8 +129,8 @@ describe('CommandRegistrationService', () => {
 
     const disposables = service.registerAll();
 
-    expect(disposables).toHaveLength(20); // getContext is shared; filter and diagram export commands share one disposable each
-    expect(registerCommand).toHaveBeenCalledTimes(22);
+    expect(disposables).toHaveLength(22); // getContext is shared; filter and diagram export commands share one disposable each
+    expect(registerCommand).toHaveBeenCalledTimes(24);
     expect(registeredHandlers.has('graph-it-live.showGraph')).toBe(true);
     expect(registeredHandlers.has('graph-it-live.forceReindex')).toBe(true);
     expect(registeredHandlers.has('graph-it-live.expandAllNodes')).toBe(true);
@@ -208,6 +211,16 @@ describe('CommandRegistrationService', () => {
     expect(await expand('/w/App/Program.cs')).toBe(true);
     expect(await expand({ path: '/etc/passwd' })).toBe(false);
     expect(provider.clickFileGraphExpand).toHaveBeenCalledExactlyOnceWith('/w/App/Program.cs');
+    const toggle = registeredHandlers.get('graph-it-live.e2eFileGraphToggleGroup')!;
+    expect(await toggle('group:/w/A.csproj/src')).toEqual({ clicked: true, visibleFileNodes: 4 });
+    expect(() => toggle({ id: 1 })).toThrow('needs a group id');
+    expect(() => toggle('')).toThrow('needs a group id');
+    const problems = registeredHandlers.get('graph-it-live.e2eProjectProblems')!;
+    await problems();
+    await problems('pick');
+    expect(() => problems('click')).toThrow("only 'pick'");
+    expect((provider.projectProblems as ReturnType<typeof vi.fn>).mock.calls).toEqual([[undefined], ['pick']]);
+    expect(await getContext('graph-it-live.viewUnsupported')).toEqual({ command: 'viewUnsupported' });
     await registeredHandlers.get('graph-it-live.e2eFileUpdatesIdle')!();
     expect(provider.fileChangeScheduler.whenIdle).toHaveBeenCalledTimes(1);
     expect(provider.clickCallGraphNode).toHaveBeenCalledTimes(1);

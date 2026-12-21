@@ -4,16 +4,21 @@ import type { BranchWatchSnapshot } from "../analyzer/BranchWatchAnalyzer";
 import type { BranchWatchRegistration } from "./services/BranchWatchTypes";
 import { LanguageService } from "../analyzer/LanguageService";
 import { normalizePath, relativizeWorkspacePaths } from "../shared/path";
+import { isSkipError } from "../analyzer/utils/skippedFiles";
+import type { ProjectProblemsToast } from "./services/projectProblemsNotifier";
+import { shown } from "../analyzer/architecture/dotnetXml";
 import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
 import { Spider } from "../analyzer/Spider";
-import { NO_DEPENDENCIES_FOUND, VIEWABLE_SOURCE_EXTENSIONS, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
+import { NO_DEPENDENCIES_FOUND, PROJECT_FILE_VIEW_TEXT, VIEWABLE_SOURCE_EXTENSIONS, isProjectFamilyFile, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
 import type {
   EmptyStateMessage,
   ExtensionToWebviewMessage,
   FileGraphControlsMessage,
+  FileGraphControlsResultMessage,
   GraphData,
+  ViewUnsupportedMessage,
   WebviewToExtensionMessage,
 } from "../shared/types";
 import { getExtensionLogger } from "./extensionLogger";
@@ -90,6 +95,8 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastSymbolView: SymbolViewE2EState | undefined;
   /** Empty state the view shows, cleared by the next file graph; read by E2E through getContext (#770). */
   private _lastEmptyState: EmptyStateMessage | undefined;
+  private _lastViewUnsupported: ViewUnsupportedMessage | undefined;
+  private _viewRefusalToasts: { file: string; modes: Set<string> } | undefined;
   /** `source->target` of the type-only edges of the last file graph sent (E2E observability, #745). */
   private _lastFileGraphTypeOnlyEdges: string[] = [];
   /** Edges and project-link problems of the last file graph, for the E2E context (#958). */
@@ -97,9 +104,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   private _lastFileGraphProblems: string[] = [];
   /** Nodes of the last file graph left unanalysed, and the last expansion sent (E2E context, #958). */
   private _lastFileGraphUnexpanded: string[] = [];
-  private _lastExpansion: { nodeId: string; nodes: string[]; edges: { source: string; target: string }[]; message?: string } | undefined;
+  private _lastExpansion: { nodeId: string; status: "completed" | "skipped" | "error"; nodes: string[]; edges: { source: string; target: string }[]; message?: string } | undefined;
   /** Resolves the pending E2E expand click with the webview ack (#958). */
-  private _expandClickAck: { nodeId: string; resolve: (clicked: boolean) => void } | undefined;
+  private _controlsAck: { expand?: string; toggleGroup?: string; resolve: (result: FileGraphControlsResultMessage | undefined) => void } | undefined;
   private _lastReferencing: { target: string; files: string[]; notes: string[] } | undefined;
   private _lastFileGraphCycles: { intraEdges: string[]; defectEdges: string[] } = { intraEdges: [], defectEdges: [] };
   /**
@@ -452,7 +459,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         handleOpenFile: this.handleOpenFile.bind(this),
         handleExpandNode: this.handleExpandNode.bind(this),
         handleCancelExpandNode: this.handleCancelExpandNode.bind(this),
-        handleFileGraphControlsResult: (clicked, nodeId) => this.ackFileGraphExpand(clicked, nodeId),
+        handleFileGraphControlsResult: (result) => this.ackFileGraphControls(result),
         handleFindReferencingFiles: this.handleFindReferencingFiles.bind(this),
         handleDrillDown: this.handleDrillDown.bind(this),
         updateGraph: this.updateGraph.bind(this),
@@ -642,7 +649,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this._graphState.setExpansionController(nodeId, abortController);
 
     const sendProgress = (
-      status: "started" | "in-progress" | "completed" | "cancelled" | "error",
+      status: "started" | "in-progress" | "completed" | "cancelled" | "error" | "skipped",
       processed?: number,
       total?: number,
       message?: string,
@@ -685,20 +692,24 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       this._view.webview.postMessage(result);
       // An expansion that draws nothing says so: the button vanishes, the overlay tells why (#958).
       const message = result.data.nodes.length === 0 && result.data.edges.length === 0 ? NO_DEPENDENCIES_FOUND : undefined;
-      this._lastExpansion = { nodeId, nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })), ...(message ? { message } : {}) };
+      this._lastExpansion = { nodeId, status: "completed", nodes: [...result.data.nodes], edges: result.data.edges.map(({ source, target }) => ({ source, target })), ...(message ? { message } : {}) };
       sendProgress("completed", result.data.nodes.length, undefined, message);
     } catch (e) {
       if (abortController.signal.aborted) {
         sendProgress("cancelled", undefined, undefined, "Cancelled");
         return;
       }
+      // A file the analysis skips on purpose (too large, read timed out) is not a failure: the node stays expandable (#960).
+      if (e instanceof Error && isSkipError(e.cause)) {
+        const text = this.relativize(e.message);
+        this._lastExpansion = { nodeId, status: "skipped", nodes: [], edges: [], message: text };
+        sendProgress("skipped", undefined, undefined, text);
+        return;
+      }
       log.error("Error expanding node:", e);
-      sendProgress(
-        "error",
-        undefined,
-        undefined,
-        this.relativize(e instanceof Error ? e.message : "Unknown error"),
-      );
+      const failure = this.relativize(e instanceof Error ? e.message : "Unknown error");
+      this._lastExpansion = { nodeId, status: "error", nodes: [], edges: [], message: failure };
+      sendProgress("error", undefined, undefined, failure);
     } finally {
       const current = this._graphState.getExpansionController(nodeId);
       if (current === abortController)
@@ -821,6 +832,12 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       if (!resolved || this._isDisposing) return;
       const { resolvedFilePath, rootNodeId } = resolved;
 
+      // A .NET project file has no symbols: say so before any LSP call, cache write or symbol history (#960).
+      if (isProjectFamilyFile(resolvedFilePath)) {
+        await this.refuseProjectFile(resolvedFilePath, targetViewMode ?? "symbol");
+        return;
+      }
+
       // Skip the expensive LSP analysis when a fresh cached result exists
       // (e.g. user switching list ↔ symbol view for the same file).
       if (this._trySymbolGraphFromCache(resolvedFilePath, rootNodeId, drillDownSeq, isRefresh, targetViewMode)) {
@@ -923,11 +940,43 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     return { resolvedFilePath, rootNodeId };
   }
 
+  /** Tells the webview (card) and the user (toast, once per file and mode) that List and Symbol View do not apply to a project file. */
+  private async refuseProjectFile(filePath: string, requestedMode: "list" | "symbol"): Promise<void> {
+    const relative = this._workspaceRoot ? path.relative(this._workspaceRoot, filePath).replaceAll("\\", "/") : path.basename(filePath);
+    const message = PROJECT_FILE_VIEW_TEXT(shown(relative));
+    const reply: ViewUnsupportedMessage = { command: "viewUnsupported", filePath, requestedMode, message };
+    this._lastViewUnsupported = reply;
+    await this._view?.webview.postMessage(reply);
+    const file = normalizePath(filePath);
+    if (this._viewRefusalToasts?.file !== file) this._viewRefusalToasts = { file, modes: new Set() };
+    if (this._viewRefusalToasts.modes.has(requestedMode)) return;
+    this._viewRefusalToasts.modes.add(requestedMode);
+    const showFile = "Show File View";
+    void Promise.resolve(vscode.window.showInformationMessage(message, showFile)).then((picked) => {
+      if (picked === showFile) void vscode.commands.executeCommand("graph-it-live.setViewModeFile");
+    });
+  }
+
+  /** E2E driver (#960): the project-problems toast of the last warned root; `'pick'` does what a click on its button does. */
+  public async projectProblems(action?: "pick"): Promise<ProjectProblemsToast | undefined> {
+    const notifier = this._container.has(graphProviderServiceTokens.projectProblemsNotifier)
+      ? this._container.get(graphProviderServiceTokens.projectProblemsNotifier)
+      : undefined;
+    if (action === "pick") await notifier?.pick();
+    return notifier?.last;
+  }
+
+  /** The last List or Symbol View refusal of a project file, for E2E (#960). */
+  public getViewUnsupported(): ViewUnsupportedMessage | undefined {
+    return this._lastViewUnsupported;
+  }
+
   /** Remember what the webview was last sent (fresh or cached), for E2E (#912). */
   private _recordSymbolView(
     rootNodeId: string,
     symbolGraph: Awaited<ReturnType<SymbolViewService["buildSymbolGraph"]>>,
   ): void {
+    this._lastViewUnsupported = undefined;
     this._lastSymbolView = {
       filePath: rootNodeId,
       symbols: symbolGraph.symbolData.symbols.map(({ id, name, kind, parentSymbolId, partial }) => ({ id, name, kind, parentSymbolId, partial })),
@@ -1523,30 +1572,40 @@ export class GraphProvider implements vscode.WebviewViewProvider {
   }
 
   /** E2E driver (#958): asks the webview to click the expand button of a file graph node; resolves with whether it had one. */
-  public clickFileGraphExpand(nodeId: string): Promise<boolean> {
-    if (!this._view) return Promise.resolve(false);
-    this.ackFileGraphExpand(false);
-    const expand = normalizePath(nodeId);
-    const message: FileGraphControlsMessage = { command: "fileGraphControls", expand };
-    return new Promise<boolean>((resolve) => {
+  public async clickFileGraphExpand(nodeId: string): Promise<boolean> {
+    return (await this.driveFileGraphControls({ expand: normalizePath(nodeId) }))?.clicked === true;
+  }
+
+  /** E2E driver (#960): toggles a folder group; resolves with the webview's read-out taken after the layout settled (undefined without a view). */
+  public toggleFileGraphGroup(groupId: string): Promise<FileGraphControlsResultMessage | undefined> {
+    return this.driveFileGraphControls({ toggleGroup: groupId });
+  }
+
+  private driveFileGraphControls(request: { expand?: string; toggleGroup?: string }): Promise<FileGraphControlsResultMessage | undefined> {
+    if (!this._view) return Promise.resolve(undefined);
+    this.ackFileGraphControls(undefined);
+    const message: FileGraphControlsMessage = { command: "fileGraphControls", ...request };
+    return new Promise((resolve) => {
       // No ack (webview not mounted): fail in seconds, not at the test timeout.
-      const timer = setTimeout(() => this.ackFileGraphExpand(false), 5_000);
-      this._expandClickAck = {
-        nodeId: expand,
-        resolve: (clicked) => {
+      const timer = setTimeout(() => this.ackFileGraphControls(undefined), 5_000);
+      this._controlsAck = {
+        expand: request.expand,
+        toggleGroup: request.toggleGroup,
+        resolve: (result) => {
           clearTimeout(timer);
-          this._expandClickAck = undefined;
-          resolve(clicked);
+          this._controlsAck = undefined;
+          resolve(result);
         },
       };
       this._view?.webview.postMessage(message);
     });
   }
 
-  /** `nodeId` omitted = internal (timeout, superseded click); an ack for another node than the pending click is dropped. */
-  private ackFileGraphExpand(clicked: boolean, nodeId?: string): void {
-    if (nodeId !== undefined && nodeId !== this._expandClickAck?.nodeId) return;
-    this._expandClickAck?.resolve(clicked);
+  /** `undefined` = internal (timeout, superseded click); an ack for another target than the pending one is dropped. */
+  private ackFileGraphControls(result: FileGraphControlsResultMessage | undefined): void {
+    const pending = this._controlsAck;
+    if (result && (result.expand !== pending?.expand || result.toggleGroup !== pending?.toggleGroup)) return;
+    pending?.resolve(result);
   }
 
   /** Whether intra-project cycles are drawn, and the cycle edges of the last file graph by scope (#899, E2E context). */
@@ -1775,6 +1834,13 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       | "unknown" = "unknown",
   ): Promise<void> {
     if (!this.graphViewService || !this._view) {
+      return;
+    }
+
+    // Active editor, refresh and indexing paths reach here with no symbol: a project file in List or Symbol View is refused, not drawn as a file graph (#960).
+    const mode = this._stateManager.viewMode;
+    if ((mode === "list" || mode === "symbol") && isProjectFamilyFile(filePath)) {
+      await this.handleDrillDown(filePath, isRefresh, mode);
       return;
     }
 

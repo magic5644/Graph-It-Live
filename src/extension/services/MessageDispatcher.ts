@@ -2,6 +2,7 @@ import type { ArchitectureWebviewCommand } from "../../shared/architecture-types
 import type { CallGraphWebviewCommand } from "../../shared/callgraph-types";
 import { VIEWABLE_SOURCE_FILE_REGEX } from "../../shared/constants";
 import type {
+    FileGraphControlsResultMessage,
     SetExpandAllMessage,
     SwitchModeMessage,
     WebviewLogMessage,
@@ -19,7 +20,7 @@ interface MessageDispatcherDependencies {
   handleOpenFile(filePath: string, line?: number): Promise<void>;
   handleExpandNode(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleCancelExpandNode(nodeId?: string): Promise<void>;
-  handleFileGraphControlsResult?: (clicked: boolean, nodeId: string) => void;
+  handleFileGraphControlsResult?: (result: FileGraphControlsResultMessage) => void;
   handleFindReferencingFiles(nodeId: string, knownNodes?: string[]): Promise<void>;
   handleDrillDown(filePath: string): Promise<void>;
   updateGraph(): Promise<void>;
@@ -57,7 +58,7 @@ export class MessageDispatcher {
           await deps.handleCancelExpandNode(m.nodeId);
         },
         fileGraphControlsResult: (m) => {
-          deps.handleFileGraphControlsResult?.(m.clicked === true, m.expand);
+          deps.handleFileGraphControlsResult?.(m);
           return Promise.resolve();
         },
         setExpandAll: async (m) => {

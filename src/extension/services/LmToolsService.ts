@@ -67,6 +67,7 @@ import {
 } from '@/shared/pathSecurity';
 import { detectLanguageFromExtension } from '@/shared/utils/languageDetection';
 import * as nodePath from 'node:path';
+import { isSkipError, skipSentence } from '../../analyzer/utils/skippedFiles';
 import * as vscode from 'vscode';
 import type { GraphProvider } from '../GraphProvider';
 import type { VsCodeLogger } from '../extensionLogger';
@@ -539,7 +540,8 @@ export class LmToolsService {
             const projectFile = isProjectFamilyFile(filePath);
             if (projectFile && !existsSync(filePath)) throw new Error(`File not found: ${rootDir ? toRelativePath(filePath, rootDir) : filePath}`);
             const linked = projectFile ? await spider.getProjectLinks(filePath) : undefined;
-            const dependencies = linked ? linked.links : await spider.analyze(filePath);
+            // Strict: a file too large or timed out is an error, never an empty list that reads as "no imports" (#960).
+            const dependencies = linked ? linked.links : await spider.analyze(filePath, { strict: true });
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
@@ -558,11 +560,19 @@ export class LmToolsService {
               ),
             ]);
           } catch (error) {
-            return this.errorResult(error instanceof Error ? error.message : String(error));
+            return this.dependencyErrorResult(error, filePath, rootDir);
           }
         },
       },
     );
+  }
+
+  /** A file skipped on purpose (too large, read timed out) is named with its reason; any other failure keeps its message (#960). */
+  private dependencyErrorResult(error: unknown, filePath: string, rootDir: string | undefined): vscode.LanguageModelToolResult {
+    if (isSkipError(error)) {
+      return this.errorResult(`Cannot analyse dependencies: ${skipSentence(error, rootDir ? toRelativePath(filePath, rootDir) : nodePath.basename(filePath))}.`);
+    }
+    return this.errorResult(error instanceof Error ? error.message : String(error));
   }
 
   // ─── Tool: crawl_dependency_graph ────────────────────────────────────────
@@ -1100,7 +1110,7 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           try {
             // spider.analyze() runs the full parser pipeline and returns resolved imports
-            const imports = await spider.analyze(filePath);
+            const imports = await spider.analyze(filePath, { strict: true });
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
@@ -1115,7 +1125,7 @@ export class LmToolsService {
               ),
             ]);
           } catch (error) {
-            return this.errorResult(error instanceof Error ? error.message : String(error));
+            return this.dependencyErrorResult(error, filePath, this.getWorkspaceRoot());
           }
         },
       },

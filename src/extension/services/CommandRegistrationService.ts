@@ -48,6 +48,8 @@ export class CommandRegistrationService {
       this.registerArchitectureControlsCommand(), // For E2E testing
       this.registerCallGraphClickCommand(), // For E2E testing
       this.registerFileGraphExpandCommand(), // For E2E testing
+      this.registerFileGraphToggleGroupCommand(), // For E2E testing
+      this.registerProjectProblemsCommand(), // For E2E testing
       this.registerFileUpdatesIdleCommand(), // For E2E testing
     ];
   }
@@ -251,6 +253,7 @@ export class CommandRegistrationService {
       ['graph-it-live.fileGraphTypeOnly', () => this.provider.getFileGraphTypeOnly()],
       ['graph-it-live.fileGraphCycles', () => this.provider.getFileGraphCycles()],
       ['graph-it-live.fileGraphEdges', () => this.provider.getFileGraphEdges()],
+      ['graph-it-live.viewUnsupported', () => this.provider.getViewUnsupported()],
       ['graph-it-live.architectureRenderCount', () => architecture()?.renderCount ?? 0],
       ['graph-it-live.architectureGroupCount', () => architecture()?.groupCount ?? 0],
       ['graph-it-live.architectureGroupEdgeCount', () => architecture()?.groupEdgeCount ?? 0],
@@ -310,6 +313,22 @@ export class CommandRegistrationService {
       'graph-it-live.e2eFileGraphExpand',
       (nodeId: unknown) => (typeof nodeId === 'string' ? this.provider.clickFileGraphExpand(nodeId) : false)
     );
+  }
+
+  /** E2E test helper: toggles a folder group of the file graph; returns the webview's read-out (groups, visible file nodes) or undefined without a view (#960). */
+  private registerFileGraphToggleGroupCommand(): vscode.Disposable {
+    return vscode.commands.registerCommand('graph-it-live.e2eFileGraphToggleGroup', (groupId: unknown) => {
+      if (typeof groupId !== 'string' || groupId.length === 0) throw new TypeError('e2eFileGraphToggleGroup needs a group id (string)');
+      return this.provider.toggleFileGraphGroup(groupId);
+    });
+  }
+
+  /** E2E test helper: the project-problems toast the extension raised; `'pick'` clicks its button (a native toast is out of reach) (#960). */
+  private registerProjectProblemsCommand(): vscode.Disposable {
+    return vscode.commands.registerCommand('graph-it-live.e2eProjectProblems', (action?: unknown) => {
+      if (action !== undefined && action !== 'pick') throw new TypeError("e2eProjectProblems accepts only 'pick' or no argument");
+      return this.provider.projectProblems(action);
+    });
   }
 
   /** E2E test helper: resolves once the queued file events are processed, so tests wait on it instead of sleeping. */

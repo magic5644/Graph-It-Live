@@ -1385,7 +1385,7 @@ describe('LmToolsService', () => {
 
     await invokeTool('graph-it-live_analyze_dependencies', { filePath: 'src/a.ts' });
 
-    expect(spider.analyze).toHaveBeenCalledWith(path.resolve('/workspace', 'src/a.ts'));
+    expect(spider.analyze).toHaveBeenCalledWith(path.resolve('/workspace', 'src/a.ts'), { strict: true });
   });
 
   it('refuses a relative input path that leaves the workspace', async () => {
@@ -1551,6 +1551,19 @@ describe('LmToolsService', () => {
           { module: 'lodash', relativePath: null, type: 'import', line: 2 },
         ],
       });
+    });
+
+    it.each(['graph-it-live_analyze_dependencies', 'graph-it-live_parse_imports'])('%s reads strictly: a too large file or a timeout is an error naming the reason, never an empty list (#960)', async (tool) => {
+      const big = new SpiderError('raw', SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: 6 * 1024 * 1024, limitBytes: 5 * 1024 * 1024 });
+      const analyze = vi.fn().mockRejectedValueOnce(big).mockRejectedValueOnce(new SpiderError('raw', SpiderErrorCode.TIMEOUT, { timeoutMs: 30_000 })).mockRejectedValueOnce(new Error('boom'));
+      new LmToolsService({ provider: createProvider({ spider: { analyze } }), logger }).registerAll();
+
+      const first = (await invokeTool(tool, { filePath: A })) as { error: string };
+      expect(first.error).toMatch(/^Cannot analyse dependencies: src\/a\.ts is too large to analyse \(6\.0MB, limit 5\.0MB\)\.$/);
+      expect(first.error).not.toContain('/workspace');
+      expect(((await invokeTool(tool, { filePath: A })) as { error: string }).error).toBe('Cannot analyse dependencies: src/a.ts took longer than 30 s to read.');
+      expect(await invokeTool(tool, { filePath: A })).toMatchObject({ error: 'boom' });
+      expect(analyze).toHaveBeenCalledWith(path.resolve(A), { strict: true });
     });
 
     it('parse_imports returns raw module specifiers only', async () => {

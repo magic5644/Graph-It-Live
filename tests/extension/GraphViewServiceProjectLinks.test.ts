@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { GraphViewService } from '../../src/extension/services/GraphViewService';
+import { GraphViewService, type ProjectProblemsReport } from '../../src/extension/services/GraphViewService';
 import type { Spider } from '../../src/analyzer/Spider';
 
 const ROOT = '/ws';
@@ -18,7 +18,7 @@ const createSpider = (problems: string[], crawlNotes?: string[]) => ({
 
 const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
 const config = { unusedAnalysisConcurrency: 4, unusedAnalysisMaxEdges: 2000 };
-const make = (spider: Spider, warn: (message: string) => void) => new GraphViewService(spider, logger, config, undefined, () => 'path', warn);
+const make = (spider: Spider, warn: (message: string, report: ProjectProblemsReport) => void) => new GraphViewService(spider, logger, config, undefined, () => 'path', warn);
 
 describe('GraphViewService project links (#958)', () => {
   it('crawls with project links and counts a project file as callers plus its links, a .cs as callers only', async () => {
@@ -42,7 +42,8 @@ describe('GraphViewService project links (#958)', () => {
     await service.buildGraphData(SLN);
     await service.buildGraphData(SLN);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toBe(`Graph-It-Live: 1 problem in the project links of src/App.sln: ${PROBLEM}. All of them: graph-it tool analyze_dependencies --filePath "src/App.sln"`);
+    expect(warn.mock.calls[0][0]).toBe(`Graph-It-Live: 1 problem in the project links of src/App.sln. First: ${PROBLEM}`);
+    expect(warn.mock.calls[0][1]).toEqual({ file: 'src/App.sln', problems: [PROBLEM], cli: 'graph-it tool analyze_dependencies --filePath "src/App.sln"' });
     expect(service.lastProjectProblems).toEqual([PROBLEM]);
   });
 
@@ -60,13 +61,13 @@ describe('GraphViewService project links (#958)', () => {
   it('ends a problem that already ends with a period with one period only', async () => {
     const warn = vi.fn();
     await make(createSpider(['referenced project Missing.csproj not found: fix the path or remove the reference.']), warn).buildGraphData(SLN);
-    expect(warn.mock.calls[0][0]).toContain('remove the reference. All of them: ');
+    expect(warn.mock.calls[0][0]).toMatch(/remove the reference$/);
   });
 
   it('inlines a path of shell-neutral characters in double quotes, spaces included', async () => {
     const warn = vi.fn();
     await make(createSpider([PROBLEM]), warn).buildGraphData('/ws/My App/My-App.sln');
-    expect(warn.mock.calls[0][0]).toContain('--filePath "My App/My-App.sln"');
+    expect(warn.mock.calls[0][1].cli).toContain('--filePath "My App/My-App.sln"');
   });
 
   it.each(["it's.sln", 'a&calc.sln', 'a|b.sln', '%PATH%.sln', '$(x).sln', 'a`b.sln', 'a"b.sln', 'a^b.sln', 'a!b.sln', '-x.sln'])(
@@ -74,18 +75,30 @@ describe('GraphViewService project links (#958)', () => {
     async (name) => {
       const warn = vi.fn();
       await make(createSpider([PROBLEM]), warn).buildGraphData(`/ws/${name}`);
-      const message: string = warn.mock.calls[0][0];
-      expect(message).toContain('--filePath <path>\n');
-      expect(message).not.toMatch(/--filePath ["']/);
+      const cli: string = warn.mock.calls[0][1].cli;
+      expect(cli).toContain('--filePath <path>\n');
+      expect(cli).not.toMatch(/--filePath ["']/);
     },
   );
 
   it('leaves the path out of the command when showing it would change it', async () => {
     const warn = vi.fn();
     await make(createSpider([PROBLEM]), warn).buildGraphData('/ws/a\u202Eb.sln');
+    const [message, report] = warn.mock.calls[0] as [string, ProjectProblemsReport];
+    expect(message + report.cli + report.file).not.toContain('\u202E');
+    expect(report.cli).toContain('--filePath <path>\n');
+  });
+
+  it('caps the first problem at 400 characters, escapes it, and clears the dedup set above 256 keys', async () => {
+    const warn = vi.fn();
+    await make(createSpider([`${'x'.repeat(5000)}\u202E`]), warn).buildGraphData(SLN);
     const message: string = warn.mock.calls[0][0];
+    expect(message.length).toBeLessThan(560);
     expect(message).not.toContain('\u202E');
-    expect(message).toContain('--filePath <path>\n');
+    const service = make(createSpider([PROBLEM]), warn);
+    for (let i = 0; i < 258; i++) await service.buildGraphData(`/ws/p${i}.sln`);
+    await service.buildGraphData('/ws/p0.sln');
+    expect(warn).toHaveBeenCalledTimes(1 + 259);
   });
 
   it('says nothing for a root without problems, a non-project root, or no warning callback', async () => {

@@ -8,6 +8,7 @@
  */
 
 import { SpiderError, SpiderErrorCode } from "../analyzer/types";
+import { isSkipError } from "../analyzer/utils/skippedFiles";
 
 /** CLI exit codes */
 export const ExitCode = {
@@ -56,6 +57,11 @@ export function classifyError(error: unknown): { message: string; exitCode: Exit
   // Before the message sniffing: an ambiguity message carries module paths taken from source files.
   if (error instanceof SpiderError && error.code === SpiderErrorCode.AMBIGUOUS_REFERENCE) {
     return { message, exitCode: ExitCode.AMBIGUOUS_SYMBOL };
+  }
+
+  // A skipped file (too large, read timed out) names a workspace file: "outside workspace" in that name is no security violation (#960).
+  if (isSkipError(error)) {
+    return { message, exitCode: ExitCode.GENERAL_ERROR };
   }
 
   // A limit error names a workspace file: "outside workspace" in that name must not read as a security violation.
