@@ -36,6 +36,9 @@ suite('Intra-project C# cycles (#899)', function () {
     previous = config().inspect<boolean>('showIntraProjectCycles')?.globalValue;
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
+    // Linux: a file written right after its folder is created may get no create event, and its folder no watch, so the folders come first.
+    const folders = [folder(), uri('P'), uri('Q')];
+    await settleFileEvents(folders, async () => { for (const created of folders) await vscode.workspace.fs.createDirectory(created); });
     await settleFileEvents(Object.keys(FILES).map(uri), async () => {
       for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
     });
