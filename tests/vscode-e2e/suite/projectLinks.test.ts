@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, openGraphFor, settleFileEvents, waitUntil } from './_helpers';
+import { getContextKey, openGraphFor, settleFileEvents, waitUntil, writeFixture } from './_helpers';
 
 type Edge = { source: string; target: string; relationType?: string };
 type FileGraphEdges = {
@@ -61,9 +61,7 @@ suite('Project files in the file graph (#958)', function () {
 
   suiteSetup(async () => {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
-    await settleFileEvents(Object.keys(FILES).map(uri), async () => {
-      for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
-    });
+    await writeFixture(folder(), FILES);
   });
 
   suiteTeardown(async () => {
@@ -155,7 +153,8 @@ suite('Project files in the file graph (#958)', function () {
       if (await expands(mid)) await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Big/mid.ts', 'the expansion of mid.ts', 60_000);
       await waitUntil(async () => (await state()).edges.some((edge) => relative(edge.target) === 'src/Big/big.ts'), 'big.ts drawn', 60_000);
       const big = (await state()).edges.find((edge) => relative(edge.target) === 'src/Big/big.ts')!.target;
-      await waitUntil(() => expands(big), 'the expand button of big.ts', 15_000);
+      // The button needs the 5 MB file through the watcher and the index: as long as the other waits on a loaded runner.
+      await waitUntil(() => expands(big), 'the expand button of big.ts', 60_000);
       await waitUntil(async () => (await state()).expansion?.status === 'skipped', 'the skipped expansion of big.ts', 60_000);
       const { expansion } = await state();
       assert.match(expansion!.message ?? '', /big\.ts is too large to analyse \(.*limit 5\.0MB\)/);

@@ -48,6 +48,24 @@ export async function settleFileEvents(files: vscode.Uri[], action: () => Thenab
   await vscode.commands.executeCommand('graph-it-live.e2eFileUpdatesIdle');
 }
 
+/**
+ * Write `files` (paths relative to `root`, `/`-separated) as a fixture. Linux: a file written right after its folder is
+ * created may get no create event and its folder no watch, so the file is never indexed; the folders come first.
+ */
+export async function writeFixture(root: vscode.Uri, files: Record<string, string>): Promise<void> {
+  const at = (relative: string) => vscode.Uri.joinPath(root, ...relative.split('/'));
+  const folders = [...new Set(Object.keys(files).flatMap((file) => {
+    const parts = file.split('/').slice(0, -1);
+    return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  }))].map(at);
+  await settleFileEvents([root, ...folders], async () => {
+    for (const folder of [root, ...folders]) await vscode.workspace.fs.createDirectory(folder);
+  });
+  await settleFileEvents(Object.keys(files).map(at), async () => {
+    for (const [file, content] of Object.entries(files)) await vscode.workspace.fs.writeFile(at(file), Buffer.from(content));
+  });
+}
+
 /** Poll `condition` until it holds; fails with `what` past the deadline. */
 export async function waitUntil(condition: () => Promise<boolean>, what: string, timeoutMs = 30_000, deadline = Date.now() + timeoutMs): Promise<void> {
   if (await condition()) return;

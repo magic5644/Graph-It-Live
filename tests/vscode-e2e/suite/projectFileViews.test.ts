@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, openGraphFor, settleFileEvents, waitForViewMode, waitUntil } from './_helpers';
+import { getContextKey, openGraphFor, settleFileEvents, waitForViewMode, waitUntil, writeFixture } from './_helpers';
 
 interface ViewUnsupported { filePath: string; requestedMode: 'list' | 'symbol'; message: string }
 
@@ -37,9 +37,7 @@ suite('Project files in List and Symbol View (#960)', function () {
 
   suiteSetup(async () => {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
-    await settleFileEvents(Object.keys(FILES).map(uri), async () => {
-      for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
-    });
+    await writeFixture(folder(), FILES);
   });
 
   suiteTeardown(async () => {
