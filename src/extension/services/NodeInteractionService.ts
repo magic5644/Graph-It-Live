@@ -47,6 +47,10 @@ export interface ExpansionCallbacks {
   totalHint?: number;
 }
 
+/** Longest node id an expansion accepts (a path; PATH_MAX on Linux is 4,096). */
+const MAX_NODE_ID_CHARS = 4096;
+const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
+
 export class NodeInteractionService {
   constructor(
     private readonly spider: Spider,
@@ -59,12 +63,18 @@ export class NodeInteractionService {
    * the graph shows, outside ignored directories, is analyzed. A file outside the workspace is not named.
    */
   private expansionRefusal(nodeId: string, knownNodes: Set<string>): string | undefined {
+    // Checked first: the canonical check below walks every segment of the path, synchronously.
+    if (nodeId.length > MAX_NODE_ID_CHARS || nodeId.includes('\0')) {
+      return `Cannot expand this node: its id is not a file path of at most ${MAX_NODE_ID_CHARS} characters.`;
+    }
     const root = this.spider.workspaceRoot;
-    if (!isPathWithinRootCanonical(nodeId, root)) {
+    // The crawl reads the id as given: a relative one would resolve against the process directory, not the root.
+    if (!path.isAbsolute(nodeId) || !isPathWithinRootCanonical(nodeId, root)) {
       return 'Cannot expand a file outside the workspace: only workspace files are analyzed.';
     }
-    const relative = getRelativePath(path.resolve(root, nodeId), root);
-    if (isInIgnoredDirectory(nodeId)) {
+    const relative = getRelativePath(nodeId, root);
+    // The root itself may sit under a directory named like an ignored one; macOS and Windows names ignore case.
+    if (isInIgnoredDirectory(CASE_INSENSITIVE_FS ? relative.toLowerCase() : relative)) {
       return `Cannot expand ${relative}: it is in an ignored directory (such as node_modules), which is not analyzed.`;
     }
     const id = normalizePath(nodeId);
