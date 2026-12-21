@@ -12,6 +12,7 @@ import {
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { FileReader } from "@/analyzer/FileReader";
 import { normalizePath } from "@/shared/path";
+import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 
 const warn = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/logger", async (importOriginal) => {
@@ -173,6 +174,41 @@ describe("DeclarationIndex", () => {
       expect(index.lookup("N", "Big")).toEqual([]);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0][0]).toContain("skipped 2 file");
+    });
+
+    it("records each skipped file with its reason, moves membershipRevision, and forgets it once it reads again (#960)", async () => {
+      write("Bad.cs", "throw\n");
+      write("Big.cs", "decl N Big\n");
+      write("Slow.cs", "decl N Slow\n");
+      const real = new FileReader();
+      const failures = new Map<string, Error>([
+        ["Big.cs", new SpiderError("too large", SpiderErrorCode.FILE_TOO_LARGE)],
+        ["Slow.cs", new SpiderError("slow", SpiderErrorCode.TIMEOUT)],
+      ]);
+      const reader = { readFile: (target: string) => {
+        const failure = failures.get(path.basename(target));
+        return failure ? Promise.reject(failure) : real.readFile(target);
+      } };
+      const index = make(lines, reader);
+      await index.ready();
+      expect(Object.fromEntries(index.skippedSources())).toEqual({
+        [file("Bad.cs")]: "parse error", [file("Big.cs")]: "too large", [file("Slow.cs")]: "timed out",
+      });
+      const before = index.membershipRevision;
+      failures.delete("Big.cs");
+      await index.affectedBy(file("Big.cs"));
+      expect(index.skippedSources().has(file("Big.cs"))).toBe(false);
+      expect(index.membershipRevision).toBeGreaterThan(before);
+      // A refresh that fails again records the reason; the same reason twice moves nothing.
+      failures.set("Big.cs", new SpiderError("too large", SpiderErrorCode.FILE_TOO_LARGE));
+      await index.affectedBy(file("Big.cs"));
+      expect(index.skippedSources().get(file("Big.cs"))).toBe("too large");
+      const settled = index.membershipRevision;
+      await index.affectedBy(file("Big.cs"));
+      expect(index.membershipRevision).toBe(settled);
+      fs.rmSync(path.join(root, "Slow.cs"));
+      await index.affectedBy(file("Slow.cs"));
+      expect(index.skippedSources().has(file("Slow.cs"))).toBe(false);
     });
 
     it("names the first skipped file relative to the root and without control characters, never by absolute path", async () => {

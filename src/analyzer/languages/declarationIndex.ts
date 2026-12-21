@@ -4,9 +4,10 @@ import path from "node:path";
 import { mapWithConcurrency } from "../../shared/concurrency";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
+import { SpiderError } from "../types";
 import type { FileReader } from "../FileReader";
 import { SourceFileCollector } from "../SourceFileCollector";
-import { visibleText } from "../utils/skippedFiles";
+import { MISSING_FILE, skipReason, visibleText } from "../utils/skippedFiles";
 import { createIgnoreMatcher, shouldSkipDirectory, type IgnoreMatcher } from "../SourceFileFilters";
 
 const log = getLogger("DeclarationIndex");
@@ -126,6 +127,8 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   private scanned = false;
   private wideCache: readonly W[] | null = null;
   private skipped = 0;
+  /** Files the last reads could not index, with the skip reason (#960): a `.csproj` notes the ones it compiles. */
+  private readonly skippedReasons = new Map<string, string>();
   private revisionCount = 0;
   private membershipCount = 0;
 
@@ -136,6 +139,22 @@ export class DeclarationIndex<W extends WorkspaceFact> {
 
   get skippedFiles(): number {
     return this.skipped;
+  }
+
+  /** Normalized file to skip reason of every source the index could not read or extract (#960). */
+  skippedSources(): ReadonlyMap<string, string> {
+    return this.skippedReasons;
+  }
+
+  /** A change of the skipped set moves `membershipRevision`: the compiled-files table notes skipped files (#960). */
+  private markSkipped(file: string, reason: string | null): void {
+    if (reason === null || reason === MISSING_FILE) {
+      if (this.skippedReasons.delete(file)) this.membershipCount++;
+      return;
+    }
+    if (this.skippedReasons.get(file) === reason) return;
+    this.skippedReasons.set(file, reason);
+    this.membershipCount++;
   }
 
   /** Bumped on every entry replacement or removal; part of the unresolved-report cache key. */
@@ -371,9 +390,10 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     const files = await new SourceFileCollector({ excludeNodeModules: true }).collectFiles(this.root, this.deps.isSource);
     const collected = new Set(files.map((file) => normalizePath(file)));
     let firstSkipped: string | undefined;
-    const skip = (file: string) => {
+    const skip = (file: string, reason: string) => {
       this.skipped++;
       firstSkipped ??= file;
+      this.markSkipped(normalizePath(file), reason);
     };
     await mapWithConcurrency(files, SCAN_CONCURRENCY, async (file) => {
       const normalized = normalizePath(file);
@@ -385,8 +405,8 @@ export class DeclarationIndex<W extends WorkspaceFact> {
       let content: string;
       try {
         content = await this.deps.reader.readFile(file);
-      } catch {
-        skip(file);
+      } catch (error) {
+        skip(file, skipReason(error, file));
         return;
       }
       const hash = createHash("sha256").update(content).digest("hex");
@@ -402,8 +422,9 @@ export class DeclarationIndex<W extends WorkspaceFact> {
       await prepared;
       try {
         this.replace(normalized, { hash, ...stamp, ...this.deps.extractor.extract(content, (text) => this.intern(text)) }, baseline);
-      } catch {
-        skip(file);
+        this.markSkipped(normalized, null);
+      } catch (error) {
+        skip(file, error instanceof SpiderError ? skipReason(error, file) : "parse error");
       }
     });
     if (baseline) {
@@ -431,6 +452,8 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     this.pending.clear();
     this.wideCache = null;
     this.skipped = 0;
+    if (this.skippedReasons.size > 0) this.membershipCount++;
+    this.skippedReasons.clear();
     this.restoredBaseline = false;
   }
 
@@ -439,6 +462,7 @@ export class DeclarationIndex<W extends WorkspaceFact> {
     const present = await fs.readdir(path.dirname(file)).then((names) => names.includes(path.basename(file)), () => false);
     if (!present) {
       this.removeEntry(file);
+      this.markSkipped(file, null);
       return;
     }
     try {
@@ -446,8 +470,10 @@ export class DeclarationIndex<W extends WorkspaceFact> {
       // The grammar loads on demand: a restored index may not have needed it yet.
       if (this.entries.get(file)?.hash !== createHash("sha256").update(content).digest("hex")) await this.deps.prepare();
       this.factsFor(file, content);
-    } catch {
+      this.markSkipped(file, null);
+    } catch (error) {
       this.removeEntry(file);
+      this.markSkipped(file, skipReason(error, file));
     }
   }
 
