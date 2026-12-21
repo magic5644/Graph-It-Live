@@ -77,6 +77,7 @@ const TOOL_DESCRIPTIONS: Record<DescribedToolName, ToolDescription> = {
         mcp: "RETURNS: per statement - module specifier, resolved absolute path, workspace-relative path, import type (import, require, export, dynamic, side-effect, mod = Rust `mod x;` declaration), line number, typeOnly: true when every import of the target is type-only (TypeScript import type, Python if TYPE_CHECKING:). For a .NET solution or project file (.sln, .slnx, .csproj, .props, .targets, .projitems, .shproj) the entries are its project links (type project = reference or import, contains = a listed project or compiled .cs, at most 1000 shown) and notes lists what the model warns about (at most 20 lines).",
         lm: "RETURNS: one entry per resolved workspace file - module specifier, workspace-relative path, import type (import, require, export, dynamic, side-effect, mod = Rust `mod x;` declaration), line number, typeOnly: true when every import of the target is type-only (TypeScript import type, Python if TYPE_CHECKING:). Unresolved and external imports are left out.",
       },
+      "ERRORS: a file too large to read or whose read timed out is an error naming the file and the reason, never an empty list.",
       "SUPPORTS: TypeScript, JavaScript, Vue 3 (<script src> and <template src> are dependencies), Svelte, GraphQL, and .NET solution and project files (.sln, .slnx, .csproj, .props, .targets, .projitems, .shproj).",
     ],
   },
