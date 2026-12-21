@@ -104,7 +104,11 @@ suite('Project files in the file graph (#958)', function () {
     const util = graph.unexpanded!.find((node) => relative(node) === 'src/Lib/Util.cs')!;
     const expandUtil = async () => (await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', util)) === true;
     await waitUntil(expandUtil, 'the expand button of Util.cs under Program.cs', 15_000);
-    await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Lib/Util.cs', 'the expansion of Util.cs', 60_000);
+    await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Lib/Util.cs', 'the expansion of Util.cs', 60_000)
+      .catch(async (error: Error) => {
+        const { expansions, unexpanded, edges } = await state() as FileGraphEdges & { expansions?: unknown };
+        throw new Error(`${error.message}; expansions ${JSON.stringify(expansions)}; unexpanded ${JSON.stringify((unexpanded ?? []).map(relative))}; edges ${JSON.stringify(edges.map((e) => `${relative(e.source)}>${relative(e.target)}`))}`);
+      });
     // NO_DEPENDENCIES_FOUND in src/shared/constants.ts (the E2E build cannot import src/).
     assert.deepStrictEqual((await state()).expansion, { nodeId: util, status: 'completed', nodes: [], edges: [], message: 'No dependencies found' });
     // The webview re-renders after the expansion: the button goes, and the ack then says there is none.
@@ -174,17 +178,15 @@ suite('Project files in the file graph (#958)', function () {
     }
   });
 
-  test('a folder created with its files at once is indexed, even when the files get no event of their own (#960)', async () => {
-    // Linux: files written right after their folder is created get no event; the extension lists the created folder.
-    // Waits on the folder event and the extension's idle signal only (the listing is part of it), never on time.
+  test('a folder moved in with its files is indexed, though only the folder gets an event (#960)', async () => {
+    // A moved-in tree (git checkout, unzip, mv) gives one event, for its folder; the extension lists the folder.
     const dir = uri('src/NewDir');
     try {
-      await settleFileEvents([dir], async () => {
-        await vscode.workspace.fs.createDirectory(dir);
-        await vscode.workspace.fs.writeFile(uri('src/NewDir/b.ts'), Buffer.from('export const b = 1;\n'));
-        await vscode.workspace.fs.writeFile(uri('src/NewDir/a.ts'), Buffer.from("import { b } from './b';\nexport const a = b;\n"));
+      await writeFixture(dir, {
+        'b.ts': 'export const b = 1;\n',
+        'sub/a.ts': "import { b } from '../b';\nexport const a = b;\n",
       });
-      assert.deepStrictEqual((await findReferences('src/NewDir/b.ts')).files, ['src/NewDir/a.ts']);
+      assert.deepStrictEqual((await findReferences('src/NewDir/b.ts')).files, ['src/NewDir/sub/a.ts']);
     } finally {
       await settleFileEvents([dir], () => vscode.workspace.fs.delete(dir, { recursive: true, useTrash: false }));
     }
