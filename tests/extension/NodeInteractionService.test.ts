@@ -47,6 +47,14 @@ describe('NodeInteractionService', () => {
     );
   });
 
+  it('forwards the notes of a crawl that skipped files, and none when there are none (#960)', async () => {
+    const service = new NodeInteractionService(spider, logger);
+    (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [], notes: ['Skipped: Big.cs is too large'] });
+    expect((await service.expandNode('/workspace/fileA.ts', ['/workspace/fileA.ts'])).notes).toEqual(['Skipped: Big.cs is too large']);
+    (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: [], edges: [], notes: [] });
+    expect('notes' in (await service.expandNode('/workspace/fileA.ts', ['/workspace/fileA.ts']))).toBe(false);
+  });
+
   describe('refuses an expansion the webview must not ask for', () => {
     const refuses = async (nodeId: string, knownNodes: string[], message: RegExp) => {
       await expect(new NodeInteractionService(spider, logger).expandNode(nodeId, knownNodes)).rejects.toThrow(message);

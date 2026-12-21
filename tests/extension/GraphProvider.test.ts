@@ -241,8 +241,9 @@ describe("GraphProvider", () => {
     const spider = getService(graphProviderServiceTokens.spider);
     expect(spider).toBeDefined();
     expect(Spider).toHaveBeenCalled();
-    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758), MSBuild props and targets (#896).
-    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(5);
+    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758), MSBuild props and targets (#896), created folders (#960).
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(6);
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*", false, true, true);
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*.{props,targets}");
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/graphit.architecture{,.baseline}.json");
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*.json");
@@ -1020,6 +1021,25 @@ describe("GraphProvider", () => {
     expect(provider.getFileGraphEdges().expansion).toBeUndefined();
   });
 
+  it("a file graph build superseded by a newer one writes no state and posts nothing (#960)", async () => {
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test-csp" };
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    let releaseA!: (data: unknown) => void;
+    const slowA = new Promise((resolve) => { releaseA = resolve; });
+    (provider as any)._container.register(graphProviderServiceTokens.graphViewService, () => ({
+      buildGraphData: vi.fn((file: string) => (file.endsWith("a.ts") ? slowA : Promise.resolve({ nodes: ["b.ts"], edges: [] }))),
+    }));
+    const a = path.join(testRootDir, "src", "a.ts");
+    const b = path.join(testRootDir, "src", "b.ts");
+    const first = (provider as any)._sendGraphUpdate(a, false, "unknown");
+    await (provider as any)._sendGraphUpdate(b, false, "unknown");
+    releaseA({ nodes: ["a.ts"], edges: [{ source: "a.ts", target: "x.ts" }] });
+    await first;
+    const posted = webview.postMessage.mock.calls.map(([m]: [{ command: string; filePath?: string }]) => m).filter((m: { command: string }) => m.command === "updateGraph");
+    expect(posted.map((m: { filePath?: string }) => m.filePath)).toEqual([b]);
+    expect(provider.getFileGraphEdges()).toMatchObject({ root: normalizePath(b), edges: [] });
+  });
+
   // #770: a failed analysis replaces the stale graph with an error state and one notification, with relative paths.
   it("shows an analysis error in the view and in one notification", async () => {
     const mainTsPath = path.join(testRootDir, "src", "main.ts");
@@ -1319,10 +1339,11 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       globalStorageUri: { fsPath: path.join(process.cwd(), ".test-storage") }, logUri: undefined, environmentVariableCollection: {},
     } as unknown as vscode.ExtensionContext;
     const provider = new GraphProvider({ fsPath: "/extension" } as vscode.Uri, context);
-    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "c" };
-    provider.resolveWebviewView({ webview, onDidDispose: vi.fn() } as any, {} as any, {} as any);
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(() => ({ dispose: vi.fn() })), cspSource: "c" };
+    let onDispose = () => {};
+    provider.resolveWebviewView({ webview, onDidDispose: vi.fn((cb: () => void) => { onDispose = cb; return { dispose: vi.fn() }; }) } as any, {} as any, {} as any);
     const self = provider as any;
-    return { provider, self, webview, state: self._stateManager };
+    return { provider, self, webview, state: self._stateManager, dispose: () => onDispose() };
   };
   const mainTs = path.join(testRootDir, "src", "main.ts");
 
@@ -1628,23 +1649,59 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       expect(webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: "completed", message: undefined }));
     });
 
-    it("the expand click resolves false without an ack, a second click or a view (#958)", async () => {
+    it("the expand click resolves false without a view or a second click, never on a timer (#958)", async () => {
       vi.useFakeTimers();
       try {
         const { self } = makeView();
         const unanswered = self.clickFileGraphExpand("/a.cs");
         const superseded = self.clickFileGraphExpand("/b.cs");
         await expect(unanswered).resolves.toBe(false);
-        self.ackFileGraphControls(undefined);
-        await expect(superseded).resolves.toBe(false);
-        const timedOut = self.clickFileGraphExpand("/c.cs");
-        vi.advanceTimersByTime(5_000);
-        await expect(timedOut).resolves.toBe(false);
+        // No ack within 5 s: the click may still land, so the promise stays pending.
+        let settled = false;
+        void superseded.then(() => { settled = true; });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(settled).toBe(false);
+        self.ackFileGraphControls({ command: "fileGraphControlsResult", expand: "/b.cs", clicked: true });
+        await expect(superseded).resolves.toBe(true);
         self._view = undefined;
         await expect(self.clickFileGraphExpand("/d.cs")).resolves.toBe(false);
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("disposing the view resolves a pending click as not clicked (#960)", async () => {
+      const { self, dispose } = makeView();
+      const pending = self.clickFileGraphExpand("/a.cs");
+      dispose();
+      await expect(pending).resolves.toBe(false);
+    });
+
+    it("concurrent expansions keep their own status in the E2E context (#960)", async () => {
+      const { self } = makeView();
+      let finishMid!: () => void;
+      service(self).expandNode = vi.fn((id: string) => {
+        if (id === "/big.ts") return Promise.reject(new Error("Skipped: big.ts is too large", { cause: new SpiderError("too big", SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: 6_000_000, limitBytes: 5_242_880 }) }));
+        return new Promise((resolve) => { finishMid = () => resolve({ command: "expandedGraph", nodeId: id, data: { nodes: ["/leaf.ts"], edges: [] } }); });
+      });
+      const mid = self.handleExpandNode("/mid.ts", []);
+      await self.handleExpandNode("/big.ts", []);
+      finishMid();
+      await mid;
+      const { expansions, expansion } = self.getFileGraphEdges();
+      expect(expansions["/big.ts"]).toMatchObject({ status: "skipped" });
+      expect(expansions["/mid.ts"]).toMatchObject({ status: "completed", nodes: ["/leaf.ts"] });
+      expect(expansion).toMatchObject({ nodeId: "/mid.ts" });
+    });
+
+    it("an expansion that skipped files warns once and keeps the notes off the webview message (#960)", async () => {
+      const { self, webview } = makeView();
+      vi.mocked(vscode.window.showWarningMessage).mockClear();
+      service(self).expandNode = vi.fn().mockResolvedValue({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: ["/b.cs"], edges: [] }, notes: ["Skipped: Big.cs is too large", "Skipped: Slow.cs timed out"] });
+      await self.handleExpandNode("/a.cs", ["/a.cs"]);
+      expect(vscode.window.showWarningMessage).toHaveBeenCalledOnce();
+      expect(vi.mocked(vscode.window.showWarningMessage).mock.calls[0][0]).toBe("Graph-It-Live: Skipped: Big.cs is too large (+1 more)");
+      expect(webview.postMessage).toHaveBeenCalledWith({ command: "expandedGraph", nodeId: "/a.cs", data: { nodes: ["/b.cs"], edges: [] } });
     });
 
     it("reports an error with the failure message", async () => {
