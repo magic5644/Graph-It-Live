@@ -360,6 +360,14 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       : undefined;
   }
 
+  /** True when `filePath` is the root or a node of the file graph on screen (or nothing is drawn yet). */
+  private isDrawnFile(filePath: string): boolean {
+    if (!this._lastFileGraphRoot) return true;
+    const key = normalizePath(filePath);
+    return [this._lastFileGraphRoot, ...this._lastFileGraphUnexpanded, ...this._lastFileGraphEdges.flatMap((e) => [e.source, e.target])]
+      .some((node) => normalizePath(node) === key);
+  }
+
   private get eventHub(): ExtensionEventHub | undefined {
     return this._container.has(graphProviderServiceTokens.eventHub)
       ? this._container.get(graphProviderServiceTokens.eventHub)
@@ -497,6 +505,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       updateGraph: this.updateGraph.bind(this),
       handleDrillDown: this.handleDrillDown.bind(this),
       handleFileChange: this.handleFileChange.bind(this),
+      affectsFileGraph: (filePath) => this.isDrawnFile(filePath),
       handleBuildFileEvent: (filePath, eventType) => this.handleBuildFileEvent(filePath, eventType),
       onResolverConfigChanged: async () => { await this._callGraphViewService?.invalidateIndex(); },
     });

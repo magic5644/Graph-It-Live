@@ -101,6 +101,25 @@ describe("SourceFileWatcher", () => {
       expect(enqueue).not.toHaveBeenCalled();
       expect(disk.findCalls).toEqual([]);
     });
+
+    it("lists nothing when the folder is deleted between the stat and the search", async () => {
+      const vs = await import("vscode");
+      disk.directories.add("/workspace/gone");
+      vi.mocked(vs.workspace.findFiles).mockImplementationOnce(async () => { disk.directories.delete("/workspace/gone"); throw new Error("spawn rg ENOENT"); });
+      created("/workspace/gone");
+      await vi.waitFor(() => expect(enqueueListed).toHaveBeenCalled());
+      await expect(enqueueListed.mock.results[0].value).resolves.toBeUndefined();
+      expect(enqueue).not.toHaveBeenCalled();
+    });
+
+    it("reports a search failure while the folder still exists", async () => {
+      const vs = await import("vscode");
+      disk.directories.add("/workspace/pkg");
+      vi.mocked(vs.workspace.findFiles).mockRejectedValueOnce(new Error("search broke"));
+      created("/workspace/pkg");
+      await vi.waitFor(() => expect(enqueueListed).toHaveBeenCalled());
+      await expect(enqueueListed.mock.results[0].value).rejects.toThrow("search broke");
+    });
   });
 
   it("enqueues create, change and delete events", () => {

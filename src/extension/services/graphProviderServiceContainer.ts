@@ -108,6 +108,7 @@ export interface GraphProviderServiceContainerOptions {
   /** A props or targets file changed (#896): marks the Architecture view stale, nothing else. */
   handleBuildFileEvent?: (filePath: string, eventType: EventType) => void;
   onResolverConfigChanged?: () => Promise<void>;
+  affectsFileGraph?: (filePath: string) => boolean;
 }
 
 export interface GraphProviderServiceContainerResult {
@@ -300,6 +301,7 @@ export function createGraphProviderServiceContainer(
           handleDrillDown: options.handleDrillDown,
           logger: options.logger,
           onResolverConfigChanged: options.onResolverConfigChanged,
+          affectsFileGraph: options.affectsFileGraph,
         }),
     );
   }

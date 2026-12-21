@@ -33,6 +33,8 @@ export interface EventHubOptions {
   logger: VsCodeLogger;
   /** Called once a resolver configuration change re-indexed the files, for stores the Spider does not own. */
   onResolverConfigChanged?: () => Promise<void>;
+  /** False when the file graph on screen cannot change with this file: a create/change then skips the refresh (a refresh drops the user's expansions). */
+  affectsFileGraph?: (filePath: string) => boolean;
 }
 
 export class ExtensionEventHub {
@@ -49,6 +51,7 @@ export class ExtensionEventHub {
   ) => Promise<void>;
   private readonly log: VsCodeLogger;
   private readonly onResolverConfigChanged?: () => Promise<void>;
+  private readonly affectsFileGraph?: (filePath: string) => boolean;
   private fileSaveDebounceTimer?: NodeJS.Timeout;
   private disposed = false;
   private readonly activeOperations = new Set<Promise<void>>();
@@ -57,6 +60,7 @@ export class ExtensionEventHub {
     this.spider = options.spider;
     this.unusedAnalysisCache = options.unusedAnalysisCache;
     this.stateManager = options.stateManager;
+    this.affectsFileGraph = options.affectsFileGraph;
     this.navigationService = options.navigationService;
     this.viewProvider = options.viewProvider;
     this.updateGraph = options.updateGraph;
@@ -207,8 +211,13 @@ export class ExtensionEventHub {
           if (!fs.existsSync(filePath)) return;
           throw new Error(`Dependency index could not analyze changed file: ${filePath}`);
         }
-        await this.spider.reanalyzeDependentsOf(filePath, eventType);
-        await this.refreshByCurrentView();
+        {
+          const reanalyzed = await this.spider.reanalyzeDependentsOf(filePath, eventType);
+          const affects = this.affectsFileGraph;
+          if (this.stateManager.currentSymbol || !affects || [filePath, ...reanalyzed].some(affects)) {
+            await this.refreshByCurrentView();
+          }
+        }
         break;
 
       case "delete":

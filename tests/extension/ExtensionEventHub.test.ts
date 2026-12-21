@@ -72,6 +72,31 @@ describe("ExtensionEventHub", () => {
     expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith("/workspace/src/index.ts", "change");
   });
 
+  it("skips the refresh when a changed file is not in the drawn graph (it would drop the expansions)", async () => {
+    const options = createOptions({ affectsFileGraph: (f) => f === "/workspace/src/drawn.ts" });
+    const hub = new ExtensionEventHub(options);
+
+    await hub.handleFileChange("/workspace/src/other.ts", "change" as EventType);
+
+    expect(options.spider?.reanalyzeFile).toHaveBeenCalled();
+    expect(options.updateGraph).not.toHaveBeenCalled();
+  });
+
+  it("refreshes when the changed file is drawn", async () => {
+    const options = createOptions({ affectsFileGraph: (f) => f === "/workspace/src/drawn.ts" });
+    await new ExtensionEventHub(options).handleFileChange("/workspace/src/drawn.ts", "change" as EventType);
+
+    expect(options.updateGraph).toHaveBeenCalledWith(true, "fileChange");
+  });
+
+  it("refreshes when a re-analysed dependent is drawn", async () => {
+    const options = createOptions({ affectsFileGraph: (f) => f === "/workspace/src/drawn.ts" });
+    vi.mocked(options.spider!.reanalyzeDependentsOf).mockResolvedValueOnce(["/workspace/src/drawn.ts"]);
+    await new ExtensionEventHub(options).handleFileChange("/workspace/src/new.ts", "create" as EventType);
+
+    expect(options.updateGraph).toHaveBeenCalledWith(true, "fileChange");
+  });
+
   // #886: the users of a deleted declaration lose their edge to it.
   it("re-analyses the dependents of a deleted file after dropping it from the index", async () => {
     const options = createOptions();
