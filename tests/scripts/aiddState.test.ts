@@ -734,6 +734,13 @@ describe('pre-push report and CI commits', () => {
     expect(cli('done', 'y', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
   });
 
+  it('takes the green hand-back report as the checks report while HEAD has not moved', () => {
+    cli('start', 'r', 'feature');
+    advanceTo('r', 'implement');
+    cli('done', 'r', 'implement', '--artifact', 'handback=handback.json');
+    expect(cli('done', 'r', 'checks', '--artifact', 'prepush=handback.json').next).toBe('qa');
+  });
+
   it('lists complexity as a check but does not require it', () => {
     expect(PREPUSH_CHECKS).toContain('complexity');
     expect(REQUIRED_CHECKS).not.toContain('complexity');
@@ -743,7 +750,7 @@ describe('pre-push report and CI commits', () => {
   it('counts the commits pushed after the PR opened when CI completes', () => {
     cli('start', 'c', 'quick-win');
     advanceTo('c', 'pr');
-    expect(errorOf(() => cli('done', 'c', 'pr')).message).toContain('"pr" needs the pre-push report');
+    expect(errorOf(() => cli('done', 'c', 'pr')).message).toContain('"pr" needs a green report for HEAD: the hand-back report when HEAD has not moved');
     expect(cli('done', 'c', 'pr', '--artifact', 'prepush=green.json').artifacts.prHead).toBe(HEAD);
     expect(cli('done', 'c', 'ci').ciCommits).toBe(4);
   });

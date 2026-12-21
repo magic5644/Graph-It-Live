@@ -155,7 +155,7 @@ export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complex
 
 export function verifyPrepush(state, step, artifacts, readText, head) {
   const file = artifacts.prepush;
-  if (!file) throw new AiddError(`"${step}" needs the pre-push report: npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json, then "done ${state.id} ${step} --artifact prepush=<report>".`);
+  if (!file) throw new AiddError(`"${step}" needs a green report for HEAD: the hand-back report when HEAD has not moved since (--artifact prepush=.claude/aidd-state/${state.id}/handback.json), else npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json; then "done ${state.id} ${step} --artifact prepush=<report>".`);
   let report;
   try {
     report = JSON.parse(readText(file));
