@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **Breaking: `analyze_dependencies` fails on a skipped file** (#960). MCP, the VS Code tool, `graph-it check-dependencies <file>` and `graph-it tool analyze_dependencies` return an error (CLI exit 1) for a file over 5 MiB or whose read timed out, instead of an empty dependency list. Project files over 2 MiB stay a note. Scripts that read an empty list as "no imports" must handle the error.
+- **Skip reason `timed out`** (#960), was `unreadable`, in index status and skipped-file notes. Crawls (`crawl_dependency_graph`, root graph) list skipped files in `notes` instead of dropping them.
+- **.NET UX in VS Code** (#960). A `.csproj` with more than 30 compiled files is grouped by folder (toggle "Show all N files" / "Group by folder"); project-link problems raise one toast with "Show all problems"; a too-large or timed-out file shows a sticky "skipped" card; List and Symbol views refuse `.csproj`/`.sln` with a "Show File View" button.
 - **Call-flow failure is an error for every language** (#913). `generate_codemap` no longer returns an empty `callFlow` when the file's call flow cannot be read; it names the file and the reason. A source file over 5 MiB is refused with its size, and a deep call chain no longer exhausts the stack.
 - **`get_symbol_dependents` takes `symbolId` and `startLine`** (#913), like the other symbol tools, to choose one of several same-name symbols.
 - **`get_index_status` lists call-graph files not indexed** (#913) under `callGraph.notIndexed` (`count`, up to 50 `files` with `file` and `reason`).
