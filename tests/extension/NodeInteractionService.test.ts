@@ -99,6 +99,11 @@ describe('NodeInteractionService', () => {
       await refuses('/workspace/a\0.ts', ['/workspace/a\0.ts'], /at most 4096 characters/);
     });
 
+    it.runIf(process.platform === 'win32')('a drive-less rooted id, which the crawl would read on the process drive', async () => {
+      (spider as unknown as { workspaceRoot: string }).workspaceRoot = 'Z:\\ws';
+      await refuses('\\ws\\src\\a.ts', ['\\ws\\src\\a.ts'], /^Cannot expand a file outside the workspace/);
+    });
+
     it.runIf(process.platform === 'darwin' || process.platform === 'win32')('an ignored directory written in another case', async () => {
       await refuses('/workspace/NODE_MODULES/lib/index.js', ['/workspace/NODE_MODULES/lib/index.js'], /in an ignored directory/);
     });
