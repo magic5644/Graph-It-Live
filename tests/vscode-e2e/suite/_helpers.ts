@@ -49,21 +49,19 @@ export async function settleFileEvents(files: vscode.Uri[], action: () => Thenab
 }
 
 /**
- * Write `files` (paths relative to `root`, `/`-separated) as a fixture. Linux: a file written right after its folder is
- * created may get no create event and its folder no watch, so the file is never indexed; the folders come first.
+ * Write `files` (paths relative to `root`, `/`-separated) as a fixture, deterministically on every OS. Linux reports no
+ * event for a folder or file created inside a folder created a moment before (not watched yet), so the tree is built
+ * next to the workspace folder and moved in at once: one event, for `root`, whose parent is watched; the extension lists
+ * the created folder (#960) and the idle signal waits for that listing.
  */
 export async function writeFixture(root: vscode.Uri, files: Record<string, string>): Promise<void> {
-  const at = (relative: string) => vscode.Uri.joinPath(root, ...relative.split('/'));
-  const folders = [...new Set(Object.keys(files).flatMap((file) => {
-    const parts = file.split('/').slice(0, -1);
-    return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
-  }))].map(at);
-  await settleFileEvents([root, ...folders], async () => {
-    for (const folder of [root, ...folders]) await vscode.workspace.fs.createDirectory(folder);
-  });
-  await settleFileEvents(Object.keys(files).map(at), async () => {
-    for (const [file, content] of Object.entries(files)) await vscode.workspace.fs.writeFile(at(file), Buffer.from(content));
-  });
+  // Outside the workspace folder (not watched) but on the same file system, so the move is a rename.
+  const staging = vscode.Uri.file(path.join(path.dirname(vscode.workspace.workspaceFolders![0].uri.fsPath), `.e2e-staging-${path.basename(root.fsPath)}`));
+  await vscode.workspace.fs.delete(staging, { recursive: true, useTrash: false }).then(undefined, () => undefined);
+  for (const [file, content] of Object.entries(files)) {
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(staging, ...file.split('/')), Buffer.from(content));
+  }
+  await settleFileEvents([root], () => vscode.workspace.fs.rename(staging, root, { overwrite: false }));
 }
 
 /** Poll `condition` until it holds; fails with `what` past the deadline. */
