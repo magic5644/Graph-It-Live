@@ -517,7 +517,7 @@ cacheFiles:
   callGraphBytes: 1708032
 ```
 
-**Skipped files.** A file the analysis cannot read or parse is skipped and named; the others stay indexed. `skippedFiles` (absent when none) holds `count`, a `warning` and `files` (workspace-relative `file` and `reason`), capped at 50 entries; `count` is the total. The CLI also prints the warning on stderr. The reason is one of `binary (NUL bytes)`, `unreadable`, `too large`, `nested too deep` (a C# file whose types, namespaces or local functions nest past 128 levels) or `parse error`. Control and format characters in a file name are printed as `\u{XX}`.
+**Skipped files.** A file the analysis cannot read or parse is skipped and named; the others stay indexed. `skippedFiles` (absent when none) holds `count`, a `warning` and `files` (workspace-relative `file` and `reason`), capped at 50 entries; `count` is the total. The CLI also prints the warning on stderr. The reason is one of `binary (NUL bytes)`, `unreadable`, `too large`, `timed out` (the read exceeded its timeout), `nested too deep` (a C# file whose types, namespaces or local functions nest past 128 levels) or `parse error`. Control and format characters in a file name are printed as `\u{XX}`.
 
 **Examples:**
 
@@ -2516,6 +2516,8 @@ graph-it tool analyze_dependencies --filePath=/abs/path/to/file.ts
 ```
 
 **Output fields:** `filePath`, `dependencyCount`, `dependencies[]` (each dependency includes its resolved path, relative path, import type, line, module specifier, and extension, plus `typeOnly: true` when every import of it is type-only)
+
+**Skipped files are errors (#960).** A file over 5 MiB or whose read timed out is refused, never returned as an empty list: the MCP tool, the VS Code tool, `graph-it check-dependencies <file>` and `graph-it tool analyze_dependencies` (exit 1) answer `Cannot analyse dependencies: src/Big/Huge.cs is too large to analyse (6.0MB, limit 5.0MB).` (or `timed out while being read`). Paths are workspace-relative; control characters in names are escaped. A project file (`.csproj`, `.sln`, `.props`) over 2 MiB stays a note (`larger than 2 MiB; the project is skipped.`), not an error. `crawl_dependency_graph` and the root graph list skipped files in `notes` (`1 file skipped: Foo.cs (too large)`).
 
 **.NET project files (#958):** a `.sln`/`.slnx` lists its projects (`.csproj`, `.shproj`). A `.csproj` lists its `ProjectReference` targets, the `.props`/`.targets`/`.projitems` it imports (including the implicit `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props`) and the `.cs` files it compiles (analysed files only, at most 1000 listed, the rest counted in `notes`). Read as text, nothing executed. A missing or unreadable target, a cap or a partly read file is a line of `notes` (at most 20, then `+N more`) and a missing target is also in `get_unresolved_imports`; never an empty success. Details: [.NET solutions and projects](architecture-view.md#net-solutions-and-projects).
 
