@@ -647,15 +647,10 @@ describe("buildReactFlowGraph", () => {
 
   describe("render edge truncation", () => {
     it("should truncate rendered edges when exceeding MAX_RENDER_EDGES", () => {
-      const edgeCount = GRAPH_LIMITS.MAX_RENDER_EDGES + 100;
-      const nodes = Array.from(
-        { length: edgeCount + 1 },
-        (_, i) => `node${i}.ts`,
-      );
-      const edges = Array.from({ length: edgeCount }, (_, i) => ({
-        source: "node0.ts",
-        target: `node${i + 1}.ts`,
-      }));
+      // Dense, not a star: the node cap (MAX_RENDER_NODES) would stop a star before its edges reach the edge cap.
+      const nodes = Array.from({ length: 60 }, (_, i) => `node${i}.ts`);
+      const edges = nodes.flatMap((source) => nodes.filter((target) => target !== source).map((target) => ({ source, target })));
+      expect(edges.length).toBeGreaterThan(GRAPH_LIMITS.MAX_RENDER_EDGES);
 
       const data: GraphData = {
         nodes,

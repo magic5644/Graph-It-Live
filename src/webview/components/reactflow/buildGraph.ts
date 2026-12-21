@@ -217,6 +217,8 @@ function findVisibleNodesBFS(
           truncated = true;
           break;
         }
+        // Counted when queued: one node with 1000 children must stop at the cap too (#960).
+        visibleNodes.add(child);
         queue.push(child);
       }
     }
