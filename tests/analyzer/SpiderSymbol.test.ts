@@ -417,3 +417,34 @@ describe('Spider - Symbol dependents of every symbol of a large file', () => {
     expect(reads400 / reads200).toBeLessThan(2.5);
   }, 120_000);
 });
+
+describe('Spider - Workspace inside a directory named like an ignored one (a CI checkout in .../build)', () => {
+  let parent = '';
+  let root = '';
+  let spider: Spider;
+  const file = (name: string) => path.join(root, 'src', name);
+
+  beforeAll(async () => {
+    parent = await fs.mkdtemp(path.join(os.tmpdir(), 'gitl-build-parent-'));
+    root = path.join(parent, 'build', 'proj');
+    await fs.mkdir(path.join(root, 'src'), { recursive: true });
+    await fs.writeFile(file('a.ts'), 'import { b } from "./b";\nexport const a = () => b();\n');
+    await fs.writeFile(file('b.ts'), 'import { c } from "./c";\nexport const b = () => c();\n');
+    await fs.writeFile(file('c.ts'), 'export const c = () => 1;\n');
+    spider = new SpiderBuilder().withRootDir(root).withReverseIndex(true).build();
+    await spider.buildFullIndex();
+  });
+  afterAll(async () => {
+    await fs.rm(parent, { recursive: true, force: true });
+  });
+
+  it('crawls past the first level', async () => {
+    const graph = await spider.crawl(file('a.ts'));
+    expect(graph.nodes.map((node) => path.basename(node)).sort()).toEqual(['a.ts', 'b.ts', 'c.ts']);
+  });
+
+  it('traces the whole call chain', async () => {
+    const trace = await spider.traceFunctionExecution(file('a.ts'), 'a');
+    expect(trace.callChain.map((call) => call.calledSymbolId.split(':').pop())).toEqual(['b', 'c']);
+  });
+});

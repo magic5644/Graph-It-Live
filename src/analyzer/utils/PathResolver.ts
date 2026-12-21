@@ -28,7 +28,7 @@ export class PathResolver {
   private excludeNodeModules: boolean;
 
   // Workspace root - limit for config file discovery
-  private readonly workspaceRoot?: string;
+  readonly workspaceRoot?: string;
 
   // Cache: directory path -> nearest package.json path (or null if none found)
   private readonly directoryToPackageJson: Map<string, string | null> =

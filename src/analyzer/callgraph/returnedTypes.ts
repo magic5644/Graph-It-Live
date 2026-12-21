@@ -297,7 +297,7 @@ function returnsOf(filePath: string, context: ChainContext): Promise<FileReturns
   let found = files.get(key);
   if (found === undefined) {
     if (key === context.filePath) found = Promise.resolve(fileReturns(context.root, context.lang));
-    else found = isInIgnoredDirectory(key) ? Promise.resolve(null) : context.parse(key).catch(() => null);
+    else found = isInIgnoredDirectory(key, context.resolver.workspaceRoot) ? Promise.resolve(null) : context.parse(key).catch(() => null);
     files.set(key, found);
   }
   return found;

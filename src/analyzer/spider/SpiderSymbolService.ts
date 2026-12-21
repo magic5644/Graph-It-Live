@@ -975,7 +975,7 @@ export class SpiderSymbolService {
             ...(dep.relation && { relation: dep.relation }),
           });
 
-          if (resolvedFilePath && !isInIgnoredDirectory(resolvedFilePath)) {
+          if (resolvedFilePath && !isInIgnoredDirectory(resolvedFilePath, this.getConfig().rootDir)) {
             // eslint-disable-next-line no-await-in-loop -- depth-first: the call chain order and the visited set depend on it
             await trace(resolvedFilePath, name, depth + 1); // NOSONAR S9382 depth-first order
           }
@@ -1018,7 +1018,7 @@ export class SpiderSymbolService {
     // A same-file dependency (`<Row />`, `fibonacci()`) names a local declaration, imported by nobody.
     // modulePath is normalized above: normalizePath is idempotent, and a trace calls this once per edge (#575).
     const local = modulePath === normalizePath(fromFilePath);
-    if (!modulePath || local || name === '*' || !JS_TS_MODULE.test(modulePath) || isInIgnoredDirectory(modulePath)) {
+    if (!modulePath || local || name === '*' || !JS_TS_MODULE.test(modulePath) || isInIgnoredDirectory(modulePath, this.getConfig().rootDir)) {
       return { resolvedFilePath: modulePath, name };
     }
     // The module's own exports (its cached symbol graph) answer most imports without reading it again; a symbol
@@ -1177,7 +1177,7 @@ export class SpiderSymbolService {
       const normalizedTarget = normalizePath(targetFile);
       
       // Early exit: if target is in node_modules or ignored directory, assume used
-      if (isInIgnoredDirectory(normalizedTarget)) {
+      if (isInIgnoredDirectory(normalizedTarget, this.getConfig().rootDir)) {
         return true;
       }
       
@@ -1322,7 +1322,7 @@ export class SpiderSymbolService {
       const normalizedTarget = normalizePath(target);
       
       // Early exit: if target is in ignored directory, assume used
-      if (isInIgnoredDirectory(normalizedTarget)) {
+      if (isInIgnoredDirectory(normalizedTarget, this.getConfig().rootDir)) {
         results.set(normalizedTarget, true);
         continue;
       }
