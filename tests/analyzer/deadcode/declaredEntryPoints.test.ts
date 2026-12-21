@@ -690,9 +690,8 @@ describe("declaredEntryPoints - .csproj text bounds (#894)", () => {
 
   it.each(["<!--", "<![CDATA["])("reads 2 MiB of repeated %s in bounded time", (opener) => {
     const text = big(opener).slice(0, 2 * 1024 * 1024);
-    const start = performance.now();
-    run(text, text);
-    expect(performance.now() - start).toBeLessThan(5000);
+    // No clock: quadratic time at this size takes minutes, which the 30 s test timeout catches.
+    expect(() => run(text, text)).not.toThrow();
   }, 30_000);
 
   it("skips a .csproj over 2 MiB with a warning, and a props file over 2 MiB once for all projects", () => {

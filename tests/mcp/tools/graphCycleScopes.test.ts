@@ -1,3 +1,4 @@
+import { countBigWalks } from "../../analyzer/callgraph/bigWalkCounter";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { workerState } from "../../../src/mcp/shared/state";
@@ -337,9 +338,9 @@ describe("bounded cycle listing", () => {
 
   it("caps 5000 cycles but counts them all", () => {
     const edges = Array.from({ length: 5000 }, (_, i) => pair("hub", `s${i}`)).flat();
-    const started = Date.now();
-    const result = findCircularDependencies(edges);
-    expect(Date.now() - started).toBeLessThan(3000);
+    // Work counter, not time: a scan of the edges per cycle would walk a big array 5000 times.
+    const { result, walks } = countBigWalks(1000, () => findCircularDependencies(edges));
+    expect(walks).toBeLessThan(100);
     expect(result.cycleCount).toBe(5000);
     expect(result.cycles).toHaveLength(MAX_REPORTED_CYCLES);
     expect(result.truncated).toBe(true);
@@ -351,9 +352,8 @@ describe("bounded cycle listing", () => {
       ...nodes.slice(1).map((n, i) => ({ source: nodes[i], target: n })),
       ...nodes.map((n) => ({ source: n, target: "n0" })),
     ];
-    const started = Date.now();
-    const result = findCircularDependencies(edges);
-    expect(Date.now() - started).toBeLessThan(5000);
+    const { result, walks } = countBigWalks(1000, () => findCircularDependencies(edges));
+    expect(walks).toBeLessThan(100);
     expect(result.cycleCount).toBe(50_000);
     expect(result.truncated).toBe(true);
     expect(result.cycles.reduce((sum, cycle) => sum + cycle.length, 0)).toBeLessThanOrEqual(MAX_REPORTED_CYCLE_FILES);

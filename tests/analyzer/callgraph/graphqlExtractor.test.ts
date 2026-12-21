@@ -1,3 +1,4 @@
+import { countBigWalks } from "./bigWalkCounter";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -135,11 +136,11 @@ describe("extractGraphQL edges", () => {
 
   it("stays linear on a large single-line document", () => {
     const source = Array.from({ length: 20_000 }, (_, i) => `type T${i} { a: B${i} }`).join(" ");
-    const started = performance.now();
-    const { nodes, edges } = extractGraphQL(source, FILE, "");
+    // Work counter, not time: a scan per declaration would walk a big collection 20,000 times.
+    const { result: { nodes, edges }, walks } = countBigWalks(1000, () => extractGraphQL(source, FILE, ""));
     expect(nodes).toHaveLength(20_000);
     expect(edges).toHaveLength(20_000);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(walks).toBeLessThan(50);
   });
 
   it("keeps the line of the reference", () => {

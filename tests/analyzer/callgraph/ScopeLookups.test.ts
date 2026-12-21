@@ -3,7 +3,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { Node } from "web-tree-sitter";
 import type { SupportedLang } from "@/analyzer/callgraph/GraphExtractor";
 import { SHALLOW_TREE_DEPTH } from "@/analyzer/callgraph/scopeIndex";
+import { countBigWalksAsync } from "./bigWalkCounter";
 import { createTreeSitterHarness } from "./treeSitterHarness";
+
+const WALKS_MAX = 100;
 
 type Harness = Awaited<ReturnType<typeof createTreeSitterHarness>>;
 
@@ -87,18 +90,11 @@ describe("scope lookups of a call do not climb the tree", () => {
       ...Array.from({ length: n }, (_, i) => `function f${i}() { const b = new ${i % 2 ? "A" : "B"}(); }`),
       `function run() {\n${"  b.m();\n".repeat(n)}}`,
     ].join("\n");
-    const time = async (n: number) => {
-      const start = performance.now();
-      const result = await harness.extractor.extractSource(path.join(harness.root, `w${n}.ts`), "typescript", source(n));
-      // Two types for `b` in the file: the receiver stays unresolved, so no call reaches A.m or B.m.
-      expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toEqual([]);
-      return performance.now() - start;
-    };
-    await time(300); // warm the parser
-    const small = await time(600);
-    const large = await time(12_000);
-    // Linear work grows about 20 times; a filter of every binding per receiver grows about 400 times.
-    expect(large / small).toBeLessThan(60);
+    // Work counter, not time: a filter of every binding per receiver walks a big array once per receiver (12,000 walks).
+    const { result, walks } = await countBigWalksAsync(1000, () => harness.extractor.extractSource(path.join(harness.root, "w12000.ts"), "typescript", source(12_000)));
+    // Two types for `b` in the file: the receiver stays unresolved, so no call reaches A.m or B.m.
+    expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toEqual([]);
+    expect(walks).toBeLessThan(WALKS_MAX);
   }, 120_000);
 
   it("python: a name bound in many functions costs one scope walk per scope, not one filter of its bindings per call", async () => {
@@ -108,34 +104,22 @@ describe("scope lookups of a call do not climb the tree", () => {
       ...Array.from({ length: n }, (_, i) => `def f${i}():\n    b = A()`),
       `def run():\n${"    b.m()\n".repeat(n)}`,
     ].join("\n");
-    const time = async (n: number) => {
-      const start = performance.now();
-      const result = await harness.extractor.extractSource(path.join(harness.root, `w${n}.py`), "python", source(n));
-      // `b` is not bound in `run` nor in the module, so its type is unproven; the file's only `m` still answers the call.
-      expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toHaveLength(1);
-      return performance.now() - start;
-    };
-    await time(300); // warm the parser
-    const small = await time(600);
-    const large = await time(12_000);
-    // Linear work grows about 20 times; a filter of every binding per call grows about 400 times.
-    expect(large / small).toBeLessThan(60);
+    // Work counter, not time: a filter of every binding per call walks a big array once per call (12,000 walks).
+    const { result, walks } = await countBigWalksAsync(1000, () => harness.extractor.extractSource(path.join(harness.root, "w12000.py"), "python", source(12_000)));
+    // `b` is not bound in `run` nor in the module, so its type is unproven; the file's only `m` still answers the call.
+    expect(result.edges.filter(edge => edge.typeRelation === "CALLS" && edge.targetId.includes(":m:"))).toHaveLength(1);
+    expect(walks).toBeLessThan(WALKS_MAX);
   }, 120_000);
 
   it("python: many distinct names called deep in nested scopes cost one lookup per call, not one step per scope", async () => {
     // 5,000 distinct names, bound nowhere, called in the innermost of `depth` nested lambdas.
     const source = (depth: number) => `${"lambda: ".repeat(depth)}(${Array.from({ length: 5000 }, (_, i) => `g${i}()`).join(", ")})\n`;
-    const time = async (depth: number) => {
-      const start = performance.now();
-      await harness.extractor.extractSource(path.join(harness.root, `d${depth}.py`), "python", source(depth));
-      return performance.now() - start;
-    };
-    await time(50); // warm the parser
-    const shallow = await time(50);
-    const deep = await time(900);
-    // 18 times the nesting: parsing a deeper tree costs about 6 times more; a step per enclosing scope and name
-    // on top of it about 20 times.
-    expect(deep / shallow).toBeLessThan(12);
+    // Work counter, not time: a step per enclosing scope and name reads `parent` 5,000 x 900 times; one lookup per call reads it about 3 times per name.
+    const parentReads = vi.spyOn(Node.prototype, "parent", "get");
+    await harness.extractor.extractSource(path.join(harness.root, "d900.py"), "python", source(900));
+    const reads = parentReads.mock.calls.length;
+    parentReads.mockRestore();
+    expect(reads).toBeLessThan(5000 * 10);
   }, 120_000);
 
   it("rust: the declarations of a function are read once, not once per call", async () => {

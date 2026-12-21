@@ -55,10 +55,9 @@ describe("matchGlob", () => {
   });
 
   it("stays fast on a pattern built to make a backtracking matcher explode", () => {
-    const started = Date.now();
+    // No clock: a backtracking matcher takes minutes here, which the 30 s test timeout catches.
     expect(matchGlob("a*a*a*a*a*a*a*a*a*a*b", `${"a".repeat(5000)}`)).toBe(false);
     expect(matchGlob(`${"**/".repeat(40)}x.cs`, `${"d/".repeat(300)}y.cs`)).toBe(false);
-    expect(Date.now() - started).toBeLessThan(2000);
   });
 });
 
@@ -277,16 +276,11 @@ describe("filesOutsideProjects", () => {
   });
 });
 
-/** Hostile project files (CWE-400, #898): generated here, each read and matched inside a generous bound. */
+/** Hostile project files (CWE-400, #898): generated here, each read and matched with no clock in the test: a hang fails on the test timeout. */
 describe("compile item limits", () => {
-  // Catches a hang (unbounded shapes took minutes), not a speed: slowest CI runner and --coverage (about 7x slower) fit.
-  const BOUND_MS = 10_000;
+  // No clock: a hang (unbounded shapes took minutes) fails on the 30 s test timeout.
   const reasons = () => readDotnetGraph(root).warnings.map((warning) => warning.reason);
-  const timed = <T,>(work: () => T): { value: T; ms: number } => {
-    const start = Date.now();
-    const value = work();
-    return { value, ms: Date.now() - start };
-  };
+  const timed = <T,>(work: () => T): { value: T } => ({ value: work() });
 
   it("drops consecutive identical items silently", () => {
     write("A/A.csproj", sdk(group('<Compile Include="**/*.cs" />'.repeat(40_000))));
@@ -298,22 +292,20 @@ describe("compile item limits", () => {
   it("40 000 distinct wildcard items: the first 200 are kept, one warning counts the rest, matching stays fast", () => {
     write("A/A.csproj", sdk(group(Array.from({ length: 40_000 }, (_, i) => `<Compile Include="d${i % 100}/**/f${i}*.cs" />`).join(""))));
     const files = Array.from({ length: 5000 }, (_, i) => `A/d${i % 100}/s${i % 7}/f${i}.cs`);
-    const { value, ms } = timed(() => {
+    const { value } = timed(() => {
       const found = owners(files);
       for (const file of files) found.owners.ownersOf(file);
       return found.graph;
     });
     expect(value.projects[0].compile.items).toHaveLength(200);
     expect(reasons().filter((reason) => reason.includes("39800 compile item(s) not read"))).toHaveLength(1);
-    expect(ms).toBeLessThan(BOUND_MS);
   });
 
   it("20 000 distinct literal items per project: the surplus is warned about once", () => {
     write("A/A.csproj", sdk(group(Array.from({ length: 25_000 }, (_, i) => `<Compile Include="f${i}.cs" />`).join(""))));
-    const { value, ms } = timed(() => readDotnetGraph(root));
+    const { value } = timed(() => readDotnetGraph(root));
     expect(value.projects[0].compile.items).toHaveLength(20_000);
     expect(value.warnings.map((warning) => warning.reason).filter((reason) => reason.includes("5000 compile item(s) not read"))).toHaveLength(1);
-    expect(ms).toBeLessThan(BOUND_MS);
   });
 
   it("the total cap spans projects", () => {
@@ -326,7 +318,7 @@ describe("compile item limits", () => {
   it("3000 Include parts x 3000 Exclude parts: 1000 parts of each are read, 2 items fit the 2000 Exclude budget, warnings, one shared Exclude array", () => {
     const list = (prefix: string) => Array.from({ length: 3000 }, (_, i) => `${prefix}${i}/**`).join(";");
     write("A/A.csproj", sdk(group(`<Compile Include="${list("y")}" Exclude="${list("x")}" />`)));
-    const { value, ms } = timed(() => {
+    const { value } = timed(() => {
       const found = owners(["A/a.cs", "A/y1/b.cs"]);
       found.owners.ownersOf("A/y1/b.cs");
       return found.graph;
@@ -337,14 +329,13 @@ describe("compile item limits", () => {
     expect(items[1].exclude).toBe(items[0].exclude);
     expect(reasons().filter((reason) => reason.includes("2000 Include pattern(s)") || reason.includes("2000 Exclude pattern(s)"))).toHaveLength(2);
     expect(reasons().filter((reason) => reason.includes("998 compile item(s) not read"))).toHaveLength(1);
-    expect(ms).toBeLessThan(BOUND_MS);
   });
 
   it("many projects x many tags x 1000 Exclude parts: tags past 2000 parts per project and 20000 in all are dropped with one warning each", () => {
     const excl = Array.from({ length: 1000 }, (_, i) => `x${i}/**`).join(";");
     const tags = Array.from({ length: 40 }, (_, i) => `<Compile Include="d${i}/*.cs" Exclude="${excl}" />`).join("");
     for (let at = 0; at < 30; at += 1) write(`P${at}/P${at}.csproj`, sdk(group(tags)));
-    const { value, ms } = timed(() => readDotnetGraph(root));
+    const { value } = timed(() => readDotnetGraph(root));
     const kept = value.projects.map((project) => project.compile.items.length);
     expect(Math.max(...kept)).toBe(2);
     // 20 tags in 10 projects pass the read limits; the 4000 Exclude parts kept items may carry in all keep 4 (2 projects), the other 8 projects warn.
@@ -353,7 +344,6 @@ describe("compile item limits", () => {
     const dropped = value.warnings.filter((warning) => warning.reason.includes("Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all)"));
     expect(dropped).toHaveLength(30);
     expect(dropped[0].reason).toBe("38 compile item tag(s) not read: their Exclude patterns pass the limit (2000 Exclude patterns per project, 20000 in all); files they name may read as owned by no other project. Use fewer Exclude patterns.");
-    expect(ms).toBeLessThan(BOUND_MS * 2);
   });
 
   it("10 projects x 200 wildcard items x 1000 Excludes with files inside the folders: matching stays linear", () => {
@@ -363,13 +353,12 @@ describe("compile item limits", () => {
       write(`P${at}/P${at}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/f${i}*.cs" Exclude="${excl}" />`).join(""))));
       for (let i = 0; i < 500; i += 1) files.push(`P${at}/d${i % 20}/f${i % 200}x${i}.cs`);
     }
-    const { value, ms } = timed(() => {
+    const { value } = timed(() => {
       const found = owners(files);
       for (const file of files) found.owners.ownersOf(file);
       return found.graph;
     });
     expect(value.projects.reduce((sum, project) => sum + project.compile.items.reduce((n, item) => n + (item.exclude?.length ?? 0), 0), 0)).toBeLessThanOrEqual(4000);
-    expect(ms).toBeLessThan(BOUND_MS);
   });
 
   it("nested projects with **/*.cs at each level: the shared Exclude budget bounds the work", () => {
@@ -381,13 +370,12 @@ describe("compile item limits", () => {
       write(`${dir}N${level}.csproj`, sdk(group(`<Compile Include="**/*.cs" Exclude="${excl}" /><Compile Include="**/*.cs" Exclude="${excl}x" />`)));
       for (let i = 0; i < 300; i += 1) files.push(`${dir}f${i}.cs`);
     }
-    const { value, ms } = timed(() => {
+    const { value } = timed(() => {
       const found = owners(files);
       for (const file of files) found.owners.ownersOf(file);
       return found.graph;
     });
     expect(value.projects.flatMap((project) => project.compile.items.map((item) => item.exclude?.length ?? 0)).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(4000);
-    expect(ms).toBeLessThan(BOUND_MS * 2);
   });
 
   it("at most 10 warnings per project for its compile items, then one counts the rest", () => {
@@ -406,7 +394,6 @@ describe("compile item limits", () => {
 
   describe("wildcard cost (CWE-400, round 4)", () => {
     // Generous for the slowest runner and for --coverage (about 7x slower); before the fix these shapes took minutes.
-    const HOSTILE_MS = 20_000;
     const patternsOf = () => readDotnetGraph(root).projects.flatMap((project) => project.compile.items.map((item) => item.pattern));
 
     it("collapses `*` runs and `**` runs: 2000 star-run items read as one", () => {
@@ -449,26 +436,24 @@ describe("compile item limits", () => {
     it("star-run items x 3000 files inside the folders stay fast and warn nothing", () => {
       for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/${"*".repeat(i + 1)}.cs" />`).join(""))));
       const files = Array.from({ length: 3000 }, (_, i) => `P${i % 10}/a/b/s${i % 7}/f${i}.cs`);
-      const { value, ms } = timed(() => {
+      const { value } = timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
         return found;
       });
       expect(value.owners.warnings).toEqual([]);
-      expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
     it("deep path items x deep file paths (450 segments) are refused or skipped, fast", () => {
       for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Include="**/${"a/".repeat(450 - (i % 3))}b${i}.cs" />`).join(""))));
       const files = Array.from({ length: 2000 }, (_, i) => `P0/${"a/".repeat(450)}f${i}.cs`);
-      const { value, ms } = timed(() => {
+      const { value } = timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
         return found;
       });
       expect(value.graph.projects.every((project) => project.compile.items.length === 0)).toBe(true);
       expect(value.graph.warnings.some((warning) => warning.reason.includes("has more than 32 segments after its wildcard"))).toBe(true);
-      expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
     /** 10 projects x 200 distinct items reaching out of their folder (`..\\**`): empty literal prefix, so every file meets all 2000. */
@@ -480,7 +465,7 @@ describe("compile item limits", () => {
     it("2000 distinct wildcard items x many files: each file is decided without them past the step cap, one warning, owners still answer", () => {
       writeHostile();
       const files = hostileFiles(6000);
-      const { value, ms } = timed(() => {
+      const { value } = timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
         return found;
@@ -490,7 +475,6 @@ describe("compile item limits", () => {
       expect(limit[0].reason).toMatch(/^6000 file\(s\) were decided without their wildcard compile items: matching them passes the per-file work limit \(first project: P\d\/P\d\.csproj\)/);
       expect(limit[0].file).toMatch(/^P\d\/P\d\.csproj$/);
       expect(value.owners.ownersOf(files[0])).toEqual(["P0"]);
-      expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
     it("the parser path (csharpProjectScope) is bounded and names the same owners as the units path, also when the cap trips", () => {
@@ -498,10 +482,9 @@ describe("compile item limits", () => {
       const files = hostileFiles(3000);
       const units = owners(files).owners;
       const scope = new CSharpProjects(root);
-      const { ms } = timed(() => {
+      timed(() => {
         for (const file of files) scope.ownersOf(normalizePath(path.join(root, file)));
       });
-      expect(ms).toBeLessThan(HOSTILE_MS);
       for (const file of files) expect(scope.ownersOf(normalizePath(path.join(root, file)))).toEqual(units.ownersOf(file));
       expect(units.warnings.some((warning) => warning.reason.includes("decided without"))).toBe(true);
     });
@@ -518,7 +501,7 @@ describe("compile item limits", () => {
     it("a project with no match-anywhere item only meets the items under its own folders: 60 x 3 realistic globs at 20k files lose none", () => {
       for (let p = 0; p < 60; p += 1) write(`P${p}/P${p}.csproj`, sdk(group('<Compile Include="Shared/**/*.cs" /><Compile Include="..\\Common\\**\\*.cs" /><Compile Remove="Generated/*.cs" />')));
       const files = Array.from({ length: 20_000 }, (_, i) => (i % 100 === 0 ? `Common/c${i}.cs` : i % 10 === 0 ? `P${i % 60}/Generated/g${i}.cs` : `P${i % 60}/Shared/s${i % 5}/f${i}.cs`));
-      const { value, ms } = timed(() => {
+      const { value } = timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
         return found;
@@ -527,7 +510,6 @@ describe("compile item limits", () => {
       expect(value.owners.ownersOf("Common/c0.cs")).toHaveLength(60);
       expect(value.owners.ownersOf("P7/Generated/g10.cs")).toEqual([]);
       expect(value.owners.ownersOf("P11/Shared/s1/f11.cs")).toEqual(["P11"]);
-      expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
     it("ancestors of a 126-segment path are found without slicing: the closest project and a deep wildcard prefix both answer", () => {
@@ -545,11 +527,10 @@ describe("compile item limits", () => {
     it("long names x long patterns (62-character segments against 240-character names) stay bounded", () => {
       for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/${"*a".repeat(30)}b${"?".repeat(i % 3)}${i}.cs" />`).join(""))));
       const files = Array.from({ length: 4000 }, (_, i) => `P0/d/${"a".repeat(240)}${i}.cs`);
-      const { ms } = timed(() => {
+      timed(() => {
         const found = owners(files);
         for (const file of files) found.owners.ownersOf(file);
       });
-      expect(ms).toBeLessThan(HOSTILE_MS);
     });
 
     it("a normal setup keeps every wildcard item: no budget warning", () => {

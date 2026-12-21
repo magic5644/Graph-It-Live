@@ -1,3 +1,4 @@
+import { countBigWalks } from "../analyzer/callgraph/bigWalkCounter";
 import { normalizePath } from '@/shared/path';
 import { describe, expect, it } from 'vitest';
 import { countScopes, cycleScopes, cycleScopesTruncated, cycleEdgesByScope, MAX_SCOPED_CYCLES, MAX_SCOPED_FILES, cycleKinds, detectCycleEdges, detectCycles, getCyclicEdgeIds, cycleEdgesByKind, withoutContainment } from '@/shared/cycleUtils';
@@ -222,7 +223,6 @@ describe('cycleScopes and cycleEdgesByScope (#899)', () => {
   });
 
   it('stress: one SCC of 50k files, 200k edges, 2000 owners x 20k files, 5k cycles', () => {
-    const start = Date.now();
     const n = 50_000;
     const big: Record<string, string[]> = {};
     const edges: { source: string; target: string }[] = [];
@@ -231,12 +231,15 @@ describe('cycleScopes and cycleEdgesByScope (#899)', () => {
       for (const step of [1, 7, 31, 101]) edges.push(e(`/r/f${i}.cs`, `/r/f${(i + step) % n}.cs`));
     }
     expect(edges).toHaveLength(200_000);
-    const r = cycleEdgesByScope(edges, big);
-    expect(r.intra.size).toBe(edges.length);
-    const many = Array.from({ length: 5000 }, (_, i) => ring(`/r/f${i}.cs`, `/r/f${i + 1}.cs`));
-    const scoped = cycleScopes(many, big);
-    expect(scoped).toHaveLength(5000);
-    expect(scoped?.filter((s) => s !== null)).toHaveLength(MAX_SCOPED_CYCLES);
-    expect(Date.now() - start).toBeLessThan(20_000);
+    // Work counter, not time: a scan of the edges (200,000) or cycles (5,000) per edge or cycle would walk a big collection thousands of times.
+    const { walks } = countBigWalks(1000, () => {
+      const r = cycleEdgesByScope(edges, big);
+      expect(r.intra.size).toBe(edges.length);
+      const many = Array.from({ length: 5000 }, (_, i) => ring(`/r/f${i}.cs`, `/r/f${i + 1}.cs`));
+      const scoped = cycleScopes(many, big);
+      expect(scoped).toHaveLength(5000);
+      expect(scoped?.filter((s) => s !== null)).toHaveLength(MAX_SCOPED_CYCLES);
+    });
+    expect(walks).toBeLessThan(100);
   });
 });

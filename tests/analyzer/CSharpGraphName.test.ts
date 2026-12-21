@@ -1,3 +1,4 @@
+import { countBigWalks } from "./callgraph/bigWalkCounter";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -60,9 +61,11 @@ describe("csharpGraphName: the symbol-graph name of a comparison name (#920 3.1)
   it("does one lookup per cut, not a scan of every type", () => {
     const types = Array.from({ length: 3000 }, (_unused, index) => `public class T${index} { public void M() { } }`).join("\n");
     const api = read(`namespace Big;\n${types}\n`);
-    const started = performance.now();
-    for (let index = 0; index < 3000; index++) csharpGraphName(api, `Big.T${index}.M`);
-    expect(performance.now() - started).toBeLessThan(2000);
+    // Work counter, not time: the index is built once (a couple of walks); a scan per lookup would be 3000.
+    const { walks } = countBigWalks(1000, () => {
+      for (let index = 0; index < 3000; index++) csharpGraphName(api, `Big.T${index}.M`);
+    });
+    expect(walks).toBeLessThan(10);
   });
 
   describe("contract with the symbol graph", { timeout: 120_000 }, () => {

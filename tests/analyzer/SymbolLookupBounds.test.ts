@@ -1,17 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { closestNames } from "@/analyzer/utils/SymbolLookup";
 
-
-/** Best of three runs, in ms: a ratio of two of these compares work, not machine speed (testing.md). */
-const bestOf3 = (run: () => unknown): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 3; i++) {
-    const started = performance.now();
-    run();
-    best = Math.min(best, performance.now() - started);
-  }
-  return best;
-};
 
 describe("closestNames bounds (#919 12.4)", () => {
   it("ranks as before for a normal list", () => {
@@ -29,12 +18,22 @@ describe("closestNames bounds (#919 12.4)", () => {
     expect(closestNames(["abc"], "a".repeat(257))).toEqual([]);
   });
 
-  it("10_000 names of 600 characters against a 500-character target are not ranked", () => {
-    const names = Array.from({ length: 10_000 }, (_, i) => `${"x".repeat(600)}${i}`);
-    expect(closestNames(names, "y".repeat(500))).toEqual([]);
-    // A list within the bounds (1_000 names of 250 characters) is ranked; the out-of-bounds list must cost less.
+  it("1_999 names of 600 characters (within the count cap, over the length cap) are not ranked", () => {
+    const names = Array.from({ length: 1_999 }, (_, i) => `${"x".repeat(600)}${i}`);
+    expect(closestNames(names, "y".repeat(250))).toEqual([]);
+    // Work counter, not time: ranking lowercases every candidate it measures, so the spy sees whether any name was ranked.
+    const lowered = (list: string[], target: string): number => {
+      const spy = vi.spyOn(String.prototype, "toLowerCase");
+      try {
+        closestNames(list, target);
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
     const ranked = Array.from({ length: 1_000 }, (_, i) => `${"x".repeat(246)}${i}`);
-    expect(bestOf3(() => closestNames(names, "y".repeat(500)))).toBeLessThan(bestOf3(() => closestNames(ranked, "y".repeat(250))));
+    expect(lowered(ranked, "y".repeat(250))).toBeGreaterThanOrEqual(ranked.length);
+    expect(lowered(names, "y".repeat(250))).toBeLessThan(10);
   });
 
   it("names whose length differs by more than the threshold are not measured", () => {

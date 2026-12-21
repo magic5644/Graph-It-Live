@@ -1,3 +1,4 @@
+import { countBigWalks } from "../callgraph/bigWalkCounter";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -402,7 +403,7 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
   const importing = (count: number, name: (index: number) => string, refs: string[] = []) =>
     csproj(refs, Array.from({ length: count }, (_, index) => `..\\Common\\${name(index)}.projitems`));
 
-  it("resolves a .projitems once: 200 importers of 20000 entries cost about 200 importers of one, cut items warned once", () => {
+  it("resolves a .projitems once: 200 importers of 20000 entries cost no more walks than one resolution, cut items warned once", () => {
     const run = (entries: number) => {
       fresh();
       write("src/Common/Common.shproj", SHPROJ);
@@ -414,19 +415,12 @@ describe("shared imports are bounded run-wide (#957 r3)", () => {
         entriesOfSln.push([CSHARP, `src/P${index}/P${index}.csproj`]);
       }
       write("All.sln", sln(entriesOfSln));
-      let best = Infinity;
-      let graph = readDotnetGraph(root);
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const start = performance.now();
-        graph = readDotnetGraph(root);
-        best = Math.min(best, performance.now() - start);
-      }
-      return { best, graph };
+      // Work counter, not time: re-resolving the entries per importer walks a big collection once per importer (200).
+      const { result: graph, walks } = countBigWalks(5000, () => readDotnetGraph(root));
+      return { walks, graph };
     };
-    const one = run(1);
     const many = run(20_000);
-    // Before the fix every importer re-resolved the 20000 raw entries: ratio about 60.
-    expect(many.best / Math.max(one.best, 50)).toBeLessThan(6);
+    expect(many.walks).toBeLessThan(50);
     // The run's item budget (100000) holds five importers; the other 195 are cut, one warning on the .projitems.
     expect(many.graph.projects.reduce((sum, project) => sum + project.compile.items.length, 0)).toBe(100_000);
     expect(many.graph.projects.filter((project) => project.compile.items.length === 20_000)).toHaveLength(5);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bestOf3, breaking, compare, useCSharpGrammar } from "./csharpSignatureHarness";
+import { countBigWalks } from "./callgraph/bigWalkCounter";
+import { breaking, compare, useCSharpGrammar } from "./csharpSignatureHarness";
 
 useCSharpGrammar();
 
@@ -50,8 +51,10 @@ describe("the scope lookup copies nothing per type", () => {
   it("grows linearly with nested siblings", () => {
     const small = siblings(2000, "B");
     const large = siblings(8000, "B");
-    const ratio = bestOf3(() => compare(large, large)) / bestOf3(() => compare(small, small));
-    expect(ratio).toBeLessThan(8);
+    // Work counter, not time: a per-type copy walks a set of every nested sibling once per pair (thousands of walks).
+    const walks = (source: string): number => countBigWalks(1000, () => compare(source, source)).walks;
+    expect(walks(large)).toBeLessThan(50);
+    expect(walks(small)).toBeLessThan(50);
   }, 120_000);
 });
 

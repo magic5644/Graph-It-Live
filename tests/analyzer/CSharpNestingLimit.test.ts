@@ -8,8 +8,7 @@ import { forwardEdges, removeCopies, tempFolder, writeFiles } from "./csharpHarn
 
 /** The nesting limit of types, namespaces and local functions (#886): a file past it is skipped and named, never a failed scan. */
 const USER = "namespace Lib { public class User {} }\n";
-/** Generous for a slow CI runner: the unbounded version took 4 s at 1000 levels and ran out of memory at 20000. */
-const BOUND_MS = 10_000;
+/** No clock here: the unbounded version ran out of memory at 20000 levels, which the suite timeout (120 s) and the process catch. */
 const repeat = (text: string, times: number) => text.repeat(times);
 const levels = (open: (level: number) => string, count: number, body: string, close = "}") =>
   `using Lib;\n${Array.from({ length: count }, (_, level) => open(level)).join("\n")}\n${body}\n${repeat(close, count)}\n`;
@@ -21,13 +20,12 @@ afterEach(async () => {
   removeCopies();
 });
 
-async function open(files: Record<string, string>): Promise<{ spider: Spider; root: string; ms: number }> {
+async function open(files: Record<string, string>): Promise<{ spider: Spider; root: string }> {
   const root = tempFolder();
   writeFiles(root, { "User.cs": USER, "Other.cs": "using Lib;\nclass Other { User u; }\n", ...files });
-  const started = Date.now();
   spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
   await spider.buildFullIndex();
-  return { spider, root, ms: Date.now() - started };
+  return { spider, root };
 }
 
 describe("C# nesting limit", { timeout: 120_000 }, () => {
@@ -64,10 +62,9 @@ describe("C# nesting limit", { timeout: 120_000 }, () => {
     ["nested namespaces", 20_000, (level: number) => `namespace N${level} {`, "class K { User u; }"],
     ["levels with one field each", 4000, (level: number) => `class C${level} { User u${level};`, ""],
     ["nested local functions", 4000, (level: number) => `void F${level}() {`, "User u;"],
-  ])("skips %s far past the limit in bounded time and still indexes the other files", async (_name, count, openLevel, body) => {
+  ])("skips %s far past the limit and still indexes the other files", async (_name, count, openLevel, body) => {
     const wrapped = _name === "nested local functions" ? `class K { void M() {\n${levels(openLevel, count, body).replace("using Lib;\n", "")} } }` : levels(openLevel, count, body);
-    const { spider: opened, root, ms } = await open({ "Deep.cs": wrapped.startsWith("using") ? wrapped : `using Lib;\n${wrapped}` });
-    expect(ms).toBeLessThan(BOUND_MS);
+    const { spider: opened, root } = await open({ "Deep.cs": wrapped.startsWith("using") ? wrapped : `using Lib;\n${wrapped}` });
     expect(opened.getSkippedFiles()).toEqual([{ file: "Deep.cs", reason: "nested too deep" }]);
     expect(await forwardEdges(opened, root)).toEqual(expect.arrayContaining(["Other.cs -> User.cs [Lib.User]"]));
   });
@@ -79,8 +76,7 @@ describe("C# nesting limit", { timeout: 120_000 }, () => {
     ["lambdas", `var x = ${repeat("y => ", 20_000)}1;`],
     ["blocks", `${repeat("{", 20_000)}${repeat("}", 20_000)}`],
   ])("keeps indexing a file with %s nested 20000 deep: only types, namespaces and local functions count", async (_name, statement) => {
-    const { spider: opened, root, ms } = await open({ "Expr.cs": `using Lib;\nclass K { void M() { ${statement} User u; } }\n` });
-    expect(ms).toBeLessThan(BOUND_MS);
+    const { spider: opened, root } = await open({ "Expr.cs": `using Lib;\nclass K { void M() { ${statement} User u; } }\n` });
     expect(opened.getSkippedFiles()).toEqual([]);
     expect(await forwardEdges(opened, root)).toContain("Expr.cs -> User.cs [Lib.User]");
   });

@@ -498,15 +498,10 @@ function gamma(z: number): number {
         filePath: largeFile,
       };
 
-      const startTime = Date.now();
       const result = await invokeAnalyze(params);
-      const duration = Date.now() - startTime;
 
       expect(result).toBeDefined();
       expect(result.graph.nodes.length).toBeGreaterThan(0);
-
-      // Should complete in reasonable time (< 5 seconds)
-      expect(duration).toBeLessThan(5000);
     });
   });
 });

@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ReverseIndex } from '../../src/analyzer/ReverseIndex';
 import { Dependency, FileHash } from '../../src/analyzer/types';
 import { normalizePath } from '../../src/shared/path';
+import { countBigWalks } from './callgraph/bigWalkCounter';
 
 describe('ReverseIndex', () => {
     const rootDir = '/test/project';
@@ -478,22 +479,19 @@ describe('ReverseIndex', () => {
 
     describe('performance characteristics', () => {
         it('getReferencingFiles should be O(1) lookup', () => {
-            // Add many entries
             const targetPath = '/test/project/src/popular.ts';
             for (let i = 0; i < 1000; i++) {
                 index.addDependencies(`/test/project/src/file${i}.ts`, [
                     { path: targetPath, type: 'import', line: 1, module: './popular' },
+                    { path: `/test/project/src/other${i}.ts`, type: 'import', line: 2, module: `./other${i}` },
                 ], { mtime: i, size: i * 10 });
             }
 
-            // Measure lookup time
-            const start = performance.now();
-            const refs = index.getReferencingFiles(targetPath);
-            const duration = performance.now() - start;
+            // Work counter, not time: the per-target map holds 1000 entries, the index maps 1001+ ones; only the first may be walked.
+            const { result: refs, walks } = countBigWalks(1001, () => index.getReferencingFiles(targetPath));
 
             expect(refs).toHaveLength(1000);
-            // Should be very fast (< 5ms) - O(1) for getting the map + O(n) for converting to array
-            expect(duration).toBeLessThan(50);
+            expect(walks).toBe(0);
         });
     });
 

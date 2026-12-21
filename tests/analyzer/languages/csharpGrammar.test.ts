@@ -1,7 +1,9 @@
+import { countBigWalks } from "../callgraph/bigWalkCounter";
+import { Node } from "web-tree-sitter";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTreeSitterHarness } from "../callgraph/treeSitterHarness";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
 import { inactiveRanges, inactiveTest, MAX_NESTING, namespaceNames, typeDeclarations } from "@/analyzer/languages/csharpSyntax";
@@ -99,8 +101,17 @@ describe("C# declarations and uses are never read from an ERROR node", { timeout
 
 describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => {
   const DEPTH = 2000;
-  /** Generous for a slow CI runner: the same input took minutes when each level searched its ancestors. */
-  const BOUND_MS = 8000;
+  /** Work counter, not time: when each level searched its ancestors the input read `parent` DEPTH x DEPTH times; one visit per node reads it a few times per node. */
+  const PARENT_READS_MAX = DEPTH * 20;
+  const parentReadsOf = <T>(fn: () => T): { result: T; reads: number } => {
+    const spy = vi.spyOn(Node.prototype, "parent", "get");
+    try {
+      const result = fn();
+      return { result, reads: spy.mock.calls.length };
+    } finally {
+      spy.mockRestore();
+    }
+  };
   let root: string;
   let parse: (source: string) => import("web-tree-sitter").Tree;
   beforeAll(async () => {
@@ -118,9 +129,8 @@ describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => 
   it("lists every nested class with its scope and display name", () => {
     const tree = parse(nested((level) => `class C${level} {`, ""));
     try {
-      const started = Date.now();
-      const decls = typeDeclarations(tree.rootNode, () => false);
-      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      const { result: decls, reads } = parentReadsOf(() => typeDeclarations(tree.rootNode, () => false));
+      expect(reads).toBeLessThan(PARENT_READS_MAX);
       expect(decls).toHaveLength(DEPTH);
       expect(decls[0]).toMatchObject({ scope: "", key: "C0", display: "C0" });
       expect(decls[DEPTH - 1].scope.split(".")).toHaveLength(DEPTH - 1);
@@ -133,10 +143,8 @@ describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => 
   it("keeps namespaces and types apart when they alternate", () => {
     const tree = parse(nested((level) => (level % 2 === 0 ? `namespace N${level} {` : `class C${level} {`), ""));
     try {
-      const started = Date.now();
-      const decls = typeDeclarations(tree.rootNode, () => false);
-      const names = namespaceNames(tree.rootNode, () => false);
-      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      const { result: [decls, names], reads } = parentReadsOf(() => [typeDeclarations(tree.rootNode, () => false), namespaceNames(tree.rootNode, () => false)] as const);
+      expect(reads).toBeLessThan(PARENT_READS_MAX);
       expect(decls).toHaveLength(DEPTH / 2);
       expect(decls[0]).toMatchObject({ scope: "N0", key: "C1", display: "N0.C1" });
       expect(names).toHaveLength(DEPTH / 2);
@@ -150,10 +158,13 @@ describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => 
     const blocks = "#if X\nint inactive;\n#endif\nint active;\n".repeat(20_000);
     const tree = parse(blocks);
     try {
-      const started = Date.now();
-      const isInactive = inactiveTest(tree.rootNode);
-      const uses = tree.rootNode.descendantsOfType("identifier").map((identifier) => [identifier.text, isInactive(identifier.startIndex)]);
-      expect(Date.now() - started).toBeLessThan(BOUND_MS);
+      const identifiers = tree.rootNode.descendantsOfType("identifier");
+      // Work counter, not time: a scan of the 20,000 ranges per query would walk a big array once per identifier.
+      const { result: uses, walks } = countBigWalks(1000, () => {
+        const isInactive = inactiveTest(tree.rootNode);
+        return identifiers.map((identifier) => [identifier.text, isInactive(identifier.startIndex)]);
+      });
+      expect(walks).toBeLessThan(100);
       expect(uses.filter(([name]) => name === "inactive").every(([, inactive]) => inactive === true)).toBe(true);
       expect(uses.filter(([name]) => name === "active").every(([, inactive]) => inactive === false)).toBe(true);
     } finally {
@@ -180,9 +191,11 @@ describe("C# deep nesting costs one visit per node", { timeout: 60_000 }, () => 
   it("indexes and binds a file nested to the limit", async () => {
     fs.writeFileSync(path.join(root, "Target.cs"), "public class Target { }");
     fs.writeFileSync(path.join(root, "Deep.cs"), Array.from({ length: MAX_NESTING }, (_, level) => `class D${level} {`).join(" ") + ` Target t;${" }".repeat(MAX_NESTING)}`);
-    const started = Date.now();
+    const parentReads = vi.spyOn(Node.prototype, "parent", "get");
     const { edges } = await edgesOf(root, "Deep.cs");
-    expect(Date.now() - started).toBeLessThan(BOUND_MS);
+    const reads = parentReads.mock.calls.length;
+    parentReads.mockRestore();
+    expect(reads).toBeLessThan(MAX_NESTING * 50);
     expect(edges).toEqual(["Target.cs[Target]"]);
   });
 });

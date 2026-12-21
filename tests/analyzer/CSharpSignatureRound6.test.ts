@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MAX_CSHARP_BASES_PER_TYPE, MAX_CSHARP_BASE_PAIRS, MAX_CSHARP_IMPORTS } from "@/analyzer/languages/csharpLimits";
 import { readCSharpApi } from "@/analyzer/utils/csharpSignatures";
 import { scopeParamNames } from "@/analyzer/utils/csharpApiModel";
-import { bestOf3, breaking, compare, infos, useCSharpGrammar } from "./csharpSignatureHarness";
+import { countBigWalks } from "./callgraph/bigWalkCounter";
+import { breaking, compare, infos, useCSharpGrammar } from "./csharpSignatureHarness";
 
 useCSharpGrammar();
 
@@ -48,10 +49,9 @@ describe("base pairing is bounded", () => {
 
   it("the cost of 64 bases does not grow with the imports", () => {
     const source = (count: number, qualify: boolean): string => `${usings(count)}\nnamespace N;\npublic class C : ${bases(64, qualify)} {}`;
-    // Same file size on both runs, so parsing the usings cancels out: only the pairing of 64 x 64 bases against them differs.
-    const unchanged = bestOf3(() => compare(source(2000, false), source(2000, false)));
-    const paired = bestOf3(() => compare(source(2000, false), source(2000, true)));
-    expect(paired / Math.max(unchanged, 1)).toBeLessThan(4);
+    // Work counter, not time: pairing 64 x 64 bases must not walk the 2000 imports per pair (4096 pairs).
+    const walks = (now: boolean): number => countBigWalks(1000, () => compare(source(2000, false), source(2000, now))).walks;
+    expect(walks(true)).toBeLessThan(walks(false) + 10);
   });
 
   it("past the file's pair budget nothing is paired: removals and additions stay, none is lost", () => {
