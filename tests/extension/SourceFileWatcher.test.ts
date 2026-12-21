@@ -13,9 +13,24 @@ const watchers = vi.hoisted(() => [] as Array<{
 }>);
 
 const folder = vi.hoisted(() => ({ root: "/workspace" as string | undefined }));
+// The disk as stat and findFiles see it: directories and, per directory, the files under it.
+const disk = vi.hoisted(() => ({ directories: new Set<string>(), files: new Map<string, string[]>(), findCalls: [] as Array<{ base: string; glob: string; exclude: string }> }));
 
 vi.mock("vscode", () => ({
   workspace: {
+    fs: {
+      stat: vi.fn(async (uri: { fsPath: string }) => {
+        if (disk.directories.has(uri.fsPath)) return { type: 2 };
+        if ([...disk.files.values()].flat().includes(uri.fsPath)) return { type: 1 };
+        throw new Error("ENOENT");
+      }),
+    },
+    findFiles: vi.fn(async (pattern: { base: { fsPath: string }; pattern: string }, exclude: string) => {
+      disk.findCalls.push({ base: pattern.base.fsPath, glob: pattern.pattern, exclude });
+      return pattern.pattern === "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,gql,graphql,py,pyi,rs,toml,cs,csproj,sln,slnx,props,targets,projitems,shproj,go,java,html}"
+        ? (disk.files.get(pattern.base.fsPath) ?? []).map((fsPath) => ({ fsPath }))
+        : [];
+    }),
     getWorkspaceFolder: () => (folder.root === undefined ? undefined : { uri: { fsPath: folder.root } }),
     createFileSystemWatcher: vi.fn((glob: string) => {
       const watcher = { glob, listeners: {} as Record<"create" | "change" | "delete", Listener>, dispose: vi.fn() };
@@ -28,10 +43,14 @@ vi.mock("vscode", () => ({
       };
     }),
   },
+  FileType: { File: 1, Directory: 2 },
+  RelativePattern: class { constructor(public base: { fsPath: string }, public pattern: string) {} },
 }));
 
 describe("SourceFileWatcher", () => {
   const enqueue = vi.fn();
+  // As the scheduler does: each listed file is enqueued as a create.
+  const enqueueListed = vi.fn(async (_folder: string, list: () => Promise<string[]>) => { for (const file of await list()) enqueue(file, "create"); });
   const subscriptions: unknown[] = [];
   let sourceWatcher: SourceFileWatcher;
 
@@ -39,16 +58,49 @@ describe("SourceFileWatcher", () => {
     watchers.length = 0;
     subscriptions.length = 0;
     enqueue.mockClear();
+    enqueueListed.mockClear();
     sourceWatcher = new SourceFileWatcher({
       context: { subscriptions } as never,
       logger: { debug: vi.fn(), error: vi.fn() },
-      fileChangeScheduler: { enqueue } as unknown as FileChangeScheduler,
+      fileChangeScheduler: { enqueue, enqueueListed } as unknown as FileChangeScheduler,
     });
   });
 
   it("watches source files, architecture rules, resolver configs (#419) and project markers (#758)", () => {
-    expect(watchers.map(watcher => watcher.glob)).toEqual([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB]);
-    expect(subscriptions).toHaveLength(4);
+    expect(watchers.map(watcher => watcher.glob)).toEqual([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB, "**/*"]);
+    expect(subscriptions).toHaveLength(5);
+  });
+
+  describe("created folders (#960)", () => {
+    const created = (fsPath: string) => watchers.find(watcher => watcher.glob === "**/*")!.listeners.create({ fsPath });
+    beforeEach(() => {
+      disk.directories.clear();
+      disk.files.clear();
+      disk.findCalls.length = 0;
+    });
+
+    it("lists a created folder and enqueues its files as creates, without the ignored directories", async () => {
+      disk.directories.add("/workspace/src/App");
+      disk.files.set("/workspace/src/App", ["/workspace/src/App/App.csproj", "/workspace/src/App/Program.cs", "/workspace/src/App/dist/x.js"]);
+      created("/workspace/src/App");
+      await vi.waitFor(() => expect(enqueue.mock.calls).toEqual([
+        ["/workspace/src/App/App.csproj", "create"],
+        ["/workspace/src/App/Program.cs", "create"],
+      ]));
+      expect(new Set(disk.findCalls.map((call) => call.glob))).toEqual(new Set([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB]));
+      expect(disk.findCalls.every((call) => call.base === "/workspace/src/App" && call.exclude.includes("node_modules"))).toBe(true);
+    });
+
+    it("a created file, a folder already gone, or an ignored folder lists nothing", async () => {
+      disk.files.set("/workspace/src", ["/workspace/src/a.ts"]);
+      created("/workspace/src/a.ts");
+      created("/workspace/src/Gone");
+      created("/workspace/node_modules/pkg");
+      await vi.waitFor(() => expect(enqueueListed).toHaveBeenCalledTimes(2));
+      await Promise.all(enqueueListed.mock.results.map((result) => result.value));
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(disk.findCalls).toEqual([]);
+    });
   });
 
   it("enqueues create, change and delete events", () => {
@@ -109,15 +161,15 @@ describe("SourceFileWatcher", () => {
       sourceWatcher = new SourceFileWatcher({
         context: { subscriptions } as never,
         logger: { debug: vi.fn(), error: vi.fn() },
-        fileChangeScheduler: { enqueue } as unknown as FileChangeScheduler,
+        fileChangeScheduler: { enqueue, enqueueListed } as unknown as FileChangeScheduler,
         onBuildFileEvent,
       });
       enqueue.mockClear();
     });
 
     it("has its own watcher, disposed and subscribed like the others", () => {
-      expect(watchers).toHaveLength(5);
-      expect(subscriptions).toHaveLength(5);
+      expect(watchers).toHaveLength(6);
+      expect(subscriptions).toHaveLength(6);
       sourceWatcher.dispose();
       expect(props().dispose).toHaveBeenCalledTimes(1);
     });

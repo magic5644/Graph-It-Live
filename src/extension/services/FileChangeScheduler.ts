@@ -112,6 +112,26 @@ export class FileChangeScheduler {
     this.failures.clear();
   }
 
+  /**
+   * A created folder: `list` returns its files, each enqueued as a create. On Linux, files written right after their
+   * folder is created get no event of their own (the folder is not watched yet). Idle waits for the listing too (#960).
+   */
+  async enqueueListed(folderPath: string, list: () => Thenable<string[]>): Promise<void> {
+    if (this.disposed) return;
+    // NUL never occurs in a path: the listing never coalesces with a file job.
+    const key = `\u0000list:${normalizePath(folderPath)}`;
+    this.jobs.set(key, { filePath: key, eventType: 'create', timerId: null, inFlight: true, needsReschedule: false });
+    try {
+      for (const file of await list()) this.enqueue(file, 'create');
+    } catch (error) {
+      this.failures.set(key, error);
+      log.debug(`Error listing ${folderPath}:`, error);
+    } finally {
+      this.jobs.delete(key);
+      this.settleIdle();
+    }
+  }
+
   /** Observe completion without changing per-file debounce or coalescing semantics. */
   async whenIdle(): Promise<void> {
     if (this.jobs.size) await new Promise<void>((resolve, reject) => this.idleWaiters.add({ resolve, reject }));
@@ -180,6 +200,10 @@ export class FileChangeScheduler {
     } else {
       this.jobs.delete(normalizedPath);
     }
+    this.settleIdle();
+  }
+
+  private settleIdle(): void {
     if (this.jobs.size === 0) {
       const hasFailure = this.failures.size > 0;
       const failure = this.failures.values().next().value;
