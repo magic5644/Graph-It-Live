@@ -50,6 +50,44 @@ describe('SpiderDependencyAnalyzer', () => {
       expect(result).toEqual([]);
     });
 
+    describe('strict (#960)', () => {
+      it('FILE_TOO_LARGE and TIMEOUT rethrow with their fields', async () => {
+        const large = new SpiderError('File too large', SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: 10, limitBytes: 5 });
+        const caughtLarge = await makeAnalyzer(() => Promise.reject(large)).analyze('/large.cs', { strict: true }).catch((caught: unknown) => caught);
+        expect(caughtLarge).toBe(large);
+        const slow = new SpiderError('Timed out', SpiderErrorCode.TIMEOUT, { timeoutMs: 30_000 });
+        await expect(makeAnalyzer(() => Promise.reject(slow)).analyze('/slow.cs', { strict: true, projectLinks: true })).rejects.toMatchObject({ code: SpiderErrorCode.TIMEOUT, timeoutMs: 30_000 });
+      });
+
+      it('errno EFBIG and ETIMEDOUT still count as skips (A15f)', async () => {
+        const efbig = Object.assign(new Error('EFBIG: file too big'), { code: 'EFBIG' });
+        const caught = await makeAnalyzer(() => Promise.reject(efbig)).analyze('/big.cs', { strict: true }).catch((error: unknown) => error);
+        expect(caught).toBeInstanceOf(SpiderError);
+        expect(caught).toMatchObject({ code: SpiderErrorCode.FILE_TOO_LARGE, cause: efbig });
+        const etimedout = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        await expect(makeAnalyzer(() => Promise.reject(etimedout)).analyze('/t.cs', { strict: true })).rejects.toMatchObject({ code: SpiderErrorCode.TIMEOUT });
+      });
+
+      it('a code read from a plain message is no skip: lenient [] as before (A13)', async () => {
+        const sniffed = makeAnalyzer(() => Promise.reject(new Error('read timeout in /ws/a.cs')));
+        await expect(sniffed.analyze('/ws/a.cs', { strict: true })).resolves.toEqual([]);
+        const tooLarge = makeAnalyzer(() => Promise.reject(new Error('buffer too large')));
+        await expect(tooLarge.analyze('/ws/b.cs', { strict: true })).resolves.toEqual([]);
+      });
+
+      it('default still returns []; a later strict call is not served a cached empty success', async () => {
+        const analyzer = makeAnalyzer(() => Promise.reject(new SpiderError('File too large', SpiderErrorCode.FILE_TOO_LARGE)));
+        await expect(analyzer.analyze('/large.cs')).resolves.toEqual([]);
+        await expect(analyzer.analyze('/large.cs', { strict: false })).resolves.toEqual([]);
+        await expect(analyzer.analyze('/large.cs', { strict: true })).rejects.toMatchObject({ code: SpiderErrorCode.FILE_TOO_LARGE });
+      });
+
+      it('other errors rethrow the same with or without strict', async () => {
+        const analyzer = makeAnalyzer(() => Promise.reject(new SpiderError('Parse failed', SpiderErrorCode.PARSE_ERROR)));
+        await expect(analyzer.analyze('/bad.ts', { strict: true })).rejects.toMatchObject({ code: SpiderErrorCode.PARSE_ERROR });
+      });
+    });
+
     it('rethrows other errors (e.g. PARSE_ERROR)', async () => {
       const analyzer = makeAnalyzer(() =>
         Promise.reject(new SpiderError('Parse failed', SpiderErrorCode.PARSE_ERROR))

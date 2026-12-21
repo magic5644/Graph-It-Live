@@ -6,6 +6,7 @@ import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { isIndexedFile } from '../SourceFileFilters';
 import { SpiderDependencyAnalyzer } from './SpiderDependencyAnalyzer';
 import { getLogger } from '../../shared/logger';
+import { describeSkippedFiles, isSkipError, MAX_REPORTED_FILES, relativeSkippedFiles, skipReason, skipSentence, type SkippedFile } from '../utils/skippedFiles';
 import type { GraphEdge } from '../../shared/graph-types';
 
 const log = getLogger('SpiderGraphCrawler');
@@ -45,6 +46,28 @@ class ProjectLinkGate {
   }
 }
 
+/** Files a crawl skipped (too large, timed out): never dropped silently, one note names them (#960 A2). */
+class CrawlSkips {
+  private readonly files: SkippedFile[] = [];
+  private count = 0;
+
+  add(filePath: string, error: SpiderError): void {
+    this.count += 1;
+    if (this.files.length < MAX_REPORTED_FILES) this.files.push({ file: filePath, reason: skipReason(error, filePath) });
+  }
+
+  note(rootDir: string): string | null {
+    return describeSkippedFiles(relativeSkippedFiles(this.files, rootDir), this.count);
+  }
+}
+
+/** The gate note and the skip note, absent when neither has anything to say. */
+function crawlNotes(gate: ProjectLinkGate, skips: CrawlSkips, rootDir: string): { notes?: string[] } {
+  const skipNote = skips.note(rootDir);
+  const notes = [...(gate.notes() ?? []), ...(skipNote ? [skipNote] : [])];
+  return notes.length > 0 ? { notes } : {};
+}
+
 /** Why the start file failed, never its raw message: an fs or parser message carries the absolute path (user contract). */
 function failureReason(error: Error): string {
   const code = error instanceof SpiderError ? error.code : undefined;
@@ -59,7 +82,11 @@ export function expansionFailure(filePath: string, error: unknown): Error {
   // A non-Error throw has no message worth showing: the overlay gives the generic reason, the log keeps the value.
   const reason = error instanceof Error ? error : new Error('non-Error thrown', { cause: error });
   if (reason.name === 'AbortError') return reason;
-  // The overlay names a reason only: the full error, path included, goes to the output channel.
+  // The overlay names a reason only: the full error, path included, goes to the output channel. A skip is no failure: the reason is the file itself (size, read time), stated with its numbers (#960).
+  if (isSkipError(reason)) {
+    log.warn(`Expansion of ${filePath} skipped:`, reason.message);
+    return new Error(`Skipped: ${skipSentence(reason, path.basename(filePath))}. Its dependencies are not shown.`, { cause: reason });
+  }
   log.error(`Expansion of ${filePath} failed:`, reason);
   return new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
 }
@@ -87,6 +114,7 @@ export class SpiderGraphCrawler {
     options?: { maxDepth?: number; signal?: AbortSignal; projectLinks?: boolean },
   ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     const gate = new ProjectLinkGate();
+    const skips = new CrawlSkips();
     const nodes = new Set<string>();
     const edges: GraphEdge[] = [];
     const edgeIds = new Set<string>();
@@ -132,7 +160,7 @@ export class SpiderGraphCrawler {
       nodes.add(normalizedFile);
 
       try {
-        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks });
+        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks, strict: true });
         throwIfAborted();
         log.debug(`Found ${dependencies.length} dependencies for ${filePath}`);
 
@@ -151,6 +179,7 @@ export class SpiderGraphCrawler {
         }
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
+        if (isSkipError(error)) skips.add(filePath, error);
         // External package/unreadable: skip
         log.debug(`Failed to analyze ${filePath}: ${error}`);
       }
@@ -160,12 +189,11 @@ export class SpiderGraphCrawler {
 
     log.debug(`Crawl completed: ${nodes.size} nodes, ${edges.length} edges`);
 
-    const notes = gate.notes();
     return {
       nodes: Array.from(nodes),
       edges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
-      ...(notes ? { notes } : {}),
+      ...crawlNotes(gate, skips, this.getConfig().rootDir),
       ...unexpanded(nodes, visited, this.getConfig().rootDir),
     };
   }
@@ -183,6 +211,7 @@ export class SpiderGraphCrawler {
     }
   ): Promise<{ nodes: string[]; edges: GraphEdge[]; nodeLabels?: Record<string, string>; notes?: string[]; unexpandedNodes?: string[] }> {
     const gate = new ProjectLinkGate();
+    const skips = new CrawlSkips();
     const newNodes = new Set<string>();
     const newEdges: GraphEdge[] = [];
     const visited = new Set<string>();
@@ -275,7 +304,7 @@ export class SpiderGraphCrawler {
       processNewNode(normalizedFile);
 
       try {
-        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks });
+        const dependencies = await this.dependencyAnalyzer.analyze(filePath, { projectLinks: options?.projectLinks, strict: true });
 
         for (const dep of dependencies) {
           if (!gate.admit(dep, !visited.has(dep.path) && !normalizedExisting.has(dep.path) && !newNodes.has(dep.path))) continue;
@@ -293,6 +322,7 @@ export class SpiderGraphCrawler {
       } catch (error) {
         // The node the user asked to expand failing is an error, not an empty expansion; deeper files are skipped.
         if (depth === 0) throw expansionFailure(filePath, error);
+        if (isSkipError(error)) skips.add(filePath, error);
         // External package/unreadable: skip
       }
     };
@@ -300,12 +330,11 @@ export class SpiderGraphCrawler {
     await crawlRecursive(startNode, 0);
     await flushBatch();
 
-    const notes = gate.notes();
     return {
       nodes: Array.from(newNodes),
       edges: newEdges,
       nodeLabels: Object.keys(nodeLabels).length > 0 ? nodeLabels : undefined,
-      ...(notes ? { notes } : {}),
+      ...crawlNotes(gate, skips, this.getConfig().rootDir),
       ...unexpanded(newNodes, visited, this.getConfig().rootDir),
     };
   }

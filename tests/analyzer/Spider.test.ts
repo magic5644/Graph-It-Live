@@ -4,7 +4,7 @@ import * as fsSync from 'node:fs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
-import { normalizePath } from '../../src/analyzer/types';
+import { normalizePath, SpiderError, SpiderErrorCode } from '../../src/analyzer/types';
 import path from 'node:path';
 
 // Use absolute path for test fixtures
@@ -880,5 +880,64 @@ describe('Spider.isReverseIndexEnabled (issue #106)', () => {
     expect(spider.isReverseIndexEnabled()).toBe(true);
     // hasReverseIndex reflects data was cleared
     expect(spider.hasReverseIndex()).toBe(false);
+  });
+});
+
+describe('Spider - strict skip errors (#960)', () => {
+  const SIX_MB = 6 * 1024 * 1024;
+  let dir: string;
+  let spider: Spider;
+
+  beforeEach(() => {
+    dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'gil-960-'));
+    spider = new SpiderBuilder().withRootDir(dir).build();
+  });
+  afterEach(() => fsSync.rmSync(dir, { recursive: true, force: true }));
+
+  /** A sparse file: over the 5 MiB read limit without writing 6 MB. */
+  const sparse = (name: string): string => {
+    const file = path.join(dir, name);
+    fsSync.writeFileSync(file, '');
+    fsSync.truncateSync(file, SIX_MB);
+    return file;
+  };
+
+  describe('getProjectLinks', () => {
+    // A project file is never read by FileReader (its bounded reader reports a 2 MiB problem instead): the option is checked at the call.
+    it('strict propagates to the dependency analyzer; default leaves it off', async () => {
+      const analyzer = (spider as unknown as { dependencyAnalyzer: { analyze: (file: string, options?: object) => Promise<unknown[]> } }).dependencyAnalyzer;
+      const analyze = vi.spyOn(analyzer, 'analyze').mockResolvedValue([]);
+      // A non-project path: projectNotes then needs no C# WASM parser.
+      const project = path.join(dir, 'a.ts');
+      await spider.getProjectLinks(project, { strict: true });
+      expect(analyze).toHaveBeenLastCalledWith(project, { projectLinks: true, strict: true });
+      await spider.getProjectLinks(project);
+      expect(analyze).toHaveBeenLastCalledWith(project, { projectLinks: true, strict: undefined });
+      const skip = new SpiderError('File too large', SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: SIX_MB, limitBytes: 5 * 1024 * 1024 });
+      analyze.mockRejectedValueOnce(skip);
+      await expect(spider.getProjectLinks(project, { strict: true })).rejects.toBe(skip);
+    });
+  });
+
+  describe('analyze', () => {
+    it('strict propagates on a too-large source file, default returns []', async () => {
+      const big = sparse('big.ts');
+      await expect(spider.analyze(big, { strict: true })).rejects.toBeInstanceOf(SpiderError);
+      await expect(spider.analyze(big)).resolves.toEqual([]);
+    });
+  });
+
+  describe('crawlFrom', () => {
+    it('a too-large start file is skipped with its numbers; deeper it lands in notes', async () => {
+      const big = sparse('big.ts');
+      const error: Error = await spider.crawlFrom(big, new Set(), 3).catch((caught: Error) => caught);
+      expect(error.message).toBe('Skipped: big.ts is too large to analyse (6.0MB, limit 5.0MB). Its dependencies are not shown.');
+      expect(error.message).not.toContain(dir);
+      const a = path.join(dir, 'a.ts');
+      fsSync.writeFileSync(a, "import { b } from './big';\nexport const a = b;\n");
+      const result = await spider.crawlFrom(a, new Set(), 3);
+      expect(result.nodes).toContain(np(big));
+      expect(result.notes).toEqual(['1 file skipped: big.ts (too large). The other files are still indexed.']);
+    });
   });
 });
