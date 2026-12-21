@@ -42,6 +42,46 @@ describe('FileChangeScheduler', () => {
     failed.dispose();
   });
 
+  it('enqueueListed: idle waits for the listing, then for the listed files, each processed as a create (#960)', async () => {
+    vi.useFakeTimers();
+    const processed: string[] = [];
+    const scheduler = new FileChangeScheduler({ processHandler: async (file, type) => { processed.push(`${type} ${file}`); } });
+    let release!: (files: string[]) => void;
+    const listing = scheduler.enqueueListed('/project/App', () => new Promise<string[]>((resolve) => { release = resolve; }));
+    let done = false;
+    const idle = scheduler.whenIdle().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(done).toBe(false);
+    // A file that got its own event coalesces with the listed one: processed once.
+    scheduler.enqueue('/project/App/Program.cs', 'create');
+    release(['/project/App/App.csproj', '/project/App/Program.cs']);
+    await listing;
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    await idle;
+    expect(processed.sort()).toEqual(['create /project/App/App.csproj', 'create /project/App/Program.cs']);
+    expect(processed).toHaveLength(2);
+    scheduler.dispose();
+  });
+
+  it('enqueueListed: a failed listing rejects idle once; an empty one or a disposed scheduler settles at once', async () => {
+    vi.useFakeTimers();
+    const scheduler = new FileChangeScheduler({ processHandler: async () => {} });
+    let fail!: (error: Error) => void;
+    const listing = scheduler.enqueueListed('/p/A', () => new Promise<string[]>((_resolve, reject) => { fail = reject; }));
+    const failure = expect(scheduler.whenIdle()).rejects.toThrow('list failed');
+    fail(new Error('list failed'));
+    await listing;
+    await failure;
+    await expect(scheduler.whenIdle()).resolves.toBeUndefined();
+    await scheduler.enqueueListed('/p/B', async () => []);
+    expect(scheduler.getPendingCount()).toBe(0);
+    await scheduler.dispose();
+    const list = vi.fn(async () => ['/p/C/a.ts']);
+    await scheduler.enqueueListed('/p/C', list);
+    expect(list).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });

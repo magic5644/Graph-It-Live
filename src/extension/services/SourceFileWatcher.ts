@@ -25,6 +25,8 @@ function isBuildOutputProjectFile(uri: vscode.Uri): boolean {
   return folder !== undefined && inDotnetSkippedDirectory(path.relative(folder.uri.fsPath, uri.fsPath));
 }
 
+const IGNORED_DIRECTORIES = ['.git', 'node_modules', 'dist', 'build', 'out', 'coverage', '.vscode-test'];
+
 export class SourceFileWatcher {
   private readonly logger: Logger;
   private readonly fileChangeScheduler: FileChangeScheduler;
@@ -36,9 +38,10 @@ export class SourceFileWatcher {
 
     // Architecture rule, resolver config and project marker files (go.mod, pom.xml...) are outside the source glob,
     // yet they make the index or the Architecture view stale: a project marker adds or removes a unit (#758).
-    this.watchers = [WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB].map((glob) => vscode.workspace.createFileSystemWatcher(glob));
+    const globs = [WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB];
+    this.watchers = globs.map((glob) => vscode.workspace.createFileSystemWatcher(glob));
 
-    const ignoredDirectories = new Set(['.git', 'node_modules', 'dist', 'build', 'out', 'coverage', '.vscode-test']);
+    const ignoredDirectories = new Set(IGNORED_DIRECTORIES);
     const isIgnored = (uri: vscode.Uri) => uri.fsPath.split(/[\\/]/).some(segment => ignoredDirectories.has(segment)) || isBuildOutputProjectFile(uri);
 
     for (const watcher of this.watchers) {
@@ -62,7 +65,28 @@ export class SourceFileWatcher {
 
       options.context.subscriptions.push(watcher);
     }
+    this.watchCreatedFolders(options, globs, isIgnored);
     this.watchBuildFiles(options);
+  }
+
+  /**
+   * Linux: files written right after their folder is created get no event (the folder is not watched yet), so a created
+   * folder is listed and its files enqueued as creates (#960). Files that did get their event coalesce with these.
+   */
+  private watchCreatedFolders(options: SourceFileWatcherOptions, globs: readonly string[], isIgnored: (uri: vscode.Uri) => boolean): void {
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*', false, true, true);
+    const exclude = `**/{${IGNORED_DIRECTORIES.join(',')}}/**`;
+    watcher.onDidCreate((uri) => {
+      if (isIgnored(uri)) return;
+      void this.fileChangeScheduler.enqueueListed(uri.fsPath, async () => {
+        const stat = await vscode.workspace.fs.stat(uri).then(undefined, () => undefined);
+        if (stat === undefined || (stat.type & vscode.FileType.Directory) === 0) return [];
+        const found = await Promise.all(globs.map((glob) => vscode.workspace.findFiles(new vscode.RelativePattern(uri, glob), exclude)));
+        return found.flat().filter((file) => !isIgnored(file)).map((file) => file.fsPath);
+      });
+    });
+    this.watchers.push(watcher);
+    options.context.subscriptions.push(watcher);
   }
 
   /** Own watcher for MSBuild props and targets, ignoring dependency and build-output folders by their workspace-relative path (#896). */
