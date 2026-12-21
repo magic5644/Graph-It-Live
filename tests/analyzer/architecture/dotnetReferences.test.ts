@@ -1,3 +1,4 @@
+import { countBigWalks } from "../callgraph/bigWalkCounter";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -218,19 +219,19 @@ describe("unused references of a project with no outgoing edge (#898)", () => {
 });
 
 describe("hostile reference graphs (CWE-400, #898)", () => {
-  it("400 projects each referencing all the others: 20 000 references are read, the rest is warned about, the unused pass is skipped fast", () => {
+  it("400 projects each referencing all the others: 20 000 references are read, the rest is warned about, the unused pass is skipped", () => {
     for (let i = 0; i < 400; i += 1) {
       const refs = Array.from({ length: 400 }, (_, j) => (j === i ? "" : `<ProjectReference Include="../p${j}/p${j}.csproj"/>`)).join("");
       write(`p${i}/p${i}.csproj`, `<Project Sdk="Microsoft.NET.Sdk">${refs}</Project>`);
     }
-    const start = Date.now();
     const graph = readDotnetGraph(root);
     const files = Array.from({ length: 400 }, (_, i) => `p${i}/c${i}.cs`);
-    const found = dotnetReferenceFindings([], createFileOwners(graph, files), graph, { ownedFiles: files });
+    // Work counter, not time: a pass over the 20,000 references per project (or per reference) would walk a big array hundreds of times.
+    const { result: found, walks } = countBigWalks(1000, () => dotnetReferenceFindings([], createFileOwners(graph, files), graph, { ownedFiles: files }));
+    expect(walks).toBeLessThan(10);
     expect(graph.refs).toHaveLength(20_000);
     expect(graph.warnings.some((warning) => warning.reason.includes("project references not read (limit 1000 per project, 20000 in all)"))).toBe(true);
     expect(found.unused).toEqual([]);
-    expect(Date.now() - start).toBeLessThan(2000);
   });
 
   it("an unused reference is still found next to a needed one (grouped by source)", () => {
@@ -252,9 +253,9 @@ describe("undeclaredOf on many projects", () => {
     }
     const files = Array.from({ length: count }, (_, at) => `P${at}/A.cs`);
     const edges: [string, string][] = Array.from({ length: count }, (_, at) => [`P${at}/A.cs`, `P${(at + 1) % count}/A.cs`]);
-    const start = Date.now();
-    const result = findings(files, edges);
+    // Work counter, not time: a scan of every project per pair would walk a 2000-entry collection 2000 times.
+    const { result, walks } = countBigWalks(1000, () => findings(files, edges));
     expect(result.undeclared).toHaveLength(count);
-    expect(Date.now() - start).toBeLessThan(5000);
+    expect(walks).toBeLessThan(100);
   }, 60_000);
 });

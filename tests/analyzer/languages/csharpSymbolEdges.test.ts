@@ -1,3 +1,4 @@
+import { countBigWalks } from "../callgraph/bigWalkCounter";
 import { describe, expect, it } from "vitest";
 import { attributeUses } from "@/analyzer/languages/csharpSymbolEdges";
 import type { SymbolInfo, SymbolUse } from "@/analyzer/types";
@@ -67,12 +68,12 @@ describe("attributeUses (#912)", () => {
     expect(edges.map((e) => [e.targetFilePath, e.sourceSymbolId])).toEqual([["N.A", `${F}:(file)`], ["N.B", plain.id]]);
   });
 
-  it("stays fast on 20,000 symbols and 20,000 uses (sorted ranges, no scan per use)", () => {
+  it("stays linear on 20,000 symbols and 20,000 uses (sorted ranges, no scan per use)", () => {
     const many = Array.from({ length: 20_000 }, (_, i) => sym(`M${i}`, 2 * i + 2, 2 * i + 3, type.id));
     const uses = many.map((s, i) => use(2 * i + 2, `N.T${i % 50}`));
-    const started = performance.now();
-    const edges = attributeUses([sym("A", 1, 50_000), ...many], uses, F);
+    // Work counter, not time: a scan of the symbols per use would walk a big array 20,000 times.
+    const { result: edges, walks } = countBigWalks(1000, () => attributeUses([sym("A", 1, 50_000), ...many], uses, F));
     expect(edges).toHaveLength(20_000);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(walks).toBeLessThan(50);
   });
 });

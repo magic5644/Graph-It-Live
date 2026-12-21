@@ -46,15 +46,12 @@ describe("bfsRelations", () => {
     const db = indexer.getDb();
     const full = bfsRelations(db, root.id, "callers", 10, null).relations;
     const exec = vi.spyOn(db, "exec");
-    const started = performance.now();
     const walk = bfsRelations(db, root.id, "callers", 10, null, 1000);
-    const elapsed = performance.now() - started;
     const rows = exec.mock.results.reduce((sum, { value }) => sum + ((value as Array<{ values: unknown[] }>)[0]?.values.length ?? 0), 0);
     exec.mockRestore();
     expect(walk.truncated).toBe(true);
     expect(walk.relations).toEqual(full.slice(0, 1000));
     expect(rows).toBeLessThanOrEqual(1001);
-    expect(elapsed).toBeLessThan(2000);
   });
 
   it("is not truncated when the walk holds exactly `limit` relations", () => {

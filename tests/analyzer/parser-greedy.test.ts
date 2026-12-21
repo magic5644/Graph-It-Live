@@ -71,19 +71,15 @@ describe('Parser - long blank runs (masked base64 template)', () => {
     const parser = new Parser();
     // A generated module embedding wasm as base64: masking turns the template text into one long blank run.
     const withBlob = (length: number) => `export default toBinary(\`${'A'.repeat(length)}\`)\nexport { a } from './a'\n`;
-    const timed = (content: string) => {
-        const started = performance.now();
-        const modules = parser.parse(content).map(i => i.module);
-        return { modules, ms: performance.now() - started };
-    };
 
-    it('reads an export ... from after a long template string in linear time', () => {
-        // A regex scan blocks the test timeout, so the check is bounded: 4x the input costs ~4x when linear,
-        // ~16x when quadratic (seconds, not hours, on this size).
-        const small = timed(withBlob(20_000));
-        const large = timed(withBlob(80_000));
-        expect(large.modules).toEqual(['./a']);
-        expect(large.ms).toBeLessThan(8 * small.ms + 50);
+    it('reads an export ... from after a long template string in bounded time', () => {
+        // A regex scan blocks the test timeout, so this is a pathological-input guard, not a ratio: the linear scan takes
+        // a few ms here, the quadratic one about 35 s (6 s at 80,000), so the 10 s bound cannot trip from machine load.
+        const started = performance.now();
+        const modules = parser.parse(withBlob(200_000)).map(i => i.module);
+        const elapsed = performance.now() - started;
+        expect(modules).toEqual(['./a']);
+        expect(elapsed).toBeLessThan(10_000);
     });
 
     it('reads an import ... from after a long template string', () => {

@@ -18,13 +18,12 @@ describe.skipIf(!fs.existsSync(workerPath))("McpWorker init error (real worker)"
 
   it("rejects start() with the worker's init error, well before the warmup timeout", async () => {
     host = new McpWorkerHost({ workerPath, warmupTimeout: 60_000, invokeTimeout: 5_000 });
-    const startedAt = Date.now();
 
+    // The init error, not the 60 s warmup timeout, rejects start(): the message proves it, no clock needed.
     await expect(
       host.start({ rootDir: "", excludeNodeModules: true, maxDepth: 50, extensionPath: process.cwd() }),
     ).rejects.toThrow("rootDir is required");
 
-    expect(Date.now() - startedAt).toBeLessThan(30_000);
     expect(host.ready()).toBe(false);
   }, 60_000);
 });

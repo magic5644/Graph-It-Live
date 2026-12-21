@@ -365,10 +365,8 @@ describe("props chains", () => {
     for (const name of l3) write(name, props(pg("<Own>2</Own>")));
     const projects = Array.from({ length: 100 }, (_, index) => `P${index}/P${index}.csproj`);
     for (const file of projects) write(file, proj());
-    const started = Date.now();
     const { run, facts } = counterRun(projects, ["Directory.Build.props", ...l1, ...l2, ...l3]);
     expect(run.used).toBeLessThanOrEqual(EVAL_BUDGET);
-    expect(Date.now() - started).toBeLessThan(20_000);
     expect(facts[0].partial).toContain("import position ignored in Directory.Build.props");
   }, 60_000);
 
@@ -694,7 +692,7 @@ describe("work bounds", () => {
     expect(info("A/A.csproj").outputType).toBe("Exe");
   });
 
-  it("reads each file of a 20 x 10 diamond once, fast", () => {
+  it("reads each file of a 20 x 10 diamond once", () => {
     for (let level = 0; level < 10; level += 1) {
       for (let node = 0; node < 20; node += 1) {
         const imports = level === 9 ? "" : Array.from({ length: 20 }, (_, next) => `<Import Project="l${level + 1}n${next}.props" />`).join("");
@@ -703,12 +701,18 @@ describe("work bounds", () => {
     }
     write("Directory.Build.props", props(Array.from({ length: 20 }, (_, next) => `<Import Project="l0n${next}.props" />`).join("")));
     write("A/A.csproj", proj());
-    const started = performance.now();
-    const found = graph();
+    // Work counter, not time: a file reached by many paths is read once, so the run's byte budget is charged each file's size at most once.
+    const files = Array.from({ length: 10 }, (_, level) => Array.from({ length: 20 }, (_, node) => `l${level}n${node}.props`)).flat();
+    const { run, facts, budget } = counterRun(["A/A.csproj"], ["Directory.Build.props", ...files]);
+    const charged = 64 * 1024 * 1024 - budget.remaining;
+    const sizes = ["Directory.Build.props", ...files].reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0);
     // 10 levels of depth is the chain bound: the root counts as the first file, so level 9 is not reached.
-    expect(found.facts.get("A/A.csproj")!.props.length).toBeLessThanOrEqual(50);
-    expect(performance.now() - started).toBeLessThan(2000);
-    expect(new Set(found.facts.get("A/A.csproj")!.props).size).toBe(found.facts.get("A/A.csproj")!.props.length);
+    expect(facts[0].props.length).toBeLessThanOrEqual(50);
+    expect(charged).toBeGreaterThan(0);
+    // Steps spent: one per file of the chain (50 at most). A walk that revisits a file reached by many paths spends far more.
+    expect(run.used).toBeLessThanOrEqual(60);
+    expect(charged).toBeLessThanOrEqual(sizes);
+    expect(new Set(facts[0].props).size).toBe(facts[0].props.length);
   });
 
   it("follows 50 distinct props files per project and warns about the 51st", () => {
@@ -815,7 +819,7 @@ function counterRun(projects: string[], propsFiles: string[], limit?: number) {
   const run = createEvalRun({ root, budget, warn: (file, reason) => lines.push(`${file}: ${reason}`), propsFiles, truncated: false, limit });
   const facts = projects.map((file) => evaluateProject(run, file, parseBuildFile(maskXml(fs.readFileSync(path.join(root, file), "utf8")))));
   finishEvalRun(run);
-  return { run, facts, lines };
+  return { run, facts, lines, budget };
 }
 
 describe("evaluation budget", () => {

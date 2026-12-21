@@ -1,5 +1,6 @@
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import { countBigWalks } from "../callgraph/bigWalkCounter";
 import { MAX_NESTING } from "@/analyzer/languages/csharpSyntax";
 import { extractCSharpSymbols, type CSharpExtractOptions } from "@/analyzer/languages/csharpSymbols";
 import {
@@ -11,7 +12,6 @@ import { SpiderErrorCode, type SymbolInfo } from "@/analyzer/types";
 import type { Parser } from "web-tree-sitter";
 
 /** The C# symbol list (#912, 9.2): every declaration, its lines, ids and `fullName`, and the bounds of the non-exported listing. */
-const EXTRACTION_BOUND_MS = 10_000;
 
 describe("extractCSharpSymbols - symbol list", { timeout: 60_000 }, () => {
   let parser: Parser;
@@ -243,30 +243,25 @@ public enum E { One, Two }`);
       expect(() => extract(`class A { void M() { ${many} = 1; } }`, { rootDir: "/ws", outputBudget: 100 })).toThrowError(/analysis output size/);
     });
 
-    // Linear, not quadratic: main took 24 s on 200,000 types. Compared with a quarter of the input, so the bound holds under coverage and on a slow runner.
-    it("extracts types in linear time with a raised budget, and refuses 200,000 of them with the default one", () => {
+    // Linear, not quadratic: main took 24 s on 200,000 types. A work counter, not a timing: a scan of the symbols found so far
+    // per declaration walks a big array once per type; linear code walks big arrays a bounded number of times.
+    it("extracts types in linear work with a raised budget, and refuses 200,000 of them with the default one", () => {
       const parse = (count: number) => parser.parse(Array.from({ length: count }, (_, i) => `public class T${i} {}`).join("\n")) as NonNullable<ReturnType<Parser["parse"]>>;
-      const timed = (count: number) => {
+      const walksFor = (count: number): number => {
         const tree = parse(count);
         try {
-          const started = performance.now();
-          const result = extractCSharpSymbols(tree.rootNode, FILE, { rootDir: "/ws", outputBudget: 1_000_000_000 });
+          const { result, walks } = countBigWalks(1000, () => extractCSharpSymbols(tree.rootNode, FILE, { rootDir: "/ws", outputBudget: 1_000_000_000 }));
           expect(result.symbols).toHaveLength(count);
-          return performance.now() - started;
+          return walks;
         } finally {
           tree.delete();
         }
       };
-      timed(5000); // warm up
-      const small = timed(50_000);
-      const large = timed(200_000);
-      // Linear is 4x; the quadratic scan would be 16x.
-      expect(large / small).toBeLessThan(8);
+      expect(walksFor(20_000)).toBeLessThan(50);
       const tree = parse(200_000);
       try {
-        const started = performance.now();
-        expect(() => extractCSharpSymbols(tree.rootNode, FILE, { rootDir: "/ws" })).toThrowError(expect.objectContaining({ code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED }));
-        expect(performance.now() - started).toBeLessThan(EXTRACTION_BOUND_MS);
+        const { walks } = countBigWalks(1000, () => expect(() => extractCSharpSymbols(tree.rootNode, FILE, { rootDir: "/ws" })).toThrowError(expect.objectContaining({ code: SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED })));
+        expect(walks).toBeLessThan(50);
       } finally {
         tree.delete();
       }

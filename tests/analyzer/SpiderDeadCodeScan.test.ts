@@ -1,3 +1,4 @@
+import { countBigWalksAsync } from './callgraph/bigWalkCounter';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -255,7 +256,7 @@ describe('Spider - scanDeadCode through re-exports (#513)', () => {
     }
   });
 
-  it('stays fast with hundreds of exports behind one barrel', async () => {
+  it('stays linear with hundreds of exports behind one barrel', async () => {
     const big = await fs.mkdtemp(path.join(tmpdir(), 'reexport-many-'));
     try {
       const names = Array.from({ length: 300 }, (_, i) => `fn${i}`);
@@ -266,12 +267,13 @@ describe('Spider - scanDeadCode through re-exports (#513)', () => {
       const manySpider = new SpiderBuilder().withRootDir(big).withReverseIndex(true).build();
       await manySpider.buildFullIndex();
 
-      const started = Date.now();
-      const unusedNames = (await manySpider.findUnusedSymbols(path.join(big, 'src', 'many.ts'))).map((s) => s.name);
+      // Work counter, not time: following the barrel once per exported name walks a 300-entry collection 300 times.
+      const { result, walks } = await countBigWalksAsync(250, async () => (await manySpider.findUnusedSymbols(path.join(big, 'src', 'many.ts'))).map((s) => s.name));
+      const unusedNames = result;
 
       expect(unusedNames).toHaveLength(299);
       expect(unusedNames).not.toContain('fn0');
-      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(walks).toBeLessThan(100);
     } finally {
       await fs.rm(big, { recursive: true, force: true });
     }

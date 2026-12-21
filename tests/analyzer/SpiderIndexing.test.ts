@@ -2,7 +2,6 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { performance } from 'node:perf_hooks';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
@@ -323,7 +322,7 @@ describe('Spider - Index Performance', () => {
         await removeDirectoryWithRetry(perfFixturesPath);
     });
 
-    it('should be significantly faster with index for reverse lookup', async () => {
+    it('should give the same reverse lookup with and without the index', async () => {
         const spider = new SpiderBuilder()
             .withRootDir(perfFixturesPath)
             .withReverseIndex(true)
@@ -335,20 +334,14 @@ describe('Spider - Index Performance', () => {
 
         const sharedFile = path.join(perfFixturesPath, 'src/shared.ts');
 
-        // Measure indexed lookup (should be very fast)
-        const startIndexed = performance.now();
         const refsIndexed = await spider.findReferencingFiles(sharedFile);
-        const durationIndexed = performance.now() - startIndexed;
 
-        // Measure fallback lookup (should be slower)
         const spiderNoIndex = new SpiderBuilder()
             .withRootDir(perfFixturesPath)
             .withReverseIndex(false)
             .build();
 
-        const startFallback = performance.now();
         const refsFallback = await spiderNoIndex.findReferencingFiles(sharedFile);
-        const durationFallback = performance.now() - startFallback;
 
         // Both lookup paths must agree — this is the property worth pinning.
         expect(refsIndexed.length).toBe(NUM_FILES);
@@ -363,7 +356,6 @@ describe('Spider - Index Performance', () => {
         // suite load. The indexed path's advantage only shows on a cold cache or a
         // large project, which this fixture is not; a real measurement belongs in a
         // benchmark, not in a unit test.
-        console.log(`Indexed lookup: ${durationIndexed.toFixed(2)}ms, Fallback: ${durationFallback.toFixed(2)}ms`);
     }, 30_000);
 
     it('should handle many files during indexing', async () => {

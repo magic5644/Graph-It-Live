@@ -55,17 +55,15 @@ describe('Spider', () => {
   it('should cache results for performance', async () => {
     const mainFile = path.join(fixturesPath, 'src/main.ts');
     
-    const start1 = performance.now();
+    // Work counter, not time: a cached call must not ask for an analyzer (parse) again.
+    const languageService = (spider as unknown as { dependencyAnalyzer: { languageService: { getAnalyzer: (file: string) => unknown } } }).dependencyAnalyzer.languageService;
+    const getAnalyzer = vi.spyOn(languageService, 'getAnalyzer');
     const deps1 = await spider.analyze(mainFile);
-    const time1 = performance.now() - start1;
-    
-    const start2 = performance.now();
+    expect(getAnalyzer).toHaveBeenCalledTimes(1);
     const deps2 = await spider.analyze(mainFile);
-    const time2 = performance.now() - start2;
-    
+
     expect(deps1).toEqual(deps2);
-    // Cached call must be faster, or both so fast (<5 ms) that timing is irrelevant
-    expect(time2 < time1 || time1 < 5).toBe(true);
+    expect(getAnalyzer).toHaveBeenCalledTimes(1);
   });
 
   it('should handle non-existent files gracefully', async () => {

@@ -413,13 +413,8 @@ describe("readDotnetGraph: shared folder", () => {
 
 const MB2 = 2 * 1024 * 1024 - 1024;
 const repeated = (unit: string, size = MB2) => unit.repeat(Math.floor(size / unit.length));
-const timed = <T,>(work: () => T): { result: T; ms: number } => {
-  const start = performance.now();
-  const result = work();
-  return { result, ms: performance.now() - start };
-};
-// Quadratic time at this size takes minutes; a generous bound keeps a slow runner green.
-const BOUND_MS = 5000;
+// No clock: quadratic time at this size takes minutes, which the 30 s test timeout catches.
+const timed = <T,>(work: () => T): { result: T } => ({ result: work() });
 
 describe("readDotnetGraph: linear scanners", () => {
   it.each([
@@ -427,11 +422,9 @@ describe("readDotnetGraph: linear scanners", () => {
     ["CDATA openers", "<![CDATA["],
   ])("masks 2 MiB of repeated %s in bounded time and reports the file as malformed", (_name, opener) => {
     const text = repeated(opener);
-    expect(timed(() => maskXml(text)).ms).toBeLessThan(BOUND_MS);
     expect(maskXml(text)).toHaveLength(text.length);
     write("A/A.csproj", text);
-    const { result, ms } = timed(() => readDotnetGraph(root));
-    expect(ms).toBeLessThan(BOUND_MS);
+    const { result } = timed(() => readDotnetGraph(root));
     expect(result.warnings[0].reason).toContain("unterminated comment or CDATA at line 1");
   }, 30_000);
 
@@ -449,8 +442,7 @@ describe("readDotnetGraph: linear scanners", () => {
   it("reads a NestedProjects opener repeated without EndGlobalSection in bounded time", () => {
     write("a/a.csproj", csproj());
     write("x.sln", sln(entry(CSHARP, "A", "a/a.csproj", "B1")).replace("Global\n", `Global\n${repeated("GlobalSection(NestedProjects)\n", MB2 - 400)}`));
-    const { result, ms } = timed(() => readDotnetGraph(root));
-    expect(ms).toBeLessThan(BOUND_MS);
+    const { result } = timed(() => readDotnetGraph(root));
     expect(result.projects.map((project) => project.name)).toEqual(["a"]);
   }, 30_000);
 

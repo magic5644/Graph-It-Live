@@ -12,7 +12,10 @@ import { LanguageUnavailableError, MAX_AST_DEPTH, MAX_EXTRACT_CAPTURES, MAX_EXTR
 import { Parser } from "web-tree-sitter";
 import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
+import { countBigWalksAsync } from "./bigWalkCounter";
 import { createTreeSitterHarness } from "./treeSitterHarness";
+
+const WALKS_MAX = 100;
 
 type Harness = Awaited<ReturnType<typeof createTreeSitterHarness>>;
 type Lang = "typescript" | "python" | "rust" | "go" | "java" | "csharp";
@@ -161,26 +164,18 @@ describe("extractor bounds", () => {
       const { file, build } = NESTED[lang];
       const { base, per } = await depthModel(lang);
       const fits = Math.floor((MAX_AST_DEPTH - base) / per);
-      const timed = async (count: number) => {
-        const started = performance.now();
-        const result = await extract(file, lang, build(fits, CALL[lang].repeat(count)));
-        expect(result.edges.length).toBeGreaterThan(0);
-        return performance.now() - started;
-      };
-      const tenth = await timed(CALLS_UNDER_CAP[lang] / 10);
-      const full = await timed(CALLS_UNDER_CAP[lang]);
-      // Ten times the calls: linear work takes about ten times longer, work per call that grows with the call
-      // count about a hundred. A ratio holds on a loaded or slow runner, where a wall-clock bound does not.
-      expect(full / tenth).toBeLessThan(40);
+      // Work counter, not time: work per call that grows with the call count walks a big collection once per call.
+      const { result, walks } = await countBigWalksAsync(1000, () => extract(file, lang, build(fits, CALL[lang].repeat(CALLS_UNDER_CAP[lang]))));
+      expect(result.edges.length).toBeGreaterThan(0);
+      expect(walks).toBeLessThan(WALKS_MAX);
       const message = await limitMessage(extract(file, lang, build(fits + 1, CALL[lang])));
       expect(message).toMatch(/^Analysis limit exceeded: file nesting depth \(\d+ > 1000\) in /);
     }, 60_000);
 
     it.each(LANGS)("%s: a chain of 2,000 this/self calls is refused in time", async (lang) => {
       const { file } = NESTED[lang];
-      const started = performance.now();
-      await limitMessage(extract(file, lang, THIS_CALLS[lang](2000)));
-      expect(performance.now() - started).toBeLessThan(1000);
+      const { walks } = await countBigWalksAsync(1000, () => limitMessage(extract(file, lang, THIS_CALLS[lang](2000))));
+      expect(walks).toBeLessThan(WALKS_MAX);
     });
 
     it.each(LANGS)("%s: nested calls M(M(...)) near the cap stay linear", async (lang) => {
@@ -190,18 +185,16 @@ describe("extractor bounds", () => {
       const source = lang === "python" ? `${defined}def f():\n    return ${nested(300)}\n`
         : lang === "go" || lang === "rust" ? `${lang === "go" ? "package p\nfunc f(){" : "fn f(){"}${nested(300)}${lang === "go" ? "}" : ";}"}\n`
           : `${lang === "csharp" ? "class A { void M(){" : lang === "java" ? "class A { void m(){" : "function f(){"}${nested(300)};}${lang === "typescript" ? "" : " }"}`;
-      const started = performance.now();
-      const result = await extract(file, lang, source);
+      const { result, walks } = await countBigWalksAsync(250, () => extract(file, lang, source));
       expect(result.edges.length).toBeGreaterThan(0);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(walks).toBeLessThan(WALKS_MAX);
     });
   });
 
   describe("captures", () => {
     it("accepts 49,000 C# call sites (two captures each) and refuses past the cap before resolving imports", async () => {
-      const started = performance.now();
-      await expect(extract("many.cs", "csharp", `class A { void M(){${"G();".repeat(49_000)}} }`)).resolves.toBeDefined();
-      expect(performance.now() - started).toBeLessThan(5000);
+      const { walks } = await countBigWalksAsync(1000, () => expect(extract("many.cs", "csharp", `class A { void M(){${"G();".repeat(49_000)}} }`)).resolves.toBeDefined());
+      expect(walks).toBeLessThan(WALKS_MAX);
       const message = await limitMessage(extract("more.cs", "csharp", `class A { void M(){${"G();".repeat(MAX_EXTRACT_CAPTURES / 2 + 1)}} }`));
       expect(message).toMatch(/^Analysis limit exceeded: file captures \(\d+ > 100000\) in more\.cs$/);
     }, 60_000);

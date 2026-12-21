@@ -2723,41 +2723,39 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
 
   // nathan #958: an unclosed `Dep["` before any `]` rescanned the rest of the file per occurrence (quadratic).
   // nathan #958: the case labels were one alternation over every old value, run per `case` (values x cases).
-  it("scans 20,000 case lines against a 20,000-literal member in linear time (ratio against the same review without them)", async () => {
-    const literals = (count: number) => Array.from({ length: count }, (_, index) => `"v${index}"`).join(" | ");
-    const timed = async (cases: number) => {
-      const workspace = await workspaceWith(
-        {
-          "src/dep.ts": `export interface Dep { kind: ${literals(20_000)}; }\n`,
-          "src/use.ts": `import type { Dep } from "./dep";\nexport function f(d: Dep) {\n  switch (d.kind) {\n${Array.from({ length: cases }, (_, index) => `    case "w${index}":`).join("\n")}\n    default: return 0;\n  }\n}\n`,
-        },
-        { "src/dep.ts": `export interface Dep { kind: ${literals(20_001)}; }\n` },
-      );
-      const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:n"] });
-      const started = performance.now();
+  it("scans case lines against a 20,000-literal member without a pattern that grows with the literals", async () => {
+    const literals = Array.from({ length: 20_000 }, (_, index) => `"v${index}"`).join(" | ");
+    const workspace = await workspaceWith(
+      {
+        "src/dep.ts": `export interface Dep { kind: ${literals}; }\n`,
+        "src/use.ts": `import type { Dep } from "./dep";\nexport function f(d: Dep) {\n  switch (d.kind) {\n${Array.from({ length: 200 }, (_, index) => `    case "w${index}":`).join("\n")}\n    default: return 0;\n  }\n}\n`,
+      },
+      { "src/dep.ts": `export interface Dep { kind: ${literals} | "v20000"; }\n` },
+    );
+    const index = importIndex(workspace, {}, { "src/dep.ts:Dep": ["src/use.ts:n"] });
+    // Work counter, not time: one alternation over every old value, run per `case`, made it values x cases. No pattern may carry the values.
+    let longest = 0;
+    const Real = RegExp;
+    vi.stubGlobal("RegExp", new Proxy(Real, { construct: (target, args: [string | RegExp, string?]) => { longest = Math.max(longest, String(args[0]).length); return Reflect.construct(target, args); } }));
+    try {
       const [dep] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
       expect(dep.exhaustiveConsumers).toEqual(["src/use.ts"]);
-      return performance.now() - started;
-    };
-    const without = await timed(0);
-    const large = await timed(20_000);
-    expect(large / Math.max(without, 50)).toBeLessThan(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(longest).toBeGreaterThan(0);
+    expect(longest).toBeLessThan(2_000);
   }, 180_000);
 
-  it("scans a consumer with 16,000 `Record<Dep['a',` lines without a closing bracket in linear time (ratio against the same review without them)", async () => {
-    const timed = async (count: number) => {
-      const consumer = Array.from({ length: count }, () => 'type R = Record<Dep["a", 1>;').join("\n");
-      const started = performance.now();
-      const symbol = await widenType(consumer);
-      expect(symbol.exhaustiveConsumers).toEqual([]);
-      return performance.now() - started;
-    };
-    await timed(0); // warm-up
-    const without = await timed(0);
-    const large = await timed(16_000);
-    // The review's fixed cost dominates: about 1 here. The unbounded form measured 2.7 s against 0.15 s (ratio 17).
-    expect(large / Math.max(without, 50)).toBeLessThan(4);
-  }, 120_000);
+  it("scans a consumer with 60,000 `Record<Dep['a',` lines without a closing bracket in bounded time", async () => {
+    const consumer = Array.from({ length: 60_000 }, () => 'type R = Record<Dep["a", 1>;').join("\n");
+    const started = performance.now();
+    const symbol = await widenType(consumer);
+    const elapsed = performance.now() - started;
+    expect(symbol.exhaustiveConsumers).toEqual([]);
+    // A pathological-input guard, not a ratio: the linear scan takes about a second, the unbounded form (every `[` rescanning to the end of the file) minutes.
+    expect(elapsed).toBeLessThan(30_000);
+  }, 300_000);
 
   it.each([
     ["TypeScript", "src/api.ts", "export function f(a: number): number { return a; }\n", "export function f(a: number, b?: number): number { return a; }\n", "src/use.ts"],
