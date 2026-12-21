@@ -95,9 +95,9 @@ export class FileReader {
 
     if (stats.size > maxSize) {
       throw new SpiderError(
-        `File too large: ${filePath} (${this.formatSize(stats.size)} > ${this.formatSize(maxSize)})`,
+        `File too large: ${filePath} (${formatByteSize(stats.size)} > ${formatByteSize(maxSize)})`,
         SpiderErrorCode.FILE_TOO_LARGE,
-        { filePath }
+        { filePath, sizeBytes: stats.size, limitBytes: maxSize }
       );
     }
 
@@ -109,7 +109,7 @@ export class FileReader {
         reject(new SpiderError(
           `File read timed out after ${timeout}ms: ${filePath}`,
           SpiderErrorCode.TIMEOUT,
-          { filePath }
+          { filePath, timeoutMs: timeout }
         ));
       }, timeout);
     });
@@ -117,7 +117,7 @@ export class FileReader {
     try {
       let result: string;
       if (streaming || stats.size > 1024 * 1024) {
-        log.debug(`Streaming read for large file: ${filePath} (${this.formatSize(stats.size)})`);
+        log.debug(`Streaming read for large file: ${filePath} (${formatByteSize(stats.size)})`);
         result = await Promise.race([this.readFileStreaming(filePath), timeoutPromise]);
       } else {
         result = await Promise.race([fs.readFile(filePath, 'utf-8'), timeoutPromise]);
@@ -181,13 +181,11 @@ export class FileReader {
       return false;
     }
   }
+}
 
-  /**
-   * Format file size for human-readable display
-   */
-  private formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes}B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
-  }
+/** A byte count for display: `512B`, `1.5KB`, `6.3MB`. */
+export function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }

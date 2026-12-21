@@ -529,8 +529,8 @@ export class Spider {
     this.clearCache();
   }
 
-  async analyze(filePath: string): Promise<Dependency[]> {
-    return this.dependencyAnalyzer.analyze(filePath);
+  async analyze(filePath: string, options?: { strict?: boolean }): Promise<Dependency[]> {
+    return this.dependencyAnalyzer.analyze(filePath, options);
   }
 
   /**
@@ -1066,8 +1066,8 @@ export class Spider {
    * MAX_PROJECT_LINKS_SHOWN (the note counts the rest), so every surface lists the same files. Opt-in: no other reader
    * returns project links.
    */
-  async getProjectLinks(filePath: string): Promise<ProjectLinksResult> {
-    const links = (await this.dependencyAnalyzer.analyze(filePath, { projectLinks: true })).filter(isProjectLink);
+  async getProjectLinks(filePath: string, options?: { strict?: boolean }): Promise<ProjectLinksResult> {
+    const links = (await this.dependencyAnalyzer.analyze(filePath, { projectLinks: true, strict: options?.strict })).filter(isProjectLink);
     const notes = await this.languageService.projectNotes(filePath);
     const contains = links.filter((link) => link.type === 'contains').sort((left, right) => (left.path < right.path ? -1 : Number(left.path > right.path)));
     const kept = [...links.filter((link) => link.type !== 'contains'), ...contains.slice(0, MAX_PROJECT_LINKS_SHOWN)];

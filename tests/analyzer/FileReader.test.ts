@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { FileReader } from '../../src/analyzer/FileReader';
-import { SpiderErrorCode } from '../../src/analyzer/types';
+import { FileReader, formatByteSize } from '../../src/analyzer/FileReader';
+import { SpiderError, SpiderErrorCode } from '../../src/analyzer/types';
 
 // Test fixtures directory - use main.ts which exists
 const fixturesDir = path.join(__dirname, '../fixtures/sample-project/src');
@@ -138,5 +138,31 @@ describe('FileReader streaming', () => {
     } finally {
       await fs.unlink(emptyFile);
     }
+  });
+});
+
+describe('FileReader - skip error fields (#960)', () => {
+  it('too large error carries sizeBytes and limitBytes', async () => {
+    const { size } = await fs.stat(testFilePath);
+    const error = await new FileReader({ maxSize: 5 }).readFile(testFilePath).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SpiderError);
+    expect(error).toMatchObject({ code: SpiderErrorCode.FILE_TOO_LARGE, sizeBytes: size, limitBytes: 5 });
+    expect((error as SpiderError).timeoutMs).toBeUndefined();
+  });
+
+  it('timeout error carries timeoutMs', async () => {
+    const reader = new FileReader({ timeout: 10 });
+    vi.spyOn(reader as unknown as { readFileStreaming: () => Promise<string> }, 'readFileStreaming').mockReturnValue(new Promise<string>(() => undefined));
+    const error = await reader.readFile(testFilePath, { streaming: true }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SpiderError);
+    expect(error).toMatchObject({ code: SpiderErrorCode.TIMEOUT, timeoutMs: 10 });
+    expect((error as SpiderError).sizeBytes).toBeUndefined();
+  });
+
+  it('formatByteSize keeps the B, KB and MB output', () => {
+    expect(formatByteSize(512)).toBe('512B');
+    expect(formatByteSize(1536)).toBe('1.5KB');
+    expect(formatByteSize(5 * 1024 * 1024)).toBe('5.0MB');
+    expect(formatByteSize(Math.round(6.3 * 1024 * 1024))).toBe('6.3MB');
   });
 });

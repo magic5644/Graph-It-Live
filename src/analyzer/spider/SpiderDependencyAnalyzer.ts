@@ -28,14 +28,15 @@ export class SpiderDependencyAnalyzer {
 
   /**
    * Resolved dependencies of a file. The cache holds everything; only `projectLinks: true` returns the .NET project
-   * links (#958): this is the one reader of the cache, so every default caller stays code-only.
+   * links (#958): this is the one reader of the cache, so every default caller stays code-only. `strict: true` throws
+   * the FILE_TOO_LARGE / TIMEOUT error a default call answers with `[]` (#960): the caller shows the skip.
    */
-  async analyze(filePath: string, options?: { projectLinks?: boolean }): Promise<Dependency[]> {
-    const all = await this.analyzeAll(filePath);
+  async analyze(filePath: string, options?: { projectLinks?: boolean; strict?: boolean }): Promise<Dependency[]> {
+    const all = await this.analyzeAll(filePath, options?.strict ?? false);
     return options?.projectLinks ? all : codeOnly(all);
   }
 
-  private async analyzeAll(filePath: string): Promise<Dependency[]> {
+  private async analyzeAll(filePath: string, strict: boolean): Promise<Dependency[]> {
     const key = normalizePath(filePath);
 
     const cached = this.dependencyCache.get(key);
@@ -68,6 +69,9 @@ export class SpiderDependencyAnalyzer {
     } catch (error) {
       const spiderError = SpiderError.fromError(error, filePath);
       if (spiderError.code === SpiderErrorCode.FILE_TOO_LARGE || spiderError.code === SpiderErrorCode.TIMEOUT) {
+        // Strict only for a code the reader set (SpiderError or errno), never one fromError read in a message (#960 A13).
+        const coded = error instanceof SpiderError || (error instanceof Error && (error as NodeJS.ErrnoException).code !== undefined);
+        if (strict && coded) throw spiderError;
         log.warn(`Skipping ${filePath}: ${spiderError.toUserMessage()}`);
         return [];
       }

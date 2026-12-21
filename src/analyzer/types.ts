@@ -41,6 +41,11 @@ export class SpiderError extends Error {
   readonly filePath?: string;
   readonly cause?: Error;
   readonly timestamp: number;
+  /** FILE_TOO_LARGE: the file size and the limit it went past, when known (#960). */
+  readonly sizeBytes?: number;
+  readonly limitBytes?: number;
+  /** TIMEOUT: the read timeout that fired, when known (#960). */
+  readonly timeoutMs?: number;
 
   constructor(
     message: string,
@@ -48,6 +53,9 @@ export class SpiderError extends Error {
     options?: {
       filePath?: string;
       cause?: Error;
+      sizeBytes?: number;
+      limitBytes?: number;
+      timeoutMs?: number;
     },
   ) {
     super(message);
@@ -55,6 +63,9 @@ export class SpiderError extends Error {
     this.code = code;
     this.filePath = options?.filePath;
     this.cause = options?.cause;
+    this.sizeBytes = options?.sizeBytes;
+    this.limitBytes = options?.limitBytes;
+    this.timeoutMs = options?.timeoutMs;
     this.timestamp = Date.now();
 
     // Maintains proper stack trace for where error was thrown
