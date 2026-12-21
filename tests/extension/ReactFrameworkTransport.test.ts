@@ -47,7 +47,7 @@ describe('React framework transport', () => {
       graph = await new GraphViewService(analyzer, logger, { unusedAnalysisConcurrency: 1, unusedAnalysisMaxEdges: 0 }).buildGraphData(component);
     } else {
       const service = new NodeInteractionService(analyzer, logger);
-      graph = (view === 'expanded' ? await service.expandNode(component, []) : await service.getReferencingFiles(plain)).data;
+      graph = (view === 'expanded' ? await service.expandNode(component, [component]) : await service.getReferencingFiles(plain)).data;
     }
     expect(graph.nodeMetadata?.[component]).toMatchObject({ framework: 'react' });
     expect(graph.nodeMetadata?.[plain]?.framework).toBeUndefined();

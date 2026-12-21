@@ -5,6 +5,7 @@ import * as path from 'path';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
 import { SpiderSymbolService } from '../../src/analyzer/spider/SpiderSymbolService';
+import { SymbolDependencyHelper } from '../../src/analyzer/SymbolDependencyHelper';
 import { normalizePath } from '../../src/analyzer/types';
 
 /** Indexes `files` (written under `<tmp>/src`) with a fresh Spider and exposes `dependentsOf`. */
@@ -388,4 +389,31 @@ describe('Spider - Dead code behind a Rust crate root or Python package barrel (
     expect(scanned('rs/src/a.rs')).toEqual(['dead']);
     expect(scanned('py/pkg/a.py')).toEqual(['dead']);
   });
+});
+
+describe('Spider - Symbol dependents of every symbol of a large file', () => {
+  /** `f<i>` calls `f<i-1>`: asking the dependents of every function walks the whole file, as review-pr does. */
+  const chain = (n: number) => Array.from({ length: n }, (_, i) => `export function f${i}(): number { return ${i === 0 ? '0' : `f${i - 1}()`}; }`).join('\n');
+  const small = useTempProject('gitl-chain-small-', { 'chain.ts': chain(200) });
+  const large = useTempProject('gitl-chain-large-', { 'chain.ts': chain(400) });
+
+
+  /** Edge reads (symbol names extracted, the graph's resolution included) to list the dependents of every `f<i>`, each found once. */
+  const edgeReads = async (project: typeof small, n: number) => {
+    const spy = vi.spyOn(SymbolDependencyHelper.prototype, 'extractSymbolName');
+    for (let i = 0; i < n; i++) {
+      const dependents = (await project.dependentsOf('chain.ts', `f${i}`));
+      expect(dependents).toEqual(i === n - 1 ? [] : [`f${i + 1}`]);
+    }
+    const reads = spy.mock.calls.length;
+    spy.mockRestore(); // a second spyOn would reuse this spy and add its calls
+    return reads;
+  };
+
+  it('reads each edge a bounded number of times, not once per symbol asked (linear when the file doubles)', async () => {
+    const reads200 = await edgeReads(small, 200);
+    const reads400 = await edgeReads(large, 400);
+    // Before the per-graph index, every lookup scanned every edge: 4x when the file doubled.
+    expect(reads400 / reads200).toBeLessThan(2.5);
+  }, 120_000);
 });

@@ -697,7 +697,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
         "error",
         undefined,
         undefined,
-        e instanceof Error ? e.message : "Unknown error",
+        this.relativize(e instanceof Error ? e.message : "Unknown error"),
       );
     } finally {
       const current = this._graphState.getExpansionController(nodeId);

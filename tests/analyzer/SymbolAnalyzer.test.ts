@@ -264,6 +264,31 @@ export function parse(input: string, radix?: number): number {
     expect(result.symbols.map(s => s.name)).toEqual(['b']);
   });
 
+  it('resets the project after maxChars parsed characters, whatever the file count', () => {
+    // A few large files hold as much memory as many small ones.
+    const analyzer = new SymbolAnalyzer(undefined, { maxFiles: 100, maxChars: 100 });
+    const big = `export const a = 1; // ${'x'.repeat(30)}`;
+    analyzer.analyzeFileContent('/a.ts', big);
+    expect(analyzer.getFileCount()).toBe(1);
+    analyzer.analyzeFileContent('/b.ts', big);
+    expect(analyzer.getFileCount()).toBe(2);
+
+    const result = analyzer.analyzeFileContent('/c.ts', 'export const c = 3;');
+
+    expect(analyzer.getFileCount()).toBe(1);
+    expect(result.symbols.map(s => s.name)).toEqual(['c']);
+  });
+
+  it('counts getExportedSymbols parses toward the project reset', () => {
+    const analyzer = new SymbolAnalyzer(undefined, { maxFiles: 2 });
+    analyzer.getExportedSymbols('/a.ts', 'export const a = 1;');
+    analyzer.getExportedSymbols('/b.ts', 'export const b = 2;');
+    expect(analyzer.getFileCount()).toBe(2);
+
+    expect(analyzer.getExportedSymbols('/c.ts', 'export const c = 3;').map(s => s.name)).toEqual(['c']);
+    expect(analyzer.getFileCount()).toBe(1);
+  });
+
   it('reparses an existing file with its new content', () => {
     const analyzer = new SymbolAnalyzer();
     analyzer.analyzeFileContent('/a.ts', 'export const a = 1;');

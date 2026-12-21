@@ -1,6 +1,10 @@
 import { Spider } from '../../analyzer/Spider';
 import { fileEdge } from '../../analyzer/spider/SpiderGraphCrawler';
 import { normalizePath, type Dependency } from '../../analyzer/types';
+import path from 'node:path';
+import { isInIgnoredDirectory } from '../../analyzer/utils/PathPredicates';
+import { getRelativePath } from '../../shared/path';
+import { isPathWithinRootCanonical } from '../../shared/pathSecurity';
 import { isProjectFamilyFile } from '../../shared/constants';
 import { computeNodeMetadata } from '../../analyzer/NodeMetadataBuilder';
 import { collectReactReferencingPaths, enrichReactFramework } from '../../analyzer/ReactIdentity';
@@ -50,6 +54,26 @@ export class NodeInteractionService {
     private readonly getCommunityMode: () => CommunityMode = () => 'path'
   ) {}
 
+  /**
+   * Why `nodeId` must not be expanded, or undefined. The id comes from the webview: only a workspace file
+   * the graph shows, outside ignored directories, is analyzed. A file outside the workspace is not named.
+   */
+  private expansionRefusal(nodeId: string, knownNodes: Set<string>): string | undefined {
+    const root = this.spider.workspaceRoot;
+    if (!isPathWithinRootCanonical(nodeId, root)) {
+      return 'Cannot expand a file outside the workspace: only workspace files are analyzed.';
+    }
+    const relative = getRelativePath(path.resolve(root, nodeId), root);
+    if (isInIgnoredDirectory(nodeId)) {
+      return `Cannot expand ${relative}: it is in an ignored directory (such as node_modules), which is not analyzed.`;
+    }
+    const id = normalizePath(nodeId);
+    if (![...knownNodes].some((known) => normalizePath(known) === id)) {
+      return `Cannot expand ${relative}: it is not in the current graph. Refresh the graph, then expand a node it shows.`;
+    }
+    return undefined;
+  }
+
   async expandNode(
     nodeId: string,
     knownNodes: string[] | undefined,
@@ -57,6 +81,8 @@ export class NodeInteractionService {
   ): Promise<NodeExpansionResult> {
     this.logger.debug('Expanding node', nodeId);
     const knownNodesSet = new Set(knownNodes || []);
+    const refusal = this.expansionRefusal(nodeId, knownNodesSet);
+    if (refusal) throw new Error(refusal);
     const aggregatedNodes = new Set<string>();
     const aggregatedEdges: { source: string; target: string }[] = [];
     const aggregatedLabels: Record<string, string> = {};

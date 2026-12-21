@@ -22,16 +22,16 @@ const logger = { debug: vi.fn(), error: vi.fn() };
 describe('NodeInteractionService project links (#958)', () => {
   it('expands with project links', async () => {
     const spider = createSpider([]);
-    await new NodeInteractionService(spider, logger).expandNode('/ws/a.csproj', []);
+    await new NodeInteractionService(spider, logger).expandNode('/ws/a.csproj', ['/ws/a.csproj']);
     expect(spider.crawlFrom).toHaveBeenCalledWith('/ws/a.csproj', expect.any(Set), 10, expect.objectContaining({ projectLinks: true }));
   });
 
   it('passes the unexpanded nodes of the expansion to the webview, and leaves the field out without them', async () => {
     const spider = createSpider([]);
     const service = new NodeInteractionService(spider, logger);
-    expect((await service.expandNode('/ws/a.cs', [])).data).not.toHaveProperty('unexpandedNodes');
+    expect((await service.expandNode('/ws/a.cs', ['/ws/a.cs'])).data).not.toHaveProperty('unexpandedNodes');
     (spider.crawlFrom as ReturnType<typeof vi.fn>).mockResolvedValue({ nodes: ['/ws/b.cs'], edges: [{ source: '/ws/a.cs', target: '/ws/b.cs' }], unexpandedNodes: ['/ws/b.cs'] });
-    expect((await service.expandNode('/ws/a.cs', [])).data.unexpandedNodes).toEqual(['/ws/b.cs']);
+    expect((await service.expandNode('/ws/a.cs', ['/ws/a.cs'])).data.unexpandedNodes).toEqual(['/ws/b.cs']);
   });
 
   it('lists the solution and projects naming a project file, as containment and dependency edges, and skips the usage check', async () => {

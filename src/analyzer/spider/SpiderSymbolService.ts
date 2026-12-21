@@ -178,6 +178,8 @@ export class SpiderSymbolService {
   private scanResolutions: Map<string, Promise<string | null>> | undefined;
   /** Dependency targets resolved during the running dead-code scan (resolveDependencyTarget). */
   private scanDependencyResolutions: Map<string, Promise<string[]>> | undefined;
+  /** Edge indexes by target name, keyed by graph object so an evicted or rebuilt graph drops its index. */
+  private readonly edgeIndexes = new WeakMap<SymbolGraph, Map<string, SymbolDependency[]>>();
 
   /** @param request what one scan shares across its calls (C# target files read once, capped); omitted: this call alone. */
   async getSymbolGraph(filePath: string, request?: SymbolRequest): Promise<SymbolGraph> {
@@ -1091,21 +1093,42 @@ export class SpiderSymbolService {
     return usedSymbolIds;
   }
 
-  /** Symbol edges of `sourcePath` that `keep` accepts and that resolve to `targetFilePath`. */
+  /** Edges of `graph` by target symbol name, in source order; built once per graph. */
+  private edgesByTargetName(graph: SymbolGraph): Map<string, SymbolDependency[]> {
+    let index = this.edgeIndexes.get(graph);
+    if (!index) {
+      index = new Map();
+      for (const dep of graph.dependencies) {
+        const name = this.symbolDependencyHelper.extractSymbolName(dep.targetSymbolId);
+        const edges = index.get(name);
+        if (edges) edges.push(dep);
+        else index.set(name, [dep]);
+      }
+      this.edgeIndexes.set(graph, index);
+    }
+    return index;
+  }
+
+  /**
+   * Symbol edges of `sourcePath` that resolve to `targetFilePath`: those to `symbolName` (read from an index, so
+   * a walk over every symbol of a large file stays linear), or every edge when it is omitted.
+   */
   private async edgesToFile(
     sourcePath: string,
     targetFilePath: string,
+    symbolName?: string,
     keep: (dep: SymbolDependency) => boolean = () => true,
     request?: SymbolRequest
   ): Promise<SymbolDependency[]> {
-    const { dependencies } = await this.getSymbolGraph(sourcePath, request).catch((error: unknown) => {
+    const graph = await this.getSymbolGraph(sourcePath, request).catch((error: unknown) => {
       // A refusal names the consumer that caused it, so a partial answer can say which file was not read.
       if (error instanceof SpiderError && error.code === SpiderErrorCode.ANALYSIS_LIMIT_EXCEEDED && !error.filePath) {
         throw new SpiderError(error.message, error.code, { filePath: sourcePath, cause: error });
       }
       throw error;
     });
-    const candidates = dependencies.filter(keep);
+    const edges = symbolName === undefined ? graph.dependencies : this.edgesByTargetName(graph).get(symbolName) ?? [];
+    const candidates = edges.filter(keep);
     const target = normalizePath(targetFilePath);
     // getSymbolGraph resolved every target it could: a specifier left is resolved again (memoized in a scan).
     const matches = await Promise.all(
@@ -1128,10 +1151,8 @@ export class SpiderSymbolService {
     const normalizedTarget = normalizePath(targetFilePath);
     const targetSymbolId = this.symbolDependencyHelper.buildUsedSymbolId(normalizedTarget, symbolName);
     // A recursive call does not make the symbol its own dependent.
-    const keep = (dep: SymbolDependency): boolean =>
-      normalizePath(dep.sourceSymbolId) !== targetSymbolId &&
-      this.symbolDependencyHelper.extractSymbolName(dep.targetSymbolId) === symbolName;
-    const edgesOf = (sourcePath: string) => this.edgesToFile(sourcePath, normalizedTarget, keep, request);
+    const keep = (dep: SymbolDependency): boolean => normalizePath(dep.sourceSymbolId) !== targetSymbolId;
+    const edgesOf = (sourcePath: string) => this.edgesToFile(sourcePath, normalizedTarget, symbolName, keep, request);
     // A scan with a request (C#) reads a bounded number of files at a time; the others read every source at once.
     const perSource = request ? await mapWithConcurrency(sourcePaths, DEPENDENTS_CONCURRENCY, edgesOf) : await Promise.all(sourcePaths.map(edgesOf));
     // Keyed by source symbol so each dependent is listed once (first edge in source order), whatever the edge source.
