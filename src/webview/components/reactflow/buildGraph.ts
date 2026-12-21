@@ -13,11 +13,17 @@ import {
 } from "../../utils/nodeUtils";
 import { normalizePath } from "../../utils/path";
 import type { FileNodeData } from "./FileNode";
+import { groupContainsEdges, type GroupNodeData, type GroupingSummary } from "./groupContains";
 import { calculateNodeWidth, layoutGraph } from "./layout";
 import type { SymbolNodeData } from "./SymbolNode";
 
 /** Logger instance for buildGraph */
 const log = getLogger("buildGraph");
+
+const NO_GROUPS: ReadonlySet<string> = new Set();
+const NO_GROUPING: GroupingSummary = { active: false, available: false, projects: 0, files: 0, groups: 0, project: '' };
+const GROUP_NODE_WIDTH = 200;
+const GROUP_NODE_HEIGHT = 40;
 
 export type UnusedDependencyMode = "none" | "hide" | "dim";
 
@@ -34,14 +40,18 @@ export interface BuildGraphCallbacks {
   onFindReferences: (path: string) => void;
   onToggleParents?: (path: string) => void;
   onToggle: (path: string) => void;
+  /** Show or hide the files of a folder group (#960). */
+  onToggleGroup?: (groupId: string) => void;
   onExpandRequest: (path: string) => void;
   selectedNodeId?: string | null;
   onHighlight?: (symbolId: string) => void; // Étape 4: Highlight callback for symbol double-click
 }
 
 export interface BuildGraphResult {
-  nodes: Node<FileNodeData | SymbolNodeData>[];
+  nodes: Node<FileNodeData | SymbolNodeData | GroupNodeData>[];
   edges: Edge[];
+  /** Folder grouping of big project files: banner counts (#960). */
+  grouping: GroupingSummary;
   cycles: Set<string>;
   /** Files that sit on a legal C# cycle inside one project (#899): drawn apart, never in `cycles`. */
   intraCycleFiles: Set<string>;
@@ -448,6 +458,10 @@ export function buildReactFlowGraph(params: {
   showCommunities?: boolean;
   /** graph-it-live.ignoreTypeImports: leave out the edges whose every import is type-only (#745). */
   hideTypeOnly?: boolean;
+  /** Fold the compiled files of a big project into folder groups (default true, #960). */
+  groupContains?: boolean;
+  /** Ids of the groups whose files are shown. */
+  expandedGroups?: ReadonlySet<string>;
 }): BuildGraphResult {
   const {
     data,
@@ -467,6 +481,8 @@ export function buildReactFlowGraph(params: {
     layout = "hierarchical",
     selectedNodeId,
     highlightState = null, // Étape 4
+    groupContains = true,
+    expandedGroups = NO_GROUPS,
   } = params;
   const normalizedCurrentPath = normalizePath(currentFilePath);
 
@@ -474,6 +490,7 @@ export function buildReactFlowGraph(params: {
     return {
       nodes: [],
       edges: [],
+      grouping: NO_GROUPING,
       cycles: new Set<string>(),
       intraCycleFiles: new Set<string>(),
       hasCsDefects: false,
@@ -515,9 +532,15 @@ export function buildReactFlowGraph(params: {
   const unexpanded = new Set((data.unexpandedNodes ?? []).map(normalizePath));
 
   const getLabel = (path: string) =>
-    data.nodeLabels?.[path] || path.split(/[/\\]/).pop() || path;
+    groupNodes.get(path)?.label ?? (data.nodeLabels?.[path] || path.split(/[/\\]/).pop() || path);
 
-  const { children, parents } = buildRelationshipMaps(edgesForProcessing);
+  // Grouping runs before the BFS: it must count groups, not the files they hide (#960). Cycles above used the ungrouped edges.
+  const grouped = mode === "file"
+    ? groupContainsEdges({ edges: normalizedEdges, expandedGroups, enabled: groupContains })
+    : undefined;
+  const viewEdges = grouped?.summary.active ? grouped.edges : edgesForProcessing;
+  const groupNodes = grouped?.groupNodes ?? new Map();
+  const { children, parents } = buildRelationshipMaps(viewEdges);
 
   const initialVisibleNodes = new Set<string>([normalizedCurrentPath]);
   let nodesTruncated = false;
@@ -536,7 +559,7 @@ export function buildReactFlowGraph(params: {
   const { visibleNodes, truncated: bfsTruncated } = findVisibleNodesBFS(
     normalizedCurrentPath,
     children,
-    expandedNodes,
+    groupNodes.size > 0 ? new Set([...expandedNodes, ...expandedGroups]) : expandedNodes,
     initialVisibleNodes,
     GRAPH_LIMITS.MAX_RENDER_NODES,
   );
@@ -671,9 +694,25 @@ export function buildReactFlowGraph(params: {
     } as FileNodeData;
   };
 
-  const nodes: Node<FileNodeData | SymbolNodeData>[] = Array.from(
+  const nodes: Node<FileNodeData | SymbolNodeData | GroupNodeData>[] = Array.from(
     visibleNodes,
   ).map((path) => {
+    const group = groupNodes.get(path);
+    if (group) {
+      return {
+        id: path,
+        type: "group",
+        position: { x: 0, y: 0 },
+        style: { width: GROUP_NODE_WIDTH, height: GROUP_NODE_HEIGHT },
+        data: {
+          label: group.label,
+          groupId: path,
+          fileCount: group.fileCount,
+          expanded: expandedGroups.has(path),
+          onToggle: () => callbacks.onToggleGroup?.(path),
+        },
+      };
+    }
     const label = getLabel(path);
     const width = calculateNodeWidth(label);
     return {
@@ -686,7 +725,7 @@ export function buildReactFlowGraph(params: {
   });
 
   let edges: Edge[] = createVisibleEdges(
-    edgesForProcessing,
+    viewEdges,
     visibleNodes,
     { cycleEdges, typeOnlyCycles, scopes },
     unusedEdges,
@@ -714,8 +753,9 @@ export function buildReactFlowGraph(params: {
   );
 
   return {
-    nodes: layouted.nodes as Node<FileNodeData | SymbolNodeData>[],
+    nodes: layouted.nodes as Node<FileNodeData | SymbolNodeData | GroupNodeData>[],
     edges: layouted.edges,
+    grouping: grouped?.summary ?? NO_GROUPING,
     cycles,
     intraCycleFiles,
     hasCsDefects: scopes.cs.size > 0,

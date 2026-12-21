@@ -30,6 +30,8 @@ import {
   type ExpansionState,
 } from "./reactflow/ExpansionOverlay";
 import { FileNode } from "./reactflow/FileNode";
+import { GroupNode } from "./reactflow/GroupNode";
+import type { GroupingSummary } from "./reactflow/groupContains";
 import { SymbolNode } from "./reactflow/SymbolNode";
 
 /** Logger instance for ReactFlowGraph */
@@ -92,6 +94,8 @@ interface ReactFlowGraphProps {
   onToggleParents?: (path: string) => void;
   expansionState?: ExpansionState | null;
   onCancelExpand?: (nodeId?: string) => void;
+  /** Close a sticky expansion error or skip card (#960). */
+  onDismissExpansion?: () => void;
   resetToken?: number;
   unusedDependencyMode?: "none" | "hide" | "dim";
   /** Whether the unused dependency filter is active (from backend state) */
@@ -391,6 +395,37 @@ const IntraCyclesBadge: React.FC<{ files: number }> = ({ files }) =>
     </div>
   ) : null;
 
+/** Top of the left notice stack and the right column: under the top bar (buttons at top 10). */
+const NOTICE_TOP = 48;
+const NOTICE_STYLE: React.CSSProperties = {
+  padding: "8px 12px",
+  borderRadius: 6,
+  background: "var(--vscode-editor-background)",
+  border: "1px solid var(--vscode-widget-border)",
+  color: "var(--vscode-descriptionForeground)",
+  fontSize: 12,
+  boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
+  maxWidth: 420,
+  pointerEvents: "auto",
+};
+const NOTICE_BUTTON_STYLE: React.CSSProperties = {
+  background: "var(--vscode-button-secondaryBackground)",
+  color: "var(--vscode-button-secondaryForeground)",
+  border: "1px solid var(--vscode-button-border, transparent)",
+  borderRadius: 4,
+  padding: "2px 8px",
+  fontSize: 12,
+  cursor: "pointer",
+};
+
+/** Banner sentence of the folder groups (#960). */
+export function groupBannerText(summary: GroupingSummary, grouped: boolean): string {
+  const of = summary.projects === 1 ? (summary.project.split(/[/\\]/).pop() ?? summary.project) : `${summary.projects} projects`;
+  return grouped
+    ? `Grouped ${summary.files} compiled files of ${of} into ${summary.groups} folders. Click a folder to show its files.`
+    : `Showing all ${summary.files} compiled files of ${of}.`;
+}
+
 // Inner component that uses ReactFlow hooks
 const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   data,
@@ -410,6 +445,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   onToggleParents,
   expansionState,
   onCancelExpand,
+  onDismissExpansion,
   resetToken,
   unusedDependencyMode = "none",
   filterUnused: backendFilterUnused,
@@ -443,7 +479,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   } | null>(null);
   
   const nodeTypes = useMemo(
-    () => Object.freeze({ file: FileNode, symbol: SymbolNode } as const),
+    () => Object.freeze({ file: FileNode, symbol: SymbolNode, group: GroupNode } as const),
     [],
   );
   const { expandedNodes, toggleExpandedNode, handleExpandRequest } =
@@ -455,6 +491,23 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
       onExpandNode,
       resetToken,
     });
+
+  // Folder groups of big project files (#960): webview state, reset like expandedNodes.
+  const [groupsOn, setGroupsOn] = useState(true);
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingGroupFit = React.useRef<string | null>(null);
+  useEffect(() => {
+    setGroupsOn(true);
+    setExpandedGroups((previous) => (previous.size > 0 ? new Set() : previous));
+  }, [resetToken, currentFilePath]);
+  const toggleGroup = useCallback((groupId: string) => {
+    setExpandedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.delete(groupId)) return next;
+      pendingGroupFit.current = groupId;
+      return next.add(groupId);
+    });
+  }, []);
 
   // Initialize React Flow states early
   const [nodes, setNodeState, onNodesChange] = useNodesState([]);
@@ -530,6 +583,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
     onToggleParents?: (path: string) => void;
     onToggle: (path: string) => void;
     onExpandRequest: (path: string) => void;
+    onToggleGroup: (groupId: string) => void;
     onHighlight?: (symbolId: string) => void;
   }>({
     onNodeClick,
@@ -538,6 +592,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
     onToggleParents,
     onToggle: toggleExpandedNode,
     onExpandRequest: handleExpandRequest,
+    onToggleGroup: toggleGroup,
     onHighlight: handleHighlight,
   });
 
@@ -549,6 +604,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
     onToggleParents,
     onToggle: toggleExpandedNode,
     onExpandRequest: handleExpandRequest,
+    onToggleGroup: toggleGroup,
     onHighlight: handleHighlight,
   };
 
@@ -581,6 +637,8 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
       layout,
       selectedNodeId,
       highlightState, // Étape 4
+      groupContains: groupsOn,
+      expandedGroups,
     });
     log.debug("🏗️ ReactFlowGraph: build graph END", {
       resultNodes: result.nodes.length,
@@ -613,6 +671,8 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
     layout,
     selectedNodeId,
     highlightState, // Étape 4
+    groupsOn,
+    expandedGroups,
   ]);
 
   const isTruncated = graph.nodesTruncated;
@@ -971,6 +1031,16 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
 
   // Hide/show can change React Flow's measurement readiness. It must not move the viewport.
   useEffect(() => { suppressAutoFit.current = false; }, [graph]);
+  // After a group expands, frame it with its files; a collapse moves nothing (#960).
+  useEffect(() => {
+    const groupId = pendingGroupFit.current;
+    if (!groupId) return undefined;
+    pendingGroupFit.current = null;
+    suppressAutoFit.current = true;
+    const ids = [groupId, ...graph.edges.filter((edge) => edge.source === groupId).map((edge) => edge.target)];
+    const timer = setTimeout(() => fitView({ nodes: ids.map((id) => ({ id })), padding: 0.2, duration: 300 }), 150);
+    return () => clearTimeout(timer);
+  }, [graph, fitView]);
   const fitViewForGraph = useCallback((options?: { padding?: number; duration?: number }) => {
     if (!suppressAutoFit.current) fitView(options);
   }, [fitView]);
@@ -1042,6 +1112,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
 
   // Handle node click
   const handleNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
+    if (node.type === 'group') return;
     const line = node.data?.line;
     onNodeClickRef.current(node.id, line);
   }, []); // No callback in deps - prevents re-render cascade
@@ -1109,72 +1180,35 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
           <span style={{ color: 'var(--vscode-foreground)' }}>Updating...</span>
         </div>
       )}
-      {expansionState && (
-        <ExpansionOverlay state={expansionState} onCancel={onCancelExpand} />
-      )}
-      {isTruncated && (
-        <div
-          style={{
-            position: "absolute",
-            top: 12,
-            left: 12,
-            zIndex: 10,
-            padding: "8px 12px",
-            borderRadius: 6,
-            background: "var(--vscode-editor-background)",
-            border: "1px solid var(--vscode-widget-border)",
-            color: "var(--vscode-descriptionForeground)",
-            fontSize: 12,
-            boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
-            maxWidth: 420,
-          }}
-        >
-          Graph too large: display limited to {GRAPH_LIMITS.MAX_RENDER_NODES}{" "}
-          nodes to avoid crashes.
-        </div>
-      )}
-      {graph.edgesTruncated && (
-        <div
-          style={{
-            position: "absolute",
-            top: isTruncated ? 56 : 12,
-            left: 12,
-            zIndex: 10,
-            padding: "8px 12px",
-            borderRadius: 6,
-            background: "var(--vscode-editor-background)",
-            border: "1px solid var(--vscode-widget-border)",
-            color: "var(--vscode-descriptionForeground)",
-            fontSize: 12,
-            boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
-            maxWidth: 420,
-          }}
-        >
-          Too many edges: rendering limited to {GRAPH_LIMITS.MAX_PROCESS_EDGES}{" "}
-          edges to avoid crashes.
-        </div>
-      )}
-      {graph.renderEdgesTruncated && (
-        <div
-          style={{
-            position: "absolute",
-            top: (isTruncated ? 56 : 12) + (graph.edgesTruncated ? 44 : 0),
-            left: 12,
-            zIndex: 10,
-            padding: "8px 12px",
-            borderRadius: 6,
-            background: "var(--vscode-editor-background)",
-            border: "1px solid var(--vscode-widget-border)",
-            color: "var(--vscode-descriptionForeground)",
-            fontSize: 12,
-            boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
-            maxWidth: 420,
-          }}
-        >
-          Too many visible edges: display limited to{" "}
-          {GRAPH_LIMITS.MAX_RENDER_EDGES} edges.
-        </div>
-      )}
+      {/* Left notices stack under the top bar and never overlap each other (#960). */}
+      <div style={{ position: "absolute", top: NOTICE_TOP, left: 10, zIndex: 10, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, maxWidth: "calc(100% - 20px)", pointerEvents: "none" }}>
+        {isTruncated && (
+          <div style={NOTICE_STYLE}>
+            Graph too large: display limited to {GRAPH_LIMITS.MAX_RENDER_NODES}{" "}
+            nodes to avoid crashes.
+          </div>
+        )}
+        {graph.edgesTruncated && (
+          <div style={NOTICE_STYLE}>
+            Too many edges: rendering limited to {GRAPH_LIMITS.MAX_PROCESS_EDGES}{" "}
+            edges to avoid crashes.
+          </div>
+        )}
+        {graph.renderEdgesTruncated && (
+          <div style={NOTICE_STYLE}>
+            Too many visible edges: display limited to{" "}
+            {GRAPH_LIMITS.MAX_RENDER_EDGES} edges.
+          </div>
+        )}
+        {mode === "file" && graph.grouping.available && (
+          <div style={NOTICE_STYLE} data-testid="group-banner">
+            <span>{groupBannerText(graph.grouping, groupsOn)}</span>{" "}
+            <button type="button" onClick={() => setGroupsOn((on) => !on)} style={NOTICE_BUTTON_STYLE}>
+              {groupsOn ? `Show all ${graph.grouping.files} files` : "Group by folder"}
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Top bar */}
       <div
@@ -1364,20 +1398,40 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
         </div>
       </div>
 
-      {/* Legend — cycles badge + community legend stacked so they never overlap (GH #122) */}
+      {/* Right column under the top bar: the expansion card on top, the legend at the bottom, never overlapping (#960) */}
       <div
+        data-testid="right-column"
         style={{
           position: "absolute",
-          bottom: 8,
+          top: NOTICE_TOP,
           right: 8,
+          bottom: 8,
           zIndex: 1000,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-end",
+          gap: 8,
+          maxWidth: "min(360px, calc(100% - 16px))",
+          pointerEvents: "none",
+        }}
+      >
+        {expansionState && (
+          <ExpansionOverlay state={expansionState} onCancel={onCancelExpand} onDismiss={onDismissExpansion} />
+        )}
+      <div
+        data-testid="legend-column"
+        style={{
+          marginTop: "auto",
+          minHeight: 0,
+          overflowY: "auto",
+          pointerEvents: "auto",
           display: "flex",
           flexDirection: "column",
           alignItems: "flex-end",
           gap: 8,
         }}
       >
-        <FrameworkBadges frameworks={graph.nodes.map(node => node.data.framework)} />
+        <FrameworkBadges frameworks={graph.nodes.map(node => ('framework' in node.data ? node.data.framework : undefined))} />
         {graph.cycles.size > 0 && (
           <div
             data-testid="cycles-badge"
@@ -1412,6 +1466,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
           onToggle={toggleCommunity}
           onShowAll={showAllCommunities}
         />}
+      </div>
       </div>
     </div>
   );

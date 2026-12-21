@@ -142,16 +142,36 @@ describe("App webview to extension messages", () => {
 });
 
 describe("App extension to webview messages", () => {
-  it("clears a finished expansion after its delay, and a new progress cancels the pending clear", () => {
+  it("clears a completed expansion after its delay, and a new progress cancels the pending clear", () => {
     vi.useFakeTimers();
     open();
     send({ command: "expansionProgress", nodeId: "n", status: "completed" });
-    send({ command: "expansionProgress", nodeId: "n", status: "error" });
-    expect(state().status).toBe("error");
     expect(EXPANSION_MESSAGE_MS).toBe(3000);
     act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS - 1); });
-    expect(state().status).toBe("error");
+    expect(state().status).toBe("completed");
+    send({ command: "expansionProgress", nodeId: "n", status: "cancelled" });
+    act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS - 1); });
+    expect(state().status).toBe("cancelled");
     act(() => { vi.advanceTimersByTime(1); });
+    expect(state().status).toBeNull();
+  });
+
+  it.each(["error", "skipped"])("keeps a %s expansion past the delay until Dismiss, a new progress or Collapse All (#960)", (status) => {
+    vi.useFakeTimers();
+    open();
+    send({ command: "expansionProgress", nodeId: "n", status: "completed" });
+    send({ command: "expansionProgress", nodeId: "n", status, message: "why" });
+    act(() => { vi.advanceTimersByTime(EXPANSION_MESSAGE_MS * 10); });
+    expect(state().status).toBe(status);
+    flow("onDismissExpansion");
+    expect(state().status).toBeNull();
+
+    send({ command: "expansionProgress", nodeId: "n", status });
+    send({ command: "expansionProgress", nodeId: "m", status: "started" });
+    expect(state().status).toBe("started");
+
+    send({ command: "expansionProgress", nodeId: "n", status });
+    send({ command: "setExpandAll", expandAll: false });
     expect(state().status).toBeNull();
   });
 

@@ -22,6 +22,7 @@ import {
     SymbolGraphMessage,
     SymbolInfo,
     UpdateFilterMessage,
+    ViewUnsupportedMessage,
     WebviewToExtensionMessage,
 } from "../shared/types";
 import { AtomicSymbolGraph } from "./components/AtomicSymbolGraph";
@@ -31,6 +32,7 @@ import { LoadingState } from "./components/LoadingState";
 import { EXPANSION_TEXT } from "./components/reactflow/ExpansionOverlay";
 import { SUPPORTED_SOURCE_EXTENSIONS } from "../shared/constants";
 import ReactFlowGraph from "./components/ReactFlowGraph";
+import { ProjectFileCard } from "./components/ProjectFileCard";
 import SymbolCardView from "./components/SymbolCardView";
 import { mergeGraphDataUnion } from "./utils/graphMerge";
 import { normalizePath } from "./utils/path";
@@ -127,6 +129,26 @@ function clickExpandButton(nodeId: string): void {
   const button = document.querySelector<HTMLButtonElement>(`.react-flow__node[data-id="${CSS.escape(normalizePath(nodeId))}"] button[aria-label="Expand node"]`);
   button?.click();
   vscode?.postMessage({ command: "fileGraphControlsResult", expand: nodeId, clicked: Boolean(button) });
+}
+
+const GROUP_READOUT_DELAY_MS = 300;
+
+/** Folder groups drawn and file nodes visible, read from the DOM (#960). */
+function readGroups(): { groups: { label: string; files: number; expanded: boolean }[]; visibleFileNodes: number } {
+  const groups = [...document.querySelectorAll<HTMLButtonElement>("button[data-group-id]")].map((button) => ({
+    label: button.dataset.groupLabel ?? "",
+    files: Number(button.dataset.fileCount),
+    expanded: button.getAttribute("aria-expanded") === "true",
+  }));
+  return { groups, visibleFileNodes: document.querySelectorAll(".react-flow__node-file").length };
+}
+
+/** E2E driver (#960): clicks the folder group `groupId`; an id that is no drawn group is acked `clicked: false`, never acted on. */
+function toggleGroupButton(groupId: string): void {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("button[data-group-id]")].find((candidate) => candidate.dataset.groupId === groupId);
+  button?.click();
+  // The click re-renders in a later task: read the groups once it settled.
+  setTimeout(() => vscode?.postMessage({ command: "fileGraphControlsResult", toggleGroup: groupId, clicked: Boolean(button), ...readGroups() }), GROUP_READOUT_DELAY_MS);
 }
 
 /** How long the expansion overlay keeps its outcome (completed, cancelled, error, "No dependencies found"). */
@@ -266,6 +288,7 @@ const App: React.FC = () => {
   const [viewMode, setViewMode] = React.useState<
     "file" | "list" | "symbol" | "references" | "callgraph" | "architecture"
   >("file");
+  const [projectView, setProjectView] = React.useState<{ filePath: string; requestedMode: "list" | "symbol"; message: string } | null>(null);
   const [expandAll, setExpandAll] = React.useState<boolean>(false);
   // Toggle to show/hide parent/reference files for the current root file
   const [showParents, setShowParents] = React.useState<boolean>(false);
@@ -288,7 +311,7 @@ const App: React.FC = () => {
   );
   const [expansionState, setExpansionState] = React.useState<{
     nodeId: string;
-    status: "started" | "in-progress" | "completed" | "cancelled" | "error";
+    status: "started" | "in-progress" | "completed" | "cancelled" | "error" | "skipped";
     processed?: number;
     total?: number;
     message?: string;
@@ -340,6 +363,7 @@ const App: React.FC = () => {
       );
 
       if (!message.isRefresh || isNavigation) {
+        setProjectView(null);
         // Don't override callgraph or architecture viewMode — they stay visible
         // until the user explicitly navigates back.
         if (viewModeRef.current !== "callgraph" && viewModeRef.current !== "architecture") {
@@ -402,9 +426,17 @@ const App: React.FC = () => {
     [],
   );
 
+  // A project file asked for in the List or Symbol view (#960): the view stays, the card explains.
+  const handleViewUnsupported = React.useCallback((message: ViewUnsupportedMessage) => {
+    setViewMode(message.requestedMode);
+    setSymbolViewMode(message.requestedMode === "list" ? "list" : "atomic");
+    setProjectView({ filePath: message.filePath, requestedMode: message.requestedMode, message: message.message });
+  }, []);
+
   // Handler for symbolGraph message
   const handleSymbolGraphMessage = React.useCallback(
     (message: SymbolGraphMessage) => {
+      setProjectView(null);
       // Switch to target mode if specified, otherwise auto-detect
       if (message.targetViewMode) {
         setViewMode(message.targetViewMode);
@@ -583,6 +615,7 @@ const App: React.FC = () => {
   // Handle view mode switching
   const handleSwitchViewMode = React.useCallback((mode: string) => {
     log.debug("App: Received switchViewMode message:", mode);
+    setProjectView(null);
     if (mode === "list") {
       setViewMode("list");
       setSymbolViewMode("list");
@@ -626,7 +659,8 @@ const App: React.FC = () => {
       message: message.message,
     });
 
-    if (["completed", "cancelled", "error"].includes(message.status)) {
+    // error and skipped stay until Dismiss: the user must read why (#960)
+    if (message.status === "completed" || message.status === "cancelled") {
       clearExpansionTimeoutRef.current = setTimeout(() => {
         setExpansionState(null);
         clearExpansionTimeoutRef.current = null;
@@ -685,7 +719,14 @@ const App: React.FC = () => {
           handleExpandedGraphMessage(message);
           break;
         case "fileGraphControls":
-          clickExpandButton(message.expand);
+          if (message.toggleGroup === undefined) {
+            if (message.expand !== undefined) clickExpandButton(message.expand);
+          } else {
+            toggleGroupButton(message.toggleGroup);
+          }
+          break;
+        case "viewUnsupported":
+          handleViewUnsupported(message);
           break;
         case "referencingFiles":
           handleReferencingFilesMessage(message);
@@ -709,6 +750,7 @@ const App: React.FC = () => {
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, [
+    handleViewUnsupported,
     handleUpdateGraphMessage,
     handleSymbolGraphMessage,
     handleExpandedGraphMessage,
@@ -805,6 +847,8 @@ const App: React.FC = () => {
     }
   };
 
+  const handleDismissExpansion = React.useCallback(() => setExpansionState(null), []);
+
   const handleCancelExpansion = (nodeId?: string) => {
     if (!vscode) return;
     vscode.postMessage({
@@ -870,8 +914,10 @@ const App: React.FC = () => {
     };
   }, [expandAll]);
 
+  const projectViewShown = projectView !== null && (viewMode === "list" || viewMode === "symbol");
+
   // The architecture view is workspace-wide: it needs no file graph.
-  if (!graphData && viewMode !== "architecture") {
+  if (!graphData && viewMode !== "architecture" && !projectView) {
     return (
       <div style={{ height: "100vh" }}>
         <LoadingState message={emptyStateMessage || "Waiting for graph data..."}>
@@ -941,8 +987,19 @@ const App: React.FC = () => {
           </output>
         )}
 
+        {projectViewShown && projectView && (
+          <ProjectFileCard
+            message={projectView.message}
+            onShowFileView={() => {
+              setProjectView(null);
+              setViewMode("file");
+              handleSwitchMode("file");
+            }}
+          />
+        )}
+
         {/* Symbol List View for List Mode (dedicated mode) */}
-        {viewMode === "list" && symbolData && (
+        {!projectViewShown && viewMode === "list" && symbolData && (
           <SymbolCardView
             filePath={currentFilePath}
             symbols={symbolData.symbols}
@@ -972,7 +1029,7 @@ const App: React.FC = () => {
         )}
 
         {/* ReactFlow Graph (Handles both File and Symbol modes) */}
-        {(viewMode === "file" ||
+        {!projectViewShown && (viewMode === "file" ||
           (viewMode === "symbol" && symbolViewMode === "graph")) && (
           <ReactFlowGraph
             key={`${normalizePath(currentFilePath)}:${resetToken}:${viewMode}`}
@@ -993,6 +1050,7 @@ const App: React.FC = () => {
             onSwitchToListView={() => setSymbolViewMode("list")}
             expansionState={expansionState}
             onCancelExpand={handleCancelExpansion}
+            onDismissExpansion={handleDismissExpansion}
             resetToken={resetToken}
             unusedDependencyMode={unusedDependencyMode}
             filterUnused={filterUnused}
@@ -1008,7 +1066,7 @@ const App: React.FC = () => {
         )}
 
         {/* Atomic Viz Style Symbol Graph */}
-        {viewMode === "symbol" && symbolViewMode === "atomic" && symbolData && (
+        {!projectViewShown && viewMode === "symbol" && symbolViewMode === "atomic" && symbolData && (
           <AtomicSymbolGraph
             filePath={currentFilePath}
             symbols={symbolData.symbols}
@@ -1020,7 +1078,7 @@ const App: React.FC = () => {
         )}
 
         {/* Symbol List View */}
-        {viewMode === "symbol" && symbolViewMode === "list" && symbolData && (
+        {!projectViewShown && viewMode === "symbol" && symbolViewMode === "list" && symbolData && (
           <SymbolCardView
             filePath={currentFilePath}
             symbols={symbolData.symbols}
