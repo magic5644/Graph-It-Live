@@ -1458,6 +1458,19 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
     });
   });
 
+  describe("isDrawnFile: which file changes refresh the file graph (#960)", () => {
+    it("counts the root, edge ends, unexpanded nodes and the Find References list; nothing drawn yet counts every file", () => {
+      const { self } = makeView();
+      expect(self.isDrawnFile("/ws/any.ts")).toBe(true);
+      self._lastFileGraphRoot = "/ws/Root.ts";
+      self._lastFileGraphEdges = [{ source: "/ws/Root.ts", target: "/ws/Dep.ts" }];
+      self._lastFileGraphUnexpanded = ["/ws/Leaf.cs"];
+      self._lastReferencing = { target: "/ws/Dep.ts", files: ["/ws/Importer.ts"], notes: [] };
+      for (const drawn of ["/ws/Root.ts", "/ws/Dep.ts", "/ws/Leaf.cs", "/ws/Importer.ts"]) expect(self.isDrawnFile(drawn)).toBe(true);
+      expect(self.isDrawnFile("/ws/Unrelated.ts")).toBe(false);
+    });
+  });
+
   describe("project files in List and Symbol View (#960)", () => {
     const csproj = path.join(testRootDir, "src", "App.csproj");
     const sln = path.join(testRootDir, "src", "App.sln");
