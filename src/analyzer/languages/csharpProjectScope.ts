@@ -1,5 +1,6 @@
 import path from "node:path";
 import { normalizePath } from "../../shared/path";
+import { visibleText } from "../utils/skippedFiles";
 import type { ProjectNotes } from "../types";
 import { closureOf } from "../architecture/dotnetReferences";
 import { createFileOwners, filesOutsideProjects, type FileOwners } from "../architecture/dotnetFileOwners";
@@ -18,6 +19,17 @@ const WALK_NAME = /(?:\.slnx?|\.csproj|\.shproj|(?:^|\/)Directory\.(?:Build\.(?:
 export interface IndexedCs {
   indexedFiles(): string[];
   readonly membershipRevision: number;
+  /** Normalized file to skip reason of the sources the index could not read (#960); its changes move `membershipRevision`. */
+  skippedSources?(): ReadonlyMap<string, string>;
+}
+
+/** Skipped files a project note names; the count says how many there are. */
+const MAX_SKIPPED_NAMED = 5;
+
+/** One note per project: its compiled files the index skipped, so they are not silently missing from its links (#960). */
+export function skippedCompiledNote(entries: readonly string[]): string {
+  const more = entries.length > MAX_SKIPPED_NAMED ? `, and ${entries.length - MAX_SKIPPED_NAMED} more` : "";
+  return `${entries.length} compiled ${entries.length === 1 ? "file" : "files"} not listed: ${entries.slice(0, MAX_SKIPPED_NAMED).join(", ")}${more}`;
 }
 
 /** Compiled `.cs` per `.csproj` (workspace-relative keys, absolute normalized files) and the projects the run cap cut. */
@@ -176,6 +188,17 @@ export class CSharpProjects {
     const note = (project: string, text: string) => table.notes.set(project, [...(table.notes.get(project) ?? []), text]);
     for (const project of cut) note(project, `compiled files not listed (run limit ${MAX_COMPILE_LINKS_TOTAL})`);
     for (const warning of owners.warnings) note(warning.file, warning.reason);
+    const skipped = new Map<string, string[]>();
+    for (const [file, reason] of [...(index.skippedSources?.() ?? [])].sort(([a], [b]) => (a < b ? -1 : Number(a > b)))) {
+      const relative = isCs(file) ? this.relative(file) : null;
+      if (relative === null) continue;
+      for (const project of owners.projectFilesOf(relative)) {
+        const entries = skipped.get(project) ?? [];
+        entries.push(`${visibleText(relative)} (${reason})`);
+        skipped.set(project, entries);
+      }
+    }
+    for (const [project, entries] of skipped) note(project, skippedCompiledNote(entries));
     this.table = table;
     return table;
   }

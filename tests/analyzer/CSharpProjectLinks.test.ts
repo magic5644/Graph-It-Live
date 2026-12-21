@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_COMPILE_LINKS_TOTAL } from "@/analyzer/architecture/dotnetProjects";
 import { CSharpParser } from "@/analyzer/languages/CSharpParser";
-import { CSharpProjects } from "@/analyzer/languages/csharpProjectScope";
+import { CSharpProjects, skippedCompiledNote } from "@/analyzer/languages/csharpProjectScope";
 import { normalizePath } from "@/shared/path";
 import { removeCopies, tempFolder, writeFiles } from "./csharpHarness";
 
@@ -232,6 +232,27 @@ describe("CSharpProjects.compileTable (#958)", () => {
     const scope = new CSharpProjects(root);
     const notes = scope.linksFor(normalizePath(path.join(root, "p/P.csproj")), { indexedFiles: () => [], membershipRevision: 0 }).notes;
     expect(notes.problems.some((line) => line.includes("match no analysed file"))).toBe(true);
+  });
+
+  it("notes the skipped .cs files a project compiles, with their reasons, and none it does not own (#960)", () => {
+    const root = projects(2);
+    const at = (name: string) => normalizePath(path.join(root, name));
+    const skipped = new Map([[at("p0/Big.cs"), "too large"], [at("p0/Slow.cs"), "timed out"], [at("p1/Bad.cs"), "parse error"], [at("Loose.cs"), "too large"], [at("p0/notes.txt"), "unreadable"]]);
+    const index = { indexedFiles: () => [at("p0/Small.cs")], membershipRevision: 1, skippedSources: () => skipped };
+    const scope = new CSharpProjects(root);
+    const p0 = scope.linksFor(at("p0/P0.csproj"), index);
+    expect(p0.links.map((link) => link.to)).toEqual(["p0/Small.cs"]);
+    expect(p0.notes.problems).toEqual(["2 compiled files not listed: p0/Big.cs (too large), p0/Slow.cs (timed out)"]);
+    expect(scope.linksFor(at("p1/P1.csproj"), index).notes.problems).toEqual(["1 compiled file not listed: p1/Bad.cs (parse error)"]);
+  });
+
+  it("names at most five skipped files per project and counts the rest", () => {
+    const root = projects(1);
+    const skipped = new Map(Array.from({ length: 8 }, (_, item) => [normalizePath(path.join(root, `p0/F${item}.cs`)), "too large"] as const));
+    const index = { indexedFiles: () => [], membershipRevision: 1, skippedSources: () => skipped };
+    const [note] = new CSharpProjects(root).linksFor(normalizePath(path.join(root, "p0/P0.csproj")), index).notes.problems;
+    expect(note).toBe("8 compiled files not listed: p0/F0.cs (too large), p0/F1.cs (too large), p0/F2.cs (too large), p0/F3.cs (too large), p0/F4.cs (too large), and 3 more");
+    expect(skippedCompiledNote(["a.cs (too large)"])).toBe("1 compiled file not listed: a.cs (too large)");
   });
 
   it("gives nothing for a file outside the root", () => {
