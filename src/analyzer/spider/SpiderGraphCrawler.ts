@@ -6,7 +6,7 @@ import { isInIgnoredDirectory } from '../utils/PathPredicates';
 import { isIndexedFile } from '../SourceFileFilters';
 import { SpiderDependencyAnalyzer } from './SpiderDependencyAnalyzer';
 import { getLogger } from '../../shared/logger';
-import { describeSkippedFiles, isSkipError, MAX_REPORTED_FILES, relativeSkippedFiles, skipReason, skipSentence, type SkippedFile } from '../utils/skippedFiles';
+import { describeSkippedFiles, isSkipError, MAX_REPORTED_FILES, relativeSkippedFiles, skipReason, skipSentence, visibleText, type SkippedFile } from '../utils/skippedFiles';
 import type { GraphEdge } from '../../shared/graph-types';
 
 const log = getLogger('SpiderGraphCrawler');
@@ -88,7 +88,7 @@ export function expansionFailure(filePath: string, error: unknown): Error {
     return new Error(`Skipped: ${skipSentence(reason, path.basename(filePath))}. Its dependencies are not shown.`, { cause: reason });
   }
   log.error(`Expansion of ${filePath} failed:`, reason);
-  return new Error(`Could not analyse ${path.basename(filePath)}: ${failureReason(reason)}`, { cause: error });
+  return new Error(`Could not analyse ${visibleText(path.basename(filePath))}: ${failureReason(reason)}`, { cause: error });
 }
 
 /**

@@ -1465,6 +1465,17 @@ describe("GraphProvider commands and refresh paths (#898)", () => {
       expect(vscode.window.showInformationMessage).toHaveBeenCalledTimes(2);
     });
 
+    it("escapes a bidi override in the project name of the message and the toast", async () => {
+      const { self, webview } = setup();
+      await self.handleDrillDown(path.join(testRootDir, "src", "a\u202Eb.csproj"), false, "list");
+      const [sent] = refusals(webview);
+      const toast = (vscode.window.showInformationMessage as any).mock.calls[0][0] as string;
+      for (const text of [sent.message as string, toast]) {
+        expect(text).not.toContain("\u202E");
+        expect(text).toContain(String.raw`src/a\u{202E}b.csproj`);
+      }
+    });
+
     it("the toast shows once per file and mode until the file changes, and its action switches to the File View", async () => {
       const { self } = setup();
       (vscode.window.showInformationMessage as any).mockResolvedValue("Show File View");

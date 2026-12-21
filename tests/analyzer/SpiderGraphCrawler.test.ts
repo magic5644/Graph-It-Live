@@ -47,6 +47,13 @@ describe('SpiderGraphCrawler', () => {
       expect(error.message).toBe('Could not analyse a.cs: file not found');
     });
 
+    it('escapes control and bidi characters of the failing file name', async () => {
+      const hostile = 'a\u202Eb\u001B[31m.cs';
+      const { crawler: c } = crawler({ [file(hostile)]: new SpiderError('gone', SpiderErrorCode.FILE_NOT_FOUND) });
+      const error: Error = await c.crawlFrom(file(hostile), new Set()).catch((caught: Error) => caught);
+      expect(error.message).toBe(String.raw`Could not analyse a\u{202E}b\u{1B}[31m.cs: file not found`);
+    });
+
     it('a depth-1 large file is reported in notes, its node still drawn', async () => {
       const { crawler: c } = crawler({
         [file('a.cs')]: [dep(file('src/Big.cs')), dep(file('b.cs'))],

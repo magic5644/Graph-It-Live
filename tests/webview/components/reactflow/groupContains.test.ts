@@ -49,6 +49,15 @@ describe("groupContains", () => {
     expect(result.summary).toMatchObject({ active: false, available: true, projects: 1, files: 265, groups: 15 });
   });
 
+  it("never groups the projects of a solution (.sln, .slnx), even past the threshold", () => {
+    for (const sln of ["/w/App.sln", "/w/App.SLNX"]) {
+      const edges = Array.from({ length: 40 }, (_, i) => contains(`/w/src/P${i % 4}/P${i}/P${i}.csproj`, sln));
+      const result = group(edges);
+      expect(result.edges).toBe(edges);
+      expect(result.summary.available).toBe(false);
+    }
+  });
+
   it("leaves non-project containment (Rust mod) and non-containment edges alone", () => {
     const rust = Array.from({ length: 40 }, (_, i) => contains(`/w/src/m${i}/mod.rs`, "/w/src/lib.rs"));
     const edges = [...rust, { source: "/w/a.ts", target: "/w/b.ts" }];

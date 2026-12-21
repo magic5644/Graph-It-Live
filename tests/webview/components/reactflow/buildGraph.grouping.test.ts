@@ -31,8 +31,17 @@ describe("buildReactFlowGraph grouping (#960)", () => {
     expect(grouped.nodesTruncated).toBe(false);
     expect(grouped.nodes).toHaveLength(11);
     const flat = build(edges, { groupContains: false });
-    expect(flat.nodes.length).toBeGreaterThan(GRAPH_LIMITS.MAX_RENDER_NODES);
+    expect(flat.nodesTruncated).toBe(true);
+    expect(flat.nodes).toHaveLength(GRAPH_LIMITS.MAX_RENDER_NODES);
     expect(flat.grouping).toMatchObject({ active: false, available: true });
+  });
+
+  it("expanding one flat folder of 1000 files falls back to the existing truncation notice", () => {
+    const edges = Array.from({ length: 1000 }, (_, i) => contains(`/w/App/Flat/f${i}.cs`));
+    expect(build(edges).nodesTruncated).toBe(false);
+    const expanded = build(edges, { expandedGroups: new Set([`group:${P}/Flat`]) });
+    expect(expanded.nodesTruncated).toBe(true);
+    expect(expanded.nodes.length).toBeLessThanOrEqual(GRAPH_LIMITS.MAX_RENDER_NODES);
   });
 
   it("shows the files of an expanded group and routes the toggle to the callback", () => {

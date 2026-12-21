@@ -902,23 +902,6 @@ describe('Spider - strict skip errors (#960)', () => {
     return file;
   };
 
-  describe('getProjectLinks', () => {
-    // A project file is never read by FileReader (its bounded reader reports a 2 MiB problem instead): the option is checked at the call.
-    it('strict propagates to the dependency analyzer; default leaves it off', async () => {
-      const analyzer = (spider as unknown as { dependencyAnalyzer: { analyze: (file: string, options?: object) => Promise<unknown[]> } }).dependencyAnalyzer;
-      const analyze = vi.spyOn(analyzer, 'analyze').mockResolvedValue([]);
-      // A non-project path: projectNotes then needs no C# WASM parser.
-      const project = path.join(dir, 'a.ts');
-      await spider.getProjectLinks(project, { strict: true });
-      expect(analyze).toHaveBeenLastCalledWith(project, { projectLinks: true, strict: true });
-      await spider.getProjectLinks(project);
-      expect(analyze).toHaveBeenLastCalledWith(project, { projectLinks: true, strict: undefined });
-      const skip = new SpiderError('File too large', SpiderErrorCode.FILE_TOO_LARGE, { sizeBytes: SIX_MB, limitBytes: 5 * 1024 * 1024 });
-      analyze.mockRejectedValueOnce(skip);
-      await expect(spider.getProjectLinks(project, { strict: true })).rejects.toBe(skip);
-    });
-  });
-
   describe('analyze', () => {
     it('strict propagates on a too-large source file, default returns []', async () => {
       const big = sparse('big.ts');

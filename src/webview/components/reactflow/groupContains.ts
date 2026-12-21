@@ -52,6 +52,9 @@ interface Context {
   stats?: { work: number };
 }
 
+// A solution lists projects, not compiled files: the banner and group labels speak of compiled files.
+const SOLUTION_FILE = /\.slnx?$/i;
+
 const containment = (source: string, target: string): GraphEdge => ({ source, target, relationType: "containment" });
 
 function append<T>(map: Map<string, T[]>, key: string, value: T): void {
@@ -124,7 +127,7 @@ function relativeFolders(dir: string, target: string): string[] | undefined {
   return cut < 0 ? undefined : rest.slice(0, cut).split("/");
 }
 
-/** Files linked by anything but containment are pinned (never grouped); containment links are listed per project file. */
+/** Files linked by anything but containment are pinned (never grouped); containment links are listed per project file (solutions excluded). */
 function splitEdges(edges: readonly GraphEdge[]): { pinned: Set<string>; byProject: Map<string, GraphEdge[]> } {
   const pinned = new Set<string>();
   const byProject = new Map<string, GraphEdge[]>();
@@ -132,7 +135,7 @@ function splitEdges(edges: readonly GraphEdge[]): { pinned: Set<string>; byProje
     if (edge.relationType !== "containment") {
       pinned.add(edge.source);
       pinned.add(edge.target);
-    } else if (isProjectFamilyFile(edge.source)) {
+    } else if (isProjectFamilyFile(edge.source) && !SOLUTION_FILE.test(edge.source)) {
       append(byProject, edge.source, edge);
     }
   }
