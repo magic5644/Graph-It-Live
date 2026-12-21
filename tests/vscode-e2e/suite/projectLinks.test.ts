@@ -147,15 +147,26 @@ suite('Project files in the file graph (#958)', function () {
     const expands = async (node: string) => (await vscode.commands.executeCommand<boolean>('graph-it-live.e2eFileGraphExpand', node)) === true;
     try {
       await config.update('maxDepth', 1, vscode.ConfigurationTarget.Global);
-      const graph = await openedGraph('src/Big/entry.ts', (g) => edgesFrom(g, 'src/Big/entry.ts').includes('src/Big/mid.ts:dependency'), 'the import of mid.ts');
-      const mid = graph.edges.find((edge) => relative(edge.target) === 'src/Big/mid.ts')!.target;
-      // Depth 1 may leave mid.ts unread (expand it) or read (big.ts is already drawn): the next wait covers both.
-      if (await expands(mid)) await waitUntil(async () => relative((await state()).expansion?.nodeId ?? '/') === 'src/Big/mid.ts', 'the expansion of mid.ts', 60_000);
-      await waitUntil(async () => (await state()).edges.some((edge) => relative(edge.target) === 'src/Big/big.ts'), 'big.ts drawn', 60_000);
-      const big = (await state()).edges.find((edge) => relative(edge.target) === 'src/Big/big.ts')!.target;
-      // The button needs the 5 MB file through the watcher and the index: as long as the other waits on a loaded runner.
+      // A graph built before maxDepth 1 applies reads big.ts during the crawl (a skip note, no expand button): reopen until
+      // big.ts is drawn but not read, as at depth 2 of the chain.
+      const unread = async () => (await state()).unexpanded?.find((node) => relative(node) === 'src/Big/big.ts');
+      await waitUntil(async () => {
+        await openGraphFor(UNIT, 'src', 'Big', 'entry.ts');
+        await waitUntil(async () => (await state()).edges.some((edge) => relative(edge.target) === 'src/Big/big.ts'), 'big.ts drawn', 60_000);
+        return (await unread()) !== undefined;
+      }, 'big.ts drawn unread', 90_000);
+      const big = (await unread())!;
+      // big.ts hangs under mid.ts, which the webview shows collapsed: expand mid.ts first.
+      const mid = (await state()).edges.find((edge) => relative(edge.target) === 'src/Big/mid.ts')!.target;
+      assert.ok(await expands(mid), 'mid.ts has its expand button');
+      // Click big.ts only once that expansion has landed: a click while the webview redraws is lost.
+      await waitUntil(async () => {
+        const { expansion } = await state();
+        return relative(expansion?.nodeId ?? '/') === 'src/Big/mid.ts' && expansion?.status === 'completed';
+      }, 'the expansion of mid.ts', 60_000);
       await waitUntil(() => expands(big), 'the expand button of big.ts', 60_000);
-      await waitUntil(async () => (await state()).expansion?.status === 'skipped', 'the skipped expansion of big.ts', 60_000);
+      await waitUntil(async () => (await state()).expansion?.status === 'skipped', 'the skipped expansion of big.ts', 60_000)
+        .catch(async (error: Error) => { throw new Error(`${error.message}; last expansion: ${JSON.stringify((await state()).expansion)}`); });
       const { expansion } = await state();
       assert.match(expansion!.message ?? '', /big\.ts is too large to analyse \(.*limit 5\.0MB\)/);
       assert.deepStrictEqual(expansion!.nodes, []);
