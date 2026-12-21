@@ -572,7 +572,8 @@ export class LmToolsService {
     if (isSkipError(error)) {
       return this.errorResult(`Cannot analyse dependencies: ${skipSentence(error, rootDir ? toRelativePath(filePath, rootDir) : nodePath.basename(filePath))}.`);
     }
-    return this.errorResult(error instanceof Error ? error.message : String(error));
+    if (error instanceof Error) return this.errorResult(error.message);
+    return this.errorResult(typeof error === 'string' ? error : (JSON.stringify(error) ?? 'Unknown error'));
   }
 
   // ─── Tool: crawl_dependency_graph ────────────────────────────────────────

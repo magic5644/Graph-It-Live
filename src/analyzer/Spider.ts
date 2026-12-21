@@ -529,7 +529,7 @@ export class Spider {
     this.clearCache();
   }
 
-  async analyze(filePath: string, options?: { strict?: boolean }): Promise<Dependency[]> {
+  analyze(filePath: string, options?: { strict?: boolean }): Promise<Dependency[]> {
     return this.dependencyAnalyzer.analyze(filePath, options);
   }
 

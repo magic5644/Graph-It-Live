@@ -38,7 +38,7 @@ describe('banner and groups (#960)', () => {
     expect(banner().textContent).toBe('Grouped 255 compiled files of QuikGraph.csproj into 15 folders. Click a folder to show its files. Show all 255 files');
     fireEvent.click(screen.getByRole('button', { name: 'Show all 255 files' }));
     expect(groups()).toHaveLength(0);
-    expect(flow.props.nodes!.length).toBe(256);
+    expect(flow.props.nodes!).toHaveLength(256);
     expect(banner().textContent).toBe('Showing all 255 compiled files of QuikGraph.csproj. Group by folder');
     fireEvent.click(screen.getByRole('button', { name: 'Group by folder' }));
     expect(groups()).toHaveLength(15);

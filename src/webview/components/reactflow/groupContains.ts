@@ -54,6 +54,29 @@ interface Context {
 
 const containment = (source: string, target: string): GraphEdge => ({ source, target, relationType: "containment" });
 
+function append<T>(map: Map<string, T[]>, key: string, value: T): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+/** Entries at or above `depth`, and those alone in their folder, stay single; the others are bucketed by their folder at `depth`. */
+function bucketByFolder(ctx: Context, depth: number, entries: Entry[]): { singles: Entry[]; multi: [string, Entry[]][] } {
+  const buckets = new Map<string, Entry[]>();
+  const singles: Entry[] = [];
+  for (const entry of entries) {
+    if (ctx.stats) ctx.stats.work++;
+    if (entry.segs.length <= depth) singles.push(entry);
+    else append(buckets, entry.segs[depth], entry);
+  }
+  const multi: [string, Entry[]][] = [];
+  for (const [key, bucket] of buckets) {
+    if (bucket.length === 1) singles.push(bucket[0]);
+    else multi.push([key, bucket]);
+  }
+  return { singles, multi };
+}
+
 const groupIdOf = (project: string, segs: readonly string[]): string =>
   GROUP_ID_PREFIX + normalizePath([project, ...segs].join("/"));
 
@@ -63,23 +86,7 @@ const groupIdOf = (project: string, segs: readonly string[]): string =>
  * An expanded group lists its files, or regroups its sub-folders while it still holds more than the threshold.
  */
 function groupLevel(ctx: Context, project: string, parent: string, depth: number, entries: Entry[]): number {
-  const buckets = new Map<string, Entry[]>();
-  const singles: Entry[] = [];
-  for (const entry of entries) {
-    if (ctx.stats) ctx.stats.work++;
-    if (entry.segs.length <= depth) {
-      singles.push(entry);
-      continue;
-    }
-    const bucket = buckets.get(entry.segs[depth]);
-    if (bucket) bucket.push(entry);
-    else buckets.set(entry.segs[depth], [entry]);
-  }
-  const multi: [string, Entry[]][] = [];
-  for (const [key, bucket] of buckets) {
-    if (bucket.length === 1) singles.push(bucket[0]);
-    else multi.push([key, bucket]);
-  }
+  const { singles, multi } = bucketByFolder(ctx, depth, entries);
   multi.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 
   const kept = multi.slice(0, MAX_GROUPS_PER_PROJECT);
@@ -117,6 +124,34 @@ function relativeFolders(dir: string, target: string): string[] | undefined {
   return cut < 0 ? undefined : rest.slice(0, cut).split("/");
 }
 
+/** Files linked by anything but containment are pinned (never grouped); containment links are listed per project file. */
+function splitEdges(edges: readonly GraphEdge[]): { pinned: Set<string>; byProject: Map<string, GraphEdge[]> } {
+  const pinned = new Set<string>();
+  const byProject = new Map<string, GraphEdge[]>();
+  for (const edge of edges) {
+    if (edge.relationType !== "containment") {
+      pinned.add(edge.source);
+      pinned.add(edge.target);
+    } else if (isProjectFamilyFile(edge.source)) {
+      append(byProject, edge.source, edge);
+    }
+  }
+  return { pinned, byProject };
+}
+
+/** Groupable links of one project: unpinned targets inside a sub-folder of the project folder. */
+function projectEntries(project: string, links: GraphEdge[], pinned: ReadonlySet<string>, stats?: { work: number }): Entry[] {
+  const entries: Entry[] = [];
+  const normalizedProject = normalizePath(project);
+  const dir = normalizedProject.slice(0, normalizedProject.lastIndexOf("/") + 1);
+  for (const edge of links) {
+    if (stats) stats.work++;
+    const segs = pinned.has(edge.target) ? undefined : relativeFolders(dir, edge.target);
+    if (segs) entries.push({ edge, segs });
+  }
+  return entries;
+}
+
 /**
  * Render-only view of the `contains` links of big project files (#960): per project over the threshold,
  * the compiled files fold into one group per folder. Cycles and counts keep working on the ungrouped edges.
@@ -129,32 +164,14 @@ export function groupContainsEdges(input: {
   stats?: { work: number };
 }): { edges: GraphEdge[]; groupNodes: Map<string, GroupInfo>; summary: GroupingSummary } {
   const { edges, expandedGroups, enabled, stats } = input;
-  const pinned = new Set<string>();
-  const byProject = new Map<string, GraphEdge[]>();
-  for (const edge of edges) {
-    if (edge.relationType !== "containment") {
-      pinned.add(edge.source);
-      pinned.add(edge.target);
-    } else if (isProjectFamilyFile(edge.source)) {
-      const list = byProject.get(edge.source);
-      if (list) list.push(edge);
-      else byProject.set(edge.source, [edge]);
-    }
-  }
+  const { pinned, byProject } = splitEdges(edges);
 
   const ctx: Context = { expanded: expandedGroups, edges: [], nodes: new Map(), stats };
   const replaced = new Set<GraphEdge>();
   const summary: GroupingSummary = { active: false, available: false, projects: 0, files: 0, groups: 0, project: "" };
   for (const [project, links] of byProject) {
     if (links.length <= CONTAINS_GROUP_THRESHOLD) continue;
-    const entries: Entry[] = [];
-    const normalizedProject = normalizePath(project);
-    const dir = normalizedProject.slice(0, normalizedProject.lastIndexOf("/") + 1);
-    for (const edge of links) {
-      if (stats) stats.work++;
-      const segs = pinned.has(edge.target) ? undefined : relativeFolders(dir, edge.target);
-      if (segs) entries.push({ edge, segs });
-    }
+    const entries = projectEntries(project, links, pinned, stats);
     const probe: Context = { ...ctx, edges: [], nodes: new Map() };
     const groups = groupLevel(probe, project, project, 0, entries);
     if (groups === 0) continue;
