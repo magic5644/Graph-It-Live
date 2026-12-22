@@ -119,7 +119,15 @@ A chain stops at its first unproven link and after 8 calls. An unannotated retur
 
 **.NET project files in the file graph (#958).** Opening a `.sln`/`.slnx` shows its projects; a `.csproj` shows its `ProjectReference` targets, imported `.props`/`.targets`/`.projitems` (implicit `Directory.*` files included) and compiled `.cs` files, each expandable on demand; Find References works both ways. See [.NET solutions and projects](architecture-view.md#net-solutions-and-projects).
 
+![File graph of Shop.sln: dashed containment edges to its six .csproj files, each with an expand button](../media/dotnet-solution-file-graph.png)
+
+*Open a `.sln` and run **Graph-It-Live: Show Dependency Graph**; the + of a project draws its references and files.*
+
 **.NET UX (#960).** A `.csproj` with more than 30 compiled files is grouped by folder (banner "Grouped N compiled files of X.csproj into M folders", with "Show all N files" / "Group by folder"); click or Enter/Space on a folder toggles it, more than 100 folders merge the smallest into "Other folders", solutions are never grouped. Project-link problems raise one toast whose "Show all problems" opens the Graph-It-Live output channel (25 listed, then "+N more", with a CLI command to reproduce). Expanding a file that is too large or timed out shows a sticky "skipped" card with Dismiss. The List and Symbol views refuse `.csproj`/`.sln` with a card and a "Show File View" button.
+
+![File graph of Catalog.csproj: its 189 compiled files grouped into 10 folders, each a dashed box with its file count, and a Show all 189 files button](../media/dotnet-folder-groups.png)
+
+*A `.csproj` with more than 30 compiled files opens on its folders; click one to show its files.*
 
 **Vue 3 single-file components** (Vue 3.x, `<script>` and `<script setup>`, JS, TS, JSX and TSX): imports, symbols and call graph nodes keep the line and column of the `.vue` file. The template links `<Child />`, handlers (`@click="save"` passes, `save()` calls), interpolations, slots and custom directives to the script bindings they use, so a component used only in the template is not reported unused. `<script src>` and an HTML `<template src>` inside the workspace are read, and an edit of the external file refreshes its `.vue`. `.vue` files and the SFC component node show the Vue logo and green in every graph, apart from React. Review and Branch Watch report props and events added or removed by name.
 

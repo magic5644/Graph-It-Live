@@ -143,7 +143,9 @@ Full setup, the 26 MCP tools, the native Copilot tools, and ready-to-copy config
 
 Vue single-file components, React components, and the limits per language: [Supported languages](docs/features.md#supported-languages).
 
-In .NET workspaces, a `.sln` or `.csproj` opens on its projects, imports and compiled files: [details](docs/architecture-view.md#net-solutions-and-projects).
+In .NET workspaces, a `.sln` or `.csproj` opens on its projects, imports and compiled files, and the Architecture view marks references that are undeclared or unused: [details](docs/architecture-view.md#net-solutions-and-projects).
+
+<div align="center"><img src="media/dotnet-architecture-units.png" alt="Architecture view of a demo .NET solution: six projects in four layers, the legend grouped by solution folder (Hosts, Adapters, Core); a thick yellow edge marked ! 1 · undeclared shows Shop.Worker using Shop.Infrastructure without a ProjectReference, a dotted edge marked ref shows a reference no code uses" width="800"/></div>
 
 ## Configuration
 
