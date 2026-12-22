@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
@@ -63,6 +63,12 @@ const FILES: Record<string, string> = {
   "var/http.py": "def make():\n    return print\n\nget = make()\n\nclass Cache:\n    def get(self):\n        pass\n",
   "var/use_http.py": "from http import get\n\ndef load():\n    get()\n",
   "rs/file_level.rs": "pub struct Fixed;\nimpl Fixed {\n    pub const fn create() -> u8 { 1 }\n}\nstatic X: u8 = Fixed::create();\n",
+  // A receiver typed by an alias: the symbol graph alone knows the call.
+  "rs/alias_depth.rs": "pub struct Codec;\nimpl Codec {\n    pub fn encode(&self) -> u8 { 1 }\n}\npub type Alias = Codec;\npub fn helper(c: &Codec) -> u8 { c.encode() }\npub fn run(c: &Alias) -> u8 {\n    let x = c.encode();\n    x + helper(&Codec)\n}\n",
+  "rs/alias_homonym.rs": "pub struct Coder;\nimpl Coder {\n    pub fn pack(&self) -> u8 { 1 }\n}\npub type Alias = Coder;\npub struct Writer;\nimpl Writer {\n    pub fn write(&self, c: &Alias) -> u8 { c.pack() }\n}\npub struct Server;\nimpl Server {\n    pub fn write(&self) -> u8 { 2 }\n}\npub fn start(w: &Writer) -> u8 { w.write(&Coder) }\npub fn unrelated(s: &Server) -> u8 { s.write() }\n",
+  "rs/alias_hub.rs": `pub struct Press;\nimpl Press {\n    pub fn squeeze(&self) -> u8 { 1 }\n}\npub type Alias = Press;\npub fn again(p: &Alias) -> u8 { p.squeeze() + again(p) }\n${Array.from({ length: 1100 }, (_, i) => `pub fn c${i}() -> u8 { again(&Press) }`).join("\n")}\n`,
+  "rs/two_types.rs": "pub struct One;\nimpl One {\n    pub const fn build() -> u8 { 1 }\n}\npub struct Two;\nimpl Two {\n    pub const fn build() -> u8 { 2 }\n}\nstatic X: u8 = One::build();\n",
+  "py/overload.py": "from typing import overload\n\nclass Encoder:\n    @overload\n    def encode_params(self, data: str) -> str: ...\n    @overload\n    def encode_params(self, data: bytes) -> bytes: ...\n    def encode_params(self, data):\n        return data\n\nclass Prepared(Encoder):\n    def prepare_url(self):\n        return self.encode_params('a')\n\ndef send_all(p: Prepared):\n    p.prepare_url()\n",
   "rs/service.rs": "pub struct Service;\nimpl Service {\n    pub fn init(&self) {}\n}\n",
   "rs/main.rs": "mod service;\nuse service::Service;\nfn boot(s: Service) {\n    s.init();\n}\nfn start(s: &Service) {\n    s.init();\n}\n",
 };
@@ -166,11 +172,47 @@ describe("get_impact_analysis of a method (#975)", () => {
     });
   });
 
-  it("keeps a call on an inherited method, which only the symbol graph lists, and follows it", async () => {
-    const direct = await impact("py/mixin.py", "encode");
-    expect(names(direct)).toEqual(["prepare"]);
-    const transitive = await impact("py/mixin.py", "Encoding.encode", { includeTransitive: true });
-    expect(transitive.impactedItems.map(({ symbolId, depth }) => [symbolId.replace(/:\d+$/, "").split(":").at(-1), depth])).toEqual([["prepare", 1], ["send", 2]]);
+  const depths = (result: GetImpactAnalysisResult) => Object.fromEntries(result.impactedItems.map(({ symbolId, depth }) => [symbolId.replace(/:\d+$/, "").split(":").at(-1), depth]));
+
+  it("keeps a call on an overloaded inherited method, which only the symbol graph lists, and follows it", async () => {
+    expect(depths(await impact("py/overload.py", "encode_params"))).toEqual({ prepare_url: 1 });
+    expect(depths(await impact("py/overload.py", "Encoder.encode_params", { includeTransitive: true }))).toEqual({ prepare_url: 1, send_all: 2 });
+  });
+
+  it("lists a caller both graphs reach once, at its nearest depth", async () => {
+    const result = await impact("rs/alias_depth.rs", "encode", { includeTransitive: true });
+    expect(depths(result)).toEqual({ helper: 1, run: 1 });
+    expect(result.totalImpactCount).toBe(2);
+    expect(result.impactedItems.find((item) => item.symbolId.includes(":run:"))?.line).toBe(8);
+  });
+
+  it("follows the function that holds the call, not another method of its name", async () => {
+    expect(depths(await impact("rs/alias_homonym.rs", "pack", { includeTransitive: true }))).toEqual({ write: 1, start: 2 });
+  });
+
+  // `again` calls itself, so the cut walk adds 999 callers and the total stays at the cap: only the walk tells.
+  it("says so when the callers of such a caller are cut", async () => {
+    const result = await impact("rs/alias_hub.rs", "squeeze", { includeTransitive: true, maxDepth: 2 });
+    expect(result.totalImpactCount).toBe(1000);
+    expect(result.truncated).toBe(true);
+    expect(result.summary).toContain("Only the nearest 1000 callers at most are listed.");
+    expect((await impact("rs/alias_hub.rs", "squeeze")).truncated).toBeUndefined();
+  });
+
+  it("does not take the use of another type for its own when two types share the method name", async () => {
+    const result = await impact("rs/two_types.rs", "Two.build");
+    expect(result.totalImpactCount).toBe(0);
+    expect(result.summary).toContain("does not prove the change is safe");
+  });
+
+  it.skipIf(process.platform === "win32")("answers a method of a linked Python file", async () => {
+    const link = path.join(harness.root, "py/linked.py");
+    await symlink(path.join(harness.root, "py/service.py"), link);
+    try {
+      await expect(impact("py/linked.py", "Service.init")).resolves.toMatchObject({ targetSymbol: { symbolName: "Service.init" } });
+    } finally {
+      await rm(link);
+    }
   });
 
   it.each(["var/http.ts", "var/http.py"])("leaves the top-level variable of %s to the symbol graph, not to a method of its name", async (file) => {
@@ -284,7 +326,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     expect(result.totalImpactCount).toBe(1000);
     expect(result.truncated).toBe(true);
     expect(result.nextPageCommand).toBeUndefined();
-    expect(result.summary).toContain("Only the first 1000 callers are listed.");
+    expect(result.summary).toContain("Only the nearest 1000 callers at most are listed.");
   });
 
   it("refuses a caller path stored outside the workspace", async () => {
@@ -392,13 +434,48 @@ describe("members the call graph cannot answer", () => {
         },
       });
       expect(asked).toEqual(["S.go", "go"]);
-      expect(answer).toMatchObject({ kind: "member", items: [{ line: 4, usageType: "runtime" }, { symbolId: `${at("u.py")}:B.only`, line: 7, usageType: "type-only", depth: 1 }] });
+      expect(answer).toMatchObject({ kind: "member", items: [{ line: 4, usageType: "runtime" }, { symbolId: `${at("u.py")}:only:7`, line: 7, usageType: "type-only", depth: 1 }] });
       expect((answer as { items: unknown[] }).items).toHaveLength(2);
     } finally {
       indexer.dispose();
       await harness.dispose();
     }
   });
+
+  it("reads each file once and follows a bounded number of symbol graph dependents", async () => {
+    const harness = await createTreeSitterHarness("gitl-member-cost-");
+    const indexer = await harness.newIndexer();
+    try {
+      const count = 2400;
+      await harness.indexInto(indexer, {
+        "s.py": "class S:\n    def go(self):\n        pass\n",
+        "many.py": Array.from({ length: count }, (_, i) => `def f${i}():\n    pass\n`).join(""),
+      });
+      const at = (file: string) => normalizePath(path.join(harness.root, file));
+      const queries = async (dependents: number, depth: number) => {
+        const exec = vi.spyOn(indexer.getDb(), "exec");
+        const answer = await memberImpact({
+          filePath: path.join(harness.root, "s.py"), symbolName: "S.go", rootDir: harness.root, depth,
+          withExtractor: (use) => use(harness.extractor), openDb: async () => indexer.getDb(),
+          spider: {
+            getSymbolGraph: async () => ({ symbols: [] }),
+            getSymbolDependents: async (_file, name) => (name === "go" ? Array.from({ length: dependents }, (_, i) =>
+              ({ sourceSymbolId: `${at("many.py")}:f${i}`, targetSymbolId: "", targetFilePath: at("s.py"), isTypeOnly: false, line: i * 2 + 2 })) : []),
+          },
+        });
+        const calls = exec.mock.calls.length;
+        exec.mockRestore();
+        return { calls, items: (answer as { items: unknown[] }).items.length };
+      };
+      const [half, full] = [await queries(400, 1), await queries(800, 1)];
+      expect(half.items).toBe(400);
+      expect(full).toEqual({ calls: half.calls, items: 800 });
+      expect((await queries(count, 2)).calls).toBeLessThanOrEqual(half.calls + 1000);
+    } finally {
+      indexer.dispose();
+      await harness.dispose();
+    }
+  }, 60_000);
 
   it("notes a member of the symbol graph only", async () => {
     const spider = { getSymbolGraph: async () => ({ symbols: [{ name: "A" }, { name: "A.run" }] }) };
