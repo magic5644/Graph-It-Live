@@ -38,7 +38,7 @@ const HANDOFF = [
 
 let dir: string;
 const HEAD = 'a'.repeat(40);
-const ALL_GREEN = { layers: { ok: true }, private: { ok: true }, review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'runs-on-the-PR-CI' } };
+const ALL_GREEN = { layers: { ok: true }, private: { ok: true }, review: { ok: true }, tests: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'runs-on-the-PR-CI' } };
 const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
 const TREE = 'b'.repeat(40);
 const sonar = { findings: [] as string[] };
@@ -778,7 +778,7 @@ describe('pre-push report and CI commits', () => {
     ['a failed check', JSON.stringify({ head: HEAD, ok: false, checks: { ...ALL_GREEN, sonar: { ok: false } } }), 'failed checks: sonar'],
     ['ok true but a failed check', JSON.stringify({ head: HEAD, ok: true, checks: { ...ALL_GREEN, e2e: { ok: false } } }), 'failed checks: e2e'],
     ['another commit', JSON.stringify({ head: 'b'.repeat(40), ok: true, checks: ALL_GREEN }), 'rerun it'],
-    ['a check missing (--only run)', JSON.stringify({ head: HEAD, ok: true, checks: { sonar: { ok: true } } }), 'misses checks: layers, private, review, coverage, windows, bidi, e2e'],
+    ['a check missing (--only run)', JSON.stringify({ head: HEAD, ok: true, checks: { sonar: { ok: true } } }), 'misses checks: layers, private, review, tests, coverage, windows, bidi, e2e'],
     ['unreadable JSON', '{', 'unreadable'],
   ])('refuses a report with %s', (_name, text, message) => {
     reports['bad.json'] = text;
