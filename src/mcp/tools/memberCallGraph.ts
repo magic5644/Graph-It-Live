@@ -288,6 +288,29 @@ function callGraphCallers(db: Database, request: MemberImpactRequest, roots: Mem
 const lastSegment = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
 const callerKey = (filePath: string, name: string | number): string => `${normalizePath(filePath)}:${name}`;
 
+/** Keys of what a symbol graph dependent must not repeat: the callers by name and by call line, the member and its class. */
+function listedKeys(request: MemberImpactRequest, route: MemberRoute, callers: Callers): Set<string> {
+  // The member itself is a recursion; its class is how the symbol graph names a `this.m()` of the same file.
+  const listed = new Set([route.name, lastSegment(route.owner)].map((name) => callerKey(request.filePath, name)));
+  for (const { symbolId, filePath, line } of callers.values()) {
+    listed.add(callerKey(filePath, symbolId.slice(0, symbolId.lastIndexOf(":")).slice(filePath.length + 1)));
+    if (line !== undefined) listed.add(callerKey(filePath, line));
+  }
+  return listed;
+}
+
+function dependentItem(dep: SymbolDependency, filePath: string, rootDir: string): ImpactedItem {
+  return {
+    symbolId: dep.sourceSymbolId,
+    filePath,
+    relativePath: visibleText(toWorkspaceRelativePath(filePath, rootDir)),
+    ...(dep.line === undefined ? {} : { line: dep.line }),
+    usageType: dep.isTypeOnly ? "type-only" : "runtime",
+    ...(dep.relation && { relation: dep.relation }),
+    depth: 1,
+  };
+}
+
 /**
  * Direct dependents only the symbol graph knows: a call on an inherited method (`self.encode()` of a mixin), a use
  * outside any function (Rust `static X: u8 = S::create();`). It matches a bare name by text, so the bare name is asked
@@ -296,32 +319,19 @@ const callerKey = (filePath: string, name: string | number): string => `${normal
  * file; a second class of that file with a method of the same name is then not told apart.
  */
 async function symbolGraphOnly(request: MemberImpactRequest, route: MemberRoute, askBareName: boolean, callers: Callers): Promise<ImpactedItem[]> {
-  const listed = new Set<string>();
-  for (const { symbolId, filePath, line } of callers.values()) {
-    listed.add(callerKey(filePath, symbolId.slice(0, symbolId.lastIndexOf(":")).slice(filePath.length + 1)));
-    if (line !== undefined) listed.add(callerKey(filePath, line));
-  }
-  // Neither the member itself (recursion) nor its class: the symbol graph names `this.m()` after it.
-  for (const name of [route.name, lastSegment(route.owner)]) listed.add(callerKey(request.filePath, name));
+  const { filePath: target, rootDir, spider } = request;
+  // One after the other: symbol analysis is not safe under parallel calls.
+  const qualified = await spider.getSymbolDependents(target, `${route.owner}.${route.name}`);
+  const bare = askBareName ? await spider.getSymbolDependents(target, route.name) : [];
+  const listed = listedKeys(request, route, callers);
   const found: ImpactedItem[] = [];
-  for (const name of [`${route.owner}.${route.name}`, ...(askBareName ? [route.name] : [])]) {
-    // eslint-disable-next-line no-await-in-loop -- two names at most, and symbol analysis is not safe under parallel calls
-    for (const dep of await request.spider.getSymbolDependents(request.filePath, name)) { // NOSONAR
-      const separator = dep.sourceSymbolId.lastIndexOf(":");
-      const filePath = normalizePath(dep.sourceSymbolId.slice(0, separator));
-      const key = callerKey(filePath, lastSegment(dep.sourceSymbolId.slice(separator + 1)));
-      if (listed.has(key) || (dep.line !== undefined && listed.has(callerKey(filePath, dep.line)))) continue;
-      listed.add(key);
-      found.push({
-        symbolId: dep.sourceSymbolId,
-        filePath,
-        relativePath: visibleText(toWorkspaceRelativePath(filePath, request.rootDir)),
-        ...(dep.line === undefined ? {} : { line: dep.line }),
-        usageType: dep.isTypeOnly ? "type-only" : "runtime",
-        ...(dep.relation && { relation: dep.relation }),
-        depth: 1,
-      });
-    }
+  for (const dep of [...qualified, ...bare]) {
+    const separator = dep.sourceSymbolId.lastIndexOf(":");
+    const filePath = normalizePath(dep.sourceSymbolId.slice(0, separator));
+    const key = callerKey(filePath, lastSegment(dep.sourceSymbolId.slice(separator + 1)));
+    if (listed.has(key) || (dep.line !== undefined && listed.has(callerKey(filePath, dep.line)))) continue;
+    listed.add(key);
+    found.push(dependentItem(dep, filePath, rootDir));
   }
   return found;
 }
