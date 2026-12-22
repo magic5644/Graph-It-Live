@@ -1381,9 +1381,9 @@ export class ReviewGateAnalyzer {
     return evidence;
   }
 
-  /** One git process in the workspace, through the limiter. */
+  /** One git process in the workspace, through the limiter. `LC_ALL=C`: `assertCommit` reads the wording of git's stderr. */
   private runGit(args: string[], maxBuffer?: number): Promise<{ stdout: string }> {
-    return this.limitGit(() => execFileAsync("git", args, { cwd: this.workspaceRoot, ...(maxBuffer === undefined ? {} : { maxBuffer }) }));
+    return this.limitGit(() => execFileAsync("git", args, { cwd: this.workspaceRoot, env: { ...process.env, LC_ALL: "C" }, ...(maxBuffer === undefined ? {} : { maxBuffer }) }));
   }
 
   /** A ref git cannot resolve fails here with its name, not later with git's raw "bad revision" output. */
