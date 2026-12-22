@@ -34,3 +34,4 @@ jobs:
       node-version: '24.x'
       run-e2e: false
       package-extension: true
+      os: '["ubuntu-latest","windows-latest"]' # macOS: macos.yml, not blocking
