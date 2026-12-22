@@ -524,13 +524,13 @@ describe("compile item limits", () => {
       expect(found.ownersOf(files[3])).toEqual(["A"]);
     });
 
-    it("long names x long patterns (62-character segments against 240-character names) stay bounded", () => {
-      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/${"*a".repeat(30)}b${"?".repeat(i % 3)}${i}.cs" />`).join(""))));
+    it("long names x long patterns (up to 63-character segments against 240-character names) stop at the per-file step cap", () => {
+      for (let p = 0; p < 10; p += 1) write(`P${p}/P${p}.csproj`, sdk(group(Array.from({ length: 200 }, (_, i) => `<Compile Remove="**/${"*a".repeat(27)}b${"?".repeat(i % 3)}${i}.cs" />`).join(""))));
       const files = Array.from({ length: 4000 }, (_, i) => `P0/d/${"a".repeat(240)}${i}.cs`);
-      timed(() => {
-        const found = owners(files);
-        for (const file of files) found.owners.ownersOf(file);
-      });
+      const { graph, owners: found } = owners(files);
+      expect(graph.projects.every((project) => project.compile.items.length === 200)).toBe(true);
+      expect(new Set(files.flatMap((file) => found.ownersOf(file)))).toEqual(new Set(["P0"]));
+      expect(found.warnings.map((warning) => warning.reason)).toEqual([expect.stringMatching(/^4000 file\(s\) were decided without their wildcard compile items/)]);
     });
 
     it("a normal setup keeps every wildcard item: no budget warning", () => {
