@@ -63,6 +63,15 @@ const FILES: Record<string, string> = {
   "var/http.py": "def make():\n    return print\n\nget = make()\n\nclass Cache:\n    def get(self):\n        pass\n",
   "var/use_http.py": "from http import get\n\ndef load():\n    get()\n",
   "rs/file_level.rs": "pub struct Fixed;\nimpl Fixed {\n    pub const fn create() -> u8 { 1 }\n}\nstatic X: u8 = Fixed::create();\n",
+  "java/Records.java": "public class Records {\n  record A(int x) {\n    void go() {}\n  }\n  record B(int x) {\n    void go() {}\n  }\n  void useA(A a) { a.go(); }\n  void useB(B b) { b.go(); }\n}\n",
+  "java/Point.java": "public record Point(int x) {\n  int twice() { return x * 2; }\n}\n",
+  "java/PointUse.java": "public class PointUse {\n  int read(Point p) { return p.twice(); }\n}\n",
+  "forms/m.py": "class S:\n    def generic[T](self, x: T) -> T:\n        return x\n    async def later(self):\n        pass\n    def \\\n        joined(self,\n               a=1):\n        pass\n",
+  "forms/u.py": "from m import S\n\ndef c_generic(s: S):\n    s.generic(1)\n\nasync def c_later(s: S):\n    await s.later()\n\ndef c_joined(s: S):\n    s.joined()\n",
+  "forms/m.go": "package forms\n\ntype Stack[T any] struct{ v []T }\n\nfunc (s *Stack[T]) Push(x T) {}\n\ntype Base struct{}\n\nfunc (b Base) Val() {}\n",
+  "forms/u.go": "package forms\n\nfunc CPush(s *Stack[int]) { s.Push(1) }\n\nfunc CVal(b Base) { b.Val() }\n",
+  "forms/m.rs": "pub struct Heap<T> { v: Vec<T> }\nimpl<T> Heap<T> {\n    pub fn push_it(&mut self) {}\n}\npub enum Mode { On }\nimpl Mode {\n    pub fn flip(&self) {}\n}\nfn c_push(s: &mut Heap<u8>) { s.push_it(); }\nfn c_flip(m: &Mode) { m.flip(); }\n",
+  "forms/m.ts": "export class Gen<T> {\n  gen(x: T): T { return x; }\n  async *iter(): AsyncGenerator<number> {}\n  static stat(): void {}\n}\nexport function cGen(g: Gen<number>): void { g.gen(1); }\nexport function cIter(g: Gen<number>): void { g.iter(); }\nexport function cStat(): void { Gen.stat(); }\n",
   // A receiver typed by an alias: the symbol graph alone knows the call.
   "rs/alias_depth.rs": "pub struct Codec;\nimpl Codec {\n    pub fn encode(&self) -> u8 { 1 }\n}\npub type Alias = Codec;\npub fn helper(c: &Codec) -> u8 { c.encode() }\npub fn run(c: &Alias) -> u8 {\n    let x = c.encode();\n    x + helper(&Codec)\n}\n",
   "rs/alias_homonym.rs": "pub struct Coder;\nimpl Coder {\n    pub fn pack(&self) -> u8 { 1 }\n}\npub type Alias = Coder;\npub struct Writer;\nimpl Writer {\n    pub fn write(&self, c: &Alias) -> u8 { c.pack() }\n}\npub struct Server;\nimpl Server {\n    pub fn write(&self) -> u8 { 2 }\n}\npub fn start(w: &Writer) -> u8 { w.write(&Coder) }\npub fn unrelated(s: &Server) -> u8 { s.write() }\n",
@@ -246,6 +255,25 @@ describe("get_impact_analysis of a method (#975)", () => {
       await writeFile(file, FILES["py/service.py"]);
       workerState.getSpider().invalidateFile(file);
     }
+  });
+
+  it("never mixes the callers of two Java records of one file", async () => {
+    await expect(impact("java/Records.java", "go")).rejects.toMatchObject({
+      code: SpiderErrorCode.AMBIGUOUS_REFERENCE,
+      message: expect.stringContaining("Records.A.go (line 3), Records.B.go (line 6)"),
+    });
+    expect(names(await impact("java/Records.java", "A.go"))).toEqual(["useA"]);
+    expect(names(await impact("java/Point.java", "Point.twice"))).toEqual(["read"]);
+  });
+
+  // The declaration forms of each language reference: type parameters, async, joined lines, value receivers, enum methods.
+  it.each([
+    ["forms/m.py", "S.generic", "c_generic"], ["forms/m.py", "S.later", "c_later"], ["forms/m.py", "S.joined", "c_joined"],
+    ["forms/m.go", "Stack.Push", "CPush"], ["forms/m.go", "Base.Val", "CVal"],
+    ["forms/m.rs", "Heap.push_it", "c_push"], ["forms/m.rs", "Mode.flip", "c_flip"],
+    ["forms/m.ts", "Gen.gen", "cGen"], ["forms/m.ts", "Gen.iter", "cIter"], ["forms/m.ts", "Gen.stat", "cStat"],
+  ])("%s: %s lists %s", async (file, symbol, caller) => {
+    expect(names(await impact(file, symbol))).toEqual([caller]);
   });
 
   it("pages a member with more callers than one answer holds", async () => {
