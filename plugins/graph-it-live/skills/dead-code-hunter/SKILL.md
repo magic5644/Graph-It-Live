@@ -91,10 +91,12 @@ default lists `high` items only; `byConfidence` counts the others and `hint` say
 | Confidence | Reasons | Use in the plan |
 |---|---|---|
 | `high` | `importers-use-other-exports`: the file is imported, no importer uses the export | Deletion candidate; still run Step 3 for public API and monorepo use |
-| `medium` | `test-only-use`, `dynamic-import-in-workspace`, `convention:decorated`, `named-in-own-file` (drop `export` rather than delete), `name-written-elsewhere` (Rust), `convention:test-file`, `convention:generated` (edit the generator's input, not the file), `published-deep-import` (a published package without `exports` the workspace imports by deep path: outside projects may too) | Review; never delete without the evidence of Step 3 |
+| `medium` | `test-only-use`, `dynamic-import-in-workspace`, `convention:decorated`, `named-in-own-file` (drop `export` rather than delete), `name-written-elsewhere` (Rust), `convention:implements`, `outside-any-project` (C#), `convention:test-file`, `convention:generated` (edit the generator's input, not the file), `published-deep-import` (a published package without `exports` the workspace imports by deep path: outside projects may too) | Review; never delete without the evidence of Step 3 |
 | `low` | `no-importer`: nothing imports the file | Entry point by convention as often as dead (a script, a handler of another deploy tool): review only. A handler that serverless, SAM, or a Dockerfile, compose or Procfile of its folder (or above) names is a declared entry point, never listed (`declared:<manifest>#CMD`) |
 
-Methods, nested functions and Rust `impl` members are never reported. Go, Java and C# are not scanned.
+In TypeScript, JavaScript, Python and Rust, methods, nested functions and Rust `impl` members are never reported.
+Go, Java and C# are read by name (CLI 1.27.0 or later) and do report exported or public members; a `medium`
+item there may carry `convention:implements` or `outside-any-project`.
 
 `--scopePath` restricts the scan to a directory inside the workspace. Without `--maxFiles` every
 analysable file in scope is scanned (no upper bound; about 90 s for 12,000 files). `--maxFiles` caps it

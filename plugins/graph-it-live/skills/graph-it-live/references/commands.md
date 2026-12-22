@@ -61,14 +61,14 @@ commands.
 ```bash
 graph-it summary --format toon                  # workspace overview
 graph-it summary src/api.ts --format toon       # per-file codemap: exports, internals, dependencies, dependents, call flow, cycles
-graph-it explain src/server.ts --format toon    # intra-file call hierarchy: entry points, call tree, internal cycles
+graph-it explain src/server.ts --format toon    # intra-file call hierarchy: symbols, call edges, internal cycles
 graph-it trace src/index.ts#main --format toon  # call chain from <file>#<symbol>, relative or absolute path
 graph-it path src/index.ts --format toon        # transitive imports from an entry file (--communities path|louvain)
 graph-it path-in src/index.ts --format toon     # who imports this file
 graph-it check-dependencies src/index.ts --format toon   # incoming and outgoing dependencies
 graph-it cycles src/index.ts --format toon      # confirmed dependency cycles for a file; cycleKinds tags each runtime or type-only (typeOnlyCycleCount)
 graph-it check src/api.ts --format toon         # unused exports of one file
-graph-it decorators --decorator Injectable --format toon   # TS/JS decorators on classes and methods (--module, --scope, --target)
+graph-it decorators --decorator Injectable --format toon   # TS/JS decorators and C# attributes (--module, --scope, --target)
 graph-it decorators --require UseGuards --scope "src/**/*.controller.ts" --target method --inClassDecorator Controller   # check: exit 1 when one is missing
 ```
 
@@ -83,7 +83,8 @@ With `--require <name>` (plus the required `--scope` and `--target class|method`
 that every eligible class or method carries the decorator: each one is `satisfied`, `satisfiedByClass`
 (`--classSatisfies`), `missing` or `incomplete` (identity not proven). Exit 1 when one is missing
 (report on stdout), 0 otherwise, 2 when the name has several modules in scope (`--requireModule`).
-Declared members only, no inheritance. Narrow with `--inClassDecorator`, `--publicOnly`, `--excludeName`.
+TS/JS: declared members only, no inheritance. C# (CLI 1.27.0 or later): attributes of workspace base
+classes are read; an unproven base is `incomplete`. Narrow with `--inClassDecorator`, `--publicOnly`, `--excludeName`.
 
 ## `graph-it tool <name>`
 
