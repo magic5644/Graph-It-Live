@@ -117,4 +117,25 @@ describe('isPublicPythonName', () => {
   ])('%s → %s', (name, expected) => {
     expect(isPublicPythonName(name)).toBe(expected);
   });
+
+  it.each([
+    ["an unclosed parameter list", "def f(a\n"],
+    ["no parameter list", "def f\n"],
+    ["no colon", "def f(a)\n"],
+  ])("reads a file of headers with %s in linear time", (_label, header) => {
+    const cost = (lines: number) => {
+      const source = header.repeat(lines);
+      const start = performance.now();
+      pythonDeclarations(source);
+      return performance.now() - start;
+    };
+    cost(1000);
+    // Eight times the lines: about 8 when linear, about 64 when each header is scanned to the end of the file.
+    expect(cost(32_000) / Math.max(cost(4000), 1)).toBeLessThan(28);
+  });
+
+  it("keeps the functions around a malformed header", () => {
+    const { functions } = pythonDeclarations("def a(x):\n    pass\ndef broken(y\ndef b(\n    p: int,\n    q=1,\n) -> int:\n    pass\n");
+    expect(functions.map((fn) => [fn.name, fn.parameters.length, fn.returnType])).toEqual([["a", 1, ""], ["b", 2, "int"]]);
+  });
 });
