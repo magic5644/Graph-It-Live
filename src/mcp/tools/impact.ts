@@ -8,14 +8,14 @@ import type { SymbolDependency } from "../../analyzer/types";
 import { csharpTypeDependents, readCsharpExtraction, routeCsharpSymbol, shownText } from "../../analyzer/callgraph/csharpSymbolTools";
 import { toIndexedSymbolId } from "../../analyzer/callgraph/CallGraphRelations";
 import { readCurrentFile } from "../../analyzer/utils/currentFile";
-import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
+import { symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { normalizePath } from "../../shared/path";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { ensureCallGraphReady } from "./callgraph";
 import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember, transitiveTypeError } from "./csharpCallGraph";
 import { withExtractor } from "./csharpExtractor";
-import { memberImpact, unroutedMemberNote, type MemberImpact } from "./memberCallGraph";
+import { checkImpactSymbol, memberImpact, unroutedMemberNote, type MemberImpact } from "./memberCallGraph";
 import { workerState } from "../shared/state";
 import type {
     AnalyzeBreakingChangesParams,
@@ -471,7 +471,7 @@ export async function executeGetImpactAnalysis(
   if (member.kind === "member") return memberResult(member);
 
   // An unknown symbol has no dependents too: tell it apart from a safe change.
-  const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
+  const symbolCheck = await checkImpactSymbol(spider, filePath, symbolName, member.failure);
   if (symbolCheck.status === "missing") {
     throw new Error(
       symbolNotFoundMessage(symbolName, getRelativePath(filePath, config.rootDir), symbolCheck.suggestions),
