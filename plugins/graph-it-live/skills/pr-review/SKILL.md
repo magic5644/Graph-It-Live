@@ -126,6 +126,6 @@ no write token for fork code, and Dependabot for Action updates.
 ## Boundaries
 
 - Review `review-pr` as a Git-diff risk signal, not a replacement for unit, integration, security, or human domain review.
-- Verify changed non-JS/TS files manually when they appear in limitations; signature analysis supports TypeScript and JavaScript extensions.
+- Signature analysis covers TypeScript, JavaScript, Vue props and events, Python and C# (C# from CLI 1.27.0); verify other changed files, and any file named in limitations, manually.
 - Follow-up commands re-analyze files changed after the review run on their own: no `graph-it scan` needed.
 - Use **graph-it-live** for architecture and impact questions outside a diff, and **dead-code-hunter** for an intentional cleanup sweep.

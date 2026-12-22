@@ -22,6 +22,10 @@ Set these options in VS Code settings:
 | `graph-it-live.unusedDependencyMode` | `hide` | Hide or dim unused dependencies |
 | `graph-it-live.communityMode` | `path` | Group graph communities by folder (`path`) or by import structure (`louvain`); same as CLI `--communities` |
 | `graph-it-live.preIndexCallGraph` | `true` | Pre-index the Live Call Graph |
+| `graph-it-live.showCommunities` | `true` | Tint file graph nodes by community and show the community legend |
+| `graph-it-live.workspaceFolder` | `""` | Folder of a multi-root workspace to analyze (empty: the active editor's folder, then the first); also set by **Set Workspace Folder** |
+| `graph-it-live.logLevel` | `info` | Output channel verbosity: `debug`, `info`, `warn`, `error` or `none` |
+| `graph-it-live.enableMcpDebugLogging` | `false` | Write MCP server debug logs to `~/mcp-debug.log` |
 
 Workspace indexing (extension, CLI, and MCP) skips paths listed in the root `.gitignore`, plus `tests/fixtures/` and `out-*/` by default. Add a root `.graphitignore` with gitignore syntax to exclude more paths, or negate a rule to include it again, for example `!tests/fixtures/`.
 

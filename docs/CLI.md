@@ -187,7 +187,7 @@ log:
 The CLI prints this warning after its one-line summary of where the index came
 from, so a run can print `Loaded N files from cache (nothing changed)` and then
 the warning for a refused `declarations.json`.
-The reverse index layout changed in 1.27.0 (version 10, C# edges by type): the
+The reverse index layout changed in 1.27.0 (version 12: C# edges by type, .NET project links): the
 first run after the upgrade rebuilds every existing cache once.
 
 Indexing progress (`Indexing: n/m files...`) redraws in place only when stderr
@@ -334,7 +334,7 @@ MCP tools take `response_format` (`toon` by default, `json`, `markdown`), their 
 | `query`, `context` | `text`, `json`, `toon` |
 | `wiki` | `markdown` *(default)*, `json`, `toon` |
 | `stats` | `text`, `json`, `markdown` (`text` prints the same markdown report) |
-| `diagram` | `html` *(default)*, `svg`, `diagram-spec` |
+| `diagram` | `html` *(default)*, `svg`, `diagram-spec`, `mermaid` (`--view sequence` only) |
 | `export` | `html` *(default)* |
 | `serve`, `install`, `update` | `text` (no other `--format`) |
 
@@ -517,7 +517,7 @@ cacheFiles:
   callGraphBytes: 1708032
 ```
 
-**Skipped files.** A file the analysis cannot read or parse is skipped and named; the others stay indexed. `skippedFiles` (absent when none) holds `count`, a `warning` and `files` (workspace-relative `file` and `reason`), capped at 50 entries; `count` is the total. The CLI also prints the warning on stderr. The reason is one of `binary (NUL bytes)`, `unreadable`, `too large`, `timed out` (the read exceeded its timeout), `nested too deep` (a C# file whose types, namespaces or local functions nest past 128 levels) or `parse error`. Control and format characters in a file name are printed as `\u{XX}`.
+**Skipped files.** A file the analysis cannot read or parse is skipped and named; the others stay indexed. `skippedFiles` (absent when none) holds `count`, a `warning` and `files` (workspace-relative `file` and `reason`), capped at 50 entries; `count` is the total. The CLI also prints the warning on stderr. The reason is one of `binary (NUL bytes)`, `unreadable`, `too large`, `timed out` (the read exceeded its timeout), `nested too deep` (a C# file whose types, namespaces or local functions nest past 128 levels), `parse error` or `limit exceeded` (another analysis cap). Control and format characters in a file name are printed as `\u{XX}`.
 
 **Examples:**
 
@@ -560,6 +560,8 @@ Prints what the workspace holds: files, files that failed to parse, import edges
 files: 8
 failedFiles: 0
 importEdges: 9
+unresolvedImports:
+  ...
 extensions:
   ts: 8
 mostImported:
@@ -586,19 +588,31 @@ A file that does not exist exits with code 1 and the closest file names (`File n
 - Call flow (intra-file symbol call order)
 - Cycle indicators
 
-**Output (text, with file):**
+**Output (text, with file, abridged):**
 
 ```
-=== Index Status ===
-Files: 347   Edges: 1824   Cycles: 2
-
-=== Codemap: src/Spider.ts ===
-Exports:  Spider, SpiderOptions
-Internals: crawlFile, resolveImport, visitNode
-Deps:     Parser.ts, PathResolver.ts, Cache.ts
-Dependents: SpiderBuilder.ts, extension.ts
-Call flow: crawl → crawlFile → resolveImport → visitNode
-Cycles:   none
+indexStatus:
+  state: complete
+  ...
+codemap:
+  relativePath: src/index.ts
+  language: typescript
+  lineCount: 9
+  exports:
+    [0]:
+      name: main
+      kind: FunctionDeclaration
+      line: 3
+      category: function
+  internals: []
+  dependencies:
+    [0]:
+      relativePath: src/utils.ts
+      line: 1
+      ...
+  dependents: []
+  callFlow: []
+  hasCycle: false
 ```
 
 **Examples:**
@@ -638,27 +652,28 @@ graph-it explain <file> [options]
 Uses AST analysis (Tree-sitter + ts-morph) to map every symbol in the file and construct a call graph:
 - Which symbols are exported vs. internal
 - Which functions/methods call each other
-- Entry points (symbols called by nobody internally)
 - Cycle detection (recursive calls)
 
 Each symbol's `kind` is shown by its LSP SymbolKind name (`Function`, `Method`, `Class`, …) in every format.
 
-**Output (text):**
+**Output (text, abridged):**
 
 ```
-File: src/mcp/mcpServer.ts
-
-Entry points: initializeServer(), main()
-
-initializeServer()
-  └── registerAllTools()         [call #1]
-  └── setupFileWatcher()         [call #2]
-  └── startListening()           [call #3]
-      └── handleToolCall()
-          ├── validateWorkspace()
-          └── invokeWorker()
-
-Cycles: none
+filePath: src/index.ts
+graph:
+  nodes:
+    [0]:
+      id: src/index.ts:main
+      name: main
+      kind: Function
+      range:
+        start: 3
+        end: 8
+      isExported: true
+      ...
+  edges: []
+  hasCycle: false
+language: typescript
 ```
 
 **Examples:**
@@ -1700,33 +1715,32 @@ A symbol the file does not declare exits with code 1 and the closest names (`Sym
 **Output (text):**
 
 ```
-Trace: src/analyzer/Spider.ts#crawl
+Trace: src/index.ts :: main
+  calls: 3  unique symbols: 4  maxDepthReached: false
 
-crawl (Spider.ts)
-  ├─[1] ensureIndexed (runtime.ts)
-  ├─[2] crawlFile (Spider.ts)
-  │     ├─[1] parseImports (Parser.ts)
-  │     │     └─[1] tokenize (lexer.ts)
-  │     ├─[2] resolveImport (PathResolver.ts)
-  │     └─[3] visitNode (Spider.ts)
-  │           ⟲ crawlFile [CYCLE — recursive]
-  └─[3] buildGraph (GraphBuilder.ts)
+Call Chain:
+  depth 1  main → sum  (src/utils.ts)  line 4
+  depth 1  main → multiply  (src/utils.ts)  line 5
+  depth 1  main → greet  (src/utils.ts)  line 6
 
-Depth reached: 4   Cycles: 1
+Visited Symbols:
+  - main  (src/index.ts)
+  - sum  (src/utils.ts)
+  - multiply  (src/utils.ts)
+  - greet  (src/utils.ts)
 ```
 
 **Output (mermaid):**
 
 ```mermaid
 graph TD
-  crawl --> ensureIndexed
-  crawl --> crawlFile
-  crawlFile --> parseImports
-  parseImports --> tokenize
-  crawlFile --> resolveImport
-  crawlFile --> visitNode
-  visitNode -.->|CYCLE| crawlFile
-  crawl --> buildGraph
+  S0["main · src/index.ts"]
+  S1["sum · src/utils.ts"]
+  S2["multiply · src/utils.ts"]
+  S3["greet · src/utils.ts"]
+  S0 --> S1
+  S0 --> S2
+  S0 --> S3
 ```
 
 **Examples:**
@@ -1780,7 +1794,7 @@ Relation filters accept `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`,
 | `--relations <relation>` | all | Repeatable relation filter, maximum 12 unique values |
 | `--directed` | false | Keep path traversal directed |
 | `--cursor <cursor>` | — | Continue a truncated result |
-| `--format <format>` | global format | `json` or `toon` |
+| `--format <format>` | `text` | `text`, `json` or `toon` |
 | `--detail <level>` | `standard` | `compact` (metadata stripped), `standard` and `full` (all fields). The token budget and `--max-nodes` set the node count at every level |
 | `--workspace, -w <path>` | auto-detected | Workspace root |
 
@@ -2059,8 +2073,6 @@ graph-it query "explain the MCP server architecture" --token-budget 8000
 graph-it query "what is the entry point for the CLI" --format json
 ```
 
-> **Breaking change:** `CallGraphIndexer` SCHEMA_VERSION was bumped from 2 to 3 alongside this feature. The index is automatically rebuilt on first use after upgrading.
-
 ---
 
 ### stats
@@ -2255,7 +2267,7 @@ graph-it tool <name> --args '<json>'
 | Argument | Description |
 |----------|-------------|
 | `<name>` | MCP tool name (see `--list`) |
-| `--list` | Print all 20 available tools with one-line descriptions |
+| `--list` | Print all 21 available tools with one-line descriptions |
 
 **Options:**
 
@@ -2394,7 +2406,7 @@ graph-it serve [options]
 
 **What it does:**
 
-Launches the full 25-tool MCP server process on `stdio`. The server:
+Launches the full 26-tool MCP server process on `stdio`. The server:
 - Accepts MCP JSON-RPC messages from stdin (MCP revisions `2025-11-25` and earlier, and `2026-07-28`)
 - Sends task routing in the `instructions` field of its initialize result; see [Task routing for MCP clients](ai-integrations.md#task-routing-for-mcp-clients)
 - Serves the five bundled agent skills through the MCP Skills extension (`skills/list`, `skills/get`, `resources/read` on `skill://` URIs), unless `--no-skills` is set; see [Skills over MCP](ai-integrations.md#skills-over-mcp). If the skill files are missing from the install, it logs one warning on stderr and serves the tools only
@@ -2541,10 +2553,10 @@ output size. Nodes keep crawl order (nearest first). A cut sets
 this page, and `nextOffset` gives the next page: pass it as `--offset` until
 `nextOffset` is absent to read the whole graph. Each edge is sent once, with the
 page holding the later of its two ends, so every edge refers to nodes already
-sent. `nodeCount` and `edgeCount` keep the full totals. The CLI alias
+sent. `nodeCount` and `edgeCount` keep the full totals.
 
 Each node in `nodes[]` includes:
-- `hubScore` (0–1): proportion of workspace files that import this node
+- `hubScore` (0–1): number of files importing this node, divided by the highest such number in the graph
 - `communityId` (0+): path-based functional cluster — 0 = isolated, 1+ = first non-umbrella subdirectory group (e.g. files under `src/analyzer/` → same `communityId`)
 
 ---
@@ -2799,7 +2811,7 @@ Pass `--minConfidence=medium` or `--minConfidence=low` to list more than the def
 | `group` | `group` | the group, its `files`, and its `incoming` / `outgoing` group edges |
 | `from` + `to` | `evidence` | the distinct file `pairs` (`source` imports `target`) behind that group edge; empty when the groups are not linked |
 | `level: "units"` + `from` + `to` (unit keys) | `evidence` | the file `pairs` behind that unit edge, sorted by target then source, with the edge `kind`; `page.total` equals its `fileEdgeCount` |
-| `level: "units"` in a .NET workspace | as `units` | `unitEdges[].origin` (`declared`, `both`; absent = observed) and `declaredIn`; `units[].group`; `projectWarnings` capped at 50 with `projectWarningsTotal`, `projectWarningsTruncated` and `projectWarningsNext` (run `graph-it check-architecture` for all); `dotnetReferences` (`undeclared[]`, `unused[]`, as in [check-architecture](#check-architecture)), each capped at 50 with `undeclaredTotal`, `unusedTotal`, `truncated` and `next` (run `graph-it check-architecture` for all), absent when there is no finding; `unitEdges[].undeclaredFileEdgeCount` `dotnetProjects` (the projects with `targetFrameworks`, `outputType`, `rootNamespace`, `assemblyName`, `inheritedFrom`, `partial` and their `packages`): at most 50 projects (then `dotnetProjectsTotal`, `dotnetProjectsTruncated` and `dotnetProjectsNext`, the CLI command listing every project) and 50 packages per project (then `packagesTotal`, `packagesTruncated`); `dotnetNote` says build props above the workspace root are not read. Markdown adds the sections Projects and Packages. |
+| `level: "units"` in a .NET workspace | as `units` | `unitEdges[].origin` (`declared`, `both`; absent = observed) and `declaredIn`; `units[].group`; `projectWarnings` capped at 50 with `projectWarningsTotal`, `projectWarningsTruncated` and `projectWarningsNext` (run `graph-it check-architecture` for all); `dotnetReferences` (`undeclared[]`, `unused[]`, as in [check-architecture](#check-architecture)), each capped at 50 with `undeclaredTotal`, `unusedTotal`, `truncated` and `next` (run `graph-it check-architecture` for all), absent when there is no finding; `unitEdges[].undeclaredFileEdgeCount`; `dotnetProjects` (the projects with `targetFrameworks`, `outputType`, `rootNamespace`, `assemblyName`, `inheritedFrom`, `partial` and their `packages`): at most 50 projects (then `dotnetProjectsTotal`, `dotnetProjectsTruncated` and `dotnetProjectsNext`, the CLI command listing every project) and 50 packages per project (then `packagesTotal`, `packagesTruncated`); `dotnetNote` says build props above the workspace root are not read. Markdown adds the sections Projects and Packages. |
 | `view: "matrix"` | `matrix` | the dependency structure matrix of the level: rows by layer, non-zero cells paged by `offset`/`limit`, per-row `Ce`/`Ca`/instability with their formula, cycles, as [`architecture --matrix`](#architecture) |
 | `view: "coupling"` | `coupling` | `coupledPairs` (`aToB`, `bToA`, `mutual`, heaviest first) and `bridgingFiles` (files importing into 2 or more other rows), each with up to 3 evidence file pairs, as [`architecture --coupling`](#architecture) |
 | `folder` (with any of the above) | as above | the same views one [folder level](#folder-levels) down, plus `folder` and `nestedGroups`; group ids and `revision` belong to that level |

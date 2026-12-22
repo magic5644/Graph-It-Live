@@ -99,7 +99,7 @@ File graph, Symbol View and Live Call Graph answer who imports a file, which fun
 <img src="media/architecture-rules-violations.gif" alt="Architecture view Rules panel: clicking a rule lists its violating file pairs, clicking a file opens it at the import" width="800"/>
 </div>
 
-**Decorators.** `graph-it decorators --decorator Injectable` lists the TS/JS decorators and the C# attributes on classes and methods, with the declaring module behind aliases and barrels, and their arguments; `--require UseGuards` fails CI when an eligible TS/JS declaration lacks one. [More](docs/decorators.md)
+**Decorators.** `graph-it decorators --decorator Injectable` lists the TS/JS decorators and the C# attributes on classes and methods, with the declaring module behind aliases and barrels, and their arguments; `--require UseGuards` fails CI when an eligible TS/JS or C# declaration lacks one. [More](docs/decorators.md)
 
 **Unused dependencies and impact analysis.** Hide or dim unused imports, detect unused exports, trace execution, and find the callers a signature change affects. [More](docs/features.md#unused-dependencies-and-impact-analysis)
 
