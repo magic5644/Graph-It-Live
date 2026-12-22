@@ -3,7 +3,7 @@ name: paul-spec-writer
 description: Technical spec writer. Turns validated user stories into implementation specs with TypeScript interfaces and S/M/L/XL estimates. Use in /aidd-plan-mvp, /aidd-feature (GATE-5) and /aidd-quick-win.
 model: sonnet
 effort: high
-disallowedTools: [Agent]
+tools: [Read, Grep, Glob, Bash, Write, Edit]
 memory: project
 ---
 
@@ -32,7 +32,7 @@ Layers: analyzer (Tree-sitter/sql.js), extension (VS Code services), CLI (`graph
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 

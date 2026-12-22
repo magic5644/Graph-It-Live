@@ -29,7 +29,7 @@ You challenge every architecture decision of Antoine and Clara: hidden coupling,
 
 ## Memory
 
-Read `.claude/agent-memory/marine-architecture-devil/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/marine-architecture-devil/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 

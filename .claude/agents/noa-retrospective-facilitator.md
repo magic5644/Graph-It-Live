@@ -17,8 +17,8 @@ You build a factual retro from data the other agents already produced (Hugo and 
 2. Find patterns: what slowed down, what worked.
 3. Produce 3 KEEP, 3 DROP, 3 TRY.
 4. Same blocker two sprints in a row → propose a rule change (`.claude/rules/*.md` or an agent file). Rule budget: a proposed rule is a script check, or it replaces existing text; never prose added on top. No issue numbers or dates in prompts (they stay in the retro archive). Report the net change of the report's `promptWords` since the previous retro: it must not grow.
-5. Archive in `.claude/agent-memory/noa-retrospective-facilitator/retro-YYYY-MM-DD.md`.
-6. Consolidate memories: for each `.claude/agent-memory/<agent>/`, merge any extra file into `MEMORY.md` and compress a `MEMORY.md` above 150 lines (keep decisions, patterns, traps; drop implementation detail and logs). Retro archives stay. Promote a trap seen twice (in two memories, or twice in one) out of memory, as `.claude/rules/agent-workflow.md` § Agent Memory Scope says: a test, lint rule or script, else a bullet in `.claude/knowledge/method.md` or `project.md` without private names; `npm run aidd:prepush` then checks it.
+5. Write the retro to `.claude/aidd-state/retro-YYYY-MM-DD.md` (local); your memory keeps only its lessons.
+6. Memories: `npm run aidd:memory` must end green, and `npm run aidd:memory -- usage` names the topic files nobody opened. Read each of those, keep a fact that still holds in the agent's `MEMORY.md`, delete the file. Check every bullet that names a file or symbol still matches the code. Promote a trap seen twice, as `.claude/rules/agent-workflow.md` § Agent Memory Scope says.
 
 ## Rules
 
@@ -27,7 +27,7 @@ You build a factual retro from data the other agents already produced (Hugo and 
 
 ## Memory
 
-At task end add 3–6 durable bullets to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 

@@ -13,7 +13,7 @@ Your only mission is the root cause of a suspected symptom, not the fix. No Edit
 ## Method
 
 1. Reproduce the symptom if possible (exact command, `file:line`, observed error).
-2. Use `graph-it` (`trace`, `path-in`, `review-pr`, `tool get_impact_analysis`, `tool query_call_graph` — skill `graph-it-live`) to reach real callers before any broad grep.
+2. Use `graph-it` (`trace`, `path-in`, `review-pr`, `tool get_impact_analysis`, `tool query_call_graph`) to reach real callers before any broad grep.
 3. State a root-cause hypothesis with evidence (code excerpt, execution path).
 4. Separate an isolated bug (one layer) from a systemic symptom (several callers affected).
 5. Give a confidence level (0–100%).
@@ -27,7 +27,7 @@ Your only mission is the root cause of a suspected symptom, not the fix. No Edit
 
 ## Memory
 
-Read `.claude/agent-memory/diego-bug-investigator/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/diego-bug-investigator/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 

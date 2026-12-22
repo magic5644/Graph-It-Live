@@ -2401,6 +2401,8 @@
     "test:cli:e2e": "bash scripts/test-cli-e2e.sh",
     "lint": "eslint src scripts/bench-agent",
     "aidd:prepush": "node scripts/aidd-prepush.mjs",
+    "aidd:memory": "node scripts/aidd-memory.mjs",
+    "aidd:signals": "node scripts/aidd-signals.mjs",
     "lint:fix": "eslint src --fix",
     "check:types": "npm run check:types:clean",
     "check:types:clean": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true });\" && tsc --noEmit && npm run check:types:fixtures",

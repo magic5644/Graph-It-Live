@@ -513,7 +513,10 @@ export async function main(argv) {
   const ok = Object.values(results).every((r) => r.ok);
   console.log(ok ? 'All checks passed (exit 0).' : 'A check FAILED (exit 1): fix it before the push.');
   const out = { head, tree, base, at: new Date().toISOString(), ok, checks: results };
-  if (report) writeFileSync(report, `${JSON.stringify(out, null, 2)}\n`);
+  if (report) {
+    mkdirSync(path.dirname(report), { recursive: true });
+    writeFileSync(report, `${JSON.stringify(out, null, 2)}\n`);
+  }
   return out;
 }
 

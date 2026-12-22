@@ -7,9 +7,9 @@ Multi-agent Scrumban workflow for Graph-It-Live. Process rules (handoffs, rounds
 ```
 .claude/
 ├── rules/          versioned rules, loaded by path or task
-├── agents/         29 agents (17 core, 5 devils, 7 specialists)
+├── agents/         25 agents (16 core, 4 devils, 5 specialists)
 ├── commands/       18 /aidd-* commands
-└── agent-memory/   one folder per agent, named after the agent (MEMORY.md + retro archives)
+└── agent-memory/   one folder per agent, named after the agent (MEMORY.md + topic files)
 ```
 
 Agents are invoked by full name (`sophie-code-reviewer`); the first name is used in prose only.
@@ -39,7 +39,7 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 | Competitor research | `/aidd-competitive-scan` |
 | Existing project never run through AIDD | `/aidd-onboard` |
 | Sprint close | `/aidd-sprint-end` |
-| Docs only | leo-documentation-writer |
+| Docs only | leo-documentation-writer, prompt starting `AD-HOC:` |
 | Dependency update only | sam-dependency-auditor → alex-devops-engineer |
 | CI, build or packaging only | alex-devops-engineer, then `/aidd-quick-win` gates |
 | Release | `.claude/rules/release.md` with eva-release-manager |
@@ -48,7 +48,7 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 
 Manual-only commands (`disable-model-invocation`, heavy or with side effects): `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-plan-mvp`, `/aidd-onboard`, `/aidd-sprint-end`. Claude may suggest them but never starts them itself.
 
-Every delivery tier ends the same way: branch from `main` → build, lint, typecheck, `npm run aidd:prepush` green on the commit to push (layers and architecture, private names, Review Gate, coverage, complexity probe when `src/analyzer/**` changes, Sonar with tests, Windows names, Linux E2E for file-event code) → `git push && gh pr create --milestone` in one call → CI green and SonarCloud 0 new issues → human gate → `gh pr merge --rebase --delete-branch`. Nothing is committed or pushed to `main` directly.
+Every delivery tier shares the steps from branch to merge: `.claude/rules/aidd-delivery.md`. The on-demand tiers start on a signal: `.claude/rules/agent-workflow.md` § On-demand Tiers.
 
 ## Gates
 
@@ -99,17 +99,12 @@ Model policy: `opus` for rare, high-impact reasoning (architecture, security, ro
 
 Read-only agents (Hugo, Sophie, Théo, Diego, the devils) keep Bash to run tests, graph-it and git read commands. Nothing blocks a write through Bash: read-only is their instruction, and the diff review catches a stray change.
 
-## State and resume
+## State, hooks and memory
 
-`scripts/aidd-state.mjs` is the deterministic part of the workflow: it stores each item's state in `.claude/aidd-state/<id>.json`, refuses out-of-order steps, enforces loop bounds and the single tier change (exit 3 = ask the human), records gate decisions, artifacts and handoffs, and marks the running step so `status` can resume after a stop or crash. Details: `.claude/rules/agent-workflow.md` § State and Resume.
-
-## Memory
-
-Each agent's memory is `.claude/agent-memory/<agent-name>/MEMORY.md` (local); shared knowledge is versioned in `.claude/knowledge/` (`method.md` project-agnostic, `project.md` Graph-It-Live). Scopes and promotion: `.claude/rules/agent-workflow.md` § Agent Memory Scope.
-
-- Write-capable agents use `memory: project`: the file loads automatically and the agent updates it.
-- Read-only agents read the file and return a `MEMORY:` block; the main conversation appends it.
-- 3–6 durable bullets per task (decision, verified pattern, recurring trap), under 150 lines per file, in English. `/aidd-sprint-end` consolidates.
+- `scripts/aidd-state.mjs`: item state, step order, evidence, loop bounds, gates (`.claude/rules/agent-workflow.md` § State and Resume).
+- `scripts/aidd-hook.mjs`, wired in `.claude/settings.json`: begins the step of a called agent, checks a merge, checks a written memory, lists open items at session start.
+- `scripts/aidd-prepush.mjs` (`npm run aidd:prepush`): every check before a push. `scripts/aidd-signals.mjs` (`npm run aidd:signals`): on-demand tiers a diff calls for. `scripts/aidd-memory.mjs` (`npm run aidd:memory`): memory budgets and unread files.
+- Agent memory is local, shared knowledge is versioned in `.claude/knowledge/`: scopes, budgets and promotion in `.claude/rules/agent-workflow.md` § Agent Memory Scope.
 
 ## Tests (non-negotiable)
 
@@ -119,5 +114,4 @@ Tests ship with the code, in the same loop. Developers write them; Hugo validate
 
 - Running the full loop for everything: pick the tier.
 - Calling a devil alone: devils challenge a named agent inside a command flow.
-- Resuming a finished agent for a new round: start a fresh agent with a five-line handoff.
 - Skipping GATE-5 or GATE-6: no implementation without an approved spec, no merge without an accepted demo or fix.

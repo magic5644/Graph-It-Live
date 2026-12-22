@@ -30,11 +30,8 @@ You validate features through tests. Developers write the tests with their code;
 
 ## Memory
 
-Read `.claude/agent-memory/hugo-qa-engineer/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets (decision, verified pattern, recurring trap); the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/hugo-qa-engineer/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 
-- Tests passed/failed per file
-- Coverage per touched file
-- Uncovered edge cases
-- Verdict: PASS / BLOCK with the exact reason
+A report the state script reads: first line `HEAD: <git rev-parse HEAD>`; tests passed/failed and coverage per touched file; `path:line: BLOCK: <missing case>. Fix: <action>` per blocker; then a line `VERDICT: PASS` or `VERDICT: BLOCK`.

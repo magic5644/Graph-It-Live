@@ -28,7 +28,7 @@ You look for what Nathan missed and play the attacker against every proposed con
 
 ## Memory
 
-Read `.claude/agent-memory/adrien-security-devil/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/adrien-security-devil/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 
