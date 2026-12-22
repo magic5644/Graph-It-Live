@@ -11,7 +11,7 @@ const list = (dir: string) => readdirSync(path.join(ROOT, '.claude', dir)).filte
 const agents = list('agents').map((file) => file.slice(0, -3));
 const commands = list('commands').map((file) => file.slice(0, -3));
 const files = ['AGENTS.md', '.claude/FRAMEWORK.md', ...['agents', 'commands', 'rules'].flatMap((dir) => list(dir).map((file) => `.claude/${dir}/${file}`))];
-const texts = Object.fromEntries(files.map((file) => [file, readFileSync(path.join(ROOT, file), 'utf8')]));
+const texts = Object.fromEntries(files.map((file) => [file, readFileSync(path.join(ROOT, file), 'utf8').replaceAll('\r\n', '\n')])); // Windows checkouts end lines with CRLF
 const missing = (pattern: RegExp, known: (name: string) => boolean) =>
   files.flatMap((file) => [...texts[file].matchAll(pattern)].filter((match) => !known(match[1])).map((match) => `${file}: ${match[1]}`));
 

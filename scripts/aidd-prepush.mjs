@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pre-push check of the AIDD "checks" step: replays locally what fails a pull request after the push
-// (layer isolation and architecture rules, private names, Review Gate, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
+// (layer isolation and architecture rules, private names, Review Gate, the whole unit suite, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
 // --only <checks> runs a subset on a dirty tree, without a report. --handback runs every check on the
@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { DEFAULT_MAX_RATIO, runProbe } from './complexity-probe.mjs';
 import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
 
@@ -204,22 +205,47 @@ function checkReview(base) {
   return { ok: code === 0, detail: `risk ${result.risk} (score ${result.score}), threshold ${threshold}, new architecture errors ${newErrors}` };
 }
 
-function checkCoverage(files) {
-  const sources = files.filter((file) => file.startsWith('src/') && CODE_FILE.test(file) && !file.endsWith('.d.ts'));
-  if (sources.length === 0) return { ok: true, detail: 'no touched source file' };
+const touchedSources = (files) => files.filter((file) => file.startsWith('src/') && CODE_FILE.test(file) && !file.endsWith('.d.ts'));
+
+/** A change only in text (docs, prompts, workflows) cannot break a unit test; .claude counts, a test reads it. */
+export const needsTests = (files) => files.some((file) => /^(?:src|tests|scripts|resources|\.claude)\//.test(file) || /^[^/]+\.(?:json|[cm]?[jt]s)$/.test(file));
+
+/** Vitest with the coverage of the touched sources: { error, summary }, one of them set (summary null without sources). */
+function runVitest(args, sources) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'aidd-coverage-'));
+  const coverage = sources.length === 0 ? [] : ['--coverage', '--coverage.reporter=json-summary', `--coverage.reportsDirectory=${dir}`, ...sources.flatMap((file) => ['--coverage.include', file])];
   try {
-    const include = sources.flatMap((file) => ['--coverage.include', file]);
-    try {
-      execFileSync(process.execPath, [path.join(ROOT, 'node_modules/vitest/vitest.mjs'), 'related', ...sources, '--run', '--coverage', '--coverage.reporter=json-summary', `--coverage.reportsDirectory=${dir}`, ...include], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
-    } catch (error) {
-      return { ok: false, detail: `related tests failed: ${String(error.stderr ?? error.message).split('\n').filter(Boolean).slice(-3).join(' | ')}` };
-    }
-    const failures = coverageFailures(JSON.parse(readFileSync(path.join(dir, 'coverage-summary.json'), 'utf8')), sources);
-    return { ok: failures.length === 0, detail: failures.length ? failures.join('; ') : `${sources.length} file(s) at ${COVERAGE_MIN} % lines or more` };
+    execFileSync(process.execPath, [path.join(ROOT, 'node_modules/vitest/vitest.mjs'), ...args, '--run', ...coverage], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+    return { summary: coverage.length > 0 ? JSON.parse(readFileSync(path.join(dir, 'coverage-summary.json'), 'utf8')) : null };
+  } catch (error) {
+    return { error: vitestFailure(String(error.stderr ?? error.message)) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** The failed tests of a Vitest error output, else its last lines. */
+export function vitestFailure(stderr) {
+  const lines = stripVTControlCharacters(stderr).split('\n').map((line) => line.trim()).filter(Boolean);
+  const failed = [...new Set(lines.filter((line) => line.startsWith('FAIL ')))];
+  return (failed.length > 0 ? failed.slice(0, 5) : lines.slice(-3)).join(' | ');
+}
+
+/** The whole unit suite, on this machine: the CI does not block on macOS, so this run is what covers it. */
+export function checkTests(files, vitest = runVitest) {
+  if (!needsTests(files)) return { ok: true, detail: 'no code, test or configuration touched' };
+  const { error, summary } = vitest([], touchedSources(files));
+  return error ? { ok: false, detail: `unit suite failed: ${error}` } : { ok: true, detail: 'whole unit suite', summary };
+}
+
+/** suite: the result of checkTests when it ran, so its coverage is not measured twice. */
+export function checkCoverage(files, suite, vitest = runVitest) {
+  const sources = touchedSources(files);
+  if (sources.length === 0) return { ok: true, detail: 'no touched source file' };
+  const { error, summary } = suite?.summary ? suite : vitest(['related', ...sources], sources);
+  if (error) return { ok: false, detail: `related tests failed: ${error}` };
+  const failures = coverageFailures(summary, sources);
+  return { ok: failures.length === 0, detail: failures.length ? failures.join('; ') : `${sources.length} file(s) at ${COVERAGE_MIN} % lines or more` };
 }
 
 function sonarLanguage(file) {
@@ -490,11 +516,16 @@ export async function main(argv) {
   const head = git('rev-parse', 'HEAD');
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
+  let suite;
   const checks = {
     layers: () => checkLayers(),
     private: () => checkPrivate(files, base),
     review: () => checkReview(base),
-    coverage: () => checkCoverage(files),
+    tests: () => {
+      suite = checkTests(files);
+      return { ok: suite.ok, detail: suite.detail };
+    },
+    coverage: () => checkCoverage(files, suite),
     complexity: () => checkComplexity(files),
     sonar: () => checkSonar(files, base),
     windows: () => checkWindows(base),

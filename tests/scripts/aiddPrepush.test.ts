@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -377,5 +377,39 @@ describe('checkComplexity', () => {
 
   it('accepts --only complexity', () => {
     expect(parseOptions(['--only', 'complexity']).only).toEqual(['complexity']);
+  });
+});
+
+describe('local unit suite', () => {
+  const summary = (pct: number) => ({ [path.resolve('src/a.ts')]: { lines: { pct } } });
+
+  it('runs for code, tests, scripts, prompts and root configuration, not for docs or workflows', () => {
+    for (const file of ['src/a.ts', 'tests/a.test.ts', 'scripts/x.mjs', 'resources/q.scm', '.claude/agents/a.md', 'package.json', 'esbuild.js']) expect(needsTests([file]), file).toBe(true);
+    expect(needsTests(['README.md', 'docs/a.md', '.github/workflows/build.yml'])).toBe(false);
+    const vitest = vi.fn();
+    expect(checkTests(['README.md'], vitest).ok).toBe(true);
+    expect(vitest).not.toHaveBeenCalled();
+  });
+
+  it('runs the whole suite, not the related tests, and names the failures', () => {
+    const vitest = vi.fn(() => ({ summary: null }));
+    expect(checkTests(['scripts/x.mjs'], vitest)).toMatchObject({ ok: true, detail: 'whole unit suite' });
+    expect(vitest).toHaveBeenCalledWith([], []);
+    expect(checkTests(['src/a.ts'], () => ({ error: 'FAIL tests/a.test.ts > b' }))).toEqual({ ok: false, detail: 'unit suite failed: FAIL tests/a.test.ts > b' });
+  });
+
+  it('reads coverage from that run, else from the related tests', () => {
+    const vitest = vi.fn(() => ({ summary: summary(50) }));
+    expect(checkCoverage(['src/a.ts'], { summary: summary(90) }, vitest).ok).toBe(true);
+    expect(vitest).not.toHaveBeenCalled();
+    expect(checkCoverage(['src/a.ts'], undefined, vitest).ok).toBe(false);
+    expect(vitest).toHaveBeenCalledWith(['related', 'src/a.ts'], ['src/a.ts']);
+    expect(checkCoverage(['src/a.ts'], undefined, () => ({ error: 'boom' })).detail).toBe('related tests failed: boom');
+    expect(checkCoverage(['scripts/x.mjs'], undefined, vitest).ok).toBe(true);
+  });
+
+  it('keeps the failed test names of a Vitest error, else its last lines', () => {
+    expect(vitestFailure('noise\n\u001b[31m FAIL \u001b[39m a > b\n FAIL  a > b\n FAIL  c > d\ntail')).toBe('FAIL  a > b | FAIL  c > d');
+    expect(vitestFailure('one\n\ntwo\nthree\nfour')).toBe('two | three | four');
   });
 });
