@@ -1,7 +1,7 @@
 ; Java Tree-sitter query for call graph extraction
 ; Capture names:
 ;   @def.function  — method definitions
-;   @def.class     — class declarations
+;   @def.class     — class and record declarations
 ;   @def.interface — interface declarations
 ;   @def.type      — enum declarations
 ;   @call          — CALLS relation (method invocations)
@@ -16,6 +16,10 @@
 
 ; Class declaration
 (class_declaration
+  name: (identifier) @def.class)
+
+; Record declaration
+(record_declaration
   name: (identifier) @def.class)
 
 ; Interface declaration
