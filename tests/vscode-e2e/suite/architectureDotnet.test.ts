@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
+import { getContextKey, settleFileEvents, sleep, waitForViewMode, waitUntil, writeFixture } from './_helpers';
 
 /** What the view drew (the fields of the `architectureRendered` report this suite reads). */
 interface Rendered {
@@ -38,9 +38,6 @@ const solution = (folderOf: Record<string, string>) => {
 
 const root = () => vscode.workspace.workspaceFolders![0].uri;
 const uri = (relative: string) => vscode.Uri.joinPath(root(), relative);
-const write = (files: Record<string, string>) => async () => {
-  await Promise.all(Object.entries(files).map(([relative, content]) => vscode.workspace.fs.writeFile(uri(relative), Buffer.from(content))));
-};
 const renderCount = async () => (await getContextKey<number>('graph-it-live.architectureRenderCount')) ?? 0;
 const rendered = async () => (await getContextKey<Rendered>('graph-it-live.architectureRendered')) ?? {};
 
@@ -106,7 +103,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
   test('draws declared references as dotted ref edges, groups the legend by solution folder, warns on a malformed .csproj, and follows .csproj and .sln edits', async function () {
     this.timeout(300000);
     try {
-      await settleFileEvents(Object.keys(FILES).map(uri), write(FILES));
+      await writeFixture(root(), FILES);
       const first = await openFresh('the .NET units', report => (report.unitLevel?.declaredEdges ?? 0) > 0);
       assert.strictEqual(first.unitLevel?.declaredEdges, 3, 'one dotted ref edge per declared ProjectReference, none observed');
       assert.ok(first.legendNotes?.includes(NOTE), `the legend explains the dotted edge: ${JSON.stringify(first.legendNotes)}`);
@@ -167,7 +164,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
       ].join('\n'),
     };
     try {
-      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      await writeFixture(root(), files);
       const report = await openFresh('the test and shared project units', current => current.unitLevel?.declaredEdges === 2);
       const keys = ((await getContextKey<string>('graph-it-live.architecturePositions')) ?? '').split(';').map(position => position.slice(0, position.lastIndexOf('@')).replace(/^units:/, ''));
       for (const key of ['zz-net/Lib', 'zz-net/tests/Lib.Tests', 'zz-net/Shared']) assert.ok(keys.includes(key), `${key} is a unit: ${keys.join(', ')}`);
@@ -201,7 +198,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
       Object.assign(files, project(name, ...targets.map(target => `../${target}/${target}.csproj`)));
     }
     try {
-      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      await writeFixture(root(), files);
       const report = await openFresh('the capped .NET level', current => current.unitCapNote !== undefined);
       const units = 28 + count;
       assert.match(report.unitCapNote ?? '', new RegExp(String.raw`^Showing \d+ of ${units} units\. \d+ of ${refs} declared edges drawn\.`), report.unitCapNote);
@@ -226,7 +223,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
   test('draws an undeclared C# dependency as a thick labelled edge, lists the fix and the unused reference, and follows the .csproj fix', async function () {
     this.timeout(300000);
     try {
-      await settleFileEvents(Object.keys(UNDECLARED).map(uri), write(UNDECLARED));
+      await writeFixture(root(), UNDECLARED);
       const first = await openFresh('the undeclared edge', report => (report.unitLevel?.undeclaredEdges ?? 0) > 0);
       assert.strictEqual(first.unitLevel?.undeclaredEdges, 1, 'one thick `! N · undeclared` edge, labelled and solid');
       assert.strictEqual(first.dotnetFindings?.counter, '1 undeclared · 1 unused refs · ', 'the header counts both kinds');
@@ -254,7 +251,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
       'zz-net3/Loose/Loose.cs': 'using Core;\nnamespace Loose { public class X : C {} }\n',
     };
     try {
-      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      await writeFixture(root(), files);
       const report = await openFresh('the banner', current => current.projectWarningBanner !== undefined);
       assert.match(report.projectWarningBanner ?? '', /zz-net3\/Bad\/Bad\.csproj \(malformed \.csproj/, 'the malformed project is named');
       assert.strictEqual(report.unitLevel?.undeclaredEdges ?? 0, 0, 'a file in no project never makes an undeclared edge');
@@ -284,7 +281,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
       'zz-pkg/App/App.cs': 'namespace App { public class C {} }\n',
     };
     try {
-      await settleFileEvents(Object.keys(files).map(uri), write(files));
+      await writeFixture(root(), files);
       await openFresh('the packages', () => true);
       await waitUntil(async () => (await packagesOf())[APP] !== undefined, 'the packages of the project');
       assert.deepStrictEqual((await packagesOf())[APP], ['Alpha.Pkg@1.0.0'], 'the central version, never inferred');

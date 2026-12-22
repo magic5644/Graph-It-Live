@@ -1,7 +1,7 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
 import { fixtureInTheme, THEMES } from './_webviewFixture';
-import { getContextKey, openGraphFor, settleFileEvents, sleep, waitUntil } from './_helpers';
+import { getContextKey, openGraphFor, settleFileEvents, sleep, waitUntil, writeFixture } from './_helpers';
 
 type CycleState = { show: boolean; intraEdges: string[]; defectEdges: string[] };
 
@@ -36,12 +36,7 @@ suite('Intra-project C# cycles (#899)', function () {
     previous = config().inspect<boolean>('showIntraProjectCycles')?.globalValue;
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
-    // Linux: a file written right after its folder is created may get no create event, and its folder no watch, so the folders come first.
-    const folders = [folder(), uri('P'), uri('Q')];
-    await settleFileEvents(folders, async () => { for (const created of folders) await vscode.workspace.fs.createDirectory(created); });
-    await settleFileEvents(Object.keys(FILES).map(uri), async () => {
-      for (const [file, content] of Object.entries(FILES)) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(content));
-    });
+    await writeFixture(folder(), FILES);
     await config().update('showIntraProjectCycles', false, vscode.ConfigurationTarget.Global);
     await openGraphFor(UNIT, 'P', 'Hub.cs');
   });

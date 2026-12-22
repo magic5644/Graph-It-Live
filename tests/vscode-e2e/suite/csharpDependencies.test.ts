@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import {
   BYSTANDER, CONSUMER, CSHARP_UNIT, DECLARING, RENAMED, bystanderSource, consumerSource, declaringSource,
 } from '../fixtures/csharpDependencies.fixture';
-import { getContextKey, getIndexStatus, lmToolsSupported, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
+import { getContextKey, getIndexStatus, lmToolsSupported, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil, writeFixture } from './_helpers';
 
 /**
  * #886: C# file edges follow the declared types. Every step below ends where a cold index of the same files ends
@@ -72,12 +72,7 @@ suite('C# dependencies by declared type (#886)', function () {
   suiteSetup(async () => {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
-    const files = [DECLARING, BYSTANDER, CONSUMER].map(uri);
-    await settleFileEvents(files, async () => {
-      await write(DECLARING, declaringSource());
-      await write(BYSTANDER, bystanderSource);
-      await write(CONSUMER, consumerSource);
-    });
+    await writeFixture(root(), { [DECLARING]: declaringSource(), [BYSTANDER]: bystanderSource, [CONSUMER]: consumerSource });
     await openGraphFor(CSHARP_UNIT, 'App', 'Program.cs');
   });
 
