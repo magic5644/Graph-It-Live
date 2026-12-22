@@ -57,6 +57,7 @@ const FILES: Record<string, string> = {
   "hub/hub.ts": `export class Hub {\n  target(): void {}\n${Array.from({ length: 1100 }, (_, i) => `  c${i}(): void { this.target(); }`).join("\n")}\n}\n`,
   "java/Hub.java": "public class Hub {\n  void target() {}\n  void target(int a) {}\n}\n",
   "java/HubUse.java": `public class HubUse {\n${Array.from({ length: 1200 }, (_, i) => `  void c${i}(Hub h) { h.target(${i % 2 ? "1" : ""}); }`).join("\n")}\n}\n`,
+  "py/mixin.py": "class Encoding:\n    def encode(self):\n        pass\n\nclass Request(Encoding):\n    def prepare(self):\n        self.encode()\n\ndef send(r: Request):\n    r.prepare()\n",
   "var/http.ts": 'const make = () => (): void => {};\nexport const get = make();\nexport class Cache {\n  get(): void {}\n}\nexport class Store {\n  get(): void {}\n}',
   "var/use.ts": 'import { get } from "./http";\nexport function load(): void { get(); }',
   "var/http.py": "def make():\n    return print\n\nget = make()\n\nclass Cache:\n    def get(self):\n        pass\n",
@@ -165,11 +166,20 @@ describe("get_impact_analysis of a method (#975)", () => {
     });
   });
 
+  it("keeps a call on an inherited method, which only the symbol graph lists, and follows it", async () => {
+    const direct = await impact("py/mixin.py", "encode");
+    expect(names(direct)).toEqual(["prepare"]);
+    const transitive = await impact("py/mixin.py", "Encoding.encode", { includeTransitive: true });
+    expect(transitive.impactedItems.map(({ symbolId, depth }) => [symbolId.replace(/:\d+$/, "").split(":").at(-1), depth])).toEqual([["prepare", 1], ["send", 2]]);
+  });
+
   it.each(["var/http.ts", "var/http.py"])("leaves the top-level variable of %s to the symbol graph, not to a method of its name", async (file) => {
     const result = await impact(file, "get");
     expect(result.dataSource).toBeUndefined();
     expect(result.targetSymbol.id.endsWith(":get")).toBe(true);
-    expect((await impact(file, "Cache.get")).targetSymbol.symbolName).toBe("Cache.get");
+    const method = await impact(file, "Cache.get");
+    expect(method.targetSymbol.symbolName).toBe("Cache.get");
+    expect(names(method)).not.toContain("load");
   });
 
   it("lists the importers of a top-level variable that shares its name with methods", async () => {
@@ -356,6 +366,38 @@ describe("members the call graph cannot answer", () => {
   it("leaves a language without extraction to the symbol graph", async () => {
     const answer = await memberImpact({ ...request, filePath: "/w/a.md", withExtractor: async () => { throw new Error("unused"); } });
     expect(answer).toEqual({ kind: "other" });
+  });
+
+  it("merges the dependents of the symbol graph without listing a caller twice", async () => {
+    const harness = await createTreeSitterHarness("gitl-member-merge-");
+    const indexer = await harness.newIndexer();
+    try {
+      await harness.indexInto(indexer, {
+        "s.py": "class S:\n    def go(self):\n        self.go()\n",
+        "u.py": "from s import S\n\ndef listed(s: S):\n    s.go()\n\nclass B:\n    def only(self):\n        pass\n",
+      });
+      const at = (file: string) => normalizePath(path.join(harness.root, file));
+      const dep = (file: string, name: string, line: number, isTypeOnly = false) =>
+        ({ sourceSymbolId: `${at(file)}:${name}`, targetSymbolId: "", targetFilePath: at("s.py"), isTypeOnly, line });
+      const asked: string[] = [];
+      const answer = await memberImpact({
+        filePath: path.join(harness.root, "s.py"), symbolName: "go", rootDir: harness.root, depth: 1,
+        withExtractor: (use) => use(harness.extractor), openDb: async () => indexer.getDb(),
+        spider: {
+          getSymbolGraph: async () => ({ symbols: [] }),
+          getSymbolDependents: async (_file, name) => {
+            asked.push(name);
+            return name === "go" ? [dep("u.py", "listed", 4), dep("u.py", "Renamed", 4), dep("s.py", "go", 3), dep("s.py", "S", 3), dep("u.py", "B.only", 7, true)] : [];
+          },
+        },
+      });
+      expect(asked).toEqual(["S.go", "go"]);
+      expect(answer).toMatchObject({ kind: "member", items: [{ line: 4, usageType: "runtime" }, { symbolId: `${at("u.py")}:B.only`, line: 7, usageType: "type-only", depth: 1 }] });
+      expect((answer as { items: unknown[] }).items).toHaveLength(2);
+    } finally {
+      indexer.dispose();
+      await harness.dispose();
+    }
   });
 
   it("notes a member of the symbol graph only", async () => {
