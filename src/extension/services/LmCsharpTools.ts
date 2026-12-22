@@ -23,6 +23,7 @@ import {
   transitiveTypeError,
   type CsharpSymbolRequest,
 } from '@/mcp/tools/csharpCallGraph';
+import { memberImpact, type MemberImpactAnswer } from '@/mcp/tools/memberCallGraph';
 import type { CsharpPaging, ImpactedItem, TraceFunctionExecutionResult } from '@/mcp/types';
 import type { CallGraphViewService } from './CallGraphViewService';
 
@@ -51,6 +52,19 @@ async function withOwnExtractor<T>(context: CsharpToolContext, use: (extractor: 
 export async function csharpCallGraphDb(context: CsharpToolContext): Promise<Database> {
   if (!context.callGraph) throw new Error(CALL_GRAPH_NOT_BUILT);
   return (await context.callGraph.ensureFreshForQuery(context.rootDir)).getDb();
+}
+
+/** The impact of a method of a non-C# file (#975): same source as the MCP tool. */
+export function lmMemberImpact(context: CsharpToolContext, filePath: string, symbolName: string, depth: number): Promise<MemberImpactAnswer> {
+  return memberImpact({
+    filePath,
+    symbolName,
+    rootDir: context.rootDir,
+    depth,
+    spider: context.spider,
+    withExtractor: (use) => withOwnExtractor(context, use),
+    openDb: () => csharpCallGraphDb(context),
+  });
 }
 
 export function csharpCallFlow(context: CsharpToolContext, filePath: string): Promise<FileCallFlow & { lineCount: number }> {

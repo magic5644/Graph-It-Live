@@ -1436,7 +1436,7 @@ export type CsharpDataSource = "call-graph" | "symbol-graph";
 
 /** Fields of a C# trace or impact answer that is cut at the relation cap: where it ends and the command that reads the next page. */
 export interface CsharpPaging {
-  /** C# only */
+  /** C#, and a method of another language (#975) */
   dataSource?: CsharpDataSource;
   /** More relations exist than are listed */
   truncated?: true;
