@@ -8,7 +8,7 @@ import * as assert from 'node:assert';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
-  getProjectFile, saveDocumentText as saveText, settleFileEvents, showCallGraphAndWait, shownCallGraph as shownGraph,
+  createFolders, getProjectFile, saveDocumentText as saveText, settleFileEvents, showCallGraphAndWait, shownCallGraph as shownGraph,
   waitForRootCallGraphEdges as waitForRootEdges,
 } from './_helpers';
 
@@ -70,6 +70,7 @@ suite('Vue templates in the call graph view', () => {
 
   setup(async function () {
     this.timeout(30000);
+    await createFolders(getProjectFile(PROJECT), []);
     await vscode.workspace.fs.writeFile(child(), Buffer.from(CHILD));
     await vscode.workspace.fs.writeFile(getProjectFile(PROJECT, 'format.ts'), Buffer.from(FORMAT));
     await vscode.workspace.fs.writeFile(parent(), Buffer.from(PARENT));

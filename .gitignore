@@ -252,5 +252,5 @@ skills-lock.json
 # C# workspace written and deleted by the csharpDependencies VS Code E2E suite
 /tests/fixtures/zz-csharp-e2e/
 
-# E2E fixture staging (tests/vscode-e2e/suite/_helpers.ts writeFixture)
+# E2E fixture staging (tests/vscode-e2e/suite/projectLinks.test.ts)
 /tests/.e2e-staging-*/

@@ -181,11 +181,13 @@ suite('Project files in the file graph (#958)', function () {
   test('a folder moved in with its files is indexed, though only the folder gets an event (#960)', async () => {
     // A moved-in tree (git checkout, unzip, mv) gives one event, for its folder; the extension lists the folder.
     const dir = uri('src/NewDir');
+    // Next to the workspace folder: not watched, and on the same file system, so the move is a rename.
+    const staging = vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, '..', '.e2e-staging-NewDir');
     try {
-      await writeFixture(dir, {
-        'b.ts': 'export const b = 1;\n',
-        'sub/a.ts': "import { b } from '../b';\nexport const a = b;\n",
-      });
+      await vscode.workspace.fs.delete(staging, { recursive: true, useTrash: false }).then(undefined, () => undefined);
+      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(staging, 'b.ts'), Buffer.from('export const b = 1;\n'));
+      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(staging, 'sub', 'a.ts'), Buffer.from("import { b } from '../b';\nexport const a = b;\n"));
+      await settleFileEvents([dir], () => vscode.workspace.fs.rename(staging, dir, { overwrite: false }));
       assert.deepStrictEqual((await findReferences('src/NewDir/b.ts')).files, ['src/NewDir/sub/a.ts']);
     } finally {
       await settleFileEvents([dir], () => vscode.workspace.fs.delete(dir, { recursive: true, useTrash: false }));

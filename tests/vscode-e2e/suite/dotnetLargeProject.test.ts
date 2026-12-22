@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, openGraphFor, settleFileEvents, waitUntil } from './_helpers';
+import { getContextKey, openGraphFor, settleFileEvents, waitUntil, writeFixture } from './_helpers';
 
 interface Readout { clicked: boolean; groups: { label: string; files: number; expanded: boolean }[]; visibleFileNodes: number }
 
@@ -15,7 +15,6 @@ const filesIn = (index: number) => (index < 10 ? 18 : 17);
 suite('Large .NET project, folder groups (#960)', function () {
   this.timeout(300_000);
   const folder = () => vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, UNIT);
-  const uri = (relative: string) => vscode.Uri.joinPath(folder(), ...relative.split('/'));
   const toggle = (id: string) => vscode.commands.executeCommand<Readout | undefined>('graph-it-live.e2eFileGraphToggleGroup', id);
   /** A toggle of an id that is no group is acked `clicked: false` with the read-out: a read that changes nothing. */
   const readout = async () => (await toggle('group:none'))!;
@@ -24,13 +23,9 @@ suite('Large .NET project, folder groups (#960)', function () {
   suiteSetup(async () => {
     assert.strictEqual(files.length, TOTAL);
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
-    const folders = [UNIT, ...Array.from({ length: FOLDERS }, (_, d) => `${UNIT}/${folderName(d)}`)].map((relative) => vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, relative));
-    // Linux: a file written right after its folder is created may get no create event, so the folders come first.
-    await settleFileEvents(folders, async () => { for (const dir of folders) await vscode.workspace.fs.createDirectory(dir); });
-    const all = ['App.csproj', ...files];
-    await settleFileEvents(all.map(uri), async () => {
-      await vscode.workspace.fs.writeFile(uri('App.csproj'), Buffer.from('<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n</Project>\n'));
-      for (const file of files) await vscode.workspace.fs.writeFile(uri(file), Buffer.from(`namespace Zz;\n\npublic class ${file.replace(/\W/g, '_')} { }\n`));
+    await writeFixture(folder(), {
+      'App.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>\n</Project>\n',
+      ...Object.fromEntries(files.map((file) => [file, `namespace Zz;\n\npublic class ${file.replace(/\W/g, '_')} { }\n`])),
     }, 120_000);
   });
 

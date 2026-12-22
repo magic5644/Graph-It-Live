@@ -49,19 +49,30 @@ export async function settleFileEvents(files: vscode.Uri[], action: () => Thenab
 }
 
 /**
- * Write `files` (paths relative to `root`, `/`-separated) as a fixture, deterministically on every OS. Linux reports no
- * event for a folder or file created inside a folder created a moment before (not watched yet), so the tree is built
- * next to the workspace folder and moved in at once: one event, for `root`, whose parent is watched; the extension lists
- * the created folder (#960) and the idle signal waits for that listing.
+ * Create `root` and the folders of `files` (paths relative to `root`, `/`-separated) one level at a time, each level once
+ * the events of the one above are in. On Linux VS Code watches a new folder only when it handles its event, and never
+ * the folders already inside it: a tree created or moved in at once leaves its sub-folders unwatched for good.
  */
-export async function writeFixture(root: vscode.Uri, files: Record<string, string>): Promise<void> {
-  // Outside the workspace folder (not watched) but on the same file system, so the move is a rename.
-  const staging = vscode.Uri.file(path.join(path.dirname(vscode.workspace.workspaceFolders![0].uri.fsPath), `.e2e-staging-${path.basename(root.fsPath)}`));
-  await vscode.workspace.fs.delete(staging, { recursive: true, useTrash: false }).then(undefined, () => undefined);
-  for (const [file, content] of Object.entries(files)) {
-    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(staging, ...file.split('/')), Buffer.from(content));
+export async function createFolders(root: vscode.Uri, files: string[]): Promise<void> {
+  const levels: Set<string>[] = [new Set([''])];
+  for (const file of files) {
+    file.split('/').slice(0, -1).forEach((_, i, parts) => (levels[i + 1] ??= new Set()).add(parts.slice(0, i + 1).join('/')));
   }
-  await settleFileEvents([root], () => vscode.workspace.fs.rename(staging, root, { overwrite: false }));
+  for (const level of levels) {
+    const folders = [...level].map((relative) => vscode.Uri.joinPath(root, relative));
+    const exists = await Promise.all(folders.map((folder) => vscode.workspace.fs.stat(folder).then(() => true, () => false)));
+    const missing = folders.filter((_, i) => !exists[i]);
+    if (missing.length > 0) await settleFileEvents(missing, () => Promise.all(missing.map((folder) => vscode.workspace.fs.createDirectory(folder))));
+  }
+}
+
+/** Write `files` (paths relative to `root`, `/`-separated) as a fixture: watched folders first, then the files. */
+export async function writeFixture(root: vscode.Uri, files: Record<string, string>, timeoutMs?: number): Promise<void> {
+  await createFolders(root, Object.keys(files));
+  const uris = Object.keys(files).map((file) => vscode.Uri.joinPath(root, file));
+  await settleFileEvents(uris, async () => {
+    for (const [i, content] of Object.values(files).entries()) await vscode.workspace.fs.writeFile(uris[i], Buffer.from(content));
+  }, timeoutMs);
 }
 
 /** Poll `condition` until it holds; fails with `what` past the deadline. */

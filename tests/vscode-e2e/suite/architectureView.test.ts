@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { getContextKey, getProjectFile, openGraphFor, settleFileEvents, sleep, waitForViewMode } from './_helpers';
+import { getContextKey, getProjectFile, openGraphFor, settleFileEvents, sleep, waitForViewMode, writeFixture } from './_helpers';
 
 interface ArchitectureRender {
   renderCount: number;
@@ -703,12 +703,9 @@ suite('Architecture view mode', () => {
     this.timeout(240000);
     // No fixture unit holds a folder with sub-folders since (root) split into top-level folders (#776): write one.
     const root = vscode.workspace.workspaceFolders![0].uri;
-    const files = Object.keys(WALK_FILES).map(relative => vscode.Uri.joinPath(root, relative));
     const unitFolder = vscode.Uri.joinPath(root, 'zz-walk');
     try {
-      await settleFileEvents(files, async () => {
-        for (const [relative, content] of Object.entries(WALK_FILES)) await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(root, relative), Buffer.from(content));
-      });
+      await writeFixture(root, WALK_FILES);
       await openFreshArchitecture();
       const unit = await enterUnit('zz-walk');
       assert.strictEqual(unit.groupCount, EXPECTED.walk.groups);
@@ -1067,11 +1064,13 @@ suite('Architecture view mode', () => {
     const root = vscode.workspace.workspaceFolders![0].uri;
     const unit = vscode.Uri.joinPath(root, 'zz-many-groups');
     try {
+      const files: Record<string, string> = {};
       for (let index = 0; index < 60; index++) {
         const next = index < 45 ? `import { b } from '../d${index + 1}/b';\nexport const a = b;\n` : 'export const a = 1;\n';
-        await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(unit, `d${index}`, 'a.ts'), Buffer.from(next));
-        if (index < 50) await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(unit, `d${index}`, 'b.ts'), Buffer.from('export const b = 1;\n'));
+        files[`d${index}/a.ts`] = next;
+        if (index < 50) files[`d${index}/b.ts`] = 'export const b = 1;\n';
       }
+      await writeFixture(unit, files);
       await openFreshArchitecture();
       const capped = await enterUnit('zz-many-groups');
       assert.strictEqual(capped.groupCount, 50, 'the 50 largest groups are drawn');
@@ -1168,14 +1167,11 @@ suite('Architecture view mode', () => {
     // The view's panel at its working size: 25% of a 230px strip cannot hold a toolbar.
     await vscode.commands.executeCommand('workbench.action.toggleMaximizedPanel');
     try {
-      const units = Array.from({ length: 60 }, (_, index) => vscode.Uri.joinPath(many, `pkg-${index}`));
       // Let the new files mark the view stale before Refresh: a late mark adds the stale banner.
-      await settleFileEvents(units.map(unit => vscode.Uri.joinPath(unit, 'index.ts')), async () => {
-        for (const [index, unit] of units.entries()) {
-          await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(unit, 'package.json'), Buffer.from(JSON.stringify({ name: `@many/pkg-${index}` })));
-          await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(unit, 'index.ts'), Buffer.from('export const a = 1;\n'));
-        }
-      });
+      await writeFixture(many, Object.fromEntries(Array.from({ length: 60 }, (_, index) => [
+        [`pkg-${index}/package.json`, JSON.stringify({ name: `@many/pkg-${index}` })],
+        [`pkg-${index}/index.ts`, 'export const a = 1;\n'],
+      ]).flat()));
       const before = (await readRender()).renderCount;
       await openFreshArchitecture();
       // #795: past 60 units the Units diagram draws the 60 the export keeps and says so.

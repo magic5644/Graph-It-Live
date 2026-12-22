@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import {
   HELPER, HUB, HUB_USERS, SYMBOLS_UNIT, WIDGET, WIDGET_PART, helperSource, hubSource, hubUser, widgetPartSource, widgetSource,
 } from '../fixtures/csharpSymbols.fixture';
-import { getContextKey, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil } from './_helpers';
+import { getContextKey, openGraphFor, settleFileEvents, sleep, waitForViewMode, waitUntil, writeFixture } from './_helpers';
 
 interface SymbolViewState {
   filePath: string;
@@ -18,7 +18,6 @@ suite('C# Symbol View (#912)', function () {
   this.timeout(240_000);
   const root = () => vscode.workspace.workspaceFolders![0].uri;
   const uri = (relative: string) => vscode.Uri.joinPath(root(), relative);
-  const write = (relative: string, content: string) => vscode.workspace.fs.writeFile(uri(relative), Buffer.from(content));
   const users = Array.from({ length: HUB_USERS }, (_, index) => hubUser(index));
 
   /** The symbol graph the extension last sent for `fileSuffix`; the view is refreshed until it shows that file. */
@@ -42,16 +41,9 @@ suite('C# Symbol View (#912)', function () {
   suiteSetup(async () => {
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
-    const all = [WIDGET, WIDGET_PART, HELPER, HUB, ...users.map(user => user.file)];
-    // Linux: a file written right after its folder is created may get no create event, so the folders come first.
-    const folders = [SYMBOLS_UNIT, `${SYMBOLS_UNIT}/Users`].map(uri);
-    await settleFileEvents(folders, async () => { for (const folder of folders) await vscode.workspace.fs.createDirectory(folder); });
-    await settleFileEvents(all.map(uri), async () => {
-      await write(WIDGET, widgetSource);
-      await write(WIDGET_PART, widgetPartSource);
-      await write(HELPER, helperSource);
-      await write(HUB, hubSource);
-      for (const user of users) await write(user.file, user.source);
+    await writeFixture(root(), {
+      [WIDGET]: widgetSource, [WIDGET_PART]: widgetPartSource, [HELPER]: helperSource, [HUB]: hubSource,
+      ...Object.fromEntries(users.map(user => [user.file, user.source])),
     }, 60_000);
   });
 

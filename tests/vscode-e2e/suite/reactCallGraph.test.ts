@@ -7,7 +7,7 @@ import * as assert from 'node:assert';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {
-  getProjectFile, saveDocumentText as saveText, settleFileEvents, showCallGraphAndWait, shownCallGraph as shownGraph,
+  createFolders, getProjectFile, saveDocumentText as saveText, settleFileEvents, showCallGraphAndWait, shownCallGraph as shownGraph,
   waitForRootCallGraphEdges,
 } from './_helpers';
 
@@ -79,6 +79,7 @@ suite('React components in the call graph view', () => {
 
   setup(async function () {
     this.timeout(30000);
+    await createFolders(getProjectFile(PROJECT), ['ui/Card.tsx']);
     await vscode.workspace.fs.writeFile(card(), Buffer.from(CARD));
     await vscode.workspace.fs.writeFile(getProjectFile(PROJECT, 'ui', 'index.ts'), Buffer.from("export * from './Card';\n"));
     await vscode.workspace.fs.writeFile(page(), Buffer.from(PAGE));
