@@ -82,14 +82,22 @@ function readStatement(code: string, offset: number, line: number, into: PythonD
     return;
   }
   into.names.set(name, { kind: 'function', line });
-  const fn = parseFunction(code, offset + header.length, { name, line, isAsync: keyword !== 'def' });
+  const start = offset + header.length;
+  const fn = parseFunction(code.slice(start, nextDefinition(code, start)), { name, line, isAsync: keyword !== 'def' });
   if (fn) into.functions.push(fn);
 }
 
-/** The function whose parameter list opens at the first `(` after `start`; undefined when the header is malformed. */
-function parseFunction(code: string, start: number, header: { name: string; line: number; isAsync: boolean }): PythonFunction | undefined {
-  const open = code.indexOf('(', start);
-  if (open < 0 || code.slice(start, open).trim() !== '') return undefined;
+/** Where the next column-0 `def` or `class` starts, or the end of the file: a header never reaches past it, so a malformed one is not scanned to the end. */
+function nextDefinition(code: string, start: number): number {
+  const next = /^(?:async[ \t]+def|def|class)[ \t]/gm;
+  next.lastIndex = start;
+  return next.exec(code)?.index ?? code.length;
+}
+
+/** The function whose parameter list opens at the first `(` of `code`, the text after its name; undefined when the header is malformed. */
+function parseFunction(code: string, header: { name: string; line: number; isAsync: boolean }): PythonFunction | undefined {
+  const open = code.indexOf('(');
+  if (open < 0 || code.slice(0, open).trim() !== '') return undefined;
   const close = matchingParen(code, open);
   if (close < 0) return undefined;
   const colon = depthZeroIndex(code, close + 1, ':');
@@ -103,7 +111,7 @@ function parseFunction(code: string, start: number, header: { name: string; line
   };
 }
 
-/** Index of the `)` closing the `(` at `open`, or -1 when the file ends first. */
+/** Index of the `)` closing the `(` at `open`, or -1 when the text ends first. */
 function matchingParen(code: string, open: number): number {
   let depth = 0;
   for (let i = open; i < code.length; i++) {
