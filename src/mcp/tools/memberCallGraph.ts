@@ -5,7 +5,7 @@
  */
 
 import type { Database } from "sql.js";
-import { MAX_CALL_GRAPH_ITEMS, shownText, walkCallGraph } from "@/analyzer/callgraph/csharpSymbolTools";
+import { MAX_CALL_GRAPH_ITEMS, shownText, walkCallGraph, type CallGraphWalk } from "@/analyzer/callgraph/csharpSymbolTools";
 import { shiftIdLine, shownRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import { notIndexedReason } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import { extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
@@ -178,9 +178,9 @@ async function symbolsOf(request: MemberImpactRequest): Promise<SymbolInfo[]> {
  * those of the variable, never of a method `get`. The symbol graph names a TS/JS method `Class.method`, so a bare name
  * is a top-level one; it names a Python method like a function and lists no variable, so the source is read.
  */
-function bindsTopLevel(request: MemberImpactRequest, lang: string, symbols: SymbolInfo[]): boolean {
-  if (lang === "python") return pythonDeclarations(readCurrentFile(request.filePath, request.rootDir)).names.has(request.symbolName);
-  return QUALIFIED_METHOD_LANGS.has(lang) && symbols.some((symbol) => symbol.name === request.symbolName);
+function bindsTopLevel(request: MemberImpactRequest, lang: string, name: string, symbols: SymbolInfo[]): boolean {
+  if (lang === "python") return pythonDeclarations(readCurrentFile(request.filePath, request.rootDir)).names.has(name);
+  return QUALIFIED_METHOD_LANGS.has(lang) && symbols.some((symbol) => symbol.name === name);
 }
 
 /**
@@ -202,7 +202,7 @@ function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, symbo
 async function routeRequest(request: MemberImpactRequest, lang: string, nodes: MemberNode[], fileLabel: string): Promise<MemberRoute | undefined> {
   if (request.symbolName.includes(".") || !nodes.some((node) => node.name === request.symbolName)) return routeMember(nodes, request.symbolName, fileLabel);
   const symbols = await symbolsOf(request);
-  if (bindsTopLevel(request, lang, symbols)) return undefined;
+  if (bindsTopLevel(request, lang, request.symbolName, symbols)) return undefined;
   const route = routeMember(nodes, request.symbolName, fileLabel);
   if (route) assertOnlyOwner(request, route, symbols, fileLabel);
   return route;
@@ -245,67 +245,105 @@ export interface MemberImpact {
 /** `failure`: why the file could not be extracted, when it could not. */
 export type MemberImpactAnswer = MemberImpact | { kind: "other"; failure?: string };
 
-/** Callers of every root, nearest hop first, one item per caller, at most `MAX_CALL_GRAPH_ITEMS` in all. */
-function callGraphCallers(db: Database, request: MemberImpactRequest, roots: MemberNode[]): { items: ImpactedItem[]; paging: CsharpPaging } {
-  const items = new Map<string, ImpactedItem>();
-  const rootIds = new Set(roots.map((root) => shiftIdLine(root.id, 1)));
+/** Callers found so far, by id (1-based line). */
+type Callers = Map<string, ImpactedItem>;
+
+/** Adds the callers of `root` up to `depth` hops, each at its smallest depth; `hop` is the depth of `root` itself. */
+function addCallers(db: Database, request: MemberImpactRequest, rootId: string, into: Callers, excluded: Set<string>, hop = 0): CallGraphWalk {
+  const walk = walkCallGraph(db, { id: rootId } as CallGraphWalk["root"], "callers", request.depth - hop);
+  for (const stored of walk.relations) {
+    const relation = shownRelation(stored);
+    const depth = hop + (stored.depth ?? 1);
+    if (excluded.has(relation.sourceId) || (into.get(relation.sourceId)?.depth ?? Infinity) <= depth) continue;
+    // Refuses a stored path outside the root before anything of it is shown.
+    const relativePath = indexedRelativePath(relation.sourceFile, request.rootDir);
+    into.set(relation.sourceId, {
+      symbolId: relation.sourceId,
+      filePath: visibleText(relation.sourceFile),
+      relativePath,
+      line: relation.sourceLine,
+      usageType: "runtime",
+      ...(relation.relation === "REFERENCES" && { relation: "REFERENCES" as const }),
+      depth,
+    });
+  }
+  return walk;
+}
+
+/** The callers of every root in the call graph, and where to read on when one of them was cut. */
+function callGraphCallers(db: Database, request: MemberImpactRequest, roots: MemberNode[], excluded: Set<string>): { callers: Callers; paging: CsharpPaging } {
+  const callers: Callers = new Map();
   let paging: CsharpPaging = { dataSource: "call-graph" };
   for (const root of roots) {
-    const walk = walkCallGraph(db, { id: root.id } as Parameters<typeof walkCallGraph>[1], "callers", request.depth);
-    for (const stored of walk.relations) {
-      const relation = shownRelation(stored);
-      const depth = stored.depth ?? 1;
-      if (rootIds.has(relation.sourceId) || (items.get(relation.sourceId)?.depth ?? Infinity) <= depth) continue;
-      // Refuses a stored path outside the root before anything of it is shown.
-      const relativePath = indexedRelativePath(relation.sourceFile, request.rootDir);
-      items.set(relation.sourceId, {
-        symbolId: relation.sourceId,
-        filePath: visibleText(relation.sourceFile),
-        relativePath,
-        line: relation.sourceLine,
-        usageType: "runtime",
-        ...(relation.relation === "REFERENCES" && { relation: "REFERENCES" as const }),
-        depth,
-      });
-    }
+    const walk = addCallers(db, request, root.id, callers, excluded);
     // shortcut: the next page is that of the first cut root; overloads of a hub each have their own offset.
     if (walk.truncated && walk.nextOffset !== undefined && !paging.truncated) {
       const selector = { filePath: request.filePath, symbolName: root.name, startLine: root.startLine + 1 };
       paging = { ...paging, truncated: true, nextOffset: walk.nextOffset, nextPageCommand: nextPageCommand(selector, request.rootDir, "callers", request.depth, walk.nextOffset) };
     }
   }
-  const sorted = [...items.values()].sort((a, b) => a.depth - b.depth);
-  // Each walk is capped, not their sum: overloads of a hub could otherwise answer several times the limit.
-  if (sorted.length > MAX_CALL_GRAPH_ITEMS) paging = { ...paging, truncated: true };
-  return { items: sorted.slice(0, MAX_CALL_GRAPH_ITEMS), paging };
+  return { callers, paging };
 }
 
-/** The name the symbol graph gives to code outside any symbol. */
-const FILE_LEVEL = ":(file)";
+const lastSegment = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
+const callerKey = (filePath: string, name: string | number): string => `${normalizePath(filePath)}:${name}`;
 
-/** Uses outside any function (Rust `static X: u8 = S::create();`): the symbol graph lists them, the call graph has no node for them. */
-async function fileLevelUses(request: MemberImpactRequest, route: MemberRoute, uniqueName: boolean): Promise<ImpactedItem[]> {
-  const uses = new Map<string, ImpactedItem>();
-  for (const name of [`${route.owner}.${route.name}`, ...(uniqueName ? [route.name] : [])]) {
+/**
+ * Direct dependents only the symbol graph knows: a call on an inherited method (`self.encode()` of a mixin), a use
+ * outside any function (Rust `static X: u8 = S::create();`). It matches a bare name by text, so the bare name is asked
+ * only where it can mean this member alone.
+ * shortcut: a dependent is dropped when the call graph lists a caller of its name, or a call on its line, in the same
+ * file; a second class of that file with a method of the same name is then not told apart.
+ */
+async function symbolGraphOnly(request: MemberImpactRequest, route: MemberRoute, askBareName: boolean, callers: Callers): Promise<ImpactedItem[]> {
+  const listed = new Set<string>();
+  for (const { symbolId, filePath, line } of callers.values()) {
+    listed.add(callerKey(filePath, symbolId.slice(0, symbolId.lastIndexOf(":")).slice(filePath.length + 1)));
+    if (line !== undefined) listed.add(callerKey(filePath, line));
+  }
+  // Neither the member itself (recursion) nor its class: the symbol graph names `this.m()` after it.
+  for (const name of [route.name, lastSegment(route.owner)]) listed.add(callerKey(request.filePath, name));
+  const found: ImpactedItem[] = [];
+  for (const name of [`${route.owner}.${route.name}`, ...(askBareName ? [route.name] : [])]) {
     // eslint-disable-next-line no-await-in-loop -- two names at most, and symbol analysis is not safe under parallel calls
     for (const dep of await request.spider.getSymbolDependents(request.filePath, name)) { // NOSONAR
-      if (!dep.sourceSymbolId.endsWith(FILE_LEVEL)) continue;
-      const filePath = normalizePath(dep.sourceSymbolId.slice(0, -FILE_LEVEL.length));
-      uses.set(filePath, {
+      const separator = dep.sourceSymbolId.lastIndexOf(":");
+      const filePath = normalizePath(dep.sourceSymbolId.slice(0, separator));
+      const key = callerKey(filePath, lastSegment(dep.sourceSymbolId.slice(separator + 1)));
+      if (listed.has(key) || (dep.line !== undefined && listed.has(callerKey(filePath, dep.line)))) continue;
+      listed.add(key);
+      found.push({
         symbolId: dep.sourceSymbolId,
         filePath,
         relativePath: visibleText(toWorkspaceRelativePath(filePath, request.rootDir)),
         ...(dep.line === undefined ? {} : { line: dep.line }),
         usageType: dep.isTypeOnly ? "type-only" : "runtime",
+        ...(dep.relation && { relation: dep.relation }),
         depth: 1,
       });
     }
   }
-  return [...uses.values()];
+  return found;
+}
+
+/** Follows the symbol graph's own dependents through the call graph, so a transitive answer does not stop at them. */
+function addTransitiveOf(db: Database, request: MemberImpactRequest, dependents: ImpactedItem[], callers: Callers, excluded: Set<string>): void {
+  if (request.depth < 2) return;
+  const ids = dependents.flatMap(({ symbolId, filePath }) => {
+    const name = lastSegment(symbolId.slice(symbolId.lastIndexOf(":") + 1));
+    return (db.exec("SELECT id FROM nodes WHERE path = ? AND name = ?", [filePath, name])[0]?.values ?? []).map(([id]) => String(id));
+  });
+  // Listed already, under the id the symbol graph gives them.
+  const known = new Set([...excluded, ...ids.map((id) => shiftIdLine(id, 1))]);
+  for (const id of ids) {
+    if (callers.size > MAX_CALL_GRAPH_ITEMS) return;
+    addCallers(db, request, id, callers, known, 1);
+  }
 }
 
 /**
- * The impact of a member: its callers in the call graph. The call graph is opened only once the single-file extraction says the name is a member.
+ * The impact of a member: its callers in the call graph, and the dependents only the symbol graph knows. The call graph
+ * is opened only once the single-file extraction says the name is a member.
  */
 export async function memberImpact(request: MemberImpactRequest): Promise<MemberImpactAnswer> {
   const { filePath, rootDir } = request;
@@ -323,10 +361,18 @@ export async function memberImpact(request: MemberImpactRequest): Promise<Member
 
   const db = await request.openDb();
   const indexed = routeMember(indexedNodes(db, filePath), `${route.owner}.${route.name}`, label);
-  const { items: callers, paging } = callGraphCallers(db, request, indexed?.roots ?? []);
-  const uniqueName = nodes.filter((node) => node.name === route.name).length === route.roots.length;
-  const fileUses = await fileLevelUses(request, route, uniqueName);
-  const items = [...callers, ...fileUses.slice(0, MAX_CALL_GRAPH_ITEMS - callers.length)].sort((a, b) => a.depth - b.depth);
+  const roots = indexed?.roots ?? [];
+  const excluded = new Set(roots.map((root) => shiftIdLine(root.id, 1)));
+  const { callers, paging: walked } = callGraphCallers(db, request, roots, excluded);
+  const askBareName = !QUALIFIED_METHOD_LANGS.has(lang)
+    && nodes.filter((node) => node.name === route.name).length === route.roots.length
+    && !bindsTopLevel(request, lang, route.name, []);
+  const dependents = await symbolGraphOnly(request, route, askBareName, callers);
+  addTransitiveOf(db, request, dependents, callers, excluded);
+  const nearest = [...callers.values()].sort((a, b) => a.depth - b.depth);
+  // Each walk is capped, not their sum. Capped apart, so a dependent never pushes out a caller the next page skips.
+  const items = [...nearest.slice(0, MAX_CALL_GRAPH_ITEMS), ...dependents.slice(0, MAX_CALL_GRAPH_ITEMS)].sort((a, b) => a.depth - b.depth);
+  const paging: CsharpPaging = items.length < nearest.length + dependents.length ? { ...walked, truncated: true } : walked;
 
   const shownName = shownText(`${route.owner}.${route.name}`);
   let note = items.length === 0 ? noCallerNote(shownName) : PARTIAL_CALLERS_NOTE;
