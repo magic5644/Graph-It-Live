@@ -12,7 +12,7 @@ export function communitySelectionKey(metadata?: GraphNodeMetadata): string {
 export function collectFileCommunities(nodes: Node[], metadata: GraphData['nodeMetadata']) {
   const groups = new Map<string, { key: string; id: number; label: string; color: string; count: number }>();
   for (const node of nodes) {
-    if (node.type === 'group') continue;
+    if (node.type === 'folderGroup') continue;
     const meta = metadata?.[normalizePath(node.id)];
     const key = communitySelectionKey(meta);
     const existing = groups.get(key);
@@ -36,7 +36,7 @@ export function presentFileGraph(
   excluded: ReadonlySet<string>, filterCommunities: boolean, selectedEdgeId: string | null,
 ): { nodes: Node[]; edges: Edge[]; selectedEdgeId: string | null; visibleCount: number } {
   const visible = new Set(nodes.filter(node => !node.hidden &&
-    (node.type === 'group' || !filterCommunities || !excluded.has(communitySelectionKey(metadata?.[normalizePath(node.id)]))))
+    (node.type === 'folderGroup' || !filterCommunities || !excluded.has(communitySelectionKey(metadata?.[normalizePath(node.id)]))))
     .map(node => node.id));
   const availableEdges = edges.filter(edge => !edge.hidden && visible.has(edge.source) && visible.has(edge.target));
   const selected = availableEdges.find(edge => edge.id === selectedEdgeId);

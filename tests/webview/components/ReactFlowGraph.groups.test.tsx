@@ -26,7 +26,7 @@ const props = {
   data, currentFilePath: P, expandAll: false, onExpandAllChange: vi.fn(),
   onNodeClick: vi.fn(), onDrillDown: vi.fn(), onFindReferences: vi.fn(),
 };
-const groups = () => flow.props.nodes!.filter(n => n.type === 'group');
+const groups = () => flow.props.nodes!.filter(n => n.type === 'folderGroup');
 const banner = () => screen.getByTestId('group-banner');
 
 afterEach(() => { cleanup(); vi.useRealTimers(); flow.fitView.mockClear(); });

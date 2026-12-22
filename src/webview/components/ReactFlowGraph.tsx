@@ -481,7 +481,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
   } | null>(null);
   
   const nodeTypes = useMemo(
-    () => Object.freeze({ file: FileNode, symbol: SymbolNode, group: GroupNode } as const),
+    () => Object.freeze({ file: FileNode, symbol: SymbolNode, folderGroup: GroupNode } as const),
     [],
   );
   const { expandedNodes, toggleExpandedNode, handleExpandRequest } =
@@ -1114,7 +1114,7 @@ const ReactFlowGraphContent: React.FC<ReactFlowGraphProps> = ({
 
   // Handle node click
   const handleNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    if (node.type === 'group') return;
+    if (node.type === 'folderGroup') return;
     const line = node.data?.line;
     onNodeClickRef.current(node.id, line);
   }, []); // No callback in deps - prevents re-render cascade
