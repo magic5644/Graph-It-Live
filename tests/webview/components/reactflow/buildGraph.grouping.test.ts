@@ -17,10 +17,10 @@ const fifteen = () => Array.from({ length: 15 }, (_, d) => Array.from({ length: 
 describe("buildReactFlowGraph grouping (#960)", () => {
   it("draws 15 groups for 265 links, none of the 255 files, and reports the summary", () => {
     const result = build(fifteen());
-    expect(result.nodes.filter((n) => n.type === "group")).toHaveLength(15);
+    expect(result.nodes.filter((n) => n.type === "folderGroup")).toHaveLength(15);
     expect(result.nodes.filter((n) => n.type === "file")).toHaveLength(1);
     expect(result.grouping).toMatchObject({ active: true, projects: 1, files: 255, groups: 15 });
-    const group = result.nodes.find((n) => n.type === "group")!;
+    const group = result.nodes.find((n) => n.type === "folderGroup")!;
     expect(group.style).toMatchObject({ width: 200, height: 40 });
     expect((group.data as GroupNodeData).label).toMatch(/^D\d+\/$/);
   });
@@ -69,7 +69,7 @@ describe("buildReactFlowGraph grouping (#960)", () => {
 
   it("symbol mode and groupContains:false leave the graph as it was", () => {
     const edges = fifteen();
-    expect(build(edges, { groupContains: false }).nodes.some((n) => n.type === "group")).toBe(false);
+    expect(build(edges, { groupContains: false }).nodes.some((n) => n.type === "folderGroup")).toBe(false);
     expect(build(edges, { mode: "symbol" }).grouping.available).toBe(false);
   });
 

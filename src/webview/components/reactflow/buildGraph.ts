@@ -705,7 +705,8 @@ export function buildReactFlowGraph(params: {
     if (group) {
       return {
         id: path,
-        type: "group",
+        // Not "group": React Flow styles that built-in type itself (grey box, padding).
+        type: "folderGroup",
         position: { x: 0, y: 0 },
         style: { width: GROUP_NODE_WIDTH, height: GROUP_NODE_HEIGHT },
         data: {
