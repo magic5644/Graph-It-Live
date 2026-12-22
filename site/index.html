@@ -551,6 +551,24 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
 
     <div class="shot rev rv" style="margin-bottom:64px">
       <div class="shot-txt">
+        <h3>.NET solutions, read without an SDK</h3>
+        <p>Open a workspace with a <code>.sln</code>, <code>.slnx</code> or <code>.csproj</code> and switch to the Architecture view: each project is a unit, grouped by solution folder. Project files are read as text; nothing is built or executed.</p>
+        <ul>
+          <li>A project that uses another without a <code>ProjectReference</code> is a thick <em>undeclared</em> edge; a reference no code uses is dotted</li>
+          <li>C# file edges follow the declared types, not the folders</li>
+          <li>Open the <code>.sln</code> or <code>.csproj</code> itself: its projects, imports and compiled files, grouped by folder in large projects</li>
+          <li>C# signatures in <code>graph-it review-pr</code>, C# attributes in <code>graph-it decorators</code></li>
+          <li>Unused public types and members of C#, Go and Java with <code>graph-it check</code></li>
+        </ul>
+      </div>
+      <div class="frame">
+        <div class="frame-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>Architecture view: .NET solution</span></div>
+        <img src="media/dotnet-architecture-units.png" alt="Architecture view of a demo .NET solution: six projects in four layers, the legend grouped by solution folder (Hosts, Adapters, Core); a thick yellow edge marked ! 1 · undeclared shows Shop.Worker using Shop.Infrastructure without a ProjectReference, a dotted edge marked ref shows a reference no code uses" loading="lazy">
+      </div>
+    </div>
+
+    <div class="shot rv" style="margin-bottom:64px">
+      <div class="shot-txt">
         <h3>Find what nobody uses</h3>
         <p>Hide or dim unused dependencies, then hunt unused exported symbols and dead files before a refactor.</p>
         <ul>
@@ -569,7 +587,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
       </div>
     </div>
 
-    <div class="shot rv">
+    <div class="shot rev rv">
       <div class="shot-txt">
         <h3>An architecture report you can explore</h3>
         <p><code>graph-it init --output report</code> writes <code>report.md</code>, SVG diagrams and <code>index.html</code>: one offline page grouped by architecture units, with the report's findings beside the graph.</p>
@@ -639,7 +657,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
             <tr><td><code>graphitlive_find_unused_symbols</code></td><td>Unused exported symbols in one file.</td></tr>
             <tr><td><code>graphitlive_explore_architecture</code></td><td>Step-by-step architecture: groups, one group's boundary, then the file pairs behind a group edge; the matrix or the most coupled pairs of a whole level.</td></tr>
             <tr><td><code>graphitlive_check_architecture</code></td><td>Check every static import against the rules of <code>graphit.architecture.json</code>; new violations against the baseline.</td></tr>
-            <tr><td><code>graphitlive_find_decorators</code></td><td>List the TypeScript and JavaScript decorators on classes and methods, with the declaring module behind aliases and barrels, and their arguments as written.</td></tr>
+            <tr><td><code>graphitlive_find_decorators</code></td><td>List the TypeScript and JavaScript decorators and the C# attributes on classes and methods, with the declaring module behind aliases and barrels, and their arguments as written.</td></tr>
             <tr><td><code>graphitlive_export_architecture_diagram</code></td><td>Draw the architecture, or one function's flow or call sequence, as a static SVG, self-contained HTML or Mermaid diagram, with the rule violations in the error colour; redraw a spec an agent annotated.</td></tr>
             <tr><td><code>graphitlive_scan_dead_code</code></td><td>Workspace or scoped unused-export scan; reports file-limit truncation.</td></tr>
             <tr><td><code>graphitlive_query_natural_language</code></td><td>Relevant subgraph for a plain-language question within a token budget.</td></tr>
