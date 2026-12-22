@@ -150,7 +150,7 @@ export const FileNode = React.memo<NodeProps<FileNodeData>>(function FileNode({ 
             return `${width}px ${style} ${borderColor}`;
           })(),
           borderRadius: 4,
-          padding: '0 12px',
+          padding: '0 4px',
           fontSize: (!data.isRoot && (data.hubScore ?? 0) >= 80) ? 13 : 12,
           fontWeight: data.isRoot ? 'bold' : (data.hubScore ?? 0) >= 50 ? 'bold' : 'normal',
           fontStyle: isExternal ? 'italic' : 'normal',
@@ -160,7 +160,7 @@ export const FileNode = React.memo<NodeProps<FileNodeData>>(function FileNode({ 
           ...frameworkSelectionOutline(isSelected, data.framework),
         }}
       >
-        {data.label}
+        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{data.label}</span>
       </div>
 
       {data.isInCycle && (
