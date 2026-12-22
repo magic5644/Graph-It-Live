@@ -10,8 +10,11 @@ import { shiftIdLine, shownRelation } from "@/analyzer/callgraph/CallGraphRelati
 import { notIndexedReason } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import { extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
 import { fileExtToLang, type GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
-import { SpiderError, SpiderErrorCode, type SymbolInfo } from "@/analyzer/types";
+import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } from "@/analyzer/types";
+import { readCurrentFile } from "@/analyzer/utils/currentFile";
+import { pythonDeclarations } from "@/analyzer/utils/pythonSignatures";
 import { visibleText } from "@/analyzer/utils/skippedFiles";
+import { checkSymbolInFile, type SymbolCheck } from "@/analyzer/utils/SymbolLookup";
 import { normalizePath } from "@/shared/path";
 import { toWorkspaceRelativePath } from "@/shared/pathSecurity";
 import type { CsharpPaging, ImpactedItem } from "../types";
@@ -35,15 +38,17 @@ export interface MemberRoute {
   roots: MemberNode[];
 }
 
-export const PARTIAL_CALLERS_NOTE = "Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so some callers may be missing.";
+export const PARTIAL_CALLERS_NOTE = "Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited, interface-typed), are not tracked, so some callers may be missing.";
 
 export const noCallerNote = (name: string): string =>
-  `No caller of '${name}' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so this does not prove the change is safe.`;
+  `No caller of '${name}' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited, interface-typed), are not tracked, so this does not prove the change is safe.`;
 
 export const undeterminedNote = (name: string, reason: string): string =>
   `Callers of '${name}' could not be determined (${reason}), so this does not prove the change is safe.`;
 
 const TYPE_KINDS = new Set(["class", "interface", "type"]);
+/** Languages whose methods the symbol graph names `Class.method`; Python and Rust ones are bare, Go and Java have none. */
+const QUALIFIED_METHOD_LANGS = new Set<string>(["typescript", "javascript"]);
 const MAX_LISTED_OWNERS = 20;
 
 interface OpenRange {
@@ -159,19 +164,30 @@ function sameOwnerName(qualified: string, roots: MemberNode[], fileLabel: string
   );
 }
 
+/** The symbols of the symbol graph, none when it cannot read the file: the call graph nodes are then all that is known. */
+async function symbolsOf(request: MemberImpactRequest): Promise<SymbolInfo[]> {
+  try {
+    return (await request.spider.getSymbolGraph(request.filePath)).symbols;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether the file binds `name` at top level: `export const get = make()` has no call graph node, and its importers are
+ * those of the variable, never of a method `get`. The symbol graph names a TS/JS method `Class.method`, so a bare name
+ * is a top-level one; it names a Python method like a function and lists no variable, so the source is read.
+ */
+function bindsTopLevel(request: MemberImpactRequest, lang: string, symbols: SymbolInfo[]): boolean {
+  if (lang === "python") return pythonDeclarations(readCurrentFile(request.filePath, request.rootDir)).names.has(request.symbolName);
+  return QUALIFIED_METHOD_LANGS.has(lang) && symbols.some((symbol) => symbol.name === request.symbolName);
+}
+
 /**
  * A bare name that another type of the file declares without a call graph node (arrow property, abstract member) is
  * ambiguous too: only the symbol graph knows that member.
  */
-async function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, fileLabel: string): Promise<void> {
-  if (request.symbolName.includes(".")) return;
-  let symbols: SymbolInfo[];
-  try {
-    ({ symbols } = await request.spider.getSymbolGraph(request.filePath));
-  } catch {
-    // The symbol graph cannot read the file: the call graph nodes are all that is known.
-    return;
-  }
+function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, symbols: SymbolInfo[], fileLabel: string): void {
   const others = new Map<string, number>();
   for (const symbol of symbols) {
     const [owner, name] = splitName(symbol.name);
@@ -180,6 +196,16 @@ async function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute,
   if (others.size === 0) return;
   const routed = { name: `${route.owner}.${route.name}`, line: route.roots[0].startLine + 1 };
   throw ambiguousOwners(request.symbolName, [routed, ...[...others].map(([name, line]) => ({ name, line }))], fileLabel);
+}
+
+/** The member a request names, read from the extraction and, for a bare name, from what only the symbol graph knows. */
+async function routeRequest(request: MemberImpactRequest, lang: string, nodes: MemberNode[], fileLabel: string): Promise<MemberRoute | undefined> {
+  if (request.symbolName.includes(".") || !nodes.some((node) => node.name === request.symbolName)) return routeMember(nodes, request.symbolName, fileLabel);
+  const symbols = await symbolsOf(request);
+  if (bindsTopLevel(request, lang, symbols)) return undefined;
+  const route = routeMember(nodes, request.symbolName, fileLabel);
+  if (route) assertOnlyOwner(request, route, symbols, fileLabel);
+  return route;
 }
 
 /** The nodes of a file as stored. The database is read from disk: SQLite keeps text in an INTEGER column, so each value is checked. */
@@ -199,7 +225,10 @@ export interface MemberImpactRequest {
   rootDir: string;
   /** 1 = direct callers only. */
   depth: number;
-  spider: { getSymbolGraph(filePath: string): Promise<{ symbols: SymbolInfo[] }> };
+  spider: {
+    getSymbolGraph(filePath: string): Promise<{ symbols: SymbolInfo[] }>;
+    getSymbolDependents(filePath: string, symbolName: string): Promise<SymbolDependency[]>;
+  };
   withExtractor<T>(use: (extractor: GraphExtractor) => Promise<T>): Promise<T>;
   openDb(): Promise<Database>;
 }
@@ -251,6 +280,30 @@ function callGraphCallers(db: Database, request: MemberImpactRequest, roots: Mem
   return { items: sorted.slice(0, MAX_CALL_GRAPH_ITEMS), paging };
 }
 
+/** The name the symbol graph gives to code outside any symbol. */
+const FILE_LEVEL = ":(file)";
+
+/** Uses outside any function (Rust `static X: u8 = S::create();`): the symbol graph lists them, the call graph has no node for them. */
+async function fileLevelUses(request: MemberImpactRequest, route: MemberRoute, uniqueName: boolean): Promise<ImpactedItem[]> {
+  const uses = new Map<string, ImpactedItem>();
+  for (const name of [`${route.owner}.${route.name}`, ...(uniqueName ? [route.name] : [])]) {
+    // eslint-disable-next-line no-await-in-loop -- two names at most, and symbol analysis is not safe under parallel calls
+    for (const dep of await request.spider.getSymbolDependents(request.filePath, name)) { // NOSONAR
+      if (!dep.sourceSymbolId.endsWith(FILE_LEVEL)) continue;
+      const filePath = normalizePath(dep.sourceSymbolId.slice(0, -FILE_LEVEL.length));
+      uses.set(filePath, {
+        symbolId: dep.sourceSymbolId,
+        filePath,
+        relativePath: visibleText(toWorkspaceRelativePath(filePath, request.rootDir)),
+        ...(dep.line === undefined ? {} : { line: dep.line }),
+        usageType: dep.isTypeOnly ? "type-only" : "runtime",
+        depth: 1,
+      });
+    }
+  }
+  return [...uses.values()];
+}
+
 /**
  * The impact of a member: its callers in the call graph. The call graph is opened only once the single-file extraction says the name is a member.
  */
@@ -265,13 +318,15 @@ export async function memberImpact(request: MemberImpactRequest): Promise<Member
     return { kind: "other", failure: extractionFailure(error) };
   }
   const label = visibleText(toWorkspaceRelativePath(filePath, rootDir));
-  const route = routeMember(nodes, request.symbolName, label);
+  const route = await routeRequest(request, lang, nodes, label);
   if (!route) return { kind: "other" };
-  await assertOnlyOwner(request, route, label);
 
   const db = await request.openDb();
   const indexed = routeMember(indexedNodes(db, filePath), `${route.owner}.${route.name}`, label);
-  const { items, paging } = callGraphCallers(db, request, indexed?.roots ?? []);
+  const { items: callers, paging } = callGraphCallers(db, request, indexed?.roots ?? []);
+  const uniqueName = nodes.filter((node) => node.name === route.name).length === route.roots.length;
+  const fileUses = await fileLevelUses(request, route, uniqueName);
+  const items = [...callers, ...fileUses.slice(0, MAX_CALL_GRAPH_ITEMS - callers.length)].sort((a, b) => a.depth - b.depth);
 
   const shownName = shownText(`${route.owner}.${route.name}`);
   let note = items.length === 0 ? noCallerNote(shownName) : PARTIAL_CALLERS_NOTE;
@@ -311,5 +366,19 @@ export async function unroutedMemberNote(
   const isMember = symbolName.includes(".")
     ? names.includes(symbolName)
     : !names.includes(symbolName) && names.some((name) => name.endsWith(`.${symbolName}`));
-  return isMember ? undeterminedNote(shownText(symbolName), failure ?? "this member is not in the call graph") : undefined;
+  // An unread Python or Rust file: a bare name may be a method there, and `Class.method` is never listed.
+  const mayBeMember = failure !== undefined && !QUALIFIED_METHOD_LANGS.has(fileExtToLang(filePath) ?? "") && names.includes(splitName(symbolName)[1]);
+  return isMember || mayBeMember ? undeterminedNote(shownText(symbolName), failure ?? "this member is not in the call graph") : undefined;
+}
+
+/** `checkSymbolInFile`, where the `Class.method` of a file that could not be extracted is checked by its method name too. */
+export async function checkImpactSymbol(
+  spider: { getSymbolGraph(filePath: string): Promise<{ symbols: SymbolInfo[] }> },
+  filePath: string,
+  symbolName: string,
+  failure: string | undefined,
+): Promise<SymbolCheck> {
+  const check = await checkSymbolInFile(spider, filePath, symbolName);
+  if (check.status !== "missing" || failure === undefined || QUALIFIED_METHOD_LANGS.has(fileExtToLang(filePath) ?? "")) return check;
+  return checkSymbolInFile(spider, filePath, splitName(symbolName)[1]);
 }

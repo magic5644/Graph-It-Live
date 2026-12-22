@@ -57,6 +57,11 @@ const FILES: Record<string, string> = {
   "hub/hub.ts": `export class Hub {\n  target(): void {}\n${Array.from({ length: 1100 }, (_, i) => `  c${i}(): void { this.target(); }`).join("\n")}\n}\n`,
   "java/Hub.java": "public class Hub {\n  void target() {}\n  void target(int a) {}\n}\n",
   "java/HubUse.java": `public class HubUse {\n${Array.from({ length: 1200 }, (_, i) => `  void c${i}(Hub h) { h.target(${i % 2 ? "1" : ""}); }`).join("\n")}\n}\n`,
+  "var/http.ts": 'const make = () => (): void => {};\nexport const get = make();\nexport class Cache {\n  get(): void {}\n}\nexport class Store {\n  get(): void {}\n}',
+  "var/use.ts": 'import { get } from "./http";\nexport function load(): void { get(); }',
+  "var/http.py": "def make():\n    return print\n\nget = make()\n\nclass Cache:\n    def get(self):\n        pass\n",
+  "var/use_http.py": "from http import get\n\ndef load():\n    get()\n",
+  "rs/file_level.rs": "pub struct Fixed;\nimpl Fixed {\n    pub const fn create() -> u8 { 1 }\n}\nstatic X: u8 = Fixed::create();\n",
   "rs/service.rs": "pub struct Service;\nimpl Service {\n    pub fn init(&self) {}\n}\n",
   "rs/main.rs": "mod service;\nuse service::Service;\nfn boot(s: Service) {\n    s.init();\n}\nfn start(s: &Service) {\n    s.init();\n}\n",
 };
@@ -123,7 +128,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     const result = await impact("ts/service.ts", "unused");
     expect(result.totalImpactCount).toBe(0);
     expect(result.summary).toBe(
-      "No caller of 'Service.unused' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so this does not prove the change is safe.",
+      "No caller of 'Service.unused' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited, interface-typed), are not tracked, so this does not prove the change is safe.",
     );
   });
 
@@ -158,6 +163,37 @@ describe("get_impact_analysis of a method (#975)", () => {
       code: SpiderErrorCode.AMBIGUOUS_REFERENCE,
       message: expect.stringContaining("(lines 3, 9). Run query_call_graph with startLine"),
     });
+  });
+
+  it.each(["var/http.ts", "var/http.py"])("leaves the top-level variable of %s to the symbol graph, not to a method of its name", async (file) => {
+    const result = await impact(file, "get");
+    expect(result.dataSource).toBeUndefined();
+    expect(result.targetSymbol.id.endsWith(":get")).toBe(true);
+    expect((await impact(file, "Cache.get")).targetSymbol.symbolName).toBe("Cache.get");
+  });
+
+  it("lists the importers of a top-level variable that shares its name with methods", async () => {
+    expect(names(await impact("var/http.ts", "get"))).toEqual(["load"]);
+  });
+
+  it.each(["create", "Fixed.create"])("keeps the use of %s outside any function", async (symbol) => {
+    const result = await impact("rs/file_level.rs", symbol);
+    expect(result.impactedItems).toMatchObject([{ relativePath: "rs/file_level.rs", depth: 1, usageType: "runtime" }]);
+    expect(result.impactedItems[0].symbolId.endsWith("rs/file_level.rs:(file)")).toBe(true);
+  });
+
+  it.each(["init", "Service.init"])("never says safe for %s of a Python file the extractor refuses", async (symbol) => {
+    const file = path.join(harness.root, "py/service.py");
+    await writeFile(file, `${FILES["py/service.py"]}\n${"# filler\n".repeat(150_000)}`);
+    try {
+      workerState.getSpider().invalidateFile(file);
+      const result = await impact("py/service.py", symbol);
+      expect(result.summary).toContain("could not be determined");
+      expect(result.summary).not.toContain("Changes should be safe");
+    } finally {
+      await writeFile(file, FILES["py/service.py"]);
+      workerState.getSpider().invalidateFile(file);
+    }
   });
 
   it("pages a member with more callers than one answer holds", async () => {
@@ -308,7 +344,7 @@ describe("members the call graph cannot answer", () => {
     symbolName: "A.run",
     rootDir: "/w",
     depth: 1,
-    spider: { getSymbolGraph: async () => ({ symbols: [] }) },
+    spider: { getSymbolGraph: async () => ({ symbols: [] }), getSymbolDependents: async () => [] },
     openDb: async () => { throw new Error("not opened"); },
   };
 

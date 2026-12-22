@@ -45,7 +45,7 @@ import { formatParamIssues, parseToolParams } from '@/mcp/paramIssues';
 import type { ZodType } from 'zod/v4';
 import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
-import { checkSymbolInFile, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
+import { symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
@@ -59,7 +59,7 @@ import {
   type CsharpToolContext,
   lmMemberImpact,
 } from './LmCsharpTools';
-import { unroutedMemberNote, type MemberImpactAnswer } from '@/mcp/tools/memberCallGraph';
+import { checkImpactSymbol, unroutedMemberNote, type MemberImpactAnswer } from '@/mcp/tools/memberCallGraph';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
@@ -1020,7 +1020,7 @@ export class LmToolsService {
   ): Promise<vscode.LanguageModelToolResult> {
     const { symbolName, includeTransitive = false, maxDepth = 3 } = input;
     const rootDir = this.getWorkspaceRoot();
-    const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
+    const symbolCheck = await checkImpactSymbol(spider, filePath, symbolName, failure);
     if (symbolCheck.status === 'missing') {
       const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
       return this.errorResult(symbolNotFoundMessage(symbolName, fileLabel, symbolCheck.suggestions));
