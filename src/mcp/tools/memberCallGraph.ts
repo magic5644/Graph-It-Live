@@ -5,12 +5,12 @@
  */
 
 import type { Database } from "sql.js";
-import { shownText, walkCallGraph } from "@/analyzer/callgraph/csharpSymbolTools";
+import { MAX_CALL_GRAPH_ITEMS, shownText, walkCallGraph } from "@/analyzer/callgraph/csharpSymbolTools";
 import { shiftIdLine, shownRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import { notIndexedReason } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import { extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
 import { fileExtToLang, type GraphExtractor } from "@/analyzer/callgraph/GraphExtractor";
-import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } from "@/analyzer/types";
+import { SpiderError, SpiderErrorCode, type SymbolInfo } from "@/analyzer/types";
 import { visibleText } from "@/analyzer/utils/skippedFiles";
 import { normalizePath } from "@/shared/path";
 import { toWorkspaceRelativePath } from "@/shared/pathSecurity";
@@ -33,14 +33,12 @@ export interface MemberRoute {
   /** Qualified name of the owner (`Service`, `Outer.Builder`). */
   owner: string;
   roots: MemberNode[];
-  /** No other symbol of the file has this name, so the symbol graph may be asked for the bare name too. */
-  uniqueName: boolean;
 }
 
-export const PARTIAL_CALLERS_NOTE = "Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so some callers may be missing.";
+export const PARTIAL_CALLERS_NOTE = "Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so some callers may be missing.";
 
 export const noCallerNote = (name: string): string =>
-  `No caller of '${name}' was found in the call graph. Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so this does not prove the change is safe.`;
+  `No caller of '${name}' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so this does not prove the change is safe.`;
 
 export const undeterminedNote = (name: string, reason: string): string =>
   `Callers of '${name}' could not be determined (${reason}), so this does not prove the change is safe.`;
@@ -53,10 +51,16 @@ interface OpenRange {
   path: string;
 }
 
-function ownerOf(node: MemberNode, parent: OpenRange | undefined): string[] | null {
-  if (node.owner) return node.owner.split(",");
-  if (!parent) return [];
-  return TYPE_KINDS.has(parent.node.type) ? [parent.path] : null;
+/** `names` is empty at top level; `scope` is the enclosing type, absent when the index stores the owner. */
+interface Owner {
+  names: string[];
+  scope?: MemberNode;
+}
+
+function ownerOf(node: MemberNode, parent: OpenRange | undefined): Owner | null {
+  if (node.owner) return { names: node.owner.split(",") };
+  if (!parent) return { names: [] };
+  return TYPE_KINDS.has(parent.node.type) ? { names: [parent.path], scope: parent.node } : null;
 }
 
 /** A one-line type is read as a sibling of the types that follow it on its line, not as their owner. */
@@ -66,13 +70,13 @@ function typePath(node: MemberNode, parent: OpenRange | undefined): string {
 }
 
 /**
- * The owners of each node (empty array = top level, null = local to a function): the stored `owner` (Rust type and
+ * The owner of each node (no name = top level, null = local to a function): the stored `owner` (Rust type and
  * trait, Go receiver), else the innermost enclosing node. One sorted pass with a stack of open ranges.
  * shortcut: nodes carry no end column, so a one-line function never contains anything (a sibling on the same line
  * would look nested); a local of a one-line method reads as a member of its class.
  */
-export function ownersOf(nodes: MemberNode[]): Map<MemberNode, string[] | null> {
-  const owners = new Map<MemberNode, string[] | null>();
+export function ownersOf(nodes: MemberNode[]): Map<MemberNode, Owner | null> {
+  const owners = new Map<MemberNode, Owner | null>();
   const open: OpenRange[] = [];
   for (const node of [...nodes].sort((a, b) => a.startLine - b.startLine || a.startCol - b.startCol)) {
     while (open.length > 0 && open.at(-1)!.node.endLine < node.endLine) open.pop();
@@ -86,57 +90,101 @@ export function ownersOf(nodes: MemberNode[]): Map<MemberNode, string[] | null> 
 
 const matchesOwner = (owners: string[], wanted: string): boolean => owners.some((owner) => owner === wanted || owner.endsWith(`.${wanted}`));
 
+/** The owner part (undefined for a bare name) and the member name of `init` or `Service.init`. */
+function splitName(symbolName: string): [string | undefined, string] {
+  const dot = symbolName.lastIndexOf(".");
+  return dot < 0 ? [undefined, symbolName] : [symbolName.slice(0, dot), symbolName.slice(dot + 1)];
+}
+
 /**
  * The members `symbolName` (`init` or `Service.init`) names, or undefined when it is not a member: a top-level symbol
  * of that exact name wins, a type is never a member. Members of several owners are ambiguous, never merged.
  */
 export function routeMember(nodes: MemberNode[], symbolName: string, fileLabel: string): MemberRoute | undefined {
   const owners = ownersOf(nodes);
-  if (nodes.some((node) => node.name === symbolName && owners.get(node)?.length === 0)) return undefined;
-  const dot = symbolName.lastIndexOf(".");
-  const [wanted, name] = dot < 0 ? [undefined, symbolName] : [symbolName.slice(0, dot), symbolName.slice(dot + 1)];
+  if (nodes.some((node) => node.name === symbolName && owners.get(node)?.names.length === 0)) return undefined;
+  const [wanted, name] = splitName(symbolName);
   const byOwner = new Map<string, MemberNode[]>();
-  let named = 0;
   for (const node of nodes) {
-    if (node.name !== name) continue;
-    named++;
-    const own = owners.get(node);
-    if (!own?.length || TYPE_KINDS.has(node.type) || (wanted !== undefined && !matchesOwner(own, wanted))) continue;
+    if (node.name !== name || TYPE_KINDS.has(node.type)) continue;
+    const own = owners.get(node)?.names;
+    if (!own?.length || (wanted !== undefined && !matchesOwner(own, wanted))) continue;
     const group = byOwner.get(own[0]);
     if (group) group.push(node);
     else byOwner.set(own[0], [node]);
   }
   if (byOwner.size === 0) return undefined;
   // An owner written in full wins over the nested owners that end with it (`B` over `A.B`).
-  if (wanted !== undefined && byOwner.has(wanted)) return { name, owner: wanted, roots: byOwner.get(wanted)!, uniqueName: byOwner.get(wanted)!.length === named };
-  if (byOwner.size > 1) throw ambiguousOwners(symbolName, name, byOwner, fileLabel);
-  const [[owner, roots]] = byOwner;
-  return { name, owner, roots, uniqueName: roots.length === named };
+  const exact = wanted === undefined ? undefined : byOwner.get(wanted);
+  if (!exact && byOwner.size > 1) {
+    throw ambiguousOwners(symbolName, [...byOwner].map(([owner, [first]]) => ({ name: `${owner}.${name}`, line: first.startLine + 1 })), fileLabel);
+  }
+  const [owner, roots] = exact ? [wanted!, exact] : [...byOwner][0];
+  if (ownerDeclarations(nodes, owners, owner, roots) > 1) throw sameOwnerName(`${owner}.${name}`, roots, fileLabel);
+  return { name, owner, roots };
 }
 
-function ambiguousOwners(symbolName: string, name: string, byOwner: Map<string, MemberNode[]>, fileLabel: string): SpiderError {
-  const listed = [...byOwner].slice(0, MAX_LISTED_OWNERS).map(([owner, [first]]) => {
-    const qualified = shownText(`${owner}.${name}`);
-    return `${qualified} (line ${first.startLine + 1})`;
-  });
-  const more = byOwner.size > MAX_LISTED_OWNERS ? `, and ${byOwner.size - MAX_LISTED_OWNERS} more` : "";
+/** How many types the members of one owner name belong to: two function-local classes, or two modules, may share it. */
+function ownerDeclarations(nodes: MemberNode[], owners: Map<MemberNode, Owner | null>, owner: string, roots: MemberNode[]): number {
+  if (roots.length < 2) return 1;
+  const scopes = new Set(roots.map((root) => owners.get(root)?.scope));
+  if (!scopes.has(undefined)) return scopes.size;
+  const typeName = splitName(owner)[1];
+  return nodes.filter((node) => TYPE_KINDS.has(node.type) && node.name === typeName).length;
+}
+
+const listLimited = (items: string[]): string =>
+  items.slice(0, MAX_LISTED_OWNERS).join(", ") + (items.length > MAX_LISTED_OWNERS ? `, and ${items.length - MAX_LISTED_OWNERS} more` : "");
+
+function ambiguousOwners(symbolName: string, candidates: Array<{ name: string; line: number }>, fileLabel: string): SpiderError {
+  const listed = listLimited(candidates.map(({ name, line }) => `${shownText(name)} (line ${line})`));
   return new SpiderError(
-    `Symbol '${shownText(symbolName)}' matches members of ${byOwner.size} owners in ${fileLabel}: ${listed.join(", ")}${more}. Pass one of these qualified names as symbolName.`,
+    `Symbol '${shownText(symbolName)}' matches members of ${candidates.length} owners in ${fileLabel}: ${listed}. Pass one of these qualified names as symbolName.`,
     SpiderErrorCode.AMBIGUOUS_REFERENCE,
   );
 }
 
+/** No qualified name tells these members apart: `query_call_graph` selects one by its line. */
+function sameOwnerName(qualified: string, roots: MemberNode[], fileLabel: string): SpiderError {
+  const lines = listLimited(roots.map((root) => String(root.startLine + 1)));
+  return new SpiderError(
+    `Symbol '${shownText(qualified)}' is declared by several types of the same name in ${fileLabel} (lines ${lines}). Run query_call_graph with startLine to read the callers of one.`,
+    SpiderErrorCode.AMBIGUOUS_REFERENCE,
+  );
+}
+
+/**
+ * A bare name that another type of the file declares without a call graph node (arrow property, abstract member) is
+ * ambiguous too: only the symbol graph knows that member.
+ */
+async function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, fileLabel: string): Promise<void> {
+  if (request.symbolName.includes(".")) return;
+  let symbols: SymbolInfo[];
+  try {
+    ({ symbols } = await request.spider.getSymbolGraph(request.filePath));
+  } catch {
+    // The symbol graph cannot read the file: the call graph nodes are all that is known.
+    return;
+  }
+  const others = new Map<string, number>();
+  for (const symbol of symbols) {
+    const [owner, name] = splitName(symbol.name);
+    if (name === route.name && owner !== undefined && !matchesOwner([route.owner], owner) && !matchesOwner([owner], route.owner)) others.set(symbol.name, symbol.line);
+  }
+  if (others.size === 0) return;
+  const routed = { name: `${route.owner}.${route.name}`, line: route.roots[0].startLine + 1 };
+  throw ambiguousOwners(request.symbolName, [routed, ...[...others].map(([name, line]) => ({ name, line }))], fileLabel);
+}
+
+/** The nodes of a file as stored. The database is read from disk: SQLite keeps text in an INTEGER column, so each value is checked. */
 function indexedNodes(db: Database, filePath: string): MemberNode[] {
   const rows = db.exec("SELECT id, name, type, start_line, start_col, end_line, owner FROM nodes WHERE path = ?", [normalizePath(filePath)]);
-  return (rows[0]?.values ?? []).map((row) => ({
-    id: row[0] as string,
-    name: row[1] as string,
-    type: row[2] as string,
-    startLine: row[3] as number,
-    startCol: row[4] as number,
-    endLine: row[5] as number,
-    owner: row[6] as string,
-  }));
+  return (rows[0]?.values ?? []).map(([id, name, type, startLine, startCol, endLine, owner]) => {
+    if (![id, name, type, owner].every((value) => typeof value === "string") || ![startLine, startCol, endLine].every(Number.isSafeInteger)) {
+      throw new Error("The call graph index holds an invalid row: run rebuild_index");
+    }
+    return { id, name, type, startLine, startCol, endLine, owner } as MemberNode;
+  });
 }
 
 export interface MemberImpactRequest {
@@ -145,7 +193,7 @@ export interface MemberImpactRequest {
   rootDir: string;
   /** 1 = direct callers only. */
   depth: number;
-  spider: { getSymbolDependents(filePath: string, symbolName: string): Promise<SymbolDependency[]> };
+  spider: { getSymbolGraph(filePath: string): Promise<{ symbols: SymbolInfo[] }> };
   withExtractor<T>(use: (extractor: GraphExtractor) => Promise<T>): Promise<T>;
   openDb(): Promise<Database>;
 }
@@ -162,9 +210,9 @@ export interface MemberImpact {
 /** `failure`: why the file could not be extracted, when it could not. */
 export type MemberImpactAnswer = MemberImpact | { kind: "other"; failure?: string };
 
-/** Callers of every root, nearest hop first, one item per caller. */
-function callGraphCallers(db: Database, request: MemberImpactRequest, roots: MemberNode[]): { items: Map<string, ImpactedItem & { callerName: string }>; paging: CsharpPaging } {
-  const items = new Map<string, ImpactedItem & { callerName: string }>();
+/** Callers of every root, nearest hop first, one item per caller, at most `MAX_CALL_GRAPH_ITEMS` in all. */
+function callGraphCallers(db: Database, request: MemberImpactRequest, roots: MemberNode[]): { items: ImpactedItem[]; paging: CsharpPaging } {
+  const items = new Map<string, ImpactedItem>();
   const rootIds = new Set(roots.map((root) => shiftIdLine(root.id, 1)));
   let paging: CsharpPaging = { dataSource: "call-graph" };
   for (const root of roots) {
@@ -183,7 +231,6 @@ function callGraphCallers(db: Database, request: MemberImpactRequest, roots: Mem
         usageType: "runtime",
         ...(relation.relation === "REFERENCES" && { relation: "REFERENCES" as const }),
         depth,
-        callerName: relation.sourceName,
       });
     }
     // shortcut: the next page is that of the first cut root; overloads of a hub each have their own offset.
@@ -192,39 +239,14 @@ function callGraphCallers(db: Database, request: MemberImpactRequest, roots: Mem
       paging = { ...paging, truncated: true, nextOffset: walk.nextOffset, nextPageCommand: nextPageCommand(selector, request.rootDir, "callers", request.depth, walk.nextOffset) };
     }
   }
-  return { items, paging };
-}
-
-/** File and last name segment of a caller: the key that matches a call graph item with a symbol graph dependent. */
-const callerKey = (filePath: string, name: string): string => `${normalizePath(filePath)}:${name.slice(name.lastIndexOf(".") + 1)}`;
-
-/** Direct dependents of the symbol graph (static or type uses) that the call graph does not list already. */
-async function symbolGraphCallers(request: MemberImpactRequest, route: MemberRoute, listed: Set<string>): Promise<ImpactedItem[]> {
-  const names = [`${route.owner}.${route.name}`, ...(route.uniqueName ? [route.name] : [])];
-  const found = await Promise.all(names.map((name) => request.spider.getSymbolDependents(request.filePath, name)));
-  const items: ImpactedItem[] = [];
-  for (const dep of found.flat()) {
-    const separator = dep.sourceSymbolId.lastIndexOf(":");
-    const filePath = dep.sourceSymbolId.slice(0, separator);
-    const key = callerKey(filePath, dep.sourceSymbolId.slice(separator + 1));
-    if (listed.has(key)) continue;
-    listed.add(key);
-    items.push({
-      symbolId: dep.sourceSymbolId,
-      filePath: normalizePath(filePath),
-      relativePath: visibleText(toWorkspaceRelativePath(filePath, request.rootDir)),
-      ...(dep.line === undefined ? {} : { line: dep.line }),
-      usageType: dep.isTypeOnly ? "type-only" : "runtime",
-      ...(dep.relation && { relation: dep.relation }),
-      depth: 1,
-    });
-  }
-  return items;
+  const sorted = [...items.values()].sort((a, b) => a.depth - b.depth);
+  // Each walk is capped, not their sum: overloads of a hub could otherwise answer several times the limit.
+  if (sorted.length > MAX_CALL_GRAPH_ITEMS) paging = { ...paging, truncated: true };
+  return { items: sorted.slice(0, MAX_CALL_GRAPH_ITEMS), paging };
 }
 
 /**
- * The impact of a member: its callers in the call graph plus the direct dependents of the symbol graph. The call graph
- * is opened only once the single-file extraction says the name is a member.
+ * The impact of a member: its callers in the call graph. The call graph is opened only once the single-file extraction says the name is a member.
  */
 export async function memberImpact(request: MemberImpactRequest): Promise<MemberImpactAnswer> {
   const { filePath, rootDir } = request;
@@ -239,30 +261,26 @@ export async function memberImpact(request: MemberImpactRequest): Promise<Member
   const label = visibleText(toWorkspaceRelativePath(filePath, rootDir));
   const route = routeMember(nodes, request.symbolName, label);
   if (!route) return { kind: "other" };
+  await assertOnlyOwner(request, route, label);
 
   const db = await request.openDb();
   const indexed = routeMember(indexedNodes(db, filePath), `${route.owner}.${route.name}`, label);
-  const { items: callers, paging } = callGraphCallers(db, request, indexed?.roots ?? []);
-  const listed = new Set([...callers.values()].map((item) => callerKey(item.filePath, item.callerName)));
-  // Neither the member itself (recursion) nor the class that holds it: the symbol graph names `this.m()` after it.
-  for (const name of [route.name, route.owner]) listed.add(callerKey(filePath, name));
-  const others = await symbolGraphCallers(request, route, listed);
-  const items = [...[...callers.values()].map(({ callerName: _callerName, ...item }) => item), ...others].sort((a, b) => a.depth - b.depth);
+  const { items, paging } = callGraphCallers(db, request, indexed?.roots ?? []);
 
   const shownName = shownText(`${route.owner}.${route.name}`);
   let note = items.length === 0 ? noCallerNote(shownName) : PARTIAL_CALLERS_NOTE;
+  if (paging.truncated && !paging.nextPageCommand) note += ` Only the first ${MAX_CALL_GRAPH_ITEMS} callers are listed.`;
   if (!indexed) note = undeterminedNote(shownName, notIndexedReason(db, filePath) ?? "not in the call graph index");
-  const rootId = (indexed?.roots ?? route.roots)[0].id;
   return {
     kind: "member",
     target: {
-      id: shiftIdLine(rootId, 1),
+      id: shiftIdLine(route.roots[0].id, 1),
       filePath,
       relativePath: label,
       symbolName: shownName,
     },
     items,
-    paging: indexed ? paging : { dataSource: "symbol-graph" },
+    paging,
     note,
   };
 }

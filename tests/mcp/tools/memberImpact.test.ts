@@ -45,6 +45,9 @@ const FILES: Record<string, string> = {
   "ts/uses.ts": 'import type { Shape } from "./shape";\nexport function area(s: Shape): number { return s.size; }',
   "amb/two.ts": "export class A {\n  run(): void {}\n}\nexport class B {\n  run(): void {}\n}",
   "amb/use.ts": 'import { A, B } from "./two";\nexport function useA(a: A): void { a.run(); }\nexport function useB(b: B): void { b.run(); }',
+  "amb/arrow.ts": "export class Repo {\n  save = () => 1;\n}\nexport class Draft {\n  save(): void {}\n}",
+  "amb/base.ts": "export abstract class Base {\n  abstract act(): void;\n}\nexport class Child extends Base {\n  act(): void {}\n}",
+  "py/local.py": "def one():\n    class S:\n        def go(self):\n            pass\n    S().go()\n\ndef two():\n    class S:\n        def go(self):\n            pass\n    S().go()\n",
   "py/service.py": "class Service:\n    def init(self):\n        pass\n",
   "py/main.py": "from service import Service\n\ndef boot():\n    s = Service()\n    s.init()\n\ndef start(s: Service):\n    s.init()\n",
   "go/service.go": "package p\n\ntype Service struct{}\n\nfunc (s *Service) Init() {}\n",
@@ -52,6 +55,8 @@ const FILES: Record<string, string> = {
   "java/Service.java": "public class Service {\n  void init() {}\n  void init(int a) {}\n}\n",
   "java/Main.java": "public class Main {\n  void boot() { Service s = new Service(); s.init(); }\n  void start(Service s) { s.init(1); }\n}\n",
   "hub/hub.ts": `export class Hub {\n  target(): void {}\n${Array.from({ length: 1100 }, (_, i) => `  c${i}(): void { this.target(); }`).join("\n")}\n}\n`,
+  "java/Hub.java": "public class Hub {\n  void target() {}\n  void target(int a) {}\n}\n",
+  "java/HubUse.java": `public class HubUse {\n${Array.from({ length: 1200 }, (_, i) => `  void c${i}(Hub h) { h.target(${i % 2 ? "1" : ""}); }`).join("\n")}\n}\n`,
   "rs/service.rs": "pub struct Service;\nimpl Service {\n    pub fn init(&self) {}\n}\n",
   "rs/main.rs": "mod service;\nuse service::Service;\nfn boot(s: Service) {\n    s.init();\n}\nfn start(s: &Service) {\n    s.init();\n}\n",
 };
@@ -118,7 +123,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     const result = await impact("ts/service.ts", "unused");
     expect(result.totalImpactCount).toBe(0);
     expect(result.summary).toBe(
-      "No caller of 'Service.unused' was found in the call graph. Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so this does not prove the change is safe.",
+      "No caller of 'Service.unused' was found in the call graph. Calls outside a function, and calls whose receiver type is not resolved (untyped, dynamic, inherited), are not tracked, so this does not prove the change is safe.",
     );
   });
 
@@ -139,6 +144,20 @@ describe("get_impact_analysis of a method (#975)", () => {
     });
     expect(names(await impact("amb/two.ts", "A.run"))).toEqual(["useA"]);
     expect(names(await impact("amb/two.ts", "B.run"))).toEqual(["useB"]);
+  });
+
+  it.each([
+    ["amb/arrow.ts", "save", "Draft.save (line 5), Repo.save (line 2)"],
+    ["amb/base.ts", "act", "Child.act (line 5), Base.act (line 2)"],
+  ])("reports %s %s as ambiguous when one owner has no call graph node", async (file, symbol, listed) => {
+    await expect(impact(file, symbol)).rejects.toMatchObject({ code: SpiderErrorCode.AMBIGUOUS_REFERENCE, message: expect.stringContaining(listed) });
+  });
+
+  it.each(["go", "S.go"])("never merges %s of two function-local classes of the same name", async (symbol) => {
+    await expect(impact("py/local.py", symbol)).rejects.toMatchObject({
+      code: SpiderErrorCode.AMBIGUOUS_REFERENCE,
+      message: expect.stringContaining("(lines 3, 9). Run query_call_graph with startLine"),
+    });
   });
 
   it("pages a member with more callers than one answer holds", async () => {
@@ -197,6 +216,31 @@ describe("get_impact_analysis of a method (#975)", () => {
     }
   }, 60_000);
 
+  // SQLite keeps text in an INTEGER column: an edited cache must not reach the suggested command.
+  it.each(["start_line", "start_col", "end_line"])("refuses a stored %s that is not a number", async (column) => {
+    const db = indexer.getDb();
+    const file = normalizePath(path.join(harness.root, "hub/hub.ts"));
+    const [[stored]] = db.exec(`SELECT ${column} FROM nodes WHERE path = ? AND name = 'target'`, [file])[0].values;
+    db.run(`UPDATE nodes SET ${column} = '1; echo x' WHERE path = ? AND name = 'target'`, [file]);
+    try {
+      await expect(impact("hub/hub.ts", "Hub.target")).rejects.toThrow("invalid row: run rebuild_index");
+    } finally {
+      db.run(`UPDATE nodes SET ${column} = ? WHERE path = ? AND name = 'target'`, [stored, file]);
+    }
+  });
+
+  // The call graph links every call to the first overload: half of them are moved to the second one here.
+  it("caps the callers of all overloads together", async () => {
+    const db = indexer.getDb();
+    const ids = db.exec("SELECT id FROM nodes WHERE path LIKE '%java/Hub.java' AND name = 'target' ORDER BY start_line")[0].values.map(([id]) => id as string);
+    db.run("UPDATE edges SET target_id = ? WHERE target_id = ? AND source_line % 2 = 0", [ids[1], ids[0]]);
+    const result = await impact("java/Hub.java", "target");
+    expect(result.totalImpactCount).toBe(1000);
+    expect(result.truncated).toBe(true);
+    expect(result.nextPageCommand).toBeUndefined();
+    expect(result.summary).toContain("Only the first 1000 callers are listed.");
+  });
+
   it("refuses a caller path stored outside the workspace", async () => {
     const db = indexer.getDb();
     const caller = normalizePath(path.join(harness.root, "amb/use.ts"));
@@ -231,6 +275,12 @@ describe("member owners", () => {
     expect(routeMember(nodes, "Tr.t", "a.rs")?.owner).toBe("S");
   });
 
+  it("keeps the methods of same-named Rust types apart, and several impl blocks of one type together", () => {
+    const methods = [node("function", "go", 2, 4, 2, "S"), node("function", "go", 7, 4, 7, "S")];
+    expect(() => routeMember([node("class", "S", 1, 4, 1), methods[0], node("class", "S", 6, 4, 6), methods[1]], "S.go", "a.rs")).toThrow("several types of the same name");
+    expect(routeMember([node("class", "S", 1, 4, 1), ...methods], "S.go", "a.rs")?.roots).toHaveLength(2);
+  });
+
   it("lists at most 20 owners", () => {
     const nodes = Array.from({ length: 25 }, (_, i) => node("function", "run", i, 0, i, `T${i}`));
     expect(() => routeMember(nodes, "run", "a.rs")).toThrow("T19.run (line 20), and 5 more");
@@ -258,7 +308,7 @@ describe("members the call graph cannot answer", () => {
     symbolName: "A.run",
     rootDir: "/w",
     depth: 1,
-    spider: { getSymbolDependents: async () => [] },
+    spider: { getSymbolGraph: async () => ({ symbols: [] }) },
     openDb: async () => { throw new Error("not opened"); },
   };
 
