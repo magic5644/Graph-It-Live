@@ -37,10 +37,10 @@ export interface MemberRoute {
   uniqueName: boolean;
 }
 
-export const PARTIAL_CALLERS_NOTE = "Calls through an untyped or dynamic receiver are not tracked, so some callers may be missing.";
+export const PARTIAL_CALLERS_NOTE = "Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so some callers may be missing.";
 
 export const noCallerNote = (name: string): string =>
-  `No caller of '${name}' was found in the call graph. Calls through an untyped or dynamic receiver are not tracked, so this does not prove the change is safe.`;
+  `No caller of '${name}' was found in the call graph. Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so this does not prove the change is safe.`;
 
 export const undeterminedNote = (name: string, reason: string): string =>
   `Callers of '${name}' could not be determined (${reason}), so this does not prove the change is safe.`;

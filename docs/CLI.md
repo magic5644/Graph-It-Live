@@ -1880,7 +1880,7 @@ that happens.
 
 For a method (TS/JS, Python, Go, Java, Rust), `get_impact_analysis` lists its callers from the call graph plus the
 direct users of the symbol graph (`dataSource: call-graph`). Name it `init` or `Service.init`; a name that several
-classes declare is an error listing the qualified names. Calls through an untyped or dynamic receiver are not tracked,
+classes declare is an error listing the qualified names. Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked,
 so no answer on a method proves that a change is safe, and the summary says so.
 
 ```bash
