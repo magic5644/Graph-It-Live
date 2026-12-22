@@ -1,0 +1,281 @@
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
+import { SpiderErrorCode } from "@/analyzer/types";
+import { ensureCallGraphReady } from "@/mcp/tools/callgraph";
+import { executeGraphContext } from "@/mcp/tools/graphContext";
+import { executeGetImpactAnalysis, executeReviewPr } from "@/mcp/tools/impact";
+import { memberImpact, ownersOf, routeMember, unroutedMemberNote, type MemberNode } from "@/mcp/tools/memberCallGraph";
+import { workerState } from "@/mcp/shared/state";
+import type { GetImpactAnalysisResult } from "@/mcp/types";
+import { normalizePath } from "@/shared/path";
+import { createTreeSitterHarness } from "../../analyzer/callgraph/treeSitterHarness";
+
+vi.mock("@/mcp/tools/callgraph", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/mcp/tools/callgraph")>();
+  return { ...actual, ensureCallGraphReady: vi.fn(actual.ensureCallGraphReady) };
+});
+
+const FILES: Record<string, string> = {
+  "ts/service.ts": [
+    "export class Service {",
+    "  init(): void {}",
+    "  loop(n: number): void { if (n) this.loop(n - 1); }",
+    "  get value(): number { return 1; }",
+    "  set value(v: number) {}",
+    "  handler = () => {};",
+    "  unused(): void {}",
+    "}",
+  ].join("\n"),
+  "ts/main.ts": [
+    'import { Service } from "./service";',
+    "export function boot(): void { const s = new Service(); s.init(); s.loop(2); s.handler(); }",
+    "export function start(s: Service): void { s.init(); }",
+  ].join("\n"),
+  "ts/app.ts": [
+    'import { boot } from "./main";',
+    "export class App {",
+    "  launch(): void { boot(); }",
+    "}",
+    "export function run(app: App): void { app.launch(); }",
+  ].join("\n"),
+  "ts/shape.ts": "export interface Shape { size: number }\nexport type Id = string;",
+  "ts/uses.ts": 'import type { Shape } from "./shape";\nexport function area(s: Shape): number { return s.size; }',
+  "amb/two.ts": "export class A {\n  run(): void {}\n}\nexport class B {\n  run(): void {}\n}",
+  "amb/use.ts": 'import { A, B } from "./two";\nexport function useA(a: A): void { a.run(); }\nexport function useB(b: B): void { b.run(); }',
+  "py/service.py": "class Service:\n    def init(self):\n        pass\n",
+  "py/main.py": "from service import Service\n\ndef boot():\n    s = Service()\n    s.init()\n\ndef start(s: Service):\n    s.init()\n",
+  "go/service.go": "package p\n\ntype Service struct{}\n\nfunc (s *Service) Init() {}\n",
+  "go/main.go": "package p\n\nfunc boot() {\n\ts := &Service{}\n\ts.Init()\n}\n\nfunc start(s *Service) {\n\ts.Init()\n}\n",
+  "java/Service.java": "public class Service {\n  void init() {}\n  void init(int a) {}\n}\n",
+  "java/Main.java": "public class Main {\n  void boot() { Service s = new Service(); s.init(); }\n  void start(Service s) { s.init(1); }\n}\n",
+  "hub/hub.ts": `export class Hub {\n  target(): void {}\n${Array.from({ length: 1100 }, (_, i) => `  c${i}(): void { this.target(); }`).join("\n")}\n}\n`,
+  "rs/service.rs": "pub struct Service;\nimpl Service {\n    pub fn init(&self) {}\n}\n",
+  "rs/main.rs": "mod service;\nuse service::Service;\nfn boot(s: Service) {\n    s.init();\n}\nfn start(s: &Service) {\n    s.init();\n}\n",
+};
+
+describe("get_impact_analysis of a method (#975)", () => {
+  let harness: Awaited<ReturnType<typeof createTreeSitterHarness>>;
+  let indexer: Awaited<ReturnType<Awaited<ReturnType<typeof createTreeSitterHarness>>["newIndexer"]>>;
+
+  beforeAll(async () => {
+    harness = await createTreeSitterHarness("gitl-member-impact-");
+    indexer = await harness.newIndexer();
+    await harness.indexInto(indexer, FILES);
+    const spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).withExtensionPath(harness.root).build();
+    await spider.buildFullIndex();
+    workerState.spider = spider;
+    workerState.parser = {} as typeof workerState.parser;
+    workerState.resolver = {} as typeof workerState.resolver;
+    workerState.config = { rootDir: harness.root, excludeNodeModules: true, maxDepth: 5, extensionPath: harness.root };
+    workerState.callGraphIndexer = indexer;
+    workerState.callGraphIndexedRoot = harness.root;
+    workerState.isReady = true;
+  }, 120_000);
+
+  afterAll(async () => {
+    workerState.callGraphIndexer = null;
+    workerState.callGraphIndexedRoot = null;
+    indexer.dispose();
+    await harness.dispose();
+  });
+
+  const impact = (file: string, symbolName: string, extra: { includeTransitive?: boolean; maxDepth?: number } = {}) =>
+    executeGetImpactAnalysis({ filePath: path.join(harness.root, file), symbolName, ...extra });
+  const names = (result: GetImpactAnalysisResult) => result.impactedItems.map((item) => item.symbolId.replace(/:\d+$/, "").split(":").at(-1)).sort();
+
+  it.each([
+    ["ts/service.ts", "init", "Service.init"],
+    ["py/service.py", "init", "Service.init"],
+    ["go/service.go", "Init", "Service.Init"],
+    ["java/Service.java", "init", "Service.init"],
+    ["rs/service.rs", "init", "Service.init"],
+  ])("%s lists the callers, bare and qualified alike", async (file, bare, qualified) => {
+    const result = await impact(file, bare);
+    expect(names(result)).toEqual(["boot", "start"]);
+    expect(result.dataSource).toBe("call-graph");
+    expect(result.summary).toContain("some callers may be missing");
+    expect(result.summary).not.toContain("safe");
+    const byOwner = await impact(file, qualified);
+    expect(byOwner.impactedItems).toEqual(result.impactedItems);
+    expect(byOwner.summary).toBe(result.summary);
+  });
+
+  it("walks a method, a function and a method transitively", async () => {
+    const result = await impact("ts/service.ts", "init", { includeTransitive: true, maxDepth: 5 });
+    expect(names(result)).toEqual(["boot", "launch", "run", "start"]);
+    expect(result.directImpactCount).toBe(2);
+    expect(result.transitiveImpactCount).toBe(2);
+  });
+
+  it("never lists a recursive method as its own caller", async () => {
+    expect(names(await impact("ts/service.ts", "loop", { includeTransitive: true }))).toEqual(["boot", "launch", "run"]);
+  });
+
+  it("never says safe for a method without caller", async () => {
+    const result = await impact("ts/service.ts", "unused");
+    expect(result.totalImpactCount).toBe(0);
+    expect(result.summary).toBe(
+      "No caller of 'Service.unused' was found in the call graph. Calls through an untyped or dynamic receiver are not tracked, so this does not prove the change is safe.",
+    );
+  });
+
+  it("answers a getter and setter of one class together", async () => {
+    expect(await impact("ts/service.ts", "value")).toMatchObject({ dataSource: "call-graph", targetSymbol: { symbolName: "Service.value" } });
+  });
+
+  it.each(["handler", "Service.handler"])("says it cannot determine the callers of the arrow property %s", async (symbol) => {
+    const result = await impact("ts/service.ts", symbol);
+    expect(result.summary).toContain("could not be determined");
+    expect(result.summary).not.toContain("Changes should be safe");
+  });
+
+  it("reports two owners as ambiguous and never mixes their callers", async () => {
+    await expect(impact("amb/two.ts", "run")).rejects.toMatchObject({
+      code: SpiderErrorCode.AMBIGUOUS_REFERENCE,
+      message: expect.stringContaining("A.run (line 2), B.run (line 5)"),
+    });
+    expect(names(await impact("amb/two.ts", "A.run"))).toEqual(["useA"]);
+    expect(names(await impact("amb/two.ts", "B.run"))).toEqual(["useB"]);
+  });
+
+  it("pages a member with more callers than one answer holds", async () => {
+    const result = await impact("hub/hub.ts", "Hub.target");
+    expect(result.totalImpactCount).toBe(1000);
+    expect(result).toMatchObject({ truncated: true, nextOffset: 1000 });
+    expect(result.nextPageCommand).toContain("--symbolName 'target' --startLine 2 --direction callers --depth 1 --offset 1000");
+  });
+
+  it("keeps the error of an unknown member", async () => {
+    await expect(impact("ts/service.ts", "Service.nope")).rejects.toThrow("Symbol 'Service.nope' not found");
+  });
+
+  it("says it cannot determine the callers when the index refused the file", async () => {
+    const file = normalizePath(path.join(harness.root, "amb/two.ts"));
+    const source = FILES["amb/two.ts"];
+    indexer.markNotIndexed(file, "typescript", "limit exceeded");
+    try {
+      const result = await impact("amb/two.ts", "A.run");
+      expect(result.summary).toContain("Callers of 'A.run' could not be determined (limit exceeded)");
+    } finally {
+      await harness.indexInto(indexer, { "amb/two.ts": source, "amb/use.ts": FILES["amb/use.ts"] });
+    }
+  });
+
+  it.each([
+    ["ts/main.ts", "boot"],
+    ["ts/service.ts", "Service"],
+    ["ts/shape.ts", "Shape"],
+  ])("leaves %s %s to the symbol graph, without opening the call graph", async (file, symbol) => {
+    vi.mocked(ensureCallGraphReady).mockClear();
+    const result = await impact(file, symbol);
+    expect(ensureCallGraphReady).not.toHaveBeenCalled();
+    expect(result.dataSource).toBeUndefined();
+    expect(result.targetSymbol.id.endsWith(`:${symbol}`)).toBe(true);
+  });
+
+  // Not affected by #975: both are pinned on the same fixture.
+  it("graph_context in impact mode already lists the callers of a method", async () => {
+    const response = await executeGraphContext({ mode: "impact", seeds: [{ filePath: "ts/service.ts", symbolName: "init" }] } as Parameters<typeof executeGraphContext>[0]);
+    expect(JSON.stringify(response)).toContain("boot");
+  });
+
+  it("review-pr marks a changed method signature as partially analysed", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: harness.root });
+    git("init", "--initial-branch=main");
+    git("add", "ts");
+    git("commit", "-m", "base");
+    const file = path.join(harness.root, "ts/service.ts");
+    await writeFile(file, FILES["ts/service.ts"].replace("init(): void {}", "init(force: boolean): void {}"));
+    try {
+      const result = await executeReviewPr({ baseRef: "main", maxDepth: 1 });
+      expect(JSON.stringify(result)).toContain('"partial"');
+    } finally {
+      await writeFile(file, FILES["ts/service.ts"]);
+    }
+  }, 60_000);
+
+  it("refuses a caller path stored outside the workspace", async () => {
+    const db = indexer.getDb();
+    const caller = normalizePath(path.join(harness.root, "amb/use.ts"));
+    db.run("PRAGMA foreign_keys = OFF");
+    db.run("UPDATE nodes SET path = '/outside/use.ts' WHERE path = ? AND name = 'useA'", [caller]);
+    try {
+      await expect(impact("amb/two.ts", "A.run")).rejects.toThrow("outside the workspace");
+    } finally {
+      db.run("UPDATE nodes SET path = ? WHERE path = '/outside/use.ts'", [caller]);
+    }
+  });
+});
+
+describe("member owners", () => {
+  const node = (type: string, name: string, startLine: number, startCol: number, endLine: number, owner?: string): MemberNode =>
+    ({ id: `C:\\w\\a.ts:${name}:${startLine}`, type, name, startLine, startCol, endLine, ...(owner === undefined ? {} : { owner }) });
+
+  it("keeps two one-line classes of one line apart and qualifies nested classes", () => {
+    const oneLine = [node("class", "A", 0, 6, 0), node("method", "run", 0, 10, 0), node("class", "B", 0, 26, 0), node("method", "run", 0, 30, 0)];
+    expect(() => routeMember(oneLine, "run", "a.ts")).toThrow("A.run (line 1), B.run (line 1)");
+    const nested = [node("class", "Outer", 0, 0, 9), node("class", "Builder", 1, 0, 8), node("function", "build", 2, 0, 3)];
+    expect(routeMember(nested, "Builder.build", "a.java")?.owner).toBe("Outer.Builder");
+  });
+
+  it("does not take a function local to a method for a member", () => {
+    const nodes = [node("class", "A", 0, 0, 9), node("method", "a", 1, 0, 5), node("function", "local", 2, 0, 3)];
+    expect(routeMember(nodes, "local", "a.ts")).toBeUndefined();
+  });
+
+  it("matches a Rust method by its type or its trait", () => {
+    const nodes = [node("function", "t", 0, 0, 1, "S,Tr")];
+    expect(routeMember(nodes, "Tr.t", "a.rs")?.owner).toBe("S");
+  });
+
+  it("lists at most 20 owners", () => {
+    const nodes = Array.from({ length: 25 }, (_, i) => node("function", "run", i, 0, i, `T${i}`));
+    expect(() => routeMember(nodes, "run", "a.rs")).toThrow("T19.run (line 20), and 5 more");
+  });
+
+  it("reads each node once when the file doubles", () => {
+    let reads = 0;
+    const build = (count: number) => Array.from({ length: count }, (_, i) => {
+      const entry = node("class", `C${i}`, i, 0, i);
+      return new Proxy(entry, { get: (target, key) => (reads++, Reflect.get(target, key)) });
+    });
+    const cost = (count: number) => {
+      const nodes = build(count);
+      reads = 0;
+      ownersOf(nodes);
+      return reads;
+    };
+    expect(cost(2000) / cost(1000)).toBeLessThan(2.5);
+  });
+});
+
+describe("members the call graph cannot answer", () => {
+  const request = {
+    filePath: "/w/a.ts",
+    symbolName: "A.run",
+    rootDir: "/w",
+    depth: 1,
+    spider: { getSymbolDependents: async () => [] },
+    openDb: async () => { throw new Error("not opened"); },
+  };
+
+  it("reports why the file could not be extracted", async () => {
+    const answer = await memberImpact({ ...request, withExtractor: async () => { throw new Error("boom"); } });
+    expect(answer).toEqual({ kind: "other", failure: "extraction failed" });
+  });
+
+  it("leaves a language without extraction to the symbol graph", async () => {
+    const answer = await memberImpact({ ...request, filePath: "/w/a.md", withExtractor: async () => { throw new Error("unused"); } });
+    expect(answer).toEqual({ kind: "other" });
+  });
+
+  it("notes a member of the symbol graph only", async () => {
+    const spider = { getSymbolGraph: async () => ({ symbols: [{ name: "A" }, { name: "A.run" }] }) };
+    expect(await unroutedMemberNote(spider, "/w/a.ts", "run", "parse failed")).toContain("could not be determined (parse failed)");
+    expect(await unroutedMemberNote(spider, "/w/a.ts", "A")).toBeUndefined();
+    expect(await unroutedMemberNote({ getSymbolGraph: async () => { throw new Error("no"); } }, "/w/a.ts", "A.run")).toBeUndefined();
+  });
+});

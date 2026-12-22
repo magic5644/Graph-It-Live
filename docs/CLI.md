@@ -1878,6 +1878,15 @@ Because the cursor is bound to the index revision, a later standalone CLI
 invocation can reject it after re-indexing. Start again without `--cursor` when
 that happens.
 
+For a method (TS/JS, Python, Go, Java, Rust), `get_impact_analysis` lists its callers from the call graph plus the
+direct users of the symbol graph (`dataSource: call-graph`). Name it `init` or `Service.init`; a name that several
+classes declare is an error listing the qualified names. Calls through an untyped or dynamic receiver are not tracked,
+so no answer on a method proves that a change is safe, and the summary says so.
+
+```bash
+graph-it tool get_impact_analysis --filePath src/service.ts --symbolName Service.init --includeTransitive=true
+```
+
 ---
 
 ### review-pr

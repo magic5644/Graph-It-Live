@@ -57,7 +57,9 @@ import {
   csharpMemberId,
   csharpTrace,
   type CsharpToolContext,
+  lmMemberImpact,
 } from './LmCsharpTools';
+import { unroutedMemberNote, type MemberImpactAnswer } from '@/mcp/tools/memberCallGraph';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
@@ -999,6 +1001,44 @@ export class LmToolsService {
     return this.impactPayload(impact.target.id, filePath, symbolName, impact.items, impact.paging);
   }
 
+  /** A method of a non-C# file is answered by the call graph (#975); undefined without a workspace. */
+  private memberAnswer(
+    spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>,
+    filePath: string,
+    symbolName: string,
+    depth: number,
+  ): Promise<MemberImpactAnswer | undefined> {
+    const rootDir = this.getWorkspaceRoot();
+    return rootDir ? lmMemberImpact(this.csharpContext(spider, rootDir), filePath, symbolName, depth) : Promise.resolve(undefined);
+  }
+
+  private async symbolGraphImpact(
+    spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>,
+    filePath: string,
+    input: GetImpactAnalysisInput,
+    failure: string | undefined,
+  ): Promise<vscode.LanguageModelToolResult> {
+    const { symbolName, includeTransitive = false, maxDepth = 3 } = input;
+    const rootDir = this.getWorkspaceRoot();
+    const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
+    if (symbolCheck.status === 'missing') {
+      const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
+      return this.errorResult(symbolNotFoundMessage(symbolName, fileLabel, symbolCheck.suggestions));
+    }
+    const note = symbolCheck.status === 'found' ? await unroutedMemberNote(spider, filePath, symbolName, failure) : undefined;
+    const directDependents = await spider.getSymbolDependents(filePath, symbolName);
+    const impactedItems = directDependents.map((dep) => this.buildImpactItem(dep, 1, rootDir));
+
+    if (includeTransitive && maxDepth > 1) {
+      const transitiveItems = await this.collectTransitiveDependents(
+        directDependents, spider, maxDepth, rootDir, `${filePath}:${symbolName}`,
+      );
+      impactedItems.push(...transitiveItems);
+    }
+
+    return this.impactPayload(`${filePath}:${symbolName}`, filePath, symbolName, impactedItems, note ? { note } : {});
+  }
+
   private registerGetImpactAnalysis(): vscode.Disposable {
     return this.registerTool<GetImpactAnalysisInput>(
       'graph-it-live_get_impact_analysis',
@@ -1017,22 +1057,12 @@ export class LmToolsService {
           try {
             if (rootDir) assertSelectorLanguage({ filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine }, rootDir);
             if (CSHARP_FILE.test(filePath)) return await this.csharpImpactResult(this.requireCsharpContext(spider), options.input, filePath);
-            const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
-            if (symbolCheck.status === 'missing') {
-              const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
-              return this.errorResult(symbolNotFoundMessage(symbolName, fileLabel, symbolCheck.suggestions));
+            const member = await this.memberAnswer(spider, filePath, symbolName, includeTransitive ? maxDepth : 1);
+            if (member?.kind === 'member') {
+              const { target, items, paging, note } = member;
+              return this.impactPayload(target.id, filePath, target.symbolName, items, { ...paging, note });
             }
-            const directDependents = await spider.getSymbolDependents(filePath, symbolName);
-            const impactedItems = directDependents.map((dep) => this.buildImpactItem(dep, 1, rootDir));
-
-            if (includeTransitive && maxDepth > 1) {
-              const transitiveItems = await this.collectTransitiveDependents(
-                directDependents, spider, maxDepth, rootDir, `${filePath}:${symbolName}`,
-              );
-              impactedItems.push(...transitiveItems);
-            }
-
-            return this.impactPayload(`${filePath}:${symbolName}`, filePath, symbolName, impactedItems);
+            return await this.symbolGraphImpact(spider, filePath, options.input, member?.failure);
           } catch (error) {
             return this.errorResult(error instanceof Error ? error.message : String(error));
           }
@@ -1456,12 +1486,26 @@ export class LmToolsService {
                 })),
               ]);
             }
+            const member = await this.memberAnswer(spider, filePath, symbolName, 1);
+            if (member?.kind === 'member') {
+              return new vscode.LanguageModelToolResult([
+                new vscode.LanguageModelTextPart(JSON.stringify({
+                  symbolId: member.target.id,
+                  dependentCount: member.items.length,
+                  dependents: member.items.map(({ symbolId: id, filePath: dependentPath, relativePath }) => ({ symbolId: id, filePath: dependentPath, relativePath })),
+                  ...member.paging,
+                  note: member.note,
+                })),
+              ]);
+            }
             const dependents = await spider.getSymbolDependents(filePath, symbolName);
+            const note = dependents.length === 0 ? await unroutedMemberNote(spider, filePath, symbolName, member?.failure) : undefined;
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
                   symbolId,
                   dependentCount: dependents.length,
+                  ...(note && { note }),
                   // The dependent is the edge source; target* fields are the queried symbol.
                   dependents: dependents.map((d) => {
                     const dependentFilePath = symbolFilePath(d.sourceSymbolId);

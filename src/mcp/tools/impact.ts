@@ -15,6 +15,7 @@ import { validateFileExists } from "../../shared/pathSecurity";
 import { ensureCallGraphReady } from "./callgraph";
 import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember, transitiveTypeError } from "./csharpCallGraph";
 import { withExtractor } from "./csharpExtractor";
+import { memberImpact, unroutedMemberNote, type MemberImpact } from "./memberCallGraph";
 import { workerState } from "../shared/state";
 import type {
     AnalyzeBreakingChangesParams,
@@ -388,6 +389,32 @@ function impactResult(
   };
 }
 
+/** A summary with what a result does not prove: the note replaces an empty one, which would read as safe. */
+function annotatedSummary(summary: string, items: ImpactedItem[], note: string | undefined): string {
+  let text = summary;
+  if (note !== undefined) text = items.length === 0 ? note : `${summary}\n${note}`;
+  if (items.some((item) => item.relation === "REFERENCES" && /\.[jt]sx$/i.test(item.filePath))) {
+    text += "\nReact props-contract compatibility is not checked (contrat de props non analysé).";
+  }
+  if (items.some((item) => item.relation === "REFERENCES" && /\.vue$/i.test(item.filePath))) {
+    text += "\nVue props/emits compatibility is not checked (contrat de props/emits non analysé).";
+  }
+  return text;
+}
+
+function memberResult({ target, items, paging, note }: MemberImpact): GetImpactAnalysisResult {
+  const result = impactResult(target, items, true, paging);
+  return { ...result, summary: annotatedSummary(result.summary, items, note) };
+}
+
+/** The call graph, opened only for a member: a function or class query never pays for the index. */
+async function openCallGraphDb() {
+  await ensureCallGraphReady();
+  const indexer = workerState.callGraphIndexer;
+  if (!indexer) throw new Error("Call graph indexer not initialized");
+  return indexer.getDb();
+}
+
 /**
  * A C# symbol is a type (its users come from the symbol graph) or a member (its callers from the call graph), decided
  * from the single-file extraction of its file: the call graph index is opened for a member only.
@@ -410,10 +437,7 @@ async function executeCsharpImpact(params: GetImpactAnalysisParams): Promise<Get
     const target = { id: `${filePath}:${key}`, filePath, relativePath: getRelativePath(filePath, rootDir), symbolName: shownText(symbolName) };
     return impactResult(target, items, true, { dataSource: "symbol-graph" });
   }
-  await ensureCallGraphReady();
-  const indexer = workerState.callGraphIndexer;
-  if (!indexer) throw new Error("Call graph indexer not initialized");
-  const { target, items, paging } = impactCsharpMember(indexer.getDb(), rootDir, { filePath, symbolName, symbolId: params.symbolId, startLine: params.startLine }, includeTransitive ? maxDepth : 1);
+  const { target, items, paging } = impactCsharpMember(await openCallGraphDb(), rootDir, { filePath, symbolName, symbolId: params.symbolId, startLine: params.startLine }, includeTransitive ? maxDepth : 1);
   return impactResult(target, items, true, paging);
 }
 
@@ -434,6 +458,17 @@ export async function executeGetImpactAnalysis(
   await validateFileExists(filePath);
   assertSelectorLanguage(params, config.rootDir);
   if (CSHARP_FILE.test(filePath)) return executeCsharpImpact(params);
+
+  const member = await memberImpact({
+    filePath,
+    symbolName,
+    rootDir: config.rootDir,
+    depth: includeTransitive ? maxDepth : 1,
+    spider,
+    withExtractor,
+    openDb: openCallGraphDb,
+  });
+  if (member.kind === "member") return memberResult(member);
 
   // An unknown symbol has no dependents too: tell it apart from a safe change.
   const symbolCheck = await checkSymbolInFile(spider, filePath, symbolName);
@@ -485,21 +520,19 @@ export async function executeGetImpactAnalysis(
 
   // Generate summary
   const shownName = shownText(symbolName, MAX_SHOWN_SYMBOL_CHARS);
-  let summary = generateImpactSummary(
-    shownName,
-    impactedItems.length,
-    metrics.runtimeCount,
-    metrics.typeOnlyCount,
-    affectedFilesSet.size,
-    impactLevel,
-    symbolCheck.status === "found",
+  const summary = annotatedSummary(
+    generateImpactSummary(
+      shownName,
+      impactedItems.length,
+      metrics.runtimeCount,
+      metrics.typeOnlyCount,
+      affectedFilesSet.size,
+      impactLevel,
+      symbolCheck.status === "found",
+    ),
+    impactedItems,
+    symbolCheck.status === "found" ? await unroutedMemberNote(spider, filePath, symbolName, member.failure) : undefined,
   );
-  if (impactedItems.some((item) => item.relation === "REFERENCES" && /\.[jt]sx$/i.test(item.filePath))) {
-    summary += "\nReact props-contract compatibility is not checked (contrat de props non analysé).";
-  }
-  if (impactedItems.some((item) => item.relation === "REFERENCES" && /\.vue$/i.test(item.filePath))) {
-    summary += "\nVue props/emits compatibility is not checked (contrat de props/emits non analysé).";
-  }
 
   return {
     targetSymbol: {

@@ -1,0 +1,49 @@
+import * as assert from 'node:assert';
+import * as vscode from 'vscode';
+import { settleFileEvents, sleep } from './_helpers';
+
+type Answer = Record<string, unknown>;
+
+const UNIT = 'src/memberImpact';
+const SERVICE = `${UNIT}/service.ts`;
+const serviceSource = 'export class MemberService {\n  boot(): void {}\n}\nexport class OtherService {\n  boot(): void {}\n}\nexport function startMember(s: MemberService): void { s.boot(); }\n';
+
+/** #975: impact of a method called on an instance comes from the call graph. */
+suite('Method impact language model tools (#975)', function () {
+  this.timeout(240_000);
+  const root = () => vscode.workspace.workspaceFolders![0].uri;
+  const uri = (relative: string) => vscode.Uri.joinPath(root(), relative);
+
+  const impact = async (symbolName: string): Promise<Answer> => {
+    const input = { filePath: uri(SERVICE).fsPath, symbolName, response_format: 'json' };
+    const result = await vscode.lm.invokeTool('graph-it-live_get_impact_analysis', { input, toolInvocationToken: undefined });
+    return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Answer;
+  };
+
+  suiteSetup(async function () {
+    if (typeof vscode.lm.invokeTool !== 'function') this.skip();
+    await vscode.commands.executeCommand('graph-it-live.graphView.focus');
+    await sleep(800);
+    await settleFileEvents([uri(UNIT)], () => vscode.workspace.fs.createDirectory(uri(UNIT)));
+    // The caller sits in the same file: the extension call graph does not link two files created after its first pass.
+    await settleFileEvents([uri(SERVICE)], () => vscode.workspace.fs.writeFile(uri(SERVICE), Buffer.from(serviceSource)), 60_000);
+  });
+
+  suiteTeardown(async () => {
+    await settleFileEvents([uri(SERVICE)], () => vscode.workspace.fs.delete(uri(SERVICE), { useTrash: false }), 60_000);
+    await settleFileEvents([uri(UNIT)], () => vscode.workspace.fs.delete(uri(UNIT), { recursive: true, useTrash: false }), 60_000);
+  });
+
+  test('lists the callers of a method', async () => {
+    const answer = await impact('MemberService.boot');
+    assert.strictEqual(answer.error, undefined, JSON.stringify(answer));
+    assert.strictEqual(answer.dataSource, 'call-graph');
+    assert.strictEqual(answer.totalImpactCount, 1, JSON.stringify(answer));
+    assert.match(String(answer.note), /some callers may be missing/);
+  });
+
+  test('refuses a method name two classes declare', async () => {
+    const answer = await impact('boot');
+    assert.match(String(answer.error), /MemberService\.boot \(line 2\), OtherService\.boot \(line 5\)/);
+  });
+});
