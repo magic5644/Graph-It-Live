@@ -317,7 +317,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
 <div class="hero">
   <div aria-hidden="true"><canvas id="graph-bg"></canvas></div>
   <div class="wrap">
-    <div class="pill"><b>MCP</b> 25 graph tools for your AI assistant</div>
+    <div class="pill"><b>MCP</b> 26 graph tools for your AI assistant</div>
     <h1>See your codebase<br><span class="grad">as a graph</span></h1>
     <p class="lede">
       Imports, symbols, cross-file calls, cycles, dead code and change impact —
@@ -357,7 +357,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
     </div>
     <div class="demo-caption"><span>INIT, CLEAN UP, TIGHTEN, AND THE PR GATE KEEPS IT CLEAN.</span><a href="#cli">Try the CLI ↗</a></div>
     <div class="stats rv">
-      <div class="stat"><b>25</b><span>MCP graph tools</span></div>
+      <div class="stat"><b>26</b><span>MCP graph tools</span></div>
       <div class="stat"><b>10+</b><span>Languages parsed</span></div>
       <div class="stat"><b>~50%</b><span>Fewer agent tokens with TOON</span></div>
       <div class="stat"><b>100%</b><span>Local analysis</span></div>
@@ -557,17 +557,49 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
           <li>A project that uses another without a <code>ProjectReference</code> is a thick <em>undeclared</em> edge; a reference no code uses is dotted</li>
           <li>C# file edges follow the declared types, not the folders</li>
           <li>Open the <code>.sln</code> or <code>.csproj</code> itself: its projects, imports and compiled files, grouped by folder in large projects</li>
-          <li>C# signatures in <code>graph-it review-pr</code>, C# attributes in <code>graph-it decorators</code></li>
+          <li>C# signatures in <code>graph-it review-pr</code></li>
           <li>Unused public types and members of C#, Go and Java with <code>graph-it check</code></li>
         </ul>
       </div>
-      <div class="frame">
-        <div class="frame-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>Architecture view: .NET solution</span></div>
-        <img src="media/dotnet-architecture-units.png" alt="Architecture view of a demo .NET solution: six projects in four layers, the legend grouped by solution folder (Hosts, Adapters, Core); a thick yellow edge marked ! 1 · undeclared shows Shop.Worker using Shop.Infrastructure without a ProjectReference, a dotted edge marked ref shows a reference no code uses" loading="lazy">
+      <div>
+        <div class="frame">
+          <div class="frame-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>Architecture view: .NET solution</span></div>
+          <img src="media/dotnet-architecture-units.png" alt="Architecture view of a demo .NET solution: six projects in four layers, the legend grouped by solution folder (Hosts, Adapters, Core); a thick yellow edge marked ! 1 · undeclared shows Shop.Worker using Shop.Infrastructure without a ProjectReference, a dotted edge marked ref shows a reference no code uses" loading="lazy">
+        </div>
+        <div class="frame" style="margin-top:18px">
+          <div class="frame-bar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span>File graph: a large .csproj</span></div>
+          <img src="media/dotnet-folder-groups.png" alt="File graph of Catalog.csproj: its 189 compiled files grouped into 10 folders, each a dashed box with its file count" loading="lazy">
+        </div>
       </div>
     </div>
 
     <div class="shot rv" style="margin-bottom:64px">
+      <div class="shot-txt">
+        <h3>Catch the endpoint nobody protected</h3>
+        <p><code>graph-it decorators</code> lists the TypeScript and JavaScript decorators and the C# attributes on your classes and methods. With <code>--require</code>, it finds the ones that lack a decorator and exits 1, so it can gate CI.</p>
+        <ul>
+          <li>The module that declares each decorator, behind aliases, namespace imports and barrels</li>
+          <li>Arguments as written, such as a route or a guard</li>
+          <li>A class or method that cannot be decided is listed apart as <em>incomplete</em>, with the reason</li>
+          <li><code>find_decorators</code> MCP tool for your assistant</li>
+        </ul>
+      </div>
+      <div class="code" style="min-width:0">
+        <div class="code-head"><span class="file">terminal</span></div>
+<pre><code><span class="c-cmd">graph-it</span> decorators --require UseGuards \
+  --scope <span class="c-str">"src/**/*.controller.ts"</span> \
+  --target method --inClassDecorator Controller
+
+FAIL: 1 declaration missing the decorator, 2 checked
+(satisfied 1, satisfied by class 0, incomplete 0).
+
+Missing (1):
+`src/orders.controller.ts`
+  10:3     method `OrdersController.create`</code></pre>
+      </div>
+    </div>
+
+    <div class="shot rev rv" style="margin-bottom:64px">
       <div class="shot-txt">
         <h3>Find what nobody uses</h3>
         <p>Hide or dim unused dependencies, then hunt unused exported symbols and dead files before a refactor.</p>
@@ -587,7 +619,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
       </div>
     </div>
 
-    <div class="shot rev rv">
+    <div class="shot rv">
       <div class="shot-txt">
         <h3>An architecture report you can explore</h3>
         <p><code>graph-it init --output report</code> writes <code>report.md</code>, SVG diagrams and <code>index.html</code>: one offline page grouped by architecture units, with the report's findings beside the graph.</p>
@@ -683,6 +715,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
           <li><code>#graphDeps</code>, <code>#graphFindRefs</code>, <code>#graphCallers</code></li>
           <li><code>#graphImpact</code>, <code>#graphCodemap</code>, <code>#graphTrace</code></li>
           <li><code>#graphDeadCode</code>, <code>#graphReviewPr</code>, <code>#graphQuery</code></li>
+          <li><code>#graphDecorators</code> — decorators, C# attributes, and where one is missing</li>
         </ul>
       </div>
       <div class="card">
@@ -831,6 +864,7 @@ footer{border-top:1px solid var(--line);padding:46px 0 40px;color:var(--muted);f
 <span class="c-cmd">graph-it</span> check-dependencies src/index.ts <span class="c-dim"># Imports and importers</span>
 <span class="c-cmd">graph-it</span> cycles src/index.ts          <span class="c-dim"># Circular imports</span>
 <span class="c-cmd">graph-it</span> check                        <span class="c-dim"># Unused exports</span>
+<span class="c-cmd">graph-it</span> decorators --require UseGuards <span class="c-dim"># Missing decorators</span>
 <span class="c-cmd">graph-it</span> query <span class="c-str">"what calls main"</span>     <span class="c-dim"># Ask the graph</span>
 <span class="c-cmd">graph-it</span> context <span class="c-str">"what calls main"</span>   <span class="c-dim"># Bounded context</span>
 <span class="c-cmd">graph-it</span> review-pr --base origin/main <span class="c-dim"># Local diff review</span>
