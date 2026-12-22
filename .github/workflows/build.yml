@@ -85,6 +85,7 @@ jobs:
       node-version: '24.x'
       run-e2e: true
       package-extension: true
+      os: '["ubuntu-latest","windows-latest"]' # macOS: macos.yml, not blocking
 
   validate_push:
     if: github.event_name == 'push' && needs.detect_open_pr.outputs.has_open_pr != 'true'
@@ -96,3 +97,4 @@ jobs:
       node-version: '24.x'
       run-e2e: false
       package-extension: true
+      os: '["ubuntu-latest","windows-latest"]' # macOS: macos.yml, not blocking

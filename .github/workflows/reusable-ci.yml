@@ -31,6 +31,11 @@ on:
         required: false
         default: true
         type: boolean
+      os:
+        description: JSON list of the runners to test on
+        required: false
+        default: '["ubuntu-latest","windows-latest","macos-latest"]'
+        type: string
 
 jobs:
   test:
@@ -41,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os) }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

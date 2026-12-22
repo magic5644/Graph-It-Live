@@ -1,0 +1,56 @@
+# macOS runs apart from the CI: GitHub often has no macOS runner to give, and the job is then cancelled.
+# A red or cancelled run here is a warning to read; it does not fail the CI or stop its packaging.
+# Releases still test on macOS (release.yml, publish-npm.yml).
+name: macOS (not blocking)
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'resources/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig*.json'
+      - 'vitest*.config.mts'
+      - 'esbuild.js'
+      - 'scripts/npm-package.mjs'
+      - 'scripts/smoke-npm-package.mjs'
+      - 'scripts/mcpSession.mts'
+      - 'eslint.config.mjs'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'resources/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig*.json'
+      - 'vitest*.config.mts'
+      - 'esbuild.js'
+      - 'scripts/npm-package.mjs'
+      - 'scripts/smoke-npm-package.mjs'
+      - 'scripts/mcpSession.mts'
+      - 'eslint.config.mjs'
+      - '.github/workflows/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-ci.yml
+    with:
+      node-version: '24.x'
+      run-e2e: ${{ github.event_name == 'pull_request' }}
+      package-extension: false
+      os: '["macos-latest"]'
