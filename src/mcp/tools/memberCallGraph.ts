@@ -96,14 +96,8 @@ function splitName(symbolName: string): [string | undefined, string] {
   return dot < 0 ? [undefined, symbolName] : [symbolName.slice(0, dot), symbolName.slice(dot + 1)];
 }
 
-/**
- * The members `symbolName` (`init` or `Service.init`) names, or undefined when it is not a member: a top-level symbol
- * of that exact name wins, a type is never a member. Members of several owners are ambiguous, never merged.
- */
-export function routeMember(nodes: MemberNode[], symbolName: string, fileLabel: string): MemberRoute | undefined {
-  const owners = ownersOf(nodes);
-  if (nodes.some((node) => node.name === symbolName && owners.get(node)?.names.length === 0)) return undefined;
-  const [wanted, name] = splitName(symbolName);
+/** The members called `name`, of the `wanted` owner when one is given, by the first name of their owner. */
+function membersByOwner(nodes: MemberNode[], owners: Map<MemberNode, Owner | null>, wanted: string | undefined, name: string): Map<string, MemberNode[]> {
   const byOwner = new Map<string, MemberNode[]>();
   for (const node of nodes) {
     if (node.name !== name || TYPE_KINDS.has(node.type)) continue;
@@ -113,6 +107,18 @@ export function routeMember(nodes: MemberNode[], symbolName: string, fileLabel: 
     if (group) group.push(node);
     else byOwner.set(own[0], [node]);
   }
+  return byOwner;
+}
+
+/**
+ * The members `symbolName` (`init` or `Service.init`) names, or undefined when it is not a member: a top-level symbol
+ * of that exact name wins, a type is never a member. Members of several owners are ambiguous, never merged.
+ */
+export function routeMember(nodes: MemberNode[], symbolName: string, fileLabel: string): MemberRoute | undefined {
+  const owners = ownersOf(nodes);
+  if (nodes.some((node) => node.name === symbolName && owners.get(node)?.names.length === 0)) return undefined;
+  const [wanted, name] = splitName(symbolName);
+  const byOwner = membersByOwner(nodes, owners, wanted, name);
   if (byOwner.size === 0) return undefined;
   // An owner written in full wins over the nested owners that end with it (`B` over `A.B`).
   const exact = wanted === undefined ? undefined : byOwner.get(wanted);
