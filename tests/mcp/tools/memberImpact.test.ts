@@ -118,7 +118,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     const result = await impact("ts/service.ts", "unused");
     expect(result.totalImpactCount).toBe(0);
     expect(result.summary).toBe(
-      "No caller of 'Service.unused' was found in the call graph. Calls through an untyped or dynamic receiver are not tracked, so this does not prove the change is safe.",
+      "No caller of 'Service.unused' was found in the call graph. Calls whose receiver type is not resolved (untyped, dynamic, inherited) are not tracked, so this does not prove the change is safe.",
     );
   });
 
