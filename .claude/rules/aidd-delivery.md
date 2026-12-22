@@ -22,7 +22,7 @@ Record a step in the same command as what proves it (`npm run build && npm run a
 | `merge` | `gh pr merge --rebase --delete-branch`; the merge hook checks GATE-6. | none |
 
 - QA and review reports are files: `HEAD: <sha>` first, one `path:line: PASS|BLOCK: <finding>. Fix: <action>` per finding, then `VERDICT: PASS` (QA) or `VERDICT: APPROVED` (review). The main conversation saves what a read-only agent returns.
-- Local tests are mandatory: `aidd:prepush` runs the whole unit suite on this machine, the only macOS run that blocks (the CI's own is a warning). E2E suites run only when the change touches what they drive (`src/extension/`, `Spider`, watchers, `tests/vscode-e2e/`, `tests/fixtures/`).
+- Local tests are mandatory: `aidd:prepush` runs the whole unit suite on this machine, the only macOS run that blocks. E2E suites run only when the change touches what they drive (`src/extension/`, `Spider`, watchers, `tests/vscode-e2e/`, `tests/fixtures/`).
 - `e2e` is the only check that may be skipped: `no-file-event-code`, `runs-on-the-PR-CI`, or at `checks` only `runs-before-the-push`.
 - A BLOCK is a round, back to `implement` with a fresh agent; a 1-2 file fix is made by the main conversation.
 - Append each returned `MEMORY:` block to its agent's memory at once.
