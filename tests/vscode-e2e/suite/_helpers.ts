@@ -54,12 +54,16 @@ export async function settleFileEvents(files: vscode.Uri[], action: () => Thenab
  * the folders already inside it: a tree created or moved in at once leaves its sub-folders unwatched for good.
  */
 export async function createFolders(root: vscode.Uri, files: string[]): Promise<void> {
-  const levels: Set<string>[] = [new Set([''])];
+  const paths = new Set(['']);
   for (const file of files) {
-    file.split('/').slice(0, -1).forEach((_, i, parts) => (levels[i + 1] ??= new Set()).add(parts.slice(0, i + 1).join('/')));
+    const parts = file.split('/').slice(0, -1);
+    parts.forEach((_, i) => paths.add(parts.slice(0, i + 1).join('/')));
   }
+  const depth = (folder: string) => (folder === '' ? 0 : folder.split('/').length);
+  const deepest = Math.max(...[...paths].map(depth));
+  const levels = Array.from({ length: deepest + 1 }, (_, level) => [...paths].filter((folder) => depth(folder) === level));
   for (const level of levels) {
-    const folders = [...level].map((relative) => vscode.Uri.joinPath(root, relative));
+    const folders = level.map((relative) => vscode.Uri.joinPath(root, relative));
     const exists = await Promise.all(folders.map((folder) => vscode.workspace.fs.stat(folder).then(() => true, () => false)));
     const missing = folders.filter((_, i) => !exists[i]);
     if (missing.length > 0) await settleFileEvents(missing, () => Promise.all(missing.map((folder) => vscode.workspace.fs.createDirectory(folder))));
