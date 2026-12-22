@@ -22,8 +22,10 @@
       "Bash(git log *)",
       "Bash(git diff *)",
       "Bash(git status)",
+      "Bash(node scripts/aidd-state.mjs *)",
       "Bash(npm run aidd:prepush *)",
-      "Bash(node scripts/aidd-state.mjs *)"
+      "Bash(npm run aidd:memory *)",
+      "Bash(npm run aidd:signals *)"
     ]
   },
   "hooks": {
@@ -34,6 +36,27 @@
           {
             "type": "command",
             "command": "command -v graph-it >/dev/null 2>&1 && node \"$CLAUDE_PROJECT_DIR/.claude/hooks/graph-it-hint.mjs\" || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" agent",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*merge*)",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" merge",
+            "timeout": 20
           }
         ]
       }
@@ -49,6 +72,19 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" memory",
+            "timeout": 10
+          }
+        ]
+      }
     ]
-  }
+  },
+  "autoCompactWindow": 200000
 }

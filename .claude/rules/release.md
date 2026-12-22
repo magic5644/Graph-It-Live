@@ -22,6 +22,10 @@ Every release starts with a `chore(deps)` PR in the release milestone, merged be
 3. `npm audit` must report 0 vulnerabilities. Check npm's suggested fix before applying it (it can be a downgrade, or a major that still ships the vulnerable range); prefer the smallest `overrides` entry for a transitive dependency. Never run `npm audit fix --force`.
 4. Validate: `npm run build`, `npm run lint`, `npm run check:types`, `npm test`, `npm run package && npm run package:verify`. When the VS Code minimum or a test runner changes, dispatch `e2e-os.yml` with `os=all`, suite `**/*.test.js` and `vscode-version=<minimum>`.
 
+## Signals since the last tag
+
+`npm run aidd:signals -- --base <last tag>`. A `leak-check` or `optimize` line that no merged item covered: run that tier before the tag.
+
 ## Documentation first
 
 Documentation must match shipped code before the changelog PR. Never tag over stale docs.
@@ -54,3 +58,4 @@ Before the changelog PR, run every CLI command in every declared format, and the
 - Preview body: `node scripts/release-notes.mjs v<version> release-notes.md`.
 - Tag only from `main` after changelog PR merges with CI, Review Gate and SonarCloud green.
 - Before tagging, check the SonarCloud quality gate of `main` itself, not only the PR gates: `https://sonarcloud.io/api/qualitygates/project_status?projectKey=magic5644_Graph-It-Live&branch=main` must return `OK`. A new analyzer rule can raise issues on old lines that fall in the new-code period, so a green PR does not prove it. On `ERROR`, stop and list the failing issues with `api/issues/search?componentKeys=magic5644_Graph-It-Live&branch=main&sinceLeakPeriod=true&resolved=false` (`inNewCodePeriod` is ignored there).
+- After a minor release, before the next milestone is filled: `/aidd-opportunities` (Iris), and `/aidd-competitive-scan` (Diane) on one tool whose recent release touches that milestone.

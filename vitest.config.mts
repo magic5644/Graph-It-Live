@@ -28,7 +28,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html", "lcov"],
-      include: ["src/**/*.ts", "scripts/bench-agent/**/*.mjs", "scripts/aidd-state.mjs", "scripts/aidd-hook.mjs", "scripts/complexity-probe.mjs", "scripts/qa-compare.mjs", "tests/metamorphic/harness.ts", "tests/metamorphic/mutants.ts", "tests/metamorphic/languages.ts"],
+      include: ["src/**/*.ts", "scripts/bench-agent/**/*.mjs", "scripts/aidd-state.mjs", "scripts/aidd-hook.mjs", "scripts/aidd-memory.mjs", "scripts/aidd-signals.mjs", "scripts/complexity-probe.mjs", "scripts/qa-compare.mjs", "tests/metamorphic/harness.ts", "tests/metamorphic/mutants.ts", "tests/metamorphic/languages.ts"],
       //include: ['src/analyzer/**/*.ts', 'src/webview/**/*.ts', 'src/shared/**/*.ts', 'src/mcp/**/*.ts', 'src/extension/**/*.ts'],
       exclude: [
         /*'**.test.ts',*/ "**/*.d.ts",

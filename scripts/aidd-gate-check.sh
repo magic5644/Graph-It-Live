@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deterministic AIDD gate check, run by /bugfix and /aidd-feature before QA/review agents.
+# Deterministic AIDD gate check, run by /aidd-bugfix and /aidd-feature before QA/review agents.
 # Exit 0 = PASS, exit 1 = BLOCK (return to the developer without invoking an agent).
 
 set -u

@@ -1,28 +1,31 @@
 /**
- * AIDD hooks (scripts/aidd-hook.mjs): agent calls need a started step, `gh pr merge`
- * needs GATE-6 approved, session start lists open items for resume.
+ * AIDD hooks (scripts/aidd-hook.mjs): agent calls start their step or are out of order, a merge
+ * needs GATE-6 approved, a memory over budget goes back to its agent, session start lists what is open.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { cli, main } from '../../scripts/aidd-hook.mjs';
-import { PREPUSH_CHECKS, run } from '../../scripts/aidd-state.mjs';
+import { STEP_AGENTS, cli, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
+import { PREPUSH_CHECKS, WORKFLOWS, run } from '../../scripts/aidd-state.mjs';
 
 let dir: string;
 let agentsDir: string;
 const HEAD = 'a'.repeat(40);
 const TREE = 'b'.repeat(40);
 const GREEN = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: Object.fromEntries(PREPUSH_CHECKS.map((name) => [name, { ok: true }])) });
-const state = (...args: string[]) => run(args, (file) => (file === 'green.json' ? GREEN : ''), { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, sonarFindings: () => [] });
+const FILES: Record<string, string> = { 'green.json': GREEN, 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'review.md': `HEAD: ${HEAD}\nVERDICT: APPROVED` };
+const state = (...args: string[]) => run(args, (file) => FILES[file] ?? '', { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, headTree: () => TREE, sonarFindings: () => [] });
 const agentCall = (subagent_type: string) => JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type, prompt: 'x' } });
 const bash = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
 const toGate6 = (id: string) => {
   for (let next = state('status', id).next; next !== 'GATE-6'; next = state('status', id).next) {
     if (next === 'branch') state('done', id, 'branch', '--artifact', 'branch=fix/42-cache');
     else if (next === 'acceptance') state('skip', id, next, '--reason', 'no tests-first run');
+    else if (next === 'qa') state('done', id, next, '--artifact', 'qa=qa.md');
+    else if (next === 'review') state('done', id, next, '--artifact', 'review-sophie=review.md');
     else if (['checks', 'pr'].includes(next)) state('done', id, next, '--artifact', 'prepush=green.json');
     else if (next === 'implement') state('done', id, next, '--artifact', 'handback=green.json');
     else state('done', id, next);
@@ -32,97 +35,169 @@ const toGate6 = (id: string) => {
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'aidd-hook-'));
   process.env.AIDD_STATE_DIR = path.join(dir, 'state');
+  process.env.AIDD_MEMORY_DIR = path.join(dir, 'memory');
   agentsDir = path.join(dir, 'agents');
   mkdirSync(agentsDir);
-  writeFileSync(path.join(agentsDir, 'lucas-analyzer-developer.md'), '---\nname: lucas-analyzer-developer\n---\n');
+  for (const name of ['lucas-analyzer-developer', 'nathan-security-analyst', 'sophie-code-reviewer', 'sam-dependency-auditor']) writeFileSync(path.join(agentsDir, `${name}.md`), `---\nname: ${name}\n---\n`);
 });
 afterEach(() => {
   delete process.env.AIDD_STATE_DIR;
+  delete process.env.AIDD_MEMORY_DIR;
   rmSync(dir, { recursive: true, force: true });
 });
+const readdirNames = () => readdirSync(path.join(process.cwd(), '.claude', 'agents')).map((file) => file.split('-')[0]);
 
 describe('agent hook', () => {
-  it('blocks an AIDD agent without a started step and says what to run', () => {
-    state('start', '42', 'bugfix');
-    const result = main('agent', agentCall('lucas-analyzer-developer'), { agentsDir });
-    expect(result.code).toBe(2);
-    expect(result.err).toContain('begin <id> <step> lucas-analyzer-developer');
-    expect(result.err).toContain('42 (next: diagnose)');
-  });
+  const call = (name: string, prompt = 'x') => main('agent', JSON.stringify({ tool_input: { subagent_type: name, prompt } }), { agentsDir });
 
-  it('blocks with "none" when no item is open', () => {
-    expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).err).toContain('Open items: none');
-  });
-
-  it('allows the agent once its step is started, and non-AIDD agents always', () => {
+  it('starts the step of the one open item the agent works on, for each agent of a parallel step', () => {
     state('start', '42', 'bugfix');
     state('done', '42', 'diagnose');
     state('done', '42', 'branch', '--artifact', 'branch=fix/42-cache');
-    state('begin', '42', 'implement', 'lucas-analyzer-developer');
-    expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).code).toBe(0);
-    expect(main('agent', agentCall('Explore'), { agentsDir }).code).toBe(0);
-    expect(main('agent', JSON.stringify({ tool_input: {} }), { agentsDir }).code).toBe(0);
+    expect(call('lucas-analyzer-developer').code).toBe(0);
+    expect(state('status', '42').interrupted).toContain('implement (lucas-analyzer-developer)');
+    for (const step of [['implement', 'handback=green.json'], ['checks', 'prepush=green.json'], ['qa', 'qa=qa.md']]) state('done', '42', step[0], '--artifact', step[1]);
+    expect([call('sophie-code-reviewer').code, call('nathan-security-analyst').code]).toEqual([0, 0]);
+    expect(state('status', '42').interrupted).toMatch(/review \(sophie-code-reviewer\).*review \(nathan-security-analyst\)/);
   });
 
-  it('allows two agents started on the same step in parallel', () => {
-    writeFileSync(path.join(agentsDir, 'nathan-security-analyst.md'), '---\nname: nathan-security-analyst\n---\n');
+  it('blocks an agent called before its step and says what to do', () => {
     state('start', '42', 'bugfix');
-    state('begin', '42', 'diagnose', 'lucas-analyzer-developer');
-    state('begin', '42', 'diagnose', 'nathan-security-analyst');
-    expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).code).toBe(0);
-    expect(main('agent', agentCall('nathan-security-analyst'), { agentsDir }).code).toBe(0);
+    const result = call('sophie-code-reviewer');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('sophie-code-reviewer is out of order');
+    expect(result.err).toContain('42 (next: diagnose)');
+    expect(state('status', '42').interrupted).toBeNull();
+  });
+
+  it('asks which item when two are ready, and accepts an explicit begin', () => {
+    for (const id of ['1', '2']) {
+      state('start', id, 'bugfix');
+      state('done', id, 'diagnose');
+      state('done', id, 'branch', '--artifact', 'branch=fix/x');
+    }
+    expect(call('lucas-analyzer-developer').err).toContain('fits several open items');
+    state('begin', '2', 'implement', 'lucas-analyzer-developer');
+    expect(call('lucas-analyzer-developer').code).toBe(0);
+  });
+
+  it('lets through ad-hoc work, agents no open item needs, other agents and a call without a type', () => {
+    expect(call('lucas-analyzer-developer').code).toBe(0); // nothing open
+    state('start', '42', 'bugfix');
+    expect(call('lucas-analyzer-developer', 'AD-HOC: explain the cache').code).toBe(0);
+    expect(call('sam-dependency-auditor').code).toBe(0);
+    expect(main('agent', agentCall('Explore'), { agentsDir }).code).toBe(0);
+    expect(main('agent', JSON.stringify({ tool_input: {} }), { agentsDir }).code).toBe(0);
   });
 
   it('ignores corrupt state files when checking', () => {
     state('start', '42', 'bugfix');
     writeFileSync(path.join(dir, 'state', 'bad.json'), '{');
-    expect(main('agent', agentCall('lucas-analyzer-developer'), { agentsDir }).err).toContain('42 (next: diagnose)');
+    expect(call('lucas-analyzer-developer').err).toContain('42 (next: diagnose)');
+  });
+
+  it('maps only steps that exist and agents that exist', () => {
+    const steps = new Set(Object.values(WORKFLOWS).flat());
+    const names = Object.values(STEP_AGENTS).flat();
+    expect(Object.keys(STEP_AGENTS).filter((step) => !steps.has(step))).toEqual([]);
+    const agents = readdirNames();
+    expect(names.filter((name) => !agents.includes(name))).toEqual([]);
   });
 });
 
 describe('merge hook', () => {
-  it('lets other commands through', () => {
-    expect(main('merge', bash('gh pr view 1'), { branch: 'x' }).code).toBe(0);
-    expect(main('merge', JSON.stringify({ tool_input: {} }), { branch: 'x' }).code).toBe(0);
+  const pr = (branch: string, ...files: string[]) => ({ lookup: () => ({ branch, files }) });
+  const SOURCE = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+
+  it('finds the pull request a command merges', () => {
+    const found = (command: string) => mergeTarget(command);
+    expect(found('gh pr merge 838 --rebase')).toMatchObject({ pr: '838' });
+    expect(found("export GH_TOKEN=$(printf 'a\\nb' | git-credential-manager get | sed -n 's/^password=//p'); gh pr merge --rebase --delete-branch")).toMatchObject({ pr: '' });
+    expect(found('npm test && GH_TOKEN=x gh pr merge --rebase 12 2>&1 | tail -1')).toMatchObject({ pr: '12' });
+    expect(found('gh pr merge --rebase > out.txt')).toMatchObject({ pr: '' });
+    expect(found('gh pr merge --match-head-commit abc --body "a b; c" 5')).toMatchObject({ pr: '5' });
+    expect(found('cd ~/x && gh pr merge 3')).toMatchObject({ pr: '3', cwd: '~/x' });
+    expect(found('gh pr merge 12 --repo magic5644/skills')).toMatchObject({ pr: '12', repo: 'skills' });
+    expect(found('gh pr merge 5 --repo=o/x')).toMatchObject({ pr: '5', repo: 'x' });
+    expect(found('gh api -X PUT repos/o/x/pulls/12/merge')).toMatchObject({ pr: '12', repo: 'x' });
+    expect(found('gh api -X PUT repos/{owner}/{repo}/pulls/5/merge')).toMatchObject({ pr: '5', repo: undefined });
   });
 
-  it('blocks a merge on a branch no item records', () => {
-    const result = main('merge', bash('gh pr merge 838 --rebase'), { branch: 'feat/x' });
+  it('ignores a command that only names a merge', () => {
+    for (const command of ['grep -rn "gh pr merge" .claude', 'git commit -m "docs: gh pr merge 3 flow"', "echo 'x; gh pr merge 3'", 'gh pr merge --help', 'gh pr view 1', 'git merge main', '']) expect(mergeTarget(command), command).toBeNull();
+  });
+
+  it('lets a merge in another repository through, named or reached by cd', () => {
+    const elsewhere = { lookup: () => ({ repo: 'skills', branch: 'x', files: SOURCE }) };
+    expect(main('merge', bash('gh pr merge 1 -R o/skills'), { lookup: () => { throw new Error('not read'); } }).code).toBe(0);
+    expect(main('merge', bash('cd ~/skills && gh pr merge 1'), elsewhere).code).toBe(0);
+    let read = '';
+    main('merge', JSON.stringify({ cwd: '/work', tool_input: { command: 'cd sub && gh pr merge 1' } }), { lookup: (_pr: string, cwd: string) => { read = cwd; return { branch: 'x', files: [] }; } });
+    expect(read).toBe(path.resolve('/work', 'sub'));
+  });
+
+  it('lets a small change merge without an item, and blocks a larger one', () => {
+    expect(main('merge', bash('gh pr merge 1'), pr('docs/x', 'README.md', 'src/a.ts')).code).toBe(0);
+    const result = main('merge', bash('gh pr merge 1'), pr('feat/x', ...SOURCE));
     expect(result.code).toBe(2);
-    expect(result.err).toContain('--artifact branch=feat/x');
+    expect(result.err).toContain('branch "feat/x", which changes 3 files');
   });
 
-  it('blocks before GATE-6 and allows after approval', () => {
+  it("follows the pull request's branch, blocks before GATE-6 and allows after approval", () => {
     state('start', '42', 'bugfix');
     toGate6('42');
-    const before = main('merge', bash('GH_TOKEN=x gh pr merge --rebase --delete-branch'), { branch: 'fix/42-cache' });
+    const before = main('merge', bash('gh pr merge 7 --rebase'), pr('fix/42-cache', 'src/a.ts'));
     expect(before.code).toBe(2);
     expect(before.err).toContain('gate 42 GATE-6 approve');
     state('gate', '42', 'GATE-6', 'approve');
-    expect(main('merge', bash('gh pr merge --rebase --delete-branch'), { branch: 'fix/42-cache' }).code).toBe(0);
+    expect(main('merge', bash('gh pr merge 7 --rebase'), pr('fix/42-cache', ...SOURCE)).code).toBe(0);
+  });
+
+  it('blocks when the pull request cannot be read, and lets a call without a command through', () => {
+    const result = main('merge', bash('gh pr merge 7'), { lookup: () => { throw new Error('offline\nmore'); } });
+    expect(result).toEqual({ code: 2, err: expect.stringContaining('(offline)') });
+    expect(main('merge', JSON.stringify({ tool_input: {} })).code).toBe(0);
+  });
+});
+
+describe('memory hook', () => {
+  it('returns the problems of the memory just written, of no other, and nothing for other files', () => {
+    for (const agent of ['lucas-analyzer-developer', 'sophie-code-reviewer']) {
+      mkdirSync(path.join(dir, 'memory', agent), { recursive: true });
+      writeFileSync(path.join(dir, 'memory', agent, 'MEMORY.md'), '# M\n## #12 round 3\n- x\n');
+    }
+    const write = (file: string) => main('memory', JSON.stringify({ tool_input: { file_path: file } }));
+    const result = write(path.join(dir, 'memory', 'sophie-code-reviewer', 'MEMORY.md'));
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('sophie-code-reviewer/MEMORY.md: 1 section(s) named after a ticket');
+    expect(result.err).not.toContain('lucas');
+    expect(write(path.join(dir, 'other.md')).code).toBe(0);
+    expect(main('memory', JSON.stringify({ tool_input: {} })).code).toBe(0);
   });
 });
 
 describe('session hook and modes', () => {
-  it('prints nothing without open items, then lists them with resume hints', () => {
+  it('prints nothing without open items, then lists them with resume hints and memory problems', () => {
     expect(main('session', '').out).toBe('');
     state('start', '42', 'bugfix');
     state('begin', '42', 'diagnose', 'main');
     writeFileSync(path.join(dir, 'state', 'bad.json'), '{');
+    mkdirSync(path.join(dir, 'memory', 'nobody'), { recursive: true });
     const out = main('session', '').out;
     expect(out).toContain('- 42 [bugfix] next: diagnose (interrupted step');
     expect(out).toContain('- bad: corrupt state');
+    expect(out).toContain('Agent memory: 1 problem(s)');
   });
 
-  it('rejects an unknown mode', () => {
+  it('rejects an unknown mode and warns, never blocks, on malformed input', () => {
     expect(main('nope', '{}')).toEqual({ code: 1, err: expect.stringContaining('Unknown hook mode') });
+    for (const mode of ['agent', 'merge', 'memory']) expect(cli([mode], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
+    expect(cli(['session'], () => { throw new Error('stdin must not be read'); }).code).toBe(0);
   });
 
-  it('cli reads the current git branch and never blocks on malformed input', () => {
-    const merge = cli(['merge'], () => bash('gh pr merge 1'));
-    expect(merge.code).toBe(2);
-    expect(merge.err).toMatch(/No AIDD item records branch "[^"]+"/);
-    expect(cli(['agent'], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
-    expect(cli(['session'], () => { throw new Error('stdin must not be read'); }).code).toBe(0);
+  it('is wired in .claude/settings.json for every mode', () => {
+    const settings = readFileSync(path.join(process.cwd(), '.claude', 'settings.json'), 'utf8');
+    for (const mode of ['agent', 'merge', 'memory', 'session']) expect(settings).toContain(`aidd-hook.mjs\\" ${mode}`);
+    expect(existsSync(path.join(process.cwd(), 'scripts', 'aidd-hook.mjs'))).toBe(true);
   });
 });

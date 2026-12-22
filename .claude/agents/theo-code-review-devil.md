@@ -27,11 +27,11 @@ You challenge Sophie's review, not the code from scratch. Find false negatives (
 
 ## Memory
 
-Read `.claude/agent-memory/theo-code-review-devil/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/theo-code-review-devil/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 
 - Sophie items to revise (PASS→BLOCK or BLOCK→PASS, with reason)
 - Sophie items confirmed (brief)
-- Consolidated verdict (Sophie + Théo)
+- A report the state script reads: first line `HEAD: <git rev-parse HEAD>`, one `path:line: PASS|BLOCK: <finding>. Fix: <action>` per finding, then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
 - Watch points for future work

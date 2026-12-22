@@ -62,5 +62,4 @@ Claude Code and VS Code load matching `.claude/rules` automatically.
 ## Custom Agents and Automation
 
 - AIDD personas: `.claude/agents/`; orchestration commands: `.claude/commands/`; workflow: `.claude/FRAMEWORK.md`.
-- Reusable repository agents: `.agents/agents/`; VS Code agents: `.github/agents/`.
 - Focused validation skills: `graph-it-live-layer-check`, `graph-it-live-package-validator`, and `graph-it-live-wasm-verify`.

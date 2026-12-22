@@ -73,6 +73,7 @@ function rewind(state, target) {
     delete state.gates[step];
   }
   if (reopened.includes('pr')) delete state.artifacts.prHead;
+  if (reopened.includes('review')) delete state.artifacts.reviewHead;
   if (reopened.includes('ci')) delete state.ciCommits;
   return reopened;
 }
@@ -136,6 +137,49 @@ export function verifyRereview(state, artifacts, readText, head) {
   }
 }
 
+// QA and reviews prove themselves like checks do: a report for HEAD with a verdict. Before, both were recorded done on
+// a word alone (audit of 2026-12-22: an item merged with six fix commits no reviewer had read).
+const VERDICTS = { qa: 'PASS', review: 'APPROVED' };
+
+function readReport(file, readText) {
+  try {
+    return readText(file).trim();
+  } catch (error) {
+    throw new AiddError(`Report ${file} unreadable (${error.message}).`);
+  }
+}
+
+/** A QA or review report: "HEAD: <sha>" first, no BLOCK line, "VERDICT: PASS|APPROVED" on a line of its own. */
+export function verifyVerdict(file, step, readText, head) {
+  const text = readReport(file, readText);
+  const [first] = text.split('\n');
+  if (!first.startsWith('HEAD: ') || !sameSha(first.slice(6).trim(), head)) throw new AiddError(`Report ${file} must start with "HEAD: ${head.slice(0, 12)}" (the commit it covers, which must be HEAD).`);
+  const blocks = reviewLines(text).filter((line) => line.verdict === 'BLOCK').map((line) => line.key);
+  if (blocks.length > 0) throw new AiddError(`Report ${file} blocks at ${blocks.join(', ')}: record a round, not "done".`);
+  if (!text.split('\n').some((line) => line.trim() === `VERDICT: ${VERDICTS[step]}`)) throw new AiddError(`Report ${file} needs the line "VERDICT: ${VERDICTS[step]}".`);
+}
+
+function verifyReports(state, step, artifacts, repo) {
+  const keys = Object.keys(artifacts).filter((key) => (step === 'qa' ? key === 'qa' : key.startsWith('review-')));
+  const rerun = state.rerun?.step === step; // the rereview reports of the blockers replace Sophie's
+  if (step === 'review' && !rerun && !artifacts['review-sophie']) throw new AiddError(`"review" needs one report per reviewer, Sophie's included: "done ${state.id} review --artifact review-sophie=<report> [--artifact review-nathan=<report>]".`);
+  if (step === 'qa' && !rerun && !artifacts.qa) throw new AiddError(`"qa" needs its report: "done ${state.id} qa --artifact qa=<report>".`);
+  for (const key of keys) verifyVerdict(artifacts[key], step, repo.readText, repo.head());
+}
+
+// Source changed after the review (a CI or Sonar fix) is read before the human decides on it.
+function verifyReviewedDelta(state, artifacts, repo) {
+  const base = state.artifacts.reviewHead;
+  if (!base) return;
+  const head = repo.head();
+  const changed = base === head ? [] : repo.sourceChanged(base);
+  if (changed.length === 0) return;
+  const range = `${base.slice(0, 12)}..${head.slice(0, 12)}`;
+  const file = artifacts.delta;
+  if (!file) throw new AiddError(`${changed.length} source file(s) changed since the review (${changed.slice(0, 3).join(', ')}): have sophie-code-reviewer read git diff ${range}, then "gate ${state.id} GATE-6 approve --artifact delta=<report>".`);
+  verifyVerdict(file, 'review', repo.readText, head);
+}
+
 export function begin(state, step, agent) {
   expectNext(state, step);
   state.running = [...runningAgents(state).filter((entry) => entry.agent !== agent), { step, agent, at: now() }];
@@ -148,12 +192,27 @@ const stopRunning = (state, step) => {
 
 // checks (after implementation) and pr (the commit pushed) pass only on a green scripts/aidd-prepush.mjs report for HEAD.
 export const PREPUSH_STEPS = new Set(['checks', 'pr']);
+const REPORT_STEPS = new Set(['qa', 'review']);
 // Every check of scripts/aidd-prepush.mjs: a report missing one (a --only run) cannot complete a step.
 export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'coverage', 'complexity', 'sonar', 'windows', 'bidi', 'e2e'];
 // `complexity` is optional in a loaded report: one written before #938 never had it (a present one failing still lands in `failed`).
 export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complexity');
 
-export function verifyPrepush(state, step, artifacts, readText, head) {
+// Only the Linux E2E run may be skipped, for one of these reasons; "runs-before-the-push" is a promise that "pr" collects.
+export const E2E_SKIPS = {
+  checks: ['no-file-event-code', 'runs-on-the-PR-CI', 'runs-before-the-push'],
+  pr: ['no-file-event-code', 'runs-on-the-PR-CI'],
+};
+
+function verifySkips(file, checks, step) {
+  const skipped = Object.entries(checks).filter(([, check]) => check.skipped);
+  const other = skipped.filter(([name]) => name !== 'e2e').map(([name]) => name);
+  if (other.length > 0) throw new AiddError(`Report ${file} skips ${other.join(', ')}: only e2e may be skipped.`);
+  const reason = checks.e2e?.skipped;
+  if (reason && !E2E_SKIPS[step].includes(reason)) throw new AiddError(`Report ${file} skips e2e for "${reason}": "${step}" accepts ${E2E_SKIPS[step].join(', ')}.`);
+}
+
+export function verifyPrepush(state, step, artifacts, readText, head, headTree) {
   const file = artifacts.prepush;
   if (!file) throw new AiddError(`"${step}" needs a green report for HEAD: the hand-back report when HEAD has not moved since (--artifact prepush=.claude/aidd-state/${state.id}/handback.json), else npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json; then "done ${state.id} ${step} --artifact prepush=<report>".`);
   let report;
@@ -166,7 +225,10 @@ export function verifyPrepush(state, step, artifacts, readText, head) {
   const missing = REQUIRED_CHECKS.filter((name) => !report.checks?.[name]);
   if (missing.length > 0) throw new AiddError(`Pre-push report ${file} misses checks: ${missing.join(', ')}. Run every check (no --only).`);
   if (!report.ok || failed.length > 0) throw new AiddError(`Pre-push report ${file} has failed checks: ${failed.join(', ') || 'ok is false'}.`);
-  if (report.head !== head) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
+  verifySkips(file, report.checks, step);
+  if (report.tree && report.tree !== headTree) throw new AiddError(`Pre-push report ${file} checked files that differ from HEAD's: commit what it checked, or rerun it.`);
+  // Files checked before their commit are the same files after it; a push also checks the commit messages, so it needs HEAD itself.
+  if (report.head !== head && (step === 'pr' || !report.tree)) throw new AiddError(`Pre-push report ${file} is for ${String(report.head).slice(0, 8)}, HEAD is ${head.slice(0, 8)}: rerun it.`);
 }
 
 // The developer's hand-back: every pre-push check but the Linux E2E run (local E2E instead) on the working tree as handed back.
@@ -184,6 +246,7 @@ export function verifyHandback(state, artifacts, readText, tree) {
   const failed = Object.entries(report.checks ?? {}).filter(([, check]) => !check.ok).map(([name]) => name);
   if (missing.length > 0) throw new AiddError(`Hand-back report ${file} misses checks: ${missing.join(', ')}. Run: ${command}`);
   if (failed.length > 0) throw new AiddError(`Hand-back report ${file} has failed checks: ${failed.join(', ')}: back to the developer.`);
+  verifySkips(file, report.checks, 'checks');
   if (report.tree !== tree) throw new AiddError(`Hand-back report ${file} is for another working tree (edited since): rerun it.`);
 }
 
@@ -232,23 +295,28 @@ function verifyAcceptanceKept(state, artifacts, repo) {
   if (!why) throw new AiddError(`Acceptance tests changed since "acceptance": ${changed.join(', ')}. Restore them, or declare why with "--artifact deviation=<file>" (a non-empty file).`);
 }
 
+function verifyCi(state, repo) {
+  // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
+  const findings = repo.sonarFindings();
+  if (findings.length > 0) throw new AiddError(`SonarCloud reports on the PR: ${findings.join('; ')}. Fix them (a CI fix round) before "done ${state.id} ci".`);
+  if (state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
+}
+
 // The evidence a step needs before it counts as done; returns the artifacts to record.
 function verifyStep(state, step, artifacts, repo) {
   if (state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
+  if (REPORT_STEPS.has(step)) verifyReports(state, step, artifacts, repo);
   if (step === 'implement') {
     if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
     verifyAcceptanceKept(state, artifacts, repo);
   }
   if (step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
-  if (PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head());
+  if (PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head(), repo.headTree());
+  if (step === 'branch' && !artifacts.branch) throw new AiddError(`"branch" needs its name, which the merge hook reads: "done ${state.id} branch --artifact branch=<name>".`);
+  if (step === 'review') return { ...artifacts, reviewHead: repo.head() };
   // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
   if (step === 'pr') return { ...artifacts, prHead: repo.head() };
-  if (step === 'ci') {
-    // Local Sonar misses rules SonarCloud raises (848 S5906, 894 S4782, 924 S6606): the PR analysis decides.
-    const findings = repo.sonarFindings();
-    if (findings.length > 0) throw new AiddError(`SonarCloud reports on the PR: ${findings.join('; ')}. Fix them (a CI fix round) before "done ${state.id} ci".`);
-    if (state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
-  }
+  if (step === 'ci') verifyCi(state, repo);
   return artifacts;
 }
 
@@ -264,7 +332,12 @@ export function complete(state, step, artifacts = {}, repo = null) {
   closeWhenFinished(state);
 }
 
-export function skip(state, step, reason) {
+/** steps: one optional step, or several in a row ("spec,spec-review"), so a run of skips is one command. */
+export function skip(state, steps, reason) {
+  for (const step of steps.split(',')) skipOne(state, step, reason);
+}
+
+function skipOne(state, step, reason) {
   expectNext(state, step);
   if (!OPTIONAL_STEPS.has(step)) throw new AiddError(`"${step}" is mandatory and cannot be skipped.`);
   if (!reason) throw new AiddError('A skip needs --reason.');
@@ -275,10 +348,11 @@ export function skip(state, step, reason) {
   closeWhenFinished(state);
 }
 
-export function gate(state, step, decision) {
+export function gate(state, step, decision, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (!isGate(step)) throw new AiddError(`"${step}" is not a human gate.`);
   if (decision === 'approve') {
+    if (step === 'GATE-6' && repo) verifyReviewedDelta(state, artifacts, repo);
     state.done.push(step);
     state.gates[step] = { decision, at: now() };
     log(state, 'gate', `${step} approved`);
@@ -321,12 +395,13 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
   const bad = by.filter((name) => !AGENT_NAME.test(name));
   if (bad.length > 0) throw new AiddError(`Invalid --by agent "${bad[0]}": use agent names separated by commas (sophie,nathan).`);
   const empty = by.filter((name) => !blocks[name]?.length);
+  if (step === 'review' && by.length === 0) throw new AiddError('A review round names who blocked: --by <agent> --blocks <agent>=<review>.');
   if (empty.length > 0) throw new AiddError(`--by ${empty[0]} needs its review: --blocks ${empty[0]}=<file> with its "path:line: BLOCK: ..." lines.`);
   const target = rewindTarget(state.tier, step);
   const exhausted = budgetLeft(state, step);
   if (exhausted) {
     log(state, 'bound', `${step}: ${exhausted}`);
-    throw new AiddError(`Loop bound reached: ${exhausted}. Stop and ask the human (override with "override ${state.id}").`, 3);
+    throw new AiddError(`Loop bound reached: ${exhausted}. Stop and ask the human (then "override ${state.id} --reason <text>").`, 3);
   }
   state.rounds[step] = (state.rounds[step] ?? 0) + 1;
   if (step === 'ci') state.ciFixes += 1;
@@ -343,7 +418,7 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
 
 // Classes never deferred to an issue (closed list): they are fixed in the item, through rounds.
 export const NEVER_DEFERRED = [
-  'secur', 'sécurit', 'vulnerab', 'cwe', 'injection', 'traversal', 'xss', 'leak',
+  'secur', 'sécurit', 'vulnerab', 'cwe', 'injection', 'traversal', 'xss', 'leak', 'escape', 'bypass', 'untrusted', 'saniti', 'overflow', 'out of memory', 'oom', 'hang', 'crash',
   'complex', 'quadratic', 'cubic', 'exponential', 'unbounded',
   'layer', 'couche', 'architecture', 'coverage', 'couverture', 'regress', 'régress',
 ];
@@ -384,9 +459,10 @@ export function undo(state, step) {
   log(state, 'undo', reopened.join(', '));
 }
 
-export function override(state) {
+export function override(state, reason) {
+  if (!reason) throw new AiddError('override needs --reason <text>: what the human granted the round for.');
   state.overrides += 1;
-  log(state, 'override', 'human granted one more correction round');
+  log(state, 'override', reason);
 }
 
 export function recordHandoff(state, agent, text) {
@@ -476,8 +552,9 @@ export function load(id) {
 export function save(state) {
   mkdirSync(stateDir(), { recursive: true });
   const file = fileOf(state.id);
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(`${file}.tmp`, file);
+  const temp = `${file}.${process.pid}.tmp`; // per process: hooks of agents started together save at once
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(temp, file);
 }
 
 export function listOpen() {
@@ -520,8 +597,8 @@ export function itemMetrics(state) {
     ciFixes: state.ciFixes,
     ciCommits: state.ciCommits ?? null,
     agentCalls: state.history.filter((entry) => entry.event === 'begin').length,
-    blockedBy: rounds.flatMap((entry) => entry.by ?? []),
-    unattributedRounds: rounds.filter((entry) => !entry.by).length,
+    // Without --by, the step names its check: "qa", "checks", "ci".
+    blockedBy: rounds.flatMap((entry) => entry.by ?? [entry.detail.split(' ')[0]]),
     deferred: (state.deferred ?? []).length,
   };
 }
@@ -549,7 +626,6 @@ export function report(states, since = null) {
     deferred: sum('deferred'),
     roundsByStep,
     blockedBy,
-    unattributedRounds: sum('unattributedRounds'),
     perItem: items,
   };
 }
@@ -583,6 +659,8 @@ function option(args, name) {
   return index === -1 ? undefined : args[index + 1];
 }
 
+const artifactsOf = (args) => Object.fromEntries(args.flatMap((arg, i) => (args[i - 1] === '--artifact' ? [arg.split('=')] : [])));
+
 const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   start <id> <tier> [--parent <id>]     tiers: ${Object.keys(WORKFLOWS).join(', ')}
   status [<id>]                         no id: list open items (resume after a stop or crash)
@@ -591,10 +669,14 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
   done <id> <step> [--artifact k=path]  complete the next step ("acceptance" needs --artifact red=<vitest json report> where every test fails,
                                         "implement" refuses changed acceptance tests without --artifact deviation=<file>; "implement" needs --artifact handback=<aidd-prepush --handback report>
                                         for the working tree, "checks" and "pr" --artifact prepush=<report> for HEAD,
+                                        "qa" --artifact qa=<report> and "review" --artifact review-<agent>=<report> each:
+                                        "HEAD: <sha>" first, no BLOCK, "VERDICT: PASS" (qa) or "VERDICT: APPROVED" (review);
                                         "ci" a SonarCloud PR analysis with a passed gate and no open issue)
   undo <id> <step>                      reopen a step recorded done by mistake, and every later step (no round counted)
-  skip <id> <step> --reason <text>      skip an optional step
-  gate <id> <GATE-n> approve|reject     record the human decision
+  skip <id> <step>[,<step>] --reason <text>
+                                        skip one or several optional steps in a row
+  gate <id> <GATE-n> approve|reject     record the human decision; GATE-6 needs --artifact delta=<report> when src/
+                                        changed since the review
   round <id> <step> [--reason <text>] [--by <agents>]
                                         <step> = the step whose check, review or devil blocked (not the step to
                                         redo): rewinds to the step to redo, printed as "redo", and counts a round;
@@ -607,7 +689,7 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
                                         goes to issue <n>, not a round; refused for security, complexity, layers,
                                         coverage or regression
   retier <id> <tier>                    change tier once
-  override <id>                         human grants one more correction round
+  override <id> --reason <text>         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
   report [--since <YYYY-MM-DD>]         retro metrics over every item (rounds, overrides, CI fixes, agent calls,
                                         duration, who blocked) and the prompt word count
@@ -652,6 +734,8 @@ const gitRepo = {
   hashFile: (file) => (existsSync(path.join(ROOT, file)) ? git('hash-object', '--', file) : null),
   mtime: (file) => (existsSync(path.join(ROOT, file)) ? statSync(path.join(ROOT, file)).mtimeMs : Infinity),
   head: () => git('rev-parse', 'HEAD'),
+  headTree: () => git('rev-parse', 'HEAD^{tree}'),
+  sourceChanged: (sha) => git('diff', '--name-only', `${sha}..HEAD`, '--', 'src').split('\n').filter(Boolean),
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
   sonarFindings: readPrSonar,
@@ -677,9 +761,9 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
   const actions = {
     status: () => {},
     begin: () => begin(state, rest[0], rest[1] ?? 'main'),
-    done: () => complete(state, rest[0], Object.fromEntries(rest.flatMap((arg, i) => (rest[i - 1] === '--artifact' ? [arg.split('=')] : []))), { ...repo, readText }),
+    done: () => complete(state, rest[0], artifactsOf(rest), { ...repo, readText }),
     skip: () => skip(state, rest[0], option(rest, '--reason')),
-    gate: () => gate(state, rest[0], rest[1]),
+    gate: () => gate(state, rest[0], rest[1], artifactsOf(rest), { ...repo, readText }),
     round: () => {
       const by = option(rest, '--by');
       if (rest.includes('--by') && !by) throw new AiddError('--by needs agent names: --by sophie,nathan.');
@@ -695,7 +779,7 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
     retier: () => retier(state, rest[0]),
     defer: () => defer(state, option(rest, '--issue'), option(rest, '--reason')),
     undo: () => undo(state, rest[0]),
-    override: () => override(state),
+    override: () => override(state, option(rest, '--reason')),
     handoff: () => recordHandoff(state, rest[0], readText(rest[1])),
     close: () => close(state, option(rest, '--reason')),
   };

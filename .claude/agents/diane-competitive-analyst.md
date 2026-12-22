@@ -27,7 +27,7 @@ You study tools comparable to Graph-It-Live (dependency visualisers, call graphs
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 

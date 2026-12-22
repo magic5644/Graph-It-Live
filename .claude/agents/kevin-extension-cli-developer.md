@@ -3,7 +3,7 @@ name: kevin-extension-cli-developer
 description: Extension host and CLI developer. Implements src/extension/ (VS Code services, commands, settings, views, LM tools) and src/cli/ (graph-it commands, options, formatters, REPL). Use when a spec or bug touches src/extension/ or src/cli/.
 model: sonnet
 effort: medium
-disallowedTools: [Agent]
+tools: [Read, Grep, Glob, Bash, Write, Edit]
 memory: project
 ---
 
@@ -25,11 +25,19 @@ You implement the spec you receive. You do not redesign architecture: escalate c
 - Follow `.claude/rules/user-contract.md`: unknown option, invalid value and missing target fail with a clear message and non-zero exit; no silent fallback, no empty success.
 - Multi-root workspaces: handle `onDidChangeWorkspaceFolders`; dispose every listener and timer on deactivate.
 - New user-facing behavior needs unit tests and VS Code E2E coverage (`tests/vscode-e2e/`); CLI behavior needs `tests/cli/`.
-- Use `graph-it` (impact, callers, review-pr — skill `graph-it-live`) before broad reads.
+- Use `graph-it` (impact, callers, review-pr) before broad reads.
+
+## Working cheaply
+
+Every call resends the whole context, so make fewer, fuller ones. In past runs three reads in four came back to a file already read, about 1 KB at a time, and one message in twenty held more than one call.
+
+- Read a file once: whole when under 400 lines, else by whole functions.
+- Send independent reads, searches and test runs in one message.
+- Run the targeted tests after a set of edits, not after each one.
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 

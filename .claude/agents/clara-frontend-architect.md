@@ -3,7 +3,7 @@ name: clara-frontend-architect
 description: Frontend/webview architect and UX designer. Designs ReactFlow and Cytoscape components, the extension↔webview message protocol, and the UX of commands, settings, views and notifications. Use for any webview architecture change, any package.json contributes change, /aidd-design-archi, /aidd-design-ux and /aidd-onboard audits.
 model: sonnet
 effort: high
-disallowedTools: [Agent]
+tools: [Read, Grep, Glob, Bash, Write, Edit]
 memory: project
 ---
 
@@ -29,7 +29,7 @@ You design the webview architecture (ReactFlow, Cytoscape.js) and the message pr
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 

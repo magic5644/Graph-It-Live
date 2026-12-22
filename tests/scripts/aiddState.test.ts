@@ -24,6 +24,7 @@ import {
   run,
   sonarFindings,
   summary,
+  verifyPrepush,
   worktreeTree,
 } from '../../scripts/aidd-state.mjs';
 
@@ -37,13 +38,15 @@ const HANDOFF = [
 
 let dir: string;
 const HEAD = 'a'.repeat(40);
-const ALL_GREEN = { layers: { ok: true }, private: { ok: true }, review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'before push' } };
+const ALL_GREEN = { layers: { ok: true }, private: { ok: true }, review: { ok: true }, coverage: { ok: true }, sonar: { ok: true }, windows: { ok: true }, bidi: { ok: true }, e2e: { ok: true, skipped: 'runs-on-the-PR-CI' } };
 const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
 const TREE = 'b'.repeat(40);
 const sonar = { findings: [] as string[] };
-const repo = { head: () => HEAD, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, sonarFindings: () => sonar.findings };
+const source = { changed: [] as string[] };
+const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings };
 const HANDBACK = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: ALL_GREEN });
-const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK };
+const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK, 'block.md': 'src/a.ts:1: BLOCK: x. Fix: y', 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'sophie.md': `HEAD: ${HEAD}\nsrc/a.ts:3: PASS: read\nVERDICT: APPROVED` };
+const EVIDENCE: Record<string, string> = { branch: 'branch=feat/x', checks: 'prepush=green.json', pr: 'prepush=green.json', qa: 'qa=qa.md', review: 'review-sophie=sophie.md' };
 const readText = (file: string) => reports[file] ?? HANDOFF;
 const cli = (...args: string[]) => run(args, readText, repo);
 const errorOf = (fn: () => unknown): AiddError => {
@@ -54,11 +57,12 @@ const errorOf = (fn: () => unknown): AiddError => {
   }
   throw new Error('expected an AiddError');
 };
+const REVIEW_BLOCK = ['--by', 'sophie', '--blocks', 'sophie=block.md'];
 const advanceTo = (id: string, step: string) => {
   for (let next = cli('status', id).next; next !== step; next = cli('status', id).next) {
     if (next.startsWith('GATE-')) cli('gate', id, next, 'approve');
     else if (next === 'acceptance') cli('skip', id, next, '--reason', 'no tests-first run');
-    else if (['checks', 'pr'].includes(next)) cli('done', id, next, '--artifact', 'prepush=green.json');
+    else if (EVIDENCE[next]) cli('done', id, next, '--artifact', EVIDENCE[next]);
     else if (next === 'implement' && cli('status', id).tier !== 'optimize') cli('done', id, next, '--artifact', 'handback=handback.json');
     else cli('done', id, next);
   }
@@ -66,6 +70,7 @@ const advanceTo = (id: string, step: string) => {
 
 beforeEach(() => {
   sonar.findings = [];
+  source.changed = [];
   dir = mkdtempSync(path.join(tmpdir(), 'aidd-state-'));
   process.env.AIDD_STATE_DIR = dir;
 });
@@ -112,7 +117,7 @@ describe('step order', () => {
 
   it('skips only optional steps, with a reason', () => {
     cli('start', 'qw', 'quick-win');
-    cli('done', 'qw', 'branch');
+    cli('done', 'qw', 'branch', '--artifact', 'branch=feat/x');
     expect(errorOf(() => cli('skip', 'qw', 'spec')).message).toContain('--reason');
     cli('skip', 'qw', 'spec', '--reason', 'two-file fix');
     cli('skip', 'qw', 'spec-review', '--reason', 'two-file fix');
@@ -147,11 +152,11 @@ describe('loop bounds', () => {
   it('stops after two rounds on one step and three in total (exit code 3)', () => {
     cli('start', 'f', 'feature');
     advanceTo('f', 'review');
-    cli('round', 'f', 'review');
+    cli('round', 'f', 'review', ...REVIEW_BLOCK);
     advanceTo('f', 'review');
-    cli('round', 'f', 'review');
+    cli('round', 'f', 'review', ...REVIEW_BLOCK);
     advanceTo('f', 'review');
-    const perStep = errorOf(() => cli('round', 'f', 'review'));
+    const perStep = errorOf(() => cli('round', 'f', 'review', ...REVIEW_BLOCK));
     expect(perStep.code).toBe(3);
     expect(perStep.message).toContain('limit 2');
     cli('round', 'f', 'qa');
@@ -178,7 +183,7 @@ describe('loop bounds', () => {
     cli('gate', 'f', 'GATE-5', 'approve');
     for (const step of ['checks', 'qa', 'review']) {
       advanceTo('f', step);
-      cli('round', 'f', step);
+      cli('round', 'f', step, ...(step === 'review' ? REVIEW_BLOCK : []));
     }
     expect(cli('status', 'f').totalRounds).toBe(`3/${LIMITS.total}`);
   });
@@ -211,7 +216,8 @@ describe('loop bounds', () => {
     cli('start', 'h', 'bug-hunt');
     cli('round', 'h', 'investigate');
     expect(errorOf(() => cli('round', 'h', 'investigate')).code).toBe(3);
-    cli('override', 'h');
+    expect(errorOf(() => cli('override', 'h')).message).toContain('override needs --reason');
+    cli('override', 'h', '--reason', 'one more look');
     expect(cli('round', 'h', 'investigate').rounds).toEqual({ investigate: 2 });
   });
 
@@ -285,6 +291,12 @@ describe('delta re-review (round --by)', () => {
     expect(rcli('status', 'f').done).not.toContain('review');
   });
 
+  it('checks the report of another reviewer given with the re-reviews', () => {
+    blockReview();
+    expect(message('rereview-sophie=sophie-ok.txt', 'rereview-nathan=nathan-ok.txt', 'review-theo=still.txt')).toContain('HEAD: ');
+    expect(rcli('status', 'f').done).not.toContain('review');
+  });
+
   it('refuses a re-review while HEAD is still the reviewed commit', () => {
     blockReview();
     head.value = BASE;
@@ -297,13 +309,12 @@ describe('delta re-review (round --by)', () => {
     expect(rcli('status', 'f').rerun).toBeNull();
   });
 
-  it('a round without --by on the same step drops the rerun; a round on another step keeps it', () => {
+  it('a review round names who blocked; a round on another step keeps the rerun', () => {
     blockReview();
     rcli('undo', 'f', 'qa');
     expect(rcli('round', 'f', 'qa').rerun.agents).toEqual(['sophie', 'nathan']);
     advanceTo('f', 'review');
-    cli('override', 'f');
-    expect(rcli('round', 'f', 'review').rerun).toBeNull();
+    expect(errorOf(() => rcli('round', 'f', 'review')).message).toContain('names who blocked');
   });
 
   it('rejects --by without names, an invalid name, a blocker without BLOCK lines or a malformed --blocks, and counts no round', () => {
@@ -325,9 +336,8 @@ describe('delta re-review (round --by)', () => {
     delete old.rerun;
     writeFileSync(path.join(dir, 'f.json'), JSON.stringify(old));
     expect(cli('status', 'f').rerun).toBeNull();
-    expect(cli('round', 'f', 'review').rerun).toBeNull();
     advanceTo('f', 'review');
-    expect(cli('done', 'f', 'review').done).toContain('review');
+    expect(cli('done', 'f', 'review', '--artifact', EVIDENCE.review).done).toContain('review');
   });
 });
 
@@ -406,6 +416,68 @@ describe('acceptance (tests first)', () => {
   });
 });
 
+describe('evidence of QA, reviews and skipped checks', () => {
+  const at = (step: string) => {
+    cli('start', 'f', 'feature');
+    advanceTo('f', step);
+  };
+  const refusal = (step: string, artifact?: string) => errorOf(() => cli('done', 'f', step, ...(artifact ? ['--artifact', artifact] : []))).message;
+  const temp = (name: string, text: string) => {
+    reports[name] = text;
+    return name;
+  };
+
+  it('refuses qa without a report, for another commit, with a BLOCK or without a verdict', () => {
+    at('qa');
+    expect(refusal('qa')).toContain('--artifact qa=<report>');
+    expect(refusal('qa', `qa=${temp('t', `HEAD: ${'c'.repeat(40)}\nVERDICT: PASS`)}`)).toContain('must be HEAD');
+    expect(refusal('qa', `qa=${temp('t', `HEAD: ${HEAD}\nsrc/a.ts:4: BLOCK: x. Fix: y\nVERDICT: PASS`)}`)).toContain('blocks at src/a.ts:4');
+    expect(refusal('qa', `qa=${temp('t', `HEAD: ${HEAD}\nVERDICT: FAIL`)}`)).toContain('VERDICT: PASS');
+    expect(cli('done', 'f', 'qa', '--artifact', 'qa=qa.md').done).toContain('qa');
+  });
+
+  it("needs Sophie's review and checks every other reviewer's report too", () => {
+    at('review');
+    expect(refusal('review', 'review-nathan=sophie.md')).toContain("Sophie's included");
+    temp('nathan', `HEAD: ${HEAD}\nVERDICT: CHANGES_REQUIRED`);
+    expect(errorOf(() => cli('done', 'f', 'review', '--artifact', 'review-sophie=sophie.md', '--artifact', 'review-nathan=nathan')).message).toContain('VERDICT: APPROVED');
+    expect(cli('done', 'f', 'review', '--artifact', 'review-sophie=sophie.md').artifacts.reviewHead).toBe(HEAD);
+  });
+
+  it('GATE-6 needs a review of the source changed after the review', () => {
+    at('GATE-6');
+    const moved = 'd'.repeat(40);
+    const later = { ...repo, head: () => moved, sourceChanged: () => ['src/a.ts'] };
+    const approve = (...extra: string[]) => run(['gate', 'f', 'GATE-6', 'approve', ...extra], readText, later);
+    expect(errorOf(() => approve()).message).toContain('1 source file(s) changed since the review (src/a.ts)');
+    temp('delta', `HEAD: ${moved}\nVERDICT: APPROVED`);
+    expect(approve('--artifact', 'delta=delta').gates['GATE-6'].decision).toBe('approve');
+  });
+
+  it('GATE-6 asks for nothing when only docs or tests moved', () => {
+    at('GATE-6');
+    expect(run(['gate', 'f', 'GATE-6', 'approve'], readText, { ...repo, head: () => 'd'.repeat(40) }).gates['GATE-6'].decision).toBe('approve');
+  });
+
+  it('accepts only a listed reason for the skipped e2e, and no other skipped check', () => {
+    const report = (checks: object) => temp('skip.json', JSON.stringify({ head: HEAD, ok: true, checks: { ...ALL_GREEN, ...checks } }));
+    at('checks');
+    expect(refusal('checks', `prepush=${report({ sonar: { ok: true, skipped: 'down' } })}`)).toContain('skips sonar');
+    expect(refusal('checks', `prepush=${report({ e2e: { ok: true, skipped: 'later' } })}`)).toContain('skips e2e for "later"');
+    const promised = report({ e2e: { ok: true, skipped: 'runs-before-the-push' } });
+    cli('done', 'f', 'checks', '--artifact', `prepush=${promised}`);
+    advanceTo('f', 'pr');
+    expect(refusal('pr', `prepush=${promised}`)).toContain('"pr" accepts');
+  });
+
+  it('skips several optional steps in one command and stops at a mandatory one', () => {
+    cli('start', 'f', 'feature');
+    expect(cli('skip', 'f', 'classify,spec,spec-review', '--reason', 'spec in the parent').next).toBe('GATE-5');
+    advanceTo('f', 'acceptance');
+    expect(errorOf(() => cli('skip', 'f', 'acceptance,implement', '--reason', 'x')).message).toContain('"implement" is mandatory');
+  });
+});
+
 describe('report', () => {
   const finish = (id: string) => {
     cli('start', id, 'quick-win');
@@ -420,11 +492,11 @@ describe('report', () => {
     cli('begin', 'a', 'review', 'sophie-code-reviewer');
     run(['round', 'a', 'review', '--by', 'sophie', '--blocks', 'sophie=sophie.txt'], (file) => (file === 'sophie.txt' ? 'src/a.ts:1: BLOCK: x. Fix: y' : readText(file)), repo);
     cli('round', 'a', 'qa');
-    cli('override', 'a');
+    cli('override', 'a', '--reason', 'close to done');
     cli('defer', 'a', '--issue', '7', '--reason', 'recall 0.9');
     finish('b');
     const result = cli('report');
-    expect(result).toMatchObject({ items: 2, itemsWithOverride: '1/2', overrides: 1, deferred: 1, roundsByStep: { review: 1, qa: 1 }, blockedBy: { sophie: 1 }, unattributedRounds: 1, corrupt: [] });
+    expect(result).toMatchObject({ items: 2, itemsWithOverride: '1/2', overrides: 1, deferred: 1, roundsByStep: { review: 1, qa: 1 }, blockedBy: { sophie: 1, qa: 1 }, corrupt: [] });
     expect(result.medianCodeRounds).toBe(1);
     const a = result.perItem.find((item: { id: string }) => item.id === 'a');
     expect(a).toMatchObject({ codeRounds: 2, agentCalls: 1, closed: false, hours: null });
@@ -492,7 +564,7 @@ describe('defer', () => {
 describe('tier changes', () => {
   it('allows one tier change, keeps the branch, refuses a second (no ping-pong)', () => {
     cli('start', 'q', 'quick-win');
-    cli('done', 'q', 'branch');
+    cli('done', 'q', 'branch', '--artifact', 'branch=feat/x');
     const moved = cli('retier', 'q', 'feature');
     expect(moved.tier).toBe('feature');
     expect(moved.done).toEqual(['branch']);
@@ -559,14 +631,14 @@ describe('parallel agents, undo and abandon', () => {
     expect(status.interrupted).toContain('sophie-code-reviewer');
     expect(status.interrupted).toContain('nathan-security-analyst');
     expect(status.interrupted.match(/sophie/g)).toHaveLength(1);
-    expect(cli('done', 'f', 'review').interrupted).toBeNull();
+    expect(cli('done', 'f', 'review', '--artifact', EVIDENCE.review).interrupted).toBeNull();
   });
 
   it('clears running agents on a round', () => {
     cli('start', 'f', 'feature');
     advanceTo('f', 'review');
     cli('begin', 'f', 'review', 'sophie-code-reviewer');
-    expect(cli('round', 'f', 'review', '--reason', 'BLOCK').interrupted).toBeNull();
+    expect(cli('round', 'f', 'review', '--reason', 'BLOCK', ...REVIEW_BLOCK).interrupted).toBeNull();
   });
 
   it('reads a state written with a single running object', () => {
@@ -608,7 +680,7 @@ describe('parallel agents, undo and abandon', () => {
 
   it('drops gate decisions on a tier change', () => {
     cli('start', 'w', 'quick-win');
-    cli('done', 'w', 'branch');
+    cli('done', 'w', 'branch', '--artifact', 'branch=feat/x');
     expect(cli('retier', 'w', 'feature').gates).toEqual({});
   });
 
@@ -635,7 +707,7 @@ describe('one-line output of a change', () => {
     advanceTo('f', 'GATE-5');
     expect(briefLine('done', cli('status', 'f'))).toBe(`f [feature] done ok; next: GATE-5 (human gate); design rounds 0/${LIMITS.design}, code rounds 0/${LIMITS.total}, CI fixes 0/2`);
     advanceTo('f', 'review');
-    expect(briefLine('round', cli('round', 'f', 'review'))).toContain('round ok; redo from implement; next: implement');
+    expect(briefLine('round', cli('round', 'f', 'review', ...REVIEW_BLOCK))).toMatch(/round ok; redo from implement;.* next: implement/);
     expect(briefLine('close', cli('close', 'f', '--reason', 'x'))).toContain('next: closed');
   });
 });
@@ -814,5 +886,25 @@ describe('pre-push report and CI commits', () => {
 
   it('leaves ciCommits null when the PR head was never recorded', () => {
     expect(summary(createState('n', 'feature')).ciCommits).toBeNull();
+  });
+});
+
+describe('evidence for the files that ship', () => {
+  const state = { id: 'x', tier: 'bugfix' };
+  const verify = (step: string, report: object, head: string, headTree: string) => () =>
+    verifyPrepush(state, step, { prepush: 'r.json' }, () => JSON.stringify({ ...JSON.parse(GREEN), ...report }), head, headTree);
+
+  it('accepts a report made before the commit at checks, not at pr, whose commit messages are unchecked', () => {
+    expect(verify('checks', { head: 'old', tree: 't' }, 'new', 't')).not.toThrow();
+    expect(verify('pr', { head: 'old', tree: 't' }, 'new', 't')).toThrow('rerun it');
+  });
+
+  it('refuses a report on files that were never committed', () => {
+    for (const step of ['checks', 'pr']) expect(verify(step, { head: 'h', tree: 'worktree' }, 'h', 'committed')).toThrow("differ from HEAD's");
+  });
+
+  it('refuses a branch step without the branch name', () => {
+    cli('start', 'b', 'quick-win');
+    expect(errorOf(() => cli('done', 'b', 'branch')).message).toContain('--artifact branch=<name>');
   });
 });

@@ -34,14 +34,12 @@ Scripts already check layer isolation (vscode imports), architecture rules, touc
 - Format: `path:line: PASS|BLOCK: <finding>. Fix: <action>`.
 - theo-code-review-devil challenges this review when output or classification logic changes: keep item 2 explicit.
 - Never approve with an active BLOCK.
+- Asked for the delta after a review (a CI fix): review `git diff <reviewed sha>..HEAD` only, same report.
 
 ## Memory
 
-Read `.claude/agent-memory/sophie-code-reviewer/MEMORY.md` at start. End your report with a `MEMORY:` block of 3–6 durable bullets; the main conversation appends them. Never activity logs.
+Read `.claude/agent-memory/sophie-code-reviewer/MEMORY.md` at start. End your report with a `MEMORY:` block: at most three facts that would have saved time today, each with its topic, or `MEMORY: none`. Never an activity log.
 
 ## Output
 
-- PASS/BLOCK per checklist item
-- Final verdict: APPROVED / CHANGES_REQUIRED
-- BLOCK items with `file:line` and required fix
-- Estimated fix time if CHANGES_REQUIRED
+A report the state script reads: first line `HEAD: <git rev-parse HEAD>`; one PASS/BLOCK line per checklist item in the format above; then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`.

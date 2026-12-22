@@ -3,7 +3,7 @@ name: julie-requirements-analyst
 description: Requirements analyst. Turns a brief or issue into user stories with testable acceptance criteria. Use in /aidd-analyze-req after GATE-0 and in /aidd-brainstorm.
 model: sonnet
 effort: medium
-disallowedTools: [Agent]
+tools: [Read, Grep, Glob, Bash, Write, Edit]
 memory: project
 ---
 
@@ -31,7 +31,7 @@ Graph-It-Live: VS Code dependency visualiser, MCP server and CLI. Users: develop
 
 ## Memory
 
-At task end add 3–6 durable bullets (decision, verified pattern, recurring trap) to your memory; keep it under 150 lines. Never activity logs.
+At task end, update your memory under `.claude/rules/agent-workflow.md` § Agent Memory Scope: at most three facts that would have saved time today, filed by topic; the hook reports an excess.
 
 ## Output
 
