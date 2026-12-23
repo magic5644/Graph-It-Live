@@ -365,7 +365,7 @@ function followAdded(db: Database, request: MemberImpactRequest, added: string[]
   return addCallers(db, request, added.slice(0, MAX_CALL_GRAPH_ITEMS), callers, excluded, 1).truncated;
 }
 
-const nearestFirst = (items: ImpactedItem[]): ImpactedItem[] => items.sort((a, b) => a.depth - b.depth);
+const nearestFirst = (items: ImpactedItem[]): ImpactedItem[] => [...items].sort((a, b) => a.depth - b.depth);
 
 /**
  * The impact of a member: its callers in the call graph, and the dependents only the symbol graph knows. The call graph
