@@ -5,7 +5,7 @@
  */
 
 import type { Database } from "sql.js";
-import { MAX_CALL_GRAPH_ITEMS, shownText, walkRelations, type CallGraphWalk } from "@/analyzer/callgraph/csharpSymbolTools";
+import { MAX_CALL_GRAPH_ITEMS, shownText, walkCallers, walkCallGraph, type CallGraphWalk } from "@/analyzer/callgraph/csharpSymbolTools";
 import { shiftIdLine, shownRelation } from "@/analyzer/callgraph/CallGraphRelations";
 import { notIndexedReason } from "@/analyzer/callgraph/CallGraphSymbolLookup";
 import { extractionFailure } from "@/analyzer/callgraph/CallGraphIndexer";
@@ -262,9 +262,8 @@ type Callers = Map<string, ImpactedItem>;
 /** The id of an index node as `addCallers` keys it: bounded and visible (index rows are not trusted), 1-based line. */
 const shownId = (nodeId: string): string => shiftIdLine(shownText(nodeId, MAX_CSHARP_ID_CHARS), 1);
 
-/** Adds the callers of the roots up to `depth` hops, each at its smallest depth; `hop` is the depth of the roots themselves. */
-function addCallers(db: Database, request: MemberImpactRequest, rootIds: string[], into: Callers, excluded: Set<string>, hop = 0): Omit<CallGraphWalk, "root"> {
-  const walk = walkRelations(db, rootIds, "callers", request.depth - hop);
+/** Adds the callers a walk found, each at its smallest depth; `hop` is the depth of the roots of the walk. */
+function addCallers(walk: Pick<CallGraphWalk, "relations">, request: MemberImpactRequest, into: Callers, excluded: Set<string>, hop = 0): void {
   for (const stored of walk.relations) {
     const relation = shownRelation(stored);
     const depth = hop + (stored.depth ?? 1);
@@ -281,22 +280,25 @@ function addCallers(db: Database, request: MemberImpactRequest, rootIds: string[
       depth,
     });
   }
-  return walk;
 }
 
-/** The callers of every root in the call graph, and where to read on when one of them was cut. */
+/** The callers of the member in the call graph, and where to read on when they were cut. */
 function callGraphCallers(db: Database, request: MemberImpactRequest, roots: MemberNode[], excluded: Set<string>): { callers: Callers; paging: CsharpPaging } {
   const callers: Callers = new Map();
-  let paging: CsharpPaging = { dataSource: "call-graph" };
-  for (const root of roots) {
-    const walk = addCallers(db, request, [root.id], callers, excluded);
-    // shortcut: the next page is that of the first cut root; overloads of a hub each have their own offset.
-    if (walk.truncated && walk.nextOffset !== undefined && !paging.truncated) {
-      const selector = { filePath: request.filePath, symbolName: root.name, startLine: root.startLine + 1 };
-      paging = { ...paging, truncated: true, nextOffset: walk.nextOffset, nextPageCommand: nextPageCommand(selector, request.rootDir, "callers", request.depth, walk.nextOffset) };
-    }
+  const paging: CsharpPaging = { dataSource: "call-graph" };
+  if (roots.length > 1) {
+    // Overloads: one walk. A page command reads one declaration, so it cannot resume this one.
+    const walk = walkCallers(db, roots.map((root) => root.id), request.depth, MAX_CALL_GRAPH_ITEMS);
+    addCallers(walk, request, callers, excluded);
+    return { callers, paging: walk.truncated ? { ...paging, truncated: true } : paging };
   }
-  return { callers, paging };
+  const [root] = roots;
+  if (!root) return { callers, paging };
+  const walk = walkCallGraph(db, { id: root.id } as CallGraphWalk["root"], "callers", request.depth);
+  addCallers(walk, request, callers, excluded);
+  if (!walk.truncated || walk.nextOffset === undefined) return { callers, paging };
+  const selector = { filePath: request.filePath, symbolName: root.name, startLine: root.startLine + 1 };
+  return { callers, paging: { ...paging, truncated: true, nextOffset: walk.nextOffset, nextPageCommand: nextPageCommand(selector, request.rootDir, "callers", request.depth, walk.nextOffset) } };
 }
 
 const lastSegment = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
@@ -361,8 +363,10 @@ async function addSymbolGraphCallers(db: Database, request: MemberImpactRequest,
 /** Follows added callers through the call graph, so a transitive answer does not stop at them; true when a walk was cut. */
 function followAdded(db: Database, request: MemberImpactRequest, added: string[], callers: Callers, excluded: Set<string>): boolean {
   if (request.depth < 2 || added.length === 0) return false;
-  // One walk: the added callers can share theirs. Those past the cap are not listed either.
-  return addCallers(db, request, added.slice(0, MAX_CALL_GRAPH_ITEMS), callers, excluded, 1).truncated;
+  // The callers already listed may be found again: they do not count against the cap.
+  const walk = walkCallers(db, added, request.depth - 1, MAX_CALL_GRAPH_ITEMS + callers.size);
+  addCallers(walk, request, callers, excluded, 1);
+  return walk.truncated;
 }
 
 const nearestFirst = (items: ImpactedItem[]): ImpactedItem[] => [...items].sort((a, b) => a.depth - b.depth);
@@ -399,7 +403,7 @@ export async function memberImpact(request: MemberImpactRequest): Promise<Member
   // Capped apart: the next page reads the call graph only, so it would never return a caller cut from the others.
   const fromCallGraph = nearestFirst([...callers].filter(([id]) => paged.has(id)).map(([, item]) => item));
   const others = nearestFirst([...callers].filter(([id]) => !paged.has(id)).map(([, item]) => item));
-  const cut = followCut || fromCallGraph.length > MAX_CALL_GRAPH_ITEMS || others.length > MAX_CALL_GRAPH_ITEMS;
+  const cut = (walked.truncated && !walked.nextPageCommand) || followCut || fromCallGraph.length > MAX_CALL_GRAPH_ITEMS || others.length > MAX_CALL_GRAPH_ITEMS;
   const items = nearestFirst([...fromCallGraph.slice(0, MAX_CALL_GRAPH_ITEMS), ...others.slice(0, MAX_CALL_GRAPH_ITEMS)]);
   const paging: CsharpPaging = cut ? { ...walked, truncated: true } : walked;
 
