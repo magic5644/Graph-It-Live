@@ -8,22 +8,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({
-  root: "",
-  tools: new Map<string, { invoke: (options: unknown, token: unknown) => Promise<{ content: Array<{ value: string }> }> }>(),
-}));
-
-vi.mock("vscode", () => {
-  class LanguageModelTextPart { constructor(public readonly value: string) {} }
-  class LanguageModelToolResult { constructor(public readonly content: LanguageModelTextPart[]) {} }
-  return {
-    lm: { registerTool: (name: string, handler: never) => { state.tools.set(name, handler); return { dispose() {} }; } },
-    workspace: { get workspaceFolders() { return [{ uri: { fsPath: state.root } }]; } },
-    LanguageModelTextPart,
-    LanguageModelToolResult,
-    CancellationError: class extends Error {},
-  };
-});
+vi.mock("vscode", async () => (await import("../extension/services/lmToolHarness")).vscodeLmMock());
 
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { Spider } from "@/analyzer/Spider";
@@ -37,6 +22,7 @@ import { QueryCallGraphParamsSchema } from "@/mcp/types";
 import { createTreeSitterHarness } from "../analyzer/callgraph/treeSitterHarness";
 import { REACT_CORPUS, REACT_CORPUS_EDGES } from "../analyzer/react/reactCorpus";
 import { indexWorkspace, REPO_ROOT, wasmBuilt } from "../mcp/tools/callGraphWorkspace";
+import { lmState } from "../extension/services/lmToolHarness";
 
 const DIST_ENTRY = path.join(REPO_ROOT, "dist/graph-it.js");
 const SOURCES = [...new Set(REACT_CORPUS_EDGES.map((edge) => edge.split(" ")[0]))];
@@ -107,7 +93,7 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("React corpus parity a
 
   async function invoke<T>(tool: string, input: Record<string, unknown>): Promise<T> {
     // json: the parity checks compare the raw payloads.
-    const result = await state.tools.get(tool)!.invoke({ input: { ...input, response_format: "json" } }, {});
+    const result = await lmState.tools.get(tool)!.invoke({ input: { ...input, response_format: "json" } }, {});
     return JSON.parse(result.content[0].value) as T;
   }
 
@@ -138,7 +124,7 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("React corpus parity a
 
   beforeAll(async () => {
     harness = await createTreeSitterHarness("gil-lm-react-");
-    state.root = harness.root;
+    lmState.root = harness.root;
     indexer = await harness.newIndexer();
     await harness.indexInto(indexer, REACT_CORPUS);
     spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).build();
