@@ -115,12 +115,15 @@ function describesThisRun(result: ReviewGateResult): boolean {
 const RISK_LEVELS: ReadonlySet<unknown> = new Set<ReviewRiskLevel>(["low", "medium", "high", "critical"]);
 const isEdgeCount = (value: unknown): boolean => Array.isArray(value) && typeof value[0] === "string" && typeof value[1] === "number";
 
+const isTextList = (value: unknown): boolean => Array.isArray(value) && value.every((item) => typeof item === "string");
+const isObjectList = (value: unknown): boolean => Array.isArray(value) && value.every((item) => typeof item === "object" && item !== null);
+
 function isReviewResult(value: unknown): value is ReviewGateResult {
   const result = value as Partial<ReviewGateResult> | null;
   return typeof result === "object" && result !== null &&
     typeof result.baseRef === "string" && typeof result.headRef === "string" &&
-    Array.isArray(result.changedFiles) && Array.isArray(result.symbols) && Array.isArray(result.cycles) &&
-    Array.isArray(result.limitations) && typeof result.score === "number" &&
+    isTextList(result.changedFiles) && isObjectList(result.symbols) && isObjectList(result.cycles) &&
+    isTextList(result.limitations) && typeof result.score === "number" &&
     RISK_LEVELS.has(result.risk) && typeof result.isPartial === "boolean";
 }
 

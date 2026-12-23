@@ -150,6 +150,8 @@ const MAX_SHOWN_TEXT = 4096;
 const MAX_SHOWN_REASON = 256;
 /** `via` is a JSON list, of which 10 paths are shown: cut, it would not parse. */
 const MAX_VIA_TEXT = 64 * 1024;
+/** Above the longest list the extractors write: 256 value nodes and 20 texts of 756 characters, each escaped to 6, about 1.25 M. */
+const MAX_ARGUMENTS_TEXT = 2 * 1024 * 1024;
 
 const cut = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max)}…` : value);
 const text = (value: SqlValue, max = MAX_SHOWN_TEXT): string | null => (typeof value === "string" ? cut(value, max) : null);
@@ -194,7 +196,7 @@ export function loadArguments(db: Database, rows: readonly StoredRow[]): void {
     const values = db.exec(`SELECT rowid, arguments FROM decorator_applications WHERE rowid IN (${chunk.map(() => "?").join(",")})`, chunk)[0]?.values ?? [];
     for (const [rowid, stored] of values) {
       const row = byRowid.get(rowid as number);
-      if (row) row.arguments = capped(stored, PAGE_BYTE_BUDGET) ?? "(unreadable)";
+      if (row) row.arguments = capped(stored, MAX_ARGUMENTS_TEXT) ?? "(unreadable)";
     }
   }
 }

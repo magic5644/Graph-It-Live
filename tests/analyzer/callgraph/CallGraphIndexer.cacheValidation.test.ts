@@ -141,6 +141,19 @@ describe("CallGraphIndexer cache validation after load", () => {
     expect(warnings).toEqual([expect.stringContaining("is damaged")]);
   });
 
+  it("queries no table before the schema is known to be ours", async () => {
+    const dbPath = await savedCache(dir, (indexer) =>
+      indexer.getDb().run("DROP TABLE metadata; CREATE VIEW metadata AS SELECT 'schema_version' AS key, 1 AS value;"));
+    await fresh.init();
+    const exec = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { exec(sql: string): unknown }, "exec");
+    try {
+      await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+      expect(exec.mock.calls.filter(([sql]) => /from metadata/i.test(sql))).toEqual([]);
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
   it("closes the database it refuses, also when reading it throws", async () => {
     await fresh.init();
     const close = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { close(): void }, "close");
