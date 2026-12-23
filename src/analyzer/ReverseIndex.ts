@@ -11,6 +11,7 @@ import {
 } from './types';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { getLogger } from '../shared/logger';
+import { isPathWithinRoot } from '../shared/pathSecurity';
 import { byLineThenPath } from './utils/resolveFileImports';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
@@ -387,12 +388,12 @@ export class ReverseIndex {
    * @returns JSON-serializable object
    */
   serialize(): SerializedReverseIndex {
-    const reverseMapObj = serializeMap(this.reverseMap);
-    const projectMapObj = serializeMap(this.project.reverse);
+    const reverseMapObj = serializeMap(this.reverseMap, this.rootDir);
+    const projectMapObj = serializeMap(this.project.reverse, this.rootDir);
 
     const fileHashesObj: Record<string, FileHash> = {};
     for (const [filePath, hash] of this.fileHashes) {
-      fileHashesObj[filePath] = hash;
+      if (isWorkspacePath(filePath, this.rootDir)) fileHashesObj[filePath] = hash;
     }
 
     return {
@@ -434,7 +435,7 @@ export class ReverseIndex {
 
     const index = new ReverseIndex(rootDir);
 
-    if (!validCodeSections(data)) {
+    if (!validCodeSections(data, rootDir)) {
       log.warn('Malformed entry; the cached index is rebuilt');
       return null;
     }
@@ -444,15 +445,15 @@ export class ReverseIndex {
       index.fileHashes.set(normalizePath(filePath), hash);
     }
 
-    restoreSpecifiers(data.outOfRootImports, index.outOfRootImports);
-    restoreSpecifiers(data.unresolvedImports, index.unresolvedImports);
+    restoreSpecifiers(data.outOfRootImports, index.outOfRootImports, rootDir);
+    restoreSpecifiers(data.unresolvedImports, index.unresolvedImports, rootDir);
 
     // A project link in the code map would cross the storage split of #958 (a forged or foreign cache): rebuild.
     if (Object.values(data.reverseMap).some((entries) => Array.isArray(entries) && entries.some((entry: ReverseIndexEntry | null) => entry !== null && typeof entry === 'object' && isProjectLink(entry)))) {
       log.warn('Project link found among code edges; the cached index is rebuilt');
       return null;
     }
-    if (!validProjectSection(data.projectReverseMap)) {
+    if (!validProjectSection(data.projectReverseMap, rootDir)) {
       log.warn('Malformed project-link section; the cached index is rebuilt');
       return null;
     }
@@ -642,12 +643,19 @@ function addForward(maps: EdgeMaps, sourcePath: string, targetPath: string): voi
   targets.add(targetPath);
 }
 
-function serializeMap(reverse: ReadonlyMap<string, ReadonlyMap<string, ReverseIndexEntry>>): Record<string, ReverseIndexEntry[]> {
+function serializeMap(reverse: ReadonlyMap<string, ReadonlyMap<string, ReverseIndexEntry>>, rootDir: string): Record<string, ReverseIndexEntry[]> {
   const out: Record<string, ReverseIndexEntry[]> = {};
   for (const [targetPath, sourceMap] of reverse) {
-    if (sourceMap.size > 0) out[targetPath] = [...sourceMap.values()];
+    if (!isWorkspacePath(targetPath, rootDir)) continue;
+    const entries = [...sourceMap.values()].filter((entry) => isWorkspacePath(entry.sourcePath, rootDir));
+    if (entries.length > 0) out[targetPath] = entries;
   }
   return out;
+}
+
+/** The readers open the restored paths (CWE-22): one outside the workspace is never written, so it makes a loaded index invalid. */
+function isWorkspacePath(filePath: string, rootDir: string): boolean {
+  return filePath.length <= MAX_ENTRY_MODULE && path.isAbsolute(filePath) && isPathWithinRoot(filePath, rootDir);
 }
 
 function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps): void {
@@ -665,46 +673,43 @@ function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps): 
 }
 
 /** A restored project section is untrusted input (#958, CWE-400): every entry a project link, bounded in count and size. */
-function validProjectSection(section: unknown): boolean {
+function validProjectSection(section: unknown, rootDir: string): boolean {
   if (section === undefined) return true;
   if (section === null || typeof section !== 'object' || Array.isArray(section)) return false;
   let count = 0;
-  for (const entries of Object.values(section)) {
-    if (!Array.isArray(entries)) return false;
+  for (const [targetPath, entries] of Object.entries(section)) {
+    if (!Array.isArray(entries) || !isWorkspacePath(targetPath, rootDir)) return false;
     count += entries.length;
     if (count > MAX_PROJECT_LINK_ENTRIES) return false;
-    if (!entries.every(validProjectEntry)) return false;
+    if (!entries.every((entry) => validEntry(entry, rootDir) && isProjectLink(entry))) return false;
   }
   return true;
-}
-
-function validProjectEntry(entry: unknown): boolean {
-  return validEntry(entry) && isProjectLink(entry);
 }
 
 const DEPENDENCY_TYPES: ReadonlySet<unknown> = new Set<DependencyType>(['import', 'require', 'export', 'dynamic', 'side-effect', 'mod', 'project', 'contains']);
 
 /** The code edges and file hashes hold what `serialize` writes: their values reach answers as they are. */
-function validCodeSections({ reverseMap, fileHashes }: SerializedReverseIndex): boolean {
-  return Object.values(reverseMap).every((entries: unknown) => Array.isArray(entries) && entries.every(validEntry))
-    && Object.values(fileHashes).every((hash: FileHash | null) => Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));
+function validCodeSections({ reverseMap, fileHashes }: SerializedReverseIndex, rootDir: string): boolean {
+  return Object.entries(reverseMap).every(([targetPath, entries]: [string, unknown]) => isWorkspacePath(targetPath, rootDir)
+      && Array.isArray(entries) && entries.every((entry) => validEntry(entry, rootDir)))
+    && Object.entries(fileHashes).every(([filePath, hash]: [string, FileHash | null]) => isWorkspacePath(filePath, rootDir) && Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));
 }
 
-function validEntry(entry: unknown): entry is ReverseIndexEntry {
+function validEntry(entry: unknown, rootDir: string): entry is ReverseIndexEntry {
   if (entry === null || typeof entry !== 'object') return false;
   const { type, sourcePath, line, module, typeOnly } = entry as Record<string, unknown>;
   return DEPENDENCY_TYPES.has(type)
     && (typeOnly === undefined || typeof typeOnly === 'boolean')
-    && typeof sourcePath === 'string'
+    && typeof sourcePath === 'string' && isWorkspacePath(sourcePath, rootDir)
     && typeof line === 'number' && Number.isFinite(line) && line >= 1
     && typeof module === 'string' && module.length <= MAX_ENTRY_MODULE;
 }
 
 /** Restores a serialized source path -> specifiers map, dropping malformed entries. */
-function restoreSpecifiers(data: Record<string, string[]> | undefined, target: Map<string, string[]>): void {
+function restoreSpecifiers(data: Record<string, string[]> | undefined, target: Map<string, string[]>, rootDir: string): void {
   for (const [sourcePath, specifiers] of Object.entries(data ?? {})) {
-    if (Array.isArray(specifiers)) {
-      target.set(normalizePath(sourcePath), specifiers.filter((s) => typeof s === 'string'));
+    if (Array.isArray(specifiers) && isWorkspacePath(sourcePath, rootDir)) {
+      target.set(normalizePath(sourcePath), specifiers.filter((s) => typeof s === 'string' && s.length <= MAX_ENTRY_MODULE));
     }
   }
 }

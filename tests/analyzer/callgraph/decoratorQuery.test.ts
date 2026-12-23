@@ -317,12 +317,27 @@ describe("findDecoratorsInDb on stored rows", () => {
     }
   });
 
+  it("shows the longest arguments the extractor writes", async () => {
+    const indexer = await harness.newIndexer();
+    try {
+      const call = `f("${"\\\\".repeat(300)}")`;
+      const list = `[${Array(40).fill(call).join(", ")}]`;
+      await harness.indexInto(indexer, { "src/big.ts": `import { Dec } from "lib";\n@Dec(${Array(20).fill(list).join(", ")})\nexport class A {}\n` });
+      const stored = indexer.getDb().exec("SELECT length(arguments) FROM decorator_applications")[0].values[0][0];
+      expect(stored).toBeGreaterThan(256 * 1024);
+      const { applications } = findDecoratorsInDb(indexer.getDb(), normalizePath(harness.root), {}, CLI);
+      expect(applications[0].arguments).toHaveLength(20);
+    } finally {
+      indexer.dispose();
+    }
+  });
+
   it("bounds every text an edited index holds", async () => {
     const indexer = await harness.newIndexer();
     try {
       indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], members: [], parseError: null });
       const db = indexer.getDb();
-      const big = "x".repeat(300_000);
+      const big = "x".repeat(2_200_000);
       const columns = ["declaration", "class_name", "visibility", "spelled", "identity_name", "identity_module", "imported_from", "specifier", "via", "identity_reason", "resolved_type", "arguments"];
       db.run(`UPDATE decorator_applications SET ${columns.map((column) => `${column} = ?`).join(", ")}`, columns.map(() => big));
       db.run("UPDATE file_index SET parse_error = ?, index_error = ?", [big, big]);

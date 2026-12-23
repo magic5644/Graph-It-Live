@@ -120,6 +120,36 @@ describe("corrupt project section", () => {
     expect(ReverseIndex.deserialize(data, root)).toBeNull();
   });
 
+  it.each([
+    ["outside the workspace", "/elsewhere/x.ts"],
+    ["in a sibling folder with the same prefix", "/ws-other/x.ts"],
+    ["that leaves the workspace", "/ws/../elsewhere/x.ts"],
+    ["that is relative", "x.ts"],
+    ["over 4096 characters", `/ws/${"x".repeat(4097)}.ts`],
+  ])("a path %s: null when loaded, never written", (_name, badPath) => {
+    const good = entry({ type: "import", sourcePath: "/ws/b.ts" }) as ReverseIndexEntry;
+    const bad = { ...good, sourcePath: badPath };
+    const link = entry({ sourcePath: badPath }) as ReverseIndexEntry;
+    const edits: Partial<SerializedReverseIndex>[] = [
+      { reverseMap: { "/ws/a.ts": [good, bad] } }, { reverseMap: { [badPath]: [good] } }, { fileHashes: { [badPath]: hash } },
+      { projectReverseMap: { "/ws/P.csproj": [link] } }, { projectReverseMap: { [badPath]: [entry() as ReverseIndexEntry] } },
+    ];
+    for (const edit of edits) expect(ReverseIndex.deserialize({ ...base(), ...edit }, root)).toBeNull();
+
+    const index = new ReverseIndex(root);
+    index.addDependencies("/ws/b.ts", [{ path: "/ws/a.ts", type: "import", line: 1, module: "./a" }], hash);
+    index.addDependencies(badPath, [{ path: "/ws/a.ts", type: "import", line: 1, module: "./a" }], hash);
+    const written = index.serialize();
+    expect(written.reverseMap["/ws/a.ts"].map((e) => e.sourcePath)).toEqual(["/ws/b.ts"]);
+    expect(Object.keys(written.fileHashes)).toEqual(["/ws/b.ts"]);
+    expect(ReverseIndex.deserialize(written, root)).not.toBeNull();
+  });
+
+  it("drops the skipped imports of a path outside the workspace, and a specifier over 4096 characters", () => {
+    const data = { ...base(), outOfRootImports: { "/ws/a.ts": ["lib", "l".repeat(4097)], "/elsewhere/x.ts": ["lib"] } };
+    expect(ReverseIndex.deserialize(data, root)?.serialize().outOfRootImports).toEqual({ "/ws/a.ts": ["lib"] });
+  });
+
   it("truncated JSON never reaches deserialize as a section; an absent section is fine", () => {
     const text = JSON.stringify(base());
     expect(() => JSON.parse(text.slice(0, text.length / 2))).toThrow();

@@ -1243,10 +1243,8 @@ export class CallGraphIndexer {
     let loadedDb: Database | null = null;
     try {
       loadedDb = new this.SQL.Database(new Uint8Array(data));
-      // Verify schema version
-      const rows = loadedDb.exec("SELECT value FROM metadata WHERE key = 'schema_version'");
-      const storedVersion = rows[0]?.values?.[0]?.[0];
-      if (Number(storedVersion) !== CURRENT_SCHEMA_VERSION || !matchesSchemaReference(loadedDb, this.SQL)) {
+      // The schema first: a foreign object named like one of ours must not be queried.
+      if (!matchesSchemaReference(loadedDb, this.SQL)) {
         loadedDb.close();
         return false; // stale or foreign schema → caller should rebuild
       }
@@ -1255,6 +1253,11 @@ export class CallGraphIndexer {
         loadedDb.close();
         log.warn(`${path.basename(filePath)} ${defect}: the call graph index is rebuilt.`);
         return false;
+      }
+      const storedVersion = loadedDb.exec("SELECT value FROM metadata WHERE key = 'schema_version'")[0]?.values?.[0]?.[0];
+      if (Number(storedVersion) !== CURRENT_SCHEMA_VERSION) {
+        loadedDb.close();
+        return false; // stale version → caller should rebuild
       }
       // Replace current DB
       loadedDb.run("PRAGMA foreign_keys = ON");
