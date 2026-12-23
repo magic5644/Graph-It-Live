@@ -228,7 +228,18 @@ export function walkCallGraph(
   maxDepth: number,
   relations: RelationType[] | null = DEFAULT_RELATIONS,
 ): CallGraphWalk {
-  const walk = bfsRelations(db, root.id, dir, maxDepth, relations, MAX_CALL_GRAPH_ITEMS);
+  return { root, ...walkRelations(db, [root.id], dir, maxDepth, relations) };
+}
+
+/** `walkCallGraph` from several roots at once, by index id. */
+export function walkRelations(
+  db: Database,
+  rootIds: readonly string[],
+  dir: "callers" | "callees",
+  maxDepth: number,
+  relations: RelationType[] | null = DEFAULT_RELATIONS,
+): Omit<CallGraphWalk, "root"> {
+  const walk = bfsRelations(db, rootIds, dir, maxDepth, relations, MAX_CALL_GRAPH_ITEMS);
   const kept: CallGraphRelation[] = [];
   let chars = 0;
   for (const relation of walk.relations) {
@@ -238,7 +249,7 @@ export function walkCallGraph(
     kept.push(shown);
   }
   const truncated = walk.truncated || kept.length < walk.relations.length;
-  return { root, relations: kept, truncated, ...(truncated ? { nextOffset: kept.length } : {}), depthReached: walk.depthReached };
+  return { relations: kept, truncated, ...(truncated ? { nextOffset: kept.length } : {}), depthReached: walk.depthReached };
 }
 
 // ---------------------------------------------------------------------------
