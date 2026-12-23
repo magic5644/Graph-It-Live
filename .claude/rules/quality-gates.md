@@ -8,40 +8,26 @@ paths:
 
 # SonarQube Quality Gate
 
-After modifying first-party source, analyze every modified file with configured SonarQube tooling.
-
-1. Run `sonarqube_analyze_file` on every modified file when tool is available.
-2. Run editor diagnostics on same files to collect SonarQube and compile findings.
-3. Fix every new security, quality, and complexity issue caused by change.
-4. Re-run analysis and diagnostics after fixes.
-5. Stop only when modified files report no errors or remaining finding has explicit justified suppression.
-
-For many independent files, analyze concurrently and consolidate findings before editing.
+After modifying first-party source, analyze every modified file with configured SonarQube tooling and editor diagnostics. Fix every new issue and re-run until none is left, or its suppression is justified.
 
 Security focus:
 
 - Treat paths derived from module specifiers, imports, MCP payloads, or user input as untrusted.
-- Resolve final path and verify it remains inside intended workspace root before file I/O (CWE-22 / OWASP A01).
-- Never pass unsanitized source-derived input directly to filesystem APIs.
+- Resolve the path and verify it stays inside the workspace root before file I/O (CWE-22).
+- Never pass unsanitized source-derived input to filesystem APIs.
 
-If SonarQube tooling is unavailable, report that limitation; still run configured lint, typecheck, tests, and editor diagnostics. Do not claim SonarQube passed.
+If SonarQube tooling is unavailable, say so and run the other checks. Never claim SonarQube passed.
 
 ## Duplication
 
-- SonarCloud fails a pull request when more than 3 % of its new lines are copied. Tests count.
-- Before writing a mock, a setup or a fixture, search `tests/**` for the same one and reuse it, or move it to a helper both files import (example: `tests/extension/services/lmToolHarness.ts`). Same-shape tests go in one `it.each`; multi-line sources in template literals, not arrays of strings.
-- `npm run aidd:prepush -- --only duplication` measures it in seconds, uncommitted files included. The local Sonar analysis does not.
+SonarCloud fails above 3 % of copied new lines, tests included. Reuse the mocks, setups and fixtures of `tests/**` through helpers. Same-shape tests: one `it.each`. Measure: `npm run aidd:prepush -- --only duplication`.
 
 ## Every SonarCloud finding becomes a rule
 
-A finding that reaches a pull request means a local check missed it. The fix ships with what prevents the next one:
-
-1. A check in `scripts/aidd-prepush.mjs`, with its test, when a script can see the problem.
-2. Otherwise one line in this file: the Sonar rule key, what to write instead.
-3. One line in the memory of the agent that wrote the code.
+The same fix adds a check to `scripts/aidd-prepush.mjs` if a script can see it, else one line here, and one line in the author agent's memory.
 
 ## Dependency Security
 
 - After adding or updating dependencies, run `npm audit` and configured Snyk analysis when available.
-- Fix findings introduced by change, rescan after fixes, and report unresolved findings explicitly.
-- Do not run automatic audit fixes blindly when they may introduce breaking upgrades.
+- Fix findings introduced by change, rescan, and report unresolved findings.
+- Never run automatic audit fixes blindly: they can introduce breaking upgrades.

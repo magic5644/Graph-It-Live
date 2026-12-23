@@ -374,8 +374,8 @@ async function checkSonar(files, base) {
   }
 }
 
-/** What SonarCloud scans for copies (sonar-project.properties), fixtures aside. */
-const isDuplicationScanned = (file) => /^(?:src|tests|scripts\/bench-agent)\//.test(file) && !file.startsWith('tests/fixtures/') && CODE_FILE.test(file);
+/** What SonarCloud scans for copies: it reports on scripts/ too, whatever sonar-project.properties says. */
+const isDuplicationScanned = (file) => /^(?:src|tests|scripts)\//.test(file) && !file.startsWith('tests/fixtures/') && CODE_FILE.test(file);
 
 function checkDuplication(files, base) {
   const changed = files.filter((file) => isDuplicationScanned(file));

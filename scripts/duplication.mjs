@@ -44,9 +44,8 @@ function runLength(a, i, b, j) {
   return n;
 }
 
-/** Copied blocks of the `changed` files: `{ file, from, to, other, otherLine }`. `sources` maps every scanned file to its text. */
-export function duplicatedBlocks(sources, changed) {
-  const files = new Map([...sources].map(([file, text]) => [file, codeLines(file, text)]));
+/** Every place each block of 10 lines appears: `[file, position]`. */
+function indexBlocks(files) {
   const index = new Map();
   for (const [file, lines] of files) {
     for (let i = 0; i + BLOCK_LINES <= lines.length; i++) {
@@ -55,21 +54,27 @@ export function duplicatedBlocks(sources, changed) {
       index.get(key).push([file, i]);
     }
   }
-  const blocks = [];
-  for (const file of changed.filter((name) => files.has(name))) {
-    const lines = files.get(file);
-    for (let i = 0; i + BLOCK_LINES <= lines.length; i++) {
-      for (const [other, j] of index.get(blockAt(lines, i))) {
-        const otherLines = files.get(other);
-        const isSelf = other === file && i === j;
-        const isInsideRun = i > 0 && j > 0 && lines[i - 1].text === otherLines[j - 1].text;
-        if (isSelf || isInsideRun) continue;
-        const last = lines[i + runLength(lines, i, otherLines, j) - 1];
-        if (last.to - lines[i].from >= MIN_TOKENS) blocks.push({ file, from: lines[i].line, to: last.line, other, otherLine: otherLines[j].line });
-      }
-    }
-  }
-  return blocks;
+  return index;
+}
+
+/** The copy that starts at these two positions; null for the block itself, the middle of a longer copy, or a short one. */
+function copyAt(files, file, i, other, j) {
+  const lines = files.get(file);
+  const otherLines = files.get(other);
+  const isSelf = other === file && i === j;
+  const isInsideRun = i > 0 && j > 0 && lines[i - 1].text === otherLines[j - 1].text;
+  if (isSelf || isInsideRun) return null;
+  const last = lines[i + runLength(lines, i, otherLines, j) - 1];
+  if (last.to - lines[i].from < MIN_TOKENS) return null;
+  return { file, from: lines[i].line, to: last.line, other, otherLine: otherLines[j].line };
+}
+
+/** Copied blocks of the `changed` files: `{ file, from, to, other, otherLine }`. `sources` maps every scanned file to its text. */
+export function duplicatedBlocks(sources, changed) {
+  const files = new Map([...sources].map(([file, text]) => [file, codeLines(file, text)]));
+  const index = indexBlocks(files);
+  return changed.filter((name) => files.has(name)).flatMap((file) =>
+    files.get(file).flatMap((_, i, lines) => (index.get(blockAt(lines, i)) ?? []).map(([other, j]) => copyAt(files, file, i, other, j)).filter((copy) => copy !== null)));
 }
 
 /** Prepush entry: share of the added lines (`{ file, line }`) that sit in a copied block, against the SonarCloud limit. */
