@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallGraphIndexer } from "../../../src/analyzer/callgraph/CallGraphIndexer";
 import { NO_DECORATORS } from "../../testUtils";
 import { captureWarnings } from "../cache/logCapture";
@@ -110,6 +110,49 @@ describe("CallGraphIndexer cache validation after load", () => {
     const warnings = await captureWarnings(async () => { loaded = await fresh.loadFromFile(dbPath); });
     expect(loaded).toBe(false);
     expect(warnings).toEqual([expect.stringContaining("value of the wrong type")]);
+  });
+
+  /** Every branch of the page tree of `nodes` made to lead to its first page: small on disk, read again and again. */
+  function repeatFirstPage(bytes: Buffer, root: number): void {
+    const pageSize = bytes.readUInt16BE(16);
+    const page = (root - 1) * pageSize;
+    expect(bytes[page]).toBe(5); // an interior page of a table
+    const cells = Array.from({ length: bytes.readUInt16BE(page + 3) }, (_, i) => page + bytes.readUInt16BE(page + 12 + 2 * i));
+    const first = bytes.readUInt32BE(cells[0]);
+    for (const cell of cells) bytes.writeUInt32BE(first, cell);
+    bytes.writeUInt32BE(first, page + 8);
+  }
+
+  it("rebuilds, and says why, instead of reading a page tree that leads to the same page again", async () => {
+    let root = 0;
+    const dbPath = await savedCache(dir, (indexer) => {
+      indexer.getDb().run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, indexed_at)
+        SELECT '/w/a.ts:g:' || i, 'g', 'function', 'typescript', '/w/a.ts', '/w', i, i, 0, 1 FROM n`);
+      root = Number(indexer.getDb().exec("SELECT rootpage FROM sqlite_master WHERE name = 'nodes'")[0].values[0][0]);
+    });
+    const bytes = await fs.readFile(dbPath);
+    repeatFirstPage(bytes, root);
+    await fs.writeFile(dbPath, bytes);
+
+    let loaded: boolean | undefined;
+    const warnings = await captureWarnings(async () => { loaded = await fresh.loadFromFile(dbPath); });
+    expect(loaded).toBe(false);
+    expect(warnings).toEqual([expect.stringContaining("is damaged")]);
+  });
+
+  it("closes the database it refuses, also when reading it throws", async () => {
+    await fresh.init();
+    const close = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { close(): void }, "close");
+    try {
+      const dbPath = path.join(dir, "callgraph.db");
+      await fs.writeFile(dbPath, "not a database");
+      await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(close.mock.contexts[0]).not.toBe(fresh.getDb());
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it("loads the numbers an index holds: a fractional file date, a numeric text, an empty optional column", async () => {

@@ -1240,8 +1240,9 @@ export class CallGraphIndexer {
       return false;
     }
 
+    let loadedDb: Database | null = null;
     try {
-      const loadedDb = new this.SQL.Database(new Uint8Array(data));
+      loadedDb = new this.SQL.Database(new Uint8Array(data));
       // Verify schema version
       const rows = loadedDb.exec("SELECT value FROM metadata WHERE key = 'schema_version'");
       const storedVersion = rows[0]?.values?.[0]?.[0];
@@ -1249,9 +1250,10 @@ export class CallGraphIndexer {
         loadedDb.close();
         return false; // stale or foreign schema → caller should rebuild
       }
-      if (loadedDb.exec(getSchemaReference(this.SQL).wrongTypeQuery).length > 0) {
+      const defect = contentDefect(loadedDb, this.SQL);
+      if (defect) {
         loadedDb.close();
-        log.warn(`${path.basename(filePath)} holds a value of the wrong type: the call graph index is rebuilt.`);
+        log.warn(`${path.basename(filePath)} ${defect}: the call graph index is rebuilt.`);
         return false;
       }
       // Replace current DB
@@ -1260,6 +1262,7 @@ export class CallGraphIndexer {
       this.db = loadedDb;
       return true;
     } catch {
+      loadedDb?.close();
       return false; // corrupted DB
     }
   }
@@ -1326,6 +1329,13 @@ function wrongTypeQueryOf(db: Database): string {
     checks.set(String(table), [...(checks.get(String(table)) ?? []), `typeof("${column}") IN (${refused})`]);
   }
   return [...checks].map(([table, conditions]) => `SELECT 1 FROM "${table}" WHERE ${conditions.join(" OR ")}`).join(" UNION ALL ") + " LIMIT 1";
+}
+
+/** Why the content of a database with the right schema cannot be trusted, or null. */
+function contentDefect(db: Database, SQL: SqlJsStatic): string | null {
+  // First: a page tree that repeats a page would make the full read below, and any later one, endless.
+  if (db.exec("PRAGMA quick_check(1)")[0]?.values[0]?.[0] !== "ok") return "is damaged";
+  return db.exec(getSchemaReference(SQL).wrongTypeQuery).length > 0 ? "holds a value of the wrong type" : null;
 }
 
 /** Built once per process from an empty database, so it follows any schema change. */
