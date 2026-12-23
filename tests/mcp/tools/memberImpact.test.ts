@@ -590,6 +590,31 @@ describe("members the call graph cannot answer", () => {
     });
   }, 60_000);
 
+  it("does not count the callers already listed against the cap of the followed ones", async () => {
+    const listed = Array.from({ length: 1000 }, (_, i) => `def b${i}(s: S):\n    s.go()\n    a0(1)\n`).join("");
+    await withSymbolGraph({ "many.py": `from s import S\ndef a0(p):\n    p.go()\n${listed}def z_last():\n    a0(1)\n` }, async ({ ask }) => {
+      const answer = await ask([["many.py", "a0", 3]], 2);
+      expect(answer.items).toHaveLength(1002);
+      expect(answer.items.map((item) => item.symbolId).join()).toContain("many.py:z_last:");
+      expect(answer.paging.truncated).toBeUndefined();
+    });
+  }, 60_000);
+
+  // Under the item cap: only the walk knows it stopped at the character bound.
+  it("says the list is cut when the followed callers pass the character bound", async () => {
+    const above = Array.from({ length: 700 }, (_, i) => `def h${i}():\n    a0(1)\n`).join("");
+    await withSymbolGraph({ "many.py": `def a0(p):\n    p.go()\n${above}` }, async ({ indexer, ask }) => {
+      const long = `:${"x".repeat(3500)}h`;
+      indexer.getDb().run("UPDATE nodes SET id = replace(id, ':h', ?) WHERE name LIKE 'h%'", [long]);
+      indexer.getDb().run("UPDATE edges SET source_id = replace(source_id, ':h', ?)", [long]);
+      const answer = await ask([["many.py", "a0", 2]], 2);
+      expect(answer.items.length).toBeGreaterThan(1);
+      expect(answer.items.length).toBeLessThan(701);
+      expect(answer.paging.truncated).toBe(true);
+      expect(answer.note).toContain(CUT_CALLERS_NOTE.trim());
+    });
+  }, 60_000);
+
   it("walks the callers of all overloads at once", async () => {
     const queries = async (overloads: number) => {
       const source = `from typing import overload\nclass S:\n${"    @overload\n    def go(self): ...\n".repeat(overloads)}    def go(self):\n        pass\n`;
