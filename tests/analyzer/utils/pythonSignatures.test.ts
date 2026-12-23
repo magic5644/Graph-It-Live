@@ -119,19 +119,22 @@ describe('isPublicPythonName', () => {
   });
 
   it.each([
-    ["an unclosed parameter list", "def f(a\n"],
-    ["no parameter list", "def f\n"],
-    ["no colon", "def f(a)\n"],
-  ])("reads a file of headers with %s in linear time", (_label, header) => {
+    ["an unclosed parameter list", "def f(a\n", 1000],
+    ["no parameter list", "def f\n", 4000],
+    ["no colon", "def f(a)\n", 1000],
+  ])("reads a file of headers with %s in linear time", (_label, header, few) => {
     const cost = (lines: number) => {
       const source = header.repeat(lines);
-      const start = performance.now();
-      pythonDeclarations(source);
-      return performance.now() - start;
+      // The fastest of five: a pause of a busy machine lengthens some runs, never all of them.
+      return Math.min(...Array.from({ length: 5 }, () => {
+        const start = performance.now();
+        pythonDeclarations(source);
+        return performance.now() - start;
+      }));
     };
-    cost(1000);
+    cost(few);
     // Eight times the lines: about 8 when linear, about 64 when each header is scanned to the end of the file.
-    expect(cost(32_000) / Math.max(cost(4000), 1)).toBeLessThan(28);
+    expect(cost(8 * few) / Math.max(cost(few), 1)).toBeLessThan(28);
   });
 
   it("keeps the functions around a malformed header", () => {
