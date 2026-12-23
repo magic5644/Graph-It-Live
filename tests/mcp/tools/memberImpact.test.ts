@@ -563,6 +563,49 @@ describe("members the call graph cannot answer", () => {
     expect(await cost(200) / await cost(100)).toBeLessThan(2.2);
   }, 60_000);
 
+  it("counts a caller shared by many added callers once against the cap", async () => {
+    const added = Array.from({ length: 40 }, (_, i) => `def a${i}(p):\n    p.go()\n`).join("");
+    const all = Array.from({ length: 40 }, (_, i) => `    a${i}(1)\n`).join("");
+    const shared = Array.from({ length: 30 }, (_, i) => `def s${i}():\n${all}`).join("");
+    await withSymbolGraph({ "many.py": `${added}${shared}def z_last():\n    a39(1)\n` }, async ({ ask }) => {
+      const answer = await ask(Array.from({ length: 40 }, (_, i) => ["many.py", `a${i}`, i * 2 + 2]), 2);
+      expect(answer.items.filter((item) => item.depth === 2)).toHaveLength(31);
+      expect(answer.items.map((item) => item.symbolId).join()).toContain("many.py:z_last:");
+      expect(answer.paging.truncated).toBeUndefined();
+    });
+  }, 60_000);
+
+  it("follows every added caller when they are more than one list holds", async () => {
+    const near = Array.from({ length: 600 }, (_, i) => `def b${i}(p):\n    helper(p)\n    p.go()\n`).join("");
+    const far = Array.from({ length: 500 }, (_, i) => `def c${i}(p):\n    p.go()\n`).join("");
+    const source = `from s import S\ndef helper(s: S):\n    s.go()\n${near}${far}def top():\n    c499(1)\n`;
+    await withSymbolGraph({ "many.py": source }, async ({ ask }) => {
+      const answer = await ask([
+        ...Array.from({ length: 600 }, (_, i): [string, string, number] => ["many.py", `b${i}`, 3 + i * 3 + 3]),
+        ...Array.from({ length: 500 }, (_, i): [string, string, number] => ["many.py", `c${i}`, 1803 + i * 2 + 2]),
+      ], 2);
+      expect(answer.items).toHaveLength(1102);
+      expect(answer.items.map((item) => item.symbolId).join()).toContain("many.py:top:");
+      expect(answer.paging.truncated).toBeUndefined();
+    });
+  }, 60_000);
+
+  it("walks the callers of all overloads at once", async () => {
+    const queries = async (overloads: number) => {
+      const source = `from typing import overload\nclass S:\n${"    @overload\n    def go(self): ...\n".repeat(overloads)}    def go(self):\n        pass\n`;
+      let calls = 0;
+      await withSymbolGraph({ "s.py": source, "use.py": "from s import S\ndef use(s: S):\n    s.go()\n" }, async ({ indexer, ask }) => {
+        const exec = vi.spyOn(indexer.getDb(), "exec");
+        const answer = await ask([], 3);
+        calls = exec.mock.calls.length;
+        exec.mockRestore();
+        expect(answer.items.map((item) => path.posix.basename(item.symbolId))).toEqual(["use.py:use:2"]);
+      });
+      return calls;
+    };
+    expect(await queries(40)).toBe(await queries(4));
+  }, 60_000);
+
   it("refuses an oversized id stored in the index, as for a call graph caller", async () => {
     await withSymbolGraph({ "alias.py": "def only_alias(p):\n    p.go()\n" }, async ({ indexer, ask }) => {
       indexer.getDb().run("UPDATE nodes SET id = ? WHERE name = 'only_alias'", ["x".repeat(10_000)]);

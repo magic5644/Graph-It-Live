@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallGraphIndexer, type CallGraphEdge, type CallGraphNode } from "@/analyzer/callgraph/CallGraphIndexer";
-import { bfsRelations, shiftIdLine, shownRelation, toIndexedSymbolId } from "@/analyzer/callgraph/CallGraphRelations";
+import { bfsRelations, nearestCallers, shiftIdLine, shownRelation, toIndexedSymbolId } from "@/analyzer/callgraph/CallGraphRelations";
 import { normalizePath } from "@/shared/path";
 import { SQL_WASM_PATH } from "./treeSitterHarness";
 
@@ -65,6 +65,42 @@ describe("bfsRelations", () => {
   it("with limit 0 returns nothing and says it is truncated when a relation exists", () => {
     const root = hub(2);
     expect(bfsRelations(indexer.getDb(), root.id, "callers", 2, null, 0)).toMatchObject({ relations: [], truncated: true });
+  });
+
+  describe("nearestCallers", () => {
+    /** Every caller of `callers` calls every root; Outer calls the first caller. */
+    function shared(roots: number, callers: number) {
+      const targets = Array.from({ length: roots }, (_, i) => node(`R${i}`, i));
+      const direct = Array.from({ length: callers }, (_, i) => node(`C${i}`, roots + i));
+      const outer = node("Outer", roots + callers);
+      indexer.indexFile([...targets, ...direct, outer], [...direct.flatMap((caller) => targets.map((target) => edge(caller, target))), edge(outer, direct[0])], FILE, "csharp", 1);
+      return targets.map((target) => target.id);
+    }
+
+    it("returns each caller once at its smallest depth, in one query per hop", () => {
+      const roots = shared(50, 3);
+      const exec = vi.spyOn(indexer.getDb(), "exec");
+      const walk = nearestCallers(indexer.getDb(), roots, 2, ["CALLS"], 4);
+      expect(exec).toHaveBeenCalledTimes(2);
+      exec.mockRestore();
+      expect(walk.relations.map(({ sourceName, depth }) => [sourceName, depth])).toEqual([["C0", 1], ["C1", 1], ["C2", 1], ["Outer", 2]]);
+      expect(walk.truncated).toBe(false);
+    });
+
+    it("says it is cut past the limit, and keeps the nearest callers", () => {
+      const walk = nearestCallers(indexer.getDb(), shared(5, 3), 2, ["CALLS"], 3);
+      expect(walk.relations.map(({ depth }) => depth)).toEqual([1, 1, 1]);
+      expect(walk.truncated).toBe(true);
+    });
+
+    it("ends on a cycle, and returns nothing without roots or for another relation", () => {
+      const [a, b] = [node("A", 0), node("B", 1)];
+      indexer.indexFile([a, b], [edge(a, b), edge(b, a)], FILE, "csharp", 1);
+      const db = indexer.getDb();
+      expect(nearestCallers(db, [a.id], 100, ["CALLS"], 10)).toMatchObject({ relations: [{ sourceName: "B", depth: 1 }], truncated: false });
+      expect(nearestCallers(db, [], 100, ["CALLS"], 10).relations).toEqual([]);
+      expect(nearestCallers(db, [a.id], 100, ["INHERITS"], 10).relations).toEqual([]);
+    });
   });
 
   describe("depthReached", () => {

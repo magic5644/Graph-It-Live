@@ -13,7 +13,7 @@ import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } 
 import { MAX_CSHARP_ID_CHARS, MAX_CSHARP_NAME_CHARS } from "../languages/csharpLimits";
 import { closestNames, symbolNotFoundMessage } from "../utils/SymbolLookup";
 import { visibleText } from "../utils/skippedFiles";
-import { bfsRelations, toIndexedSymbolId, type CallGraphRelation } from "./CallGraphRelations";
+import { bfsRelations, nearestCallers, toIndexedSymbolId, type CallGraphRelation } from "./CallGraphRelations";
 import {
   lookupCallGraphSymbol,
   notIndexedMessage,
@@ -217,6 +217,19 @@ function boundedRelation(relation: CallGraphRelation): CallGraphRelation {
   };
 }
 
+/** The first relations that fit in `MAX_CALLFLOW_OUTPUT_CHARS`, as shown. */
+function boundedRelations(relations: CallGraphRelation[]): CallGraphRelation[] {
+  const kept: CallGraphRelation[] = [];
+  let chars = 0;
+  for (const relation of relations) {
+    const shown = boundedRelation(relation);
+    chars += relationChars(shown);
+    if (chars > MAX_CALLFLOW_OUTPUT_CHARS) break;
+    kept.push(shown);
+  }
+  return kept;
+}
+
 /**
  * Callers or callees of `root`, nearest hop first, at most `MAX_CALL_GRAPH_ITEMS` relations and `MAX_CALLFLOW_OUTPUT_CHARS`
  * characters: the walk stops reading at the bound and says where to resume. Default relations are `query_call_graph`'s.
@@ -228,28 +241,17 @@ export function walkCallGraph(
   maxDepth: number,
   relations: RelationType[] | null = DEFAULT_RELATIONS,
 ): CallGraphWalk {
-  return { root, ...walkRelations(db, [root.id], dir, maxDepth, relations) };
+  const walk = bfsRelations(db, root.id, dir, maxDepth, relations, MAX_CALL_GRAPH_ITEMS);
+  const kept = boundedRelations(walk.relations);
+  const truncated = walk.truncated || kept.length < walk.relations.length;
+  return { root, relations: kept, truncated, ...(truncated ? { nextOffset: kept.length } : {}), depthReached: walk.depthReached };
 }
 
-/** `walkCallGraph` from several roots at once, by index id. */
-export function walkRelations(
-  db: Database,
-  rootIds: readonly string[],
-  dir: "callers" | "callees",
-  maxDepth: number,
-  relations: RelationType[] | null = DEFAULT_RELATIONS,
-): Omit<CallGraphWalk, "root"> {
-  const walk = bfsRelations(db, rootIds, dir, maxDepth, relations, MAX_CALL_GRAPH_ITEMS);
-  const kept: CallGraphRelation[] = [];
-  let chars = 0;
-  for (const relation of walk.relations) {
-    const shown = boundedRelation(relation);
-    chars += relationChars(shown);
-    if (chars > MAX_CALLFLOW_OUTPUT_CHARS) break;
-    kept.push(shown);
-  }
-  const truncated = walk.truncated || kept.length < walk.relations.length;
-  return { relations: kept, truncated, ...(truncated ? { nextOffset: kept.length } : {}), depthReached: walk.depthReached };
+/** The distinct callers of several index ids, at most `limit` and within the characters of `walkCallGraph`. */
+export function walkCallers(db: Database, rootIds: readonly string[], maxDepth: number, limit: number): Pick<CallGraphWalk, "relations" | "truncated"> {
+  const walk = nearestCallers(db, rootIds, maxDepth, DEFAULT_RELATIONS, limit);
+  const relations = boundedRelations(walk.relations);
+  return { relations, truncated: walk.truncated || relations.length < walk.relations.length };
 }
 
 // ---------------------------------------------------------------------------

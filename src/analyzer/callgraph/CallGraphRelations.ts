@@ -6,7 +6,7 @@
 import type { RelationType } from "@/shared/callgraph-types";
 import { normalizePath } from "@/shared/path";
 import path from "node:path";
-import type { Database } from "sql.js";
+import type { Database, SqlValue } from "sql.js";
 import type { CallGraphSymbol } from "./CallGraphSymbolLookup";
 
 export interface CallGraphRelation {
@@ -33,14 +33,14 @@ export interface RelationWalk {
 }
 
 /**
- * BFS of the callers or callees of `rootId` (several roots: one walk, each shared caller read once), nearest hop first, in a stable order.
+ * BFS of the callers or callees of `rootId`, nearest hop first, in a stable order.
  * `limit` absent = unbounded (`query_call_graph`). With `limit`, expansion stops once `limit + 1` relations are
  * held and each node's query reads at most the rows still missing, so a hub of 10,000 callers costs about
  * `limit` rows, not 10,000. Relations returned are a prefix of the unbounded walk.
  */
 export function bfsRelations(
   db: Database,
-  rootId: string | readonly string[],
+  rootId: string,
   dir: "callers" | "callees",
   maxDepth: number,
   relationFilter: RelationType[] | null,
@@ -49,7 +49,7 @@ export function bfsRelations(
   const visited = new Set<string>();
   const results: CallGraphRelation[] = [];
   const cap = limit === undefined ? Infinity : limit + 1;
-  let frontier = new Set<string>(typeof rootId === "string" ? [rootId] : rootId);
+  let frontier = new Set<string>([rootId]);
   let hop = 0;
 
   for (; hop < maxDepth && frontier.size > 0 && results.length < cap; hop++) {
@@ -100,6 +100,65 @@ function expandNode(
   }
 }
 
+/**
+ * The distinct callers of several roots, nearest hop first, each once with its first call at its smallest depth.
+ * `limit` counts callers, where `bfsRelations` counts edges: callers shared by many roots cannot use it up. One query
+ * per hop, whatever the number of roots. No resume offset: this order is not the one of `query_call_graph`.
+ */
+export function nearestCallers(
+  db: Database,
+  rootIds: readonly string[],
+  maxDepth: number,
+  relationFilter: readonly RelationType[],
+  limit: number,
+): Pick<RelationWalk, "relations" | "truncated"> {
+  const known = new Set(rootIds);
+  const relations: CallGraphRelation[] = [];
+  let frontier = [...known];
+  for (let hop = 1; hop <= maxDepth && frontier.length > 0 && relations.length <= limit; hop++) {
+    // MIN() makes SQLite take the other columns from the row of the first call.
+    const rows = db.exec(`
+      SELECT ${EDGE_COLUMNS}
+      FROM (
+        SELECT source_id, target_id, type_relation, is_cyclic, MIN(source_line) AS source_line
+        FROM edges
+        WHERE target_id IN (SELECT value FROM json_each(?))
+          AND source_id NOT IN (SELECT value FROM json_each(?))
+          AND type_relation IN (SELECT value FROM json_each(?))
+          AND source_id NOT LIKE '@@external:%'
+        GROUP BY source_id
+      ) e
+      JOIN nodes src ON src.id = e.source_id
+      JOIN nodes tgt ON tgt.id = e.target_id
+      ORDER BY e.source_id
+      LIMIT ?`, [JSON.stringify(frontier), JSON.stringify([...known]), JSON.stringify(relationFilter), limit + 1 - relations.length]);
+    const found = (rows[0]?.values ?? []).map(edgeRelation);
+    for (const relation of found) {
+      relations.push({ ...relation, depth: hop });
+      known.add(relation.sourceId);
+    }
+    frontier = found.map((relation) => relation.sourceId);
+  }
+  return { relations: relations.slice(0, limit), truncated: relations.length > limit };
+}
+
+/** Columns of an edge `e` and its two nodes, in the order `edgeRelation` reads. */
+const EDGE_COLUMNS = `e.source_id, e.target_id, e.type_relation, e.is_cyclic, e.source_line,
+           src.name AS src_name, src.path AS src_path,
+           tgt.name AS tgt_name, tgt.path AS tgt_path`;
+
+const edgeRelation = (r: SqlValue[]): CallGraphRelation => ({
+  sourceId: r[0] as string,
+  targetId: r[1] as string,
+  relation: r[2] as string,
+  isCyclic: (r[3] as number) === 1,
+  sourceLine: (r[4] as number) + 1,
+  sourceName: r[5] as string,
+  sourceFile: r[6] as string,
+  targetName: r[7] as string,
+  targetFile: r[8] as string,
+});
+
 export function queryEdges(
   db: Database,
   nodeId: string,
@@ -112,9 +171,7 @@ export function queryEdges(
   const otherCol = isCallers ? "e.source_id" : "e.target_id";
 
   let sql = `
-    SELECT e.source_id, e.target_id, e.type_relation, e.is_cyclic, e.source_line,
-           src.name AS src_name, src.path AS src_path,
-           tgt.name AS tgt_name, tgt.path AS tgt_path
+    SELECT ${EDGE_COLUMNS}
     FROM edges e
     JOIN nodes src ON src.id = e.source_id
     JOIN nodes tgt ON tgt.id = e.target_id
@@ -140,17 +197,7 @@ export function queryEdges(
   const rows = db.exec(sql, sqlParams);
   if (!rows[0]) return [];
 
-  return rows[0].values.map((r) => ({
-    sourceId: r[0] as string,
-    targetId: r[1] as string,
-    relation: r[2] as string,
-    isCyclic: (r[3] as number) === 1,
-    sourceLine: (r[4] as number) + 1,
-    sourceName: r[5] as string,
-    sourceFile: r[6] as string,
-    targetName: r[7] as string,
-    targetFile: r[8] as string,
-  }));
+  return rows[0].values.map(edgeRelation);
 }
 
 /** Indexed files; marker rows of files that could not be indexed are not counted. */
