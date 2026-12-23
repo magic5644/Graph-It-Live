@@ -1249,6 +1249,11 @@ export class CallGraphIndexer {
         loadedDb.close();
         return false; // stale or foreign schema → caller should rebuild
       }
+      if (loadedDb.exec(getSchemaReference(this.SQL).wrongTypeQuery).length > 0) {
+        loadedDb.close();
+        log.warn(`${path.basename(filePath)} holds a value of the wrong type: the call graph index is rebuilt.`);
+        return false;
+      }
       // Replace current DB
       loadedDb.run("PRAGMA foreign_keys = ON");
       this.db?.close();
@@ -1279,6 +1284,8 @@ interface SchemaReference {
   core: Set<string>;
   /** Objects `SCHEMA_FTS5_SQL` adds: all present or all absent. */
   fts5: Set<string>;
+  /** Returns a row when a value has a type its column never holds. */
+  wrongTypeQuery: string;
 }
 
 let schemaReference: SchemaReference | null = null;
@@ -1307,6 +1314,20 @@ function schemaObjects(db: Database): Set<string> {
   return new Set(rows.map((row) => JSON.stringify(row)));
 }
 
+/**
+ * SQLite stores any type in any column, and the readers trust the declared one: text in a line number
+ * would reach an answer uncounted. Fractional numbers are legitimate (file dates).
+ */
+function wrongTypeQueryOf(db: Database): string {
+  const columns = db.exec(`SELECT t.name, c.name, c.type FROM sqlite_master t JOIN pragma_table_info(t.name) c WHERE t.type = 'table'`)[0].values;
+  const checks = new Map<string, string[]>();
+  for (const [table, column, type] of columns) {
+    const refused = type === "INTEGER" ? "'text', 'blob'" : "'blob'";
+    checks.set(String(table), [...(checks.get(String(table)) ?? []), `typeof("${column}") IN (${refused})`]);
+  }
+  return [...checks].map(([table, conditions]) => `SELECT 1 FROM "${table}" WHERE ${conditions.join(" OR ")}`).join(" UNION ALL ") + " LIMIT 1";
+}
+
 /** Built once per process from an empty database, so it follows any schema change. */
 function getSchemaReference(SQL: SqlJsStatic): SchemaReference {
   if (schemaReference) return schemaReference;
@@ -1314,13 +1335,14 @@ function getSchemaReference(SQL: SqlJsStatic): SchemaReference {
   try {
     db.run(SCHEMA_SQL);
     const core = schemaObjects(db);
+    const wrongTypeQuery = wrongTypeQueryOf(db);
     try {
       db.run(SCHEMA_FTS5_SQL);
     } catch {
       // FTS5 not available in this WASM build: a cache cannot hold its objects either.
     }
     const fts5 = new Set([...schemaObjects(db)].filter((key) => !core.has(key)));
-    schemaReference = { core, fts5 };
+    schemaReference = { core, fts5, wrongTypeQuery };
     return schemaReference;
   } finally {
     db.close();
