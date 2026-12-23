@@ -5,6 +5,7 @@ import {
   FileHash,
   SerializedReverseIndex,
   Dependency,
+  type DependencyType,
   isProjectLink,
   normalizePath,
 } from './types';
@@ -433,6 +434,11 @@ export class ReverseIndex {
 
     const index = new ReverseIndex(rootDir);
 
+    if (!validCodeSections(data)) {
+      log.warn('Malformed entry; the cached index is rebuilt');
+      return null;
+    }
+
     // Restore file hashes (paths are already normalized in serialized data)
     for (const [filePath, hash] of Object.entries(data.fileHashes)) {
       index.fileHashes.set(normalizePath(filePath), hash);
@@ -673,9 +679,22 @@ function validProjectSection(section: unknown): boolean {
 }
 
 function validProjectEntry(entry: unknown): boolean {
+  return validEntry(entry) && isProjectLink(entry);
+}
+
+const DEPENDENCY_TYPES: ReadonlySet<unknown> = new Set<DependencyType>(['import', 'require', 'export', 'dynamic', 'side-effect', 'mod', 'project', 'contains']);
+
+/** The code edges and file hashes hold what `serialize` writes: their values reach answers as they are. */
+function validCodeSections({ reverseMap, fileHashes }: SerializedReverseIndex): boolean {
+  return Object.values(reverseMap).every((entries: unknown) => Array.isArray(entries) && entries.every(validEntry))
+    && Object.values(fileHashes).every((hash: FileHash | null) => Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));
+}
+
+function validEntry(entry: unknown): entry is ReverseIndexEntry {
   if (entry === null || typeof entry !== 'object') return false;
-  const { type, sourcePath, line, module } = entry as Record<string, unknown>;
-  return (type === 'project' || type === 'contains')
+  const { type, sourcePath, line, module, typeOnly } = entry as Record<string, unknown>;
+  return DEPENDENCY_TYPES.has(type)
+    && (typeOnly === undefined || typeof typeOnly === 'boolean')
     && typeof sourcePath === 'string'
     && typeof line === 'number' && Number.isFinite(line) && line >= 1
     && typeof module === 'string' && module.length <= MAX_ENTRY_MODULE;

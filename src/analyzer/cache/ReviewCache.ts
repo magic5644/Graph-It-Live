@@ -24,7 +24,7 @@ import { mapWithConcurrency } from "../../shared/concurrency";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import { ARCHITECTURE_BASELINE_FILE, ARCHITECTURE_CONFIG_FILE } from "../architecture/architectureRules";
-import type { ReviewGateOptions, ReviewGateResult } from "../ReviewGateAnalyzer";
+import type { ReviewGateOptions, ReviewGateResult, ReviewRiskLevel } from "../ReviewGateAnalyzer";
 import { CSHARP_DEADLINE_LIMITATION, CSHARP_INIT_LIMITATION, CSHARP_PARSE_TIME_REFUSAL } from "../utils/csharpReview";
 import { createExclusionMatcher, isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
@@ -112,13 +112,16 @@ function describesThisRun(result: ReviewGateResult): boolean {
     limitation.includes(CSHARP_PARSE_TIME_REFUSAL));
 }
 
+const RISK_LEVELS: ReadonlySet<unknown> = new Set<ReviewRiskLevel>(["low", "medium", "high", "critical"]);
+const isEdgeCount = (value: unknown): boolean => Array.isArray(value) && typeof value[0] === "string" && typeof value[1] === "number";
+
 function isReviewResult(value: unknown): value is ReviewGateResult {
   const result = value as Partial<ReviewGateResult> | null;
   return typeof result === "object" && result !== null &&
     typeof result.baseRef === "string" && typeof result.headRef === "string" &&
     Array.isArray(result.changedFiles) && Array.isArray(result.symbols) && Array.isArray(result.cycles) &&
     Array.isArray(result.limitations) && typeof result.score === "number" &&
-    typeof result.risk === "string" && typeof result.isPartial === "boolean";
+    RISK_LEVELS.has(result.risk) && typeof result.isPartial === "boolean";
 }
 
 /** The review an entry holds; null when its digest, key or shape does not match. */
@@ -132,7 +135,7 @@ function parseEntry(text: string, key: string): CachedReview | null {
     return null;
   }
   if (entry.key !== key || !isReviewResult(entry.result)) return null;
-  if (entry.headUnitEdges !== undefined && !Array.isArray(entry.headUnitEdges)) return null;
+  if (entry.headUnitEdges !== undefined && !(Array.isArray(entry.headUnitEdges) && entry.headUnitEdges.every(isEdgeCount))) return null;
   return { result: entry.result, ...(entry.headUnitEdges ? { headUnitEdges: new Map(entry.headUnitEdges) } : {}) };
 }
 
