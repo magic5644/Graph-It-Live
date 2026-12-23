@@ -3,11 +3,12 @@ import { rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
+import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { SpiderErrorCode } from "@/analyzer/types";
 import { ensureCallGraphReady } from "@/mcp/tools/callgraph";
 import { executeGraphContext } from "@/mcp/tools/graphContext";
 import { executeGetImpactAnalysis, executeReviewPr } from "@/mcp/tools/impact";
-import { memberImpact, ownersOf, routeMember, unroutedMemberNote, type MemberNode } from "@/mcp/tools/memberCallGraph";
+import { CUT_CALLERS_NOTE, memberImpact, ownersOf, routeMember, unroutedMemberNote, type MemberImpactAnswer, type MemberNode } from "@/mcp/tools/memberCallGraph";
 import { workerState } from "@/mcp/shared/state";
 import type { GetImpactAnalysisResult } from "@/mcp/types";
 import { normalizePath } from "@/shared/path";
@@ -204,7 +205,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     const result = await impact("rs/alias_hub.rs", "squeeze", { includeTransitive: true, maxDepth: 2 });
     expect(result.totalImpactCount).toBe(1000);
     expect(result.truncated).toBe(true);
-    expect(result.summary).toContain("Only the nearest 1000 callers at most are listed.");
+    expect(result.summary).toContain(CUT_CALLERS_NOTE.trim());
     expect((await impact("rs/alias_hub.rs", "squeeze")).truncated).toBeUndefined();
   });
 
@@ -354,7 +355,7 @@ describe("get_impact_analysis of a method (#975)", () => {
     expect(result.totalImpactCount).toBe(1000);
     expect(result.truncated).toBe(true);
     expect(result.nextPageCommand).toBeUndefined();
-    expect(result.summary).toContain("Only the nearest 1000 callers at most are listed.");
+    expect(result.summary).toContain(CUT_CALLERS_NOTE.trim());
   });
 
   it("refuses a caller path stored outside the workspace", async () => {
@@ -504,6 +505,70 @@ describe("members the call graph cannot answer", () => {
       await harness.dispose();
     }
   }, 60_000);
+
+  /** Runs `use` on an index of `files`; `ask` answers `S.go` of s.py with `dependents` as those only the symbol graph knows. */
+  async function withSymbolGraph(files: Record<string, string>, use: (context: {
+    indexer: CallGraphIndexer;
+    ask: (dependents: Array<[file: string, name: string, line: number]>, depth: number) => Promise<Extract<MemberImpactAnswer, { kind: "member" }>>;
+  }) => Promise<void>): Promise<void> {
+    const harness = await createTreeSitterHarness("gitl-member-symbols-");
+    const indexer = await harness.newIndexer();
+    const at = (file: string) => normalizePath(path.join(harness.root, file));
+    try {
+      await harness.indexInto(indexer, { "s.py": "class S:\n    def go(self):\n        pass\n", ...files });
+      await use({
+        indexer,
+        ask: async (dependents, depth) => await memberImpact({
+          filePath: path.join(harness.root, "s.py"), symbolName: "S.go", rootDir: harness.root, depth,
+          withExtractor: (run) => run(harness.extractor), openDb: async () => indexer.getDb(),
+          spider: {
+            getSymbolGraph: async () => ({ symbols: [] }),
+            getSymbolDependents: async (_file, name) => (name === "go" ? dependents.map(([file, symbol, line]) =>
+              ({ sourceSymbolId: `${at(file)}:${symbol}`, targetSymbolId: "", targetFilePath: at("s.py"), isTypeOnly: false, line })) : []),
+          },
+        }) as Extract<MemberImpactAnswer, { kind: "member" }>,
+      });
+    } finally {
+      indexer.dispose();
+      await harness.dispose();
+    }
+  }
+
+  it.each([1, 2])("keeps a caller only the symbol graph knows when the call graph fills the answer (depth %i)", async (depth) => {
+    const direct = Array.from({ length: 1100 }, (_, i) => `def f${i}(s: S):\n    s.go()\n`).join("");
+    await withSymbolGraph({ "many.py": `from s import S\n${direct}`, "alias.py": "def only_alias(p):\n    p.go()\n" }, async ({ ask }) => {
+      const answer = await ask([["alias.py", "only_alias", 2]], depth);
+      expect(answer.items).toHaveLength(1001);
+      expect(answer.items.map((item) => path.posix.basename(item.symbolId))).toContain("alias.py:only_alias:1");
+      expect(answer.paging).toMatchObject({ truncated: true, nextOffset: 1000 });
+    });
+  }, 60_000);
+
+  it("reads the callers that added callers share once", async () => {
+    const cost = async (count: number) => {
+      const added = Array.from({ length: count }, (_, i) => `def a${i}(p):\n    p.go()\n`).join("");
+      const hub = `def hub():\n${Array.from({ length: count }, (_, i) => `    a${i}(1)\n`).join("")}`;
+      const above = Array.from({ length: count }, (_, i) => `def h${i}():\n    hub()\n`).join("");
+      let calls = 0;
+      await withSymbolGraph({ "many.py": `${added}${hub}${above}` }, async ({ indexer, ask }) => {
+        const exec = vi.spyOn(indexer.getDb(), "exec");
+        const answer = await ask(Array.from({ length: count }, (_, i) => ["many.py", `a${i}`, i * 2 + 2]), 3);
+        calls = exec.mock.calls.length;
+        exec.mockRestore();
+        expect(answer.items.map((item) => item.depth).filter((depth) => depth === 3)).toHaveLength(count);
+        expect(answer.items).toHaveLength(2 * count + 1);
+      });
+      return calls;
+    };
+    expect(await cost(200) / await cost(100)).toBeLessThan(2.2);
+  }, 60_000);
+
+  it("refuses an oversized id stored in the index, as for a call graph caller", async () => {
+    await withSymbolGraph({ "alias.py": "def only_alias(p):\n    p.go()\n" }, async ({ indexer, ask }) => {
+      indexer.getDb().run("UPDATE nodes SET id = ? WHERE name = 'only_alias'", ["x".repeat(10_000)]);
+      await expect(ask([["alias.py", "only_alias", 2]], 1)).rejects.toThrow("Analysis limit exceeded: name length (10000 > 4096)");
+    });
+  });
 
   it("notes a member of the symbol graph only", async () => {
     const spider = { getSymbolGraph: async () => ({ symbols: [{ name: "A" }, { name: "A.run" }] }) };

@@ -33,14 +33,14 @@ export interface RelationWalk {
 }
 
 /**
- * BFS of the callers or callees of `rootId`, nearest hop first, in a stable order.
+ * BFS of the callers or callees of `rootId` (several roots: one walk, each shared caller read once), nearest hop first, in a stable order.
  * `limit` absent = unbounded (`query_call_graph`). With `limit`, expansion stops once `limit + 1` relations are
  * held and each node's query reads at most the rows still missing, so a hub of 10,000 callers costs about
  * `limit` rows, not 10,000. Relations returned are a prefix of the unbounded walk.
  */
 export function bfsRelations(
   db: Database,
-  rootId: string,
+  rootId: string | readonly string[],
   dir: "callers" | "callees",
   maxDepth: number,
   relationFilter: RelationType[] | null,
@@ -49,7 +49,7 @@ export function bfsRelations(
   const visited = new Set<string>();
   const results: CallGraphRelation[] = [];
   const cap = limit === undefined ? Infinity : limit + 1;
-  let frontier = new Set<string>([rootId]);
+  let frontier = new Set<string>(typeof rootId === "string" ? [rootId] : rootId);
   let hop = 0;
 
   for (; hop < maxDepth && frontier.size > 0 && results.length < cap; hop++) {
