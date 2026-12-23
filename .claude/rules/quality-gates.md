@@ -26,6 +26,20 @@ Security focus:
 
 If SonarQube tooling is unavailable, report that limitation; still run configured lint, typecheck, tests, and editor diagnostics. Do not claim SonarQube passed.
 
+## Duplication
+
+- SonarCloud fails a pull request when more than 3 % of its new lines are copied. Tests count.
+- Before writing a mock, a setup or a fixture, search `tests/**` for the same one and reuse it, or move it to a helper both files import (example: `tests/extension/services/lmToolHarness.ts`). Same-shape tests go in one `it.each`; multi-line sources in template literals, not arrays of strings.
+- `npm run aidd:prepush -- --only duplication` measures it in seconds, uncommitted files included. The local Sonar analysis does not.
+
+## Every SonarCloud finding becomes a rule
+
+A finding that reaches a pull request means a local check missed it. The fix ships with what prevents the next one:
+
+1. A check in `scripts/aidd-prepush.mjs`, with its test, when a script can see the problem.
+2. Otherwise one line in this file: the Sonar rule key, what to write instead.
+3. One line in the memory of the agent that wrote the code.
+
 ## Dependency Security
 
 - After adding or updating dependencies, run `npm audit` and configured Snyk analysis when available.

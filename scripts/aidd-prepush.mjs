@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Pre-push check of the AIDD "checks" step: replays locally what fails a pull request after the push
-// (layer isolation and architecture rules, private names, Review Gate, the whole unit suite, touched-file coverage, Sonar on every changed file including tests, Windows-illegal
+// (layer isolation and architecture rules, private names, Review Gate, the whole unit suite, touched-file coverage, Sonar on every changed file including tests, duplicated new lines, Windows-illegal
 // test file names, Linux E2E for file-event code). Writes a JSON report that "aidd-state done <id> checks"
 // requires. Exit codes: 0 every check passed, 1 a check failed, 2 invalid use.
 // --only <checks> runs a subset on a dirty tree, without a report. --handback runs every check on the
@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { DEFAULT_MAX_RATIO, runProbe } from './complexity-probe.mjs';
 import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
+import { duplicatedBlocks, duplicationResult } from './duplication.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -373,6 +374,22 @@ async function checkSonar(files, base) {
   }
 }
 
+/** What SonarCloud scans for copies (sonar-project.properties), fixtures aside. */
+const isDuplicationScanned = (file) => /^(?:src|tests|scripts\/bench-agent)\//.test(file) && !file.startsWith('tests/fixtures/') && CODE_FILE.test(file);
+
+function checkDuplication(files, base) {
+  const changed = files.filter((file) => isDuplicationScanned(file));
+  if (changed.length === 0) return { ok: true, detail: 'no changed code file' };
+  const scanned = new Set([...git('ls-files').split('\n').filter((file) => isDuplicationScanned(file)), ...changed].filter((file) => existsSync(path.join(ROOT, file))));
+  const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
+  const untracked = git('ls-files', '--others', '--exclude-standard').split('\n').filter((file) => changed.includes(file));
+  const added = [
+    ...addedLines(git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', ...changed)),
+    ...untracked.flatMap((file) => read(file).trimEnd().split('\n').map((_, i) => ({ file, line: i + 1 }))),
+  ];
+  return duplicationResult(duplicatedBlocks(new Map([...scanned].map((file) => [file, read(file)])), changed), added);
+}
+
 function checkWindows(base) {
   // Against the working tree, so an --only run on a dirty tree sees uncommitted lines too.
   const diff = git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', 'tests');
@@ -528,6 +545,7 @@ export async function main(argv) {
     coverage: () => checkCoverage(files, suite),
     complexity: () => checkComplexity(files),
     sonar: () => checkSonar(files, base),
+    duplication: () => checkDuplication(files, base),
     windows: () => checkWindows(base),
     bidi: () => checkBidi(base),
     e2e: () => checkE2e(files, head, handback),

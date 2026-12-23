@@ -35,7 +35,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 - Each correction round goes to a fresh agent with such a handoff. Never resume a finished agent with a new round: it reloads its whole history. Resume a running agent only for a short clarification.
 - Split an L story into one developer call per spec section: in past runs a quarter of the developer calls, those past 200 tool calls, made two thirds of the cost.
 - The orchestrator makes one- or two-file fixes itself.
-- Hand-back checks, the one list (the spec's `## Hand-back checks` keeps those that apply; the first handoff cites it by path): tests with the code, black-box failure cases, A/B benchmark `scripts/bench-e2e.mjs` on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, a complexity probe per new loop over input (one key repeated many times, deep nesting; work count or time ratio ≤ ~2x when the input doubles), Sonar.
+- Hand-back checks, the one list (the spec's `## Hand-back checks` keeps those that apply; the first handoff cites it by path): tests with the code, black-box failure cases, A/B benchmark `scripts/bench-e2e.mjs` on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, a complexity probe per new loop over input (one key repeated many times, deep nesting; work count or time ratio ≤ ~2x when the input doubles), Sonar, duplicated new lines (`--only duplication`).
 - A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each corpus before handing back (the handoff states the expected file count; a different count means a stale copy) and gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks. This does not replace QA.
 
 ## Devil Escalation
@@ -48,7 +48,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 - Every return to a developer or spec writer is one correction round, whatever gate raised it (deterministic check, QA, review, security, devil).
 - At most two rounds per gate. Per story or bug, three design rounds (spec, stories, design reviews and their gates, before implement) and three code rounds (implement onwards), counted apart. Next failure: stop, report state, open BLOCKs and options to the human.
-- CI or SonarCloud failures on a PR: at most two fix pushes, then stop and report.
+- CI or SonarCloud failures on a PR: at most two fix pushes, then stop and report. Each SonarCloud finding becomes a check or a rule in the same fix (`quality-gates.md`).
 - An item changes tier at most once (`/aidd-quick-win` ↔ `/aidd-feature`, `/aidd-bug-hunt` ↔ `/aidd-bugfix`, `/aidd-bugfix` → `/aidd-feature`, diagnostic → delivery). A second change goes to the human.
 - Diagnostics (`/aidd-bug-hunt`, `/aidd-leak-check`, `/aidd-optimize`) get one follow-up investigation or iteration, then the human decides.
 - Never lower a bound to finish faster or raise it to keep going: `override` is the human's, and needs `--reason`.
