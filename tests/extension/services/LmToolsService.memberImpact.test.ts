@@ -6,28 +6,12 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({
-  root: '',
-  tools: new Map<string, { invoke: (options: unknown, token: unknown) => Promise<{ content: Array<{ value: string }> }> }>(),
-}));
-
-vi.mock('vscode', () => {
-  class LanguageModelTextPart { constructor(public readonly value: string) {} }
-  class LanguageModelToolResult { constructor(public readonly content: LanguageModelTextPart[]) {} }
-  return {
-    lm: { registerTool: (name: string, handler: never) => { state.tools.set(name, handler); return { dispose() {} }; } },
-    workspace: { get workspaceFolders() { return [{ uri: { fsPath: state.root } }]; } },
-    LanguageModelTextPart,
-    LanguageModelToolResult,
-    CancellationError: class extends Error {},
-  };
-});
+vi.mock('vscode', async () => (await import('./lmToolHarness')).vscodeLmMock());
 
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
-import type { GraphProvider } from '@/extension/GraphProvider';
 import { CALL_GRAPH_NOT_BUILT } from '@/extension/services/LmCsharpTools';
-import { LmToolsService } from '@/extension/services/LmToolsService';
 import { createTreeSitterHarness } from '../../analyzer/callgraph/treeSitterHarness';
+import { lmState, registerLmTools } from './lmToolHarness';
 
 const FILES: Record<string, string> = {
   'two.ts': 'export class A {\n  run(): void {}\n  idle(): void {}\n}\nexport class B {\n  run(): void {}\n}\n',
@@ -45,23 +29,17 @@ describe('methods on the symbol language model tools (#975)', () => {
 
   async function invoke(tool: string, symbolName: string): Promise<Record<string, unknown>> {
     const input = { filePath: path.join(harness.root, 'two.ts'), symbolName, response_format: 'json' };
-    const result = await state.tools.get(`graph-it-live_${tool}`)!.invoke({ input }, { isCancellationRequested: false });
+    const result = await lmState.tools.get(`graph-it-live_${tool}`)!.invoke({ input }, { isCancellationRequested: false });
     return JSON.parse(result.content[0].value) as Record<string, unknown>;
   }
 
   beforeAll(async () => {
     harness = await createTreeSitterHarness('gil-lm-member-');
-    state.root = harness.root;
     for (const [name, source] of Object.entries(FILES)) writeFileSync(path.join(harness.root, name), source);
     indexer = await harness.newIndexer();
     await harness.indexInto(indexer, FILES);
     callGraph = { ensureFreshForQuery: async () => indexer };
-    const provider = {
-      getSpiderForLmTools: () => spider,
-      getWorkspaceRoot: () => harness.root,
-      getCallGraphViewServiceForLmTools: () => callGraph,
-    } as unknown as GraphProvider;
-    new LmToolsService({ provider, logger: { info() {}, warn() {}, error() {}, debug() {} } as never, extensionPath: harness.root }).registerAll();
+    await registerLmTools(harness.root, spider, () => callGraph);
   }, 60_000);
 
   afterAll(async () => {

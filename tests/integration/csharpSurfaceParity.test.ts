@@ -8,29 +8,12 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({
-  root: "",
-  tools: new Map<string, { invoke: (options: unknown, token: unknown) => Promise<{ content: Array<{ value: string }> }> }>(),
-}));
-
-vi.mock("vscode", () => {
-  class LanguageModelTextPart { constructor(public readonly value: string) {} }
-  class LanguageModelToolResult { constructor(public readonly content: LanguageModelTextPart[]) {} }
-  return {
-    lm: { registerTool: (name: string, handler: never) => { state.tools.set(name, handler); return { dispose() {} }; } },
-    workspace: { get workspaceFolders() { return [{ uri: { fsPath: state.root } }]; } },
-    LanguageModelTextPart,
-    LanguageModelToolResult,
-    CancellationError: class extends Error {},
-  };
-});
+vi.mock("vscode", async () => (await import("../extension/services/lmToolHarness")).vscodeLmMock());
 
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import type { CliRuntime } from "@/cli/runtime";
-import type { GraphProvider } from "@/extension/GraphProvider";
-import { LmToolsService } from "@/extension/services/LmToolsService";
 import { executeVerifyDependencyUsage } from "@/mcp/tools/analysis";
 import { executeGenerateCodemap } from "@/mcp/tools/codemap";
 import { executeTraceFunctionExecution } from "@/mcp/tools/execution";
@@ -38,6 +21,7 @@ import { executeGetImpactAnalysis } from "@/mcp/tools/impact";
 import { workerState } from "@/mcp/shared/state";
 import { createTreeSitterHarness } from "../analyzer/callgraph/treeSitterHarness";
 import { indexWorkspace, REPO_ROOT, wasmBuilt } from "../mcp/tools/callGraphWorkspace";
+import { lmState, registerLmTools } from "../extension/services/lmToolHarness";
 
 const DIST_ENTRY = path.join(REPO_ROOT, "dist/graph-it.js");
 /** Overloads, intra- and cross-file calls, a cycle and a type another file uses. */
@@ -93,7 +77,7 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("C# symbol tools parit
   let cliRoot: string;
 
   const lm = async <T>(tool: string, input: Record<string, unknown>): Promise<T> => {
-    const result = await state.tools.get(`graph-it-live_${tool}`)!.invoke({ input: { ...input, response_format: "json" } }, {});
+    const result = await lmState.tools.get(`graph-it-live_${tool}`)!.invoke({ input: { ...input, response_format: "json" } }, {});
     return JSON.parse(result.content[0].value) as T;
   };
   const lmSurface = (): Surface => {
@@ -132,17 +116,11 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("C# symbol tools parit
 
   beforeAll(async () => {
     harness = await createTreeSitterHarness("gil-cs-parity-");
-    state.root = harness.root;
     indexer = await harness.newIndexer();
     await harness.indexInto(indexer, Object.fromEntries(Object.entries(SOURCES).map(([name, source]) => [`src/${name}`, source])));
     spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).withExtensionPath(process.cwd()).build();
     await spider.buildFullIndex();
-    const provider = {
-      getSpiderForLmTools: () => spider,
-      getWorkspaceRoot: () => harness.root,
-      getCallGraphViewServiceForLmTools: () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer }),
-    } as unknown as GraphProvider;
-    new LmToolsService({ provider, logger: { info() {}, warn() {}, error() {}, debug() {} } as never, extensionPath: harness.root }).registerAll();
+    await registerLmTools(harness.root, spider, () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer }));
     mcp = await indexWorkspace("cs-parity-", SOURCES);
     // Under Vitest the runtime's Spider looks for the parsers under src/: give the MCP tools one that finds them.
     mcpSpider = new SpiderBuilder().withRootDir(mcp.tmpDir).withReverseIndex(true).withExtensionPath(REPO_ROOT).build();

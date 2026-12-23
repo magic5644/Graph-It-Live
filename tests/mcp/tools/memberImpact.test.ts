@@ -20,28 +20,22 @@ vi.mock("@/mcp/tools/callgraph", async (importOriginal) => {
 });
 
 const FILES: Record<string, string> = {
-  "ts/service.ts": [
-    "export class Service {",
-    "  init(): void {}",
-    "  loop(n: number): void { if (n) this.loop(n - 1); }",
-    "  get value(): number { return 1; }",
-    "  set value(v: number) {}",
-    "  handler = () => {};",
-    "  unused(): void {}",
-    "}",
-  ].join("\n"),
-  "ts/main.ts": [
-    'import { Service } from "./service";',
-    "export function boot(): void { const s = new Service(); s.init(); s.loop(2); s.handler(); }",
-    "export function start(s: Service): void { s.init(); }",
-  ].join("\n"),
-  "ts/app.ts": [
-    'import { boot } from "./main";',
-    "export class App {",
-    "  launch(): void { boot(); }",
-    "}",
-    "export function run(app: App): void { app.launch(); }",
-  ].join("\n"),
+  "ts/service.ts": `export class Service {
+  init(): void {}
+  loop(n: number): void { if (n) this.loop(n - 1); }
+  get value(): number { return 1; }
+  set value(v: number) {}
+  handler = () => {};
+  unused(): void {}
+}`,
+  "ts/main.ts": `import { Service } from "./service";
+export function boot(): void { const s = new Service(); s.init(); s.loop(2); s.handler(); }
+export function start(s: Service): void { s.init(); }`,
+  "ts/app.ts": `import { boot } from "./main";
+export class App {
+  launch(): void { boot(); }
+}
+export function run(app: App): void { app.launch(); }`,
   "ts/shape.ts": "export interface Shape { size: number }\nexport type Id = string;",
   "ts/uses.ts": 'import type { Shape } from "./shape";\nexport function area(s: Shape): number { return s.size; }',
   "amb/two.ts": "export class A {\n  run(): void {}\n}\nexport class B {\n  run(): void {}\n}",

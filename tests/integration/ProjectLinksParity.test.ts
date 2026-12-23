@@ -9,22 +9,7 @@ import * as os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({
-  root: "",
-  tools: new Map<string, { invoke: (options: unknown, token: unknown) => Promise<{ content: Array<{ value: string }> }> }>(),
-}));
-
-vi.mock("vscode", () => {
-  class LanguageModelTextPart { constructor(public readonly value: string) {} }
-  class LanguageModelToolResult { constructor(public readonly content: LanguageModelTextPart[]) {} }
-  return {
-    lm: { registerTool: (name: string, handler: never) => { state.tools.set(name, handler); return { dispose() {} }; } },
-    workspace: { get workspaceFolders() { return [{ uri: { fsPath: state.root } }]; } },
-    LanguageModelTextPart,
-    LanguageModelToolResult,
-    CancellationError: class extends Error {},
-  };
-});
+vi.mock("vscode", async () => (await import("../extension/services/lmToolHarness")).vscodeLmMock());
 
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
@@ -33,6 +18,7 @@ import { LmToolsService } from "@/extension/services/LmToolsService";
 import { workerState } from "@/mcp/shared/state";
 import { executeAnalyzeDependencies } from "@/mcp/tools/analysis";
 import { executeFindReferencingFiles } from "@/mcp/tools/graph";
+import { lmState } from "../extension/services/lmToolHarness";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const DIST_ENTRY = path.join(REPO_ROOT, "dist/graph-it.js");
@@ -79,12 +65,12 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("project links parity across CLI, MC
   let cliRootDir: string;
 
   const lm = async <T>(tool: string, input: Record<string, unknown>): Promise<T> => {
-    const result = await state.tools.get(`graph-it-live_${tool}`)!.invoke({ input: { ...input, response_format: "json" } }, {});
+    const result = await lmState.tools.get(`graph-it-live_${tool}`)!.invoke({ input: { ...input, response_format: "json" } }, {});
     return JSON.parse(result.content[0].value) as T;
   };
   const lmSurface = (): Surface => ({
-    deps: (rel) => lm("analyze_dependencies", { filePath: path.join(state.root, rel) }),
-    refs: (rel) => lm("find_referencing_files", { targetPath: path.join(state.root, rel) }),
+    deps: (rel) => lm("analyze_dependencies", { filePath: path.join(lmState.root, rel) }),
+    refs: (rel) => lm("find_referencing_files", { targetPath: path.join(lmState.root, rel) }),
   });
   const mcpSurface = (): Surface => ({
     deps: (rel) => executeAnalyzeDependencies({ filePath: path.join(mcpRoot, rel) }),
@@ -109,9 +95,9 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("project links parity across CLI, MC
   };
 
   beforeAll(async () => {
-    state.root = copy("links-lm-");
-    lmSpider = await newSpider(state.root);
-    const provider = { getSpiderForLmTools: () => lmSpider, getWorkspaceRoot: () => state.root } as unknown as GraphProvider;
+    lmState.root = copy("links-lm-");
+    lmSpider = await newSpider(lmState.root);
+    const provider = { getSpiderForLmTools: () => lmSpider, getWorkspaceRoot: () => lmState.root } as unknown as GraphProvider;
     new LmToolsService({ provider, logger: { info() {}, warn() {}, error() {}, debug() {} } as never, extensionPath: REPO_ROOT }).registerAll();
     mcpRoot = copy("links-mcp-");
     mcpSpider = await newSpider(mcpRoot);
@@ -142,7 +128,7 @@ describe.skipIf(!fs.existsSync(DIST_ENTRY))("project links parity across CLI, MC
 
   it("refuses the same missing solution on the LM and MCP surfaces", async () => {
     await expect(mcpSurface().deps("Nope.sln")).rejects.toThrow(/not found/i);
-    const lmError = await lm<{ error: string }>("analyze_dependencies", { filePath: path.join(state.root, "Nope.sln") });
+    const lmError = await lm<{ error: string }>("analyze_dependencies", { filePath: path.join(lmState.root, "Nope.sln") });
     expect(lmError.error).toMatch(/not found/i);
   });
 });
