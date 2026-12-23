@@ -70,13 +70,36 @@ const pack = (key: string, value: unknown): string => JSON.stringify(value).repl
 const unpack = (key: string, text: string): unknown => JSON.parse(text.replaceAll(OWN_PATH, jsonText(key)));
 
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
-const isGraph = (value: unknown): value is SymbolGraph =>
-  typeof value === "object" && value !== null &&
-  Array.isArray((value as SymbolGraph).symbols) && Array.isArray((value as SymbolGraph).dependencies);
 const CSHARP_FILE = /\.cs$/i;
 const isCount = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const isOptional = (value: unknown, test: (v: unknown) => boolean): boolean => value === undefined || test(value);
 const isLongest = (max: number) => (value: unknown): boolean => typeof value === "string" && value.length <= max;
+
+// Longer than any real path or name: a longer text is not an analysis, the file is analyzed again.
+const isText = isLongest(8192);
+const isFlag = (value: unknown): boolean => typeof value === "boolean";
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+const isSymbol = (s: unknown): boolean => isRecord(s)
+  && [s.name, s.kind, s.id].every(isText) && isCount(s.line) && isFlag(s.isExported)
+  && [s.category, s.parentSymbolId, s.entryPoint, s.framework, s.fullName].every((v) => isOptional(v, isText))
+  && [s.endLine, s.startLine].every((v) => isOptional(v, isCount))
+  && [s.isDefaultExport, s.isDecorated, s.overrides, s.partial].every((v) => isOptional(v, isFlag));
+
+const isDependency = (d: unknown): boolean => isRecord(d)
+  && [d.sourceSymbolId, d.targetSymbolId, d.targetFilePath].every(isText)
+  && isOptional(d.line, isCount) && isOptional(d.isTypeOnly, isFlag) && isOptional(d.relation, (v) => v === "REFERENCES");
+
+const isNameUses = (uses: unknown): boolean => isRecord(uses)
+  && [uses.bare, uses.members, uses.supertypes].every(isStringArray)
+  && [uses.types, uses.globalSupertypes].every((v) => isOptional(v, isStringArray))
+  && isOptional(uses.packageName, isText) && isOptional(uses.dotImport, isFlag);
+
+/** Every field an answer or the dead-code scan reads has the type the analyzer writes. */
+const isGraph = (value: unknown): value is SymbolGraph => isRecord(value)
+  && Array.isArray(value.symbols) && value.symbols.every(isSymbol)
+  && Array.isArray(value.dependencies) && value.dependencies.every(isDependency)
+  && isOptional(value.nameUses, isNameUses) && isOptional(value.overflow, isCount);
 
 function isCSharpSymbol(value: unknown, key: string): boolean {
   if (typeof value !== "object" || value === null) return false;

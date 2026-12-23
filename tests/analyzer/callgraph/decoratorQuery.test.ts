@@ -317,6 +317,28 @@ describe("findDecoratorsInDb on stored rows", () => {
     }
   });
 
+  it("bounds every text an edited index holds", async () => {
+    const indexer = await harness.newIndexer();
+    try {
+      indexer.indexFile([], [], "/w/src/a.ts", "typescript", 1, { applications: [row("/w/src/a.ts", ["ok"])], members: [], parseError: null });
+      const db = indexer.getDb();
+      const big = "x".repeat(300_000);
+      const columns = ["declaration", "class_name", "visibility", "spelled", "identity_name", "identity_module", "imported_from", "specifier", "via", "identity_reason", "resolved_type", "arguments"];
+      db.run(`UPDATE decorator_applications SET ${columns.map((column) => `${column} = ?`).join(", ")}`, columns.map(() => big));
+      db.run("UPDATE file_index SET parse_error = ?, index_error = ?", [big, big]);
+      const result = findDecoratorsInDb(db, "/w", {}, CLI);
+
+      expect(result.applications).toHaveLength(1);
+      expect(result.applications[0].decorator).toBe(`${"x".repeat(4096)}…`);
+      expect(result.applications[0].arguments).toEqual([{ status: "unresolved", text: "(unreadable)" }]);
+      expect(JSON.stringify(result.incompleteFiles).length).toBeLessThan(500);
+      expect(JSON.stringify(result.notIndexedFiles).length).toBeLessThan(500);
+      expect(JSON.stringify(result).length).toBeLessThan(100_000);
+    } finally {
+      indexer.dispose();
+    }
+  });
+
   it("names the rebuild step when the table cannot be read (A9.8)", async () => {
     const indexer = await harness.newIndexer();
     try {

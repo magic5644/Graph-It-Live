@@ -145,7 +145,15 @@ const ROW_COLUMNS = `rowid, path, target, declaration, class_name, is_static, vi
   resolved_type, lookup_block, lookup_container`;
 export const UNREADABLE_LOOKUP = "using directives unreadable; rebuild the index";
 
-const text = (value: SqlValue): string | null => (typeof value === "string" ? value : null);
+/** Longer than any path or name the extractors store: an edited index must not fill an answer. */
+const MAX_SHOWN_TEXT = 4096;
+const MAX_SHOWN_REASON = 256;
+/** `via` is a JSON list, of which 10 paths are shown: cut, it would not parse. */
+const MAX_VIA_TEXT = 64 * 1024;
+
+const cut = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max)}…` : value);
+const text = (value: SqlValue, max = MAX_SHOWN_TEXT): string | null => (typeof value === "string" ? cut(value, max) : null);
+const capped = (value: SqlValue, cap: number): string | null => (typeof value === "string" && value.length <= cap ? value : null);
 const integer = (value: SqlValue): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
 
 /** C# lookup columns this schema writes: a string type or none, an integer block, a container within its cap. */
@@ -158,9 +166,9 @@ function lookupReadable(resolvedType: SqlValue, block: SqlValue, container: SqlV
 /** A stored row, or null when it does not hold what this schema writes (rows from a foreign cache). */
 function toStoredRow(values: SqlValue[]): StoredRow | null {
   const [rowid, filePath, target, declaration, className, isStatic, visibility, spelled, isCall, kind] = values;
-  const [name, module, moduleIsPackage, importedFrom, specifier, via, reason, argumentCount, capped] = values.slice(10);
+  const [name, module, moduleIsPackage, importedFrom, specifier, via, reason, argumentCount, isCapped] = values.slice(10);
   const [decoratorLine, decoratorCol, declarationLine, declarationCol, resolvedType, lookupBlock, lookupContainer] = values.slice(19);
-  if (typeof filePath !== "string" || typeof spelled !== "string" || typeof rowid !== "number") return null;
+  if (typeof filePath !== "string" || filePath.length > MAX_SHOWN_TEXT || typeof spelled !== "string" || typeof rowid !== "number") return null;
   if (!DECORATOR_TARGETS.includes(target as DecoratorTarget) || !IDENTITY_KINDS.includes(kind as IdentityKind)) return null;
   const line = integer(decoratorLine);
   const column = integer(decoratorCol);
@@ -168,11 +176,11 @@ function toStoredRow(values: SqlValue[]): StoredRow | null {
   const readable = lookupReadable(resolvedType, lookupBlock, lookupContainer);
   return {
     rowid, path: filePath, target: target as DecoratorTarget, declaration: text(declaration), className: text(className),
-    isStatic: isStatic === 1, visibility: text(visibility), spelled, isCall: isCall === 1, kind: readable ? kind as IdentityKind : "unresolved",
+    isStatic: isStatic === 1, visibility: text(visibility), spelled: cut(spelled, MAX_SHOWN_TEXT), isCall: isCall === 1, kind: readable ? kind as IdentityKind : "unresolved",
     name: text(name), module: text(module), moduleIsPackage: moduleIsPackage === 1, importedFrom: text(importedFrom),
-    specifier: text(specifier), via: text(via), reason: readable ? text(reason) : UNREADABLE_LOOKUP,
+    specifier: text(specifier), via: capped(via, MAX_VIA_TEXT), reason: readable ? text(reason) : UNREADABLE_LOOKUP,
     resolvedType: readable ? text(resolvedType) : null, unreadable: !readable, arguments: "",
-    argumentCount: integer(argumentCount), capped: capped === 1, decoratorLine: line, decoratorCol: column,
+    argumentCount: integer(argumentCount), capped: isCapped === 1, decoratorLine: line, decoratorCol: column,
     declarationLine: integer(declarationLine), declarationCol: integer(declarationCol),
   };
 }
@@ -186,7 +194,7 @@ export function loadArguments(db: Database, rows: readonly StoredRow[]): void {
     const values = db.exec(`SELECT rowid, arguments FROM decorator_applications WHERE rowid IN (${chunk.map(() => "?").join(",")})`, chunk)[0]?.values ?? [];
     for (const [rowid, stored] of values) {
       const row = byRowid.get(rowid as number);
-      if (row) row.arguments = text(stored) ?? "[]";
+      if (row) row.arguments = capped(stored, PAGE_BYTE_BUDGET) ?? "(unreadable)";
     }
   }
 }
@@ -227,7 +235,7 @@ function toStoredMember(values: SqlValue[]): StoredMember | null {
   const position = [integer(line), integer(col)];
   if (position[0] === null || position[1] === null) return null;
   return {
-    path: filePath, kind, name, className: text(className), visibility: text(visibility), line: position[0], col: position[1],
+    path: filePath, kind, name: cut(name, MAX_SHOWN_TEXT), className: text(className), visibility: text(visibility), line: position[0], col: position[1],
     classLine: integer(classLine), classCol: integer(classCol),
   };
 }
@@ -242,8 +250,6 @@ const MEMBER_ORDINAL_CAP = 2000;
 /** C# member rows read per call (S1c); one more means the scope is too large to judge, every C# file of it is left unread. */
 export const MAX_CSHARP_MEMBER_ROWS = 500_000;
 const CSHARP_VISIBILITIES = new Set(["public", "private", "protected", "internal", "protected internal", "private protected"]);
-
-const capped = (value: SqlValue, cap: number): string | null => (typeof value === "string" && value.length <= cap ? value : null);
 
 /** S1c (spec 3.1): the C# member rows of a scope, with their read caps; same columns as `class_members`. */
 export const MEMBERS_CSHARP_SQL = `SELECT substr(path,1,${MEMBER_PATH_CAP + 1}), ordinal, kind, substr(name,1,${MEMBER_NAME_CAP + 1}), substr(class_name,1,${MEMBER_NAME_CAP + 1}), visibility, line, col, class_line, class_col, substr(container,1,${MEMBER_CONTAINER_CAP + 1}), arity, substr(partial_key,1,${MEMBER_KEY_CAP + 1}), is_override
@@ -330,8 +336,8 @@ export function readScope(db: Database, scope: CompiledFileScope, style: QuerySt
       return known;
     };
     const files = fileValues
-      .filter(([filePath]) => typeof filePath === "string" && inScope(filePath))
-      .map(([filePath, parseError, indexError]) => ({ path: String(filePath), parseError: text(parseError), indexError: text(indexError) }));
+      .filter(([filePath]) => typeof filePath === "string" && filePath.length <= MAX_SHOWN_TEXT && inScope(filePath))
+      .map(([filePath, parseError, indexError]) => ({ path: String(filePath), parseError: text(parseError, MAX_SHOWN_REASON), indexError: text(indexError, MAX_SHOWN_REASON) }));
     const rowValues = db.exec(
       `SELECT ${ROW_COLUMNS} FROM decorator_applications WHERE path GLOB ? ORDER BY path, decorator_line, decorator_col`,
       [scope.sqlGlob],

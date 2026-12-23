@@ -151,6 +151,22 @@ describe("SymbolAnalysisCache", () => {
     expect(restored.getInternalGraph(file, "v1")).toEqual(intact.internal ? internal : undefined);
   });
 
+  const symbol = (over: object) => ({ symbols: [{ ...GRAPH.symbols[0], ...over }], dependencies: [] });
+  it.each<[string, unknown]>([
+    ["a numeric name", symbol({ name: 5 })],
+    ["a name of 300,000 characters", symbol({ name: "x".repeat(300_000) })],
+    ["a text line", symbol({ line: "1" })],
+    ["a text flag", symbol({ isDecorated: "yes" })],
+    ["a null symbol", { symbols: [null], dependencies: [] }],
+    ["a null dependency", { symbols: [], dependencies: [null] }],
+    ["an unknown relation", { symbols: [], dependencies: [{ ...GRAPH.dependencies[0], relation: "X" }] }],
+    ["name uses that are no lists", { ...GRAPH, nameUses: { bare: 1 } }],
+  ])("treats a graph with %s as a miss", (_label, graph) => {
+    const cache = open();
+    cache.setGraph(file, "v1", graph as typeof GRAPH & { symbols: [] });
+    expect(cache.getGraph(file, "v1")).toBeUndefined();
+  });
+
   it("skips a line whose key is damaged, keeping the others", () => {
     const cache = damaged((f) => ['"/no-end', ...f.slice(1)]);
 

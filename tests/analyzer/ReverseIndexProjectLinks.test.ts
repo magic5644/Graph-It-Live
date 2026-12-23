@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PROJECT_LINK_ENTRIES, ReverseIndex } from "@/analyzer/ReverseIndex";
-import type { Dependency, ReverseIndexEntry, SerializedReverseIndex } from "@/analyzer/types";
+import type { Dependency, FileHash, ReverseIndexEntry, SerializedReverseIndex } from "@/analyzer/types";
 
 // #958 D4: project links live in their own maps; every code reader stays as it was.
 const root = "/ws";
@@ -103,6 +103,21 @@ describe("corrupt project section", () => {
   it(`over ${MAX_PROJECT_LINK_ENTRIES} entries: null`, () => {
     const many = Array.from({ length: MAX_PROJECT_LINK_ENTRIES + 1 }, () => entry());
     expect(ReverseIndex.deserialize(withSection({ "/ws/x.cs": many }), root)).toBeNull();
+  });
+
+  it.each<[string, (data: SerializedReverseIndex) => void]>([
+    ["a text line", (data) => { data.reverseMap["/ws/a.ts"] = [entry({ type: "import", line: "9" }) as ReverseIndexEntry]; }],
+    ["an unknown type", (data) => { data.reverseMap["/ws/a.ts"] = [entry({ type: "x".repeat(9) }) as ReverseIndexEntry]; }],
+    ["a module over 4096 characters", (data) => { data.reverseMap["/ws/a.ts"] = [entry({ type: "import", module: "m".repeat(4097) }) as ReverseIndexEntry]; }],
+    ["a type-only flag that is a text", (data) => { data.reverseMap["/ws/a.ts"] = [entry({ type: "import", typeOnly: "yes" }) as ReverseIndexEntry]; }],
+    ["a null entry", (data) => { data.reverseMap["/ws/a.ts"] = [null as unknown as ReverseIndexEntry]; }],
+    ["entries that are no list", (data) => { data.reverseMap["/ws/a.ts"] = {} as ReverseIndexEntry[]; }],
+    ["a file hash without a size", (data) => { data.fileHashes["/ws/a.ts"] = { mtime: 1 } as FileHash; }],
+  ])("code edges with %s: null, rebuild", (_name, edit) => {
+    const data = base();
+    expect(ReverseIndex.deserialize(data, root)).not.toBeNull();
+    edit(data);
+    expect(ReverseIndex.deserialize(data, root)).toBeNull();
   });
 
   it("truncated JSON never reaches deserialize as a section; an absent section is fine", () => {
