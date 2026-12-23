@@ -94,6 +94,32 @@ describe("CallGraphIndexer cache validation after load", () => {
     await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
   });
 
+  const EDGE = "INSERT INTO edges (source_id, target_id, type_relation, source_line, indexed_at) VALUES ('/w/a.ts:f:1', '/w/a.ts:f:1', 'CALLS', 3, 1);";
+
+  it.each([
+    ["text in the line of a call", `${EDGE} UPDATE edges SET source_line = 'not a line';`],
+    ["a blob in the line of a call", `${EDGE} UPDATE edges SET source_line = x'00ff';`],
+    ["text in the line of a symbol", "UPDATE nodes SET start_line = 'not a line';"],
+    ["text in the last column of integers", "UPDATE nodes SET react_eligible = 'yes';"],
+    ["a blob in a name", "UPDATE nodes SET name = x'00ff';"],
+    ["text in the date of a file", "UPDATE file_index SET last_modified = 'yesterday';"],
+  ])("rebuilds, and says why, instead of loading a cache with %s", async (_label, sql) => {
+    const dbPath = await savedCache(dir, (indexer) => indexer.getDb().run(sql));
+
+    let loaded: boolean | undefined;
+    const warnings = await captureWarnings(async () => { loaded = await fresh.loadFromFile(dbPath); });
+    expect(loaded).toBe(false);
+    expect(warnings).toEqual([expect.stringContaining("value of the wrong type")]);
+  });
+
+  it("loads the numbers an index holds: a fractional file date, a numeric text, an empty optional column", async () => {
+    const dbPath = await savedCache(dir, (indexer) =>
+      indexer.getDb().run(`${EDGE} UPDATE file_index SET last_modified = 1700000000123.75; UPDATE edges SET source_line = '12'; UPDATE nodes SET framework = NULL;`));
+
+    await expect(fresh.loadFromFile(dbPath)).resolves.toBe(true);
+    expect(fresh.getDb().exec("SELECT source_line FROM edges")[0].values).toEqual([[12]]);
+  });
+
   it("rebuilds instead of loading a cache with only part of the FTS5 objects", async () => {
     const dbPath = await savedCache(dir, (indexer) => {
       if (!hasFts5(indexer)) {
