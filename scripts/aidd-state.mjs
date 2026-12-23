@@ -194,7 +194,7 @@ const stopRunning = (state, step) => {
 export const PREPUSH_STEPS = new Set(['checks', 'pr']);
 const REPORT_STEPS = new Set(['qa', 'review']);
 // Every check of scripts/aidd-prepush.mjs: a report missing one (a --only run) cannot complete a step.
-export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'tests', 'coverage', 'complexity', 'sonar', 'windows', 'bidi', 'e2e'];
+export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'tests', 'coverage', 'complexity', 'sonar', 'duplication', 'windows', 'bidi', 'e2e'];
 // `complexity` is optional in a loaded report: one written before #938 never had it (a present one failing still lands in `failed`).
 export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complexity');
 
