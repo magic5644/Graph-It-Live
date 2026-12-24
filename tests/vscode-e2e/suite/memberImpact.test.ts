@@ -14,11 +14,13 @@ suite('Method impact language model tools (#975)', function () {
   const root = () => vscode.workspace.workspaceFolders![0].uri;
   const uri = (relative: string) => vscode.Uri.joinPath(root(), relative);
 
-  const impact = async (symbolName: string): Promise<Answer> => {
-    const input = { filePath: uri(SERVICE).fsPath, symbolName, response_format: 'json' };
-    const result = await vscode.lm.invokeTool('graph-it-live_get_impact_analysis', { input, toolInvocationToken: undefined });
+  const invoke = async (tool: string, symbolName: string, file = SERVICE): Promise<Answer> => {
+    const input = { filePath: uri(file).fsPath, symbolName, response_format: 'json' };
+    const result = await vscode.lm.invokeTool(tool, { input, toolInvocationToken: undefined });
     return JSON.parse(result.content.map((part) => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('')) as Answer;
   };
+  const impact = (symbolName: string) => invoke('graph-it-live_get_impact_analysis', symbolName);
+  const callers = (symbolName: string, file?: string) => invoke('graph-it-live_get_symbol_callers', symbolName, file);
 
   suiteSetup(async function () {
     if (typeof vscode.lm.invokeTool !== 'function') this.skip();
@@ -45,5 +47,18 @@ suite('Method impact language model tools (#975)', function () {
   test('refuses a method name two classes declare', async () => {
     const answer = await impact('boot');
     assert.match(String(answer.error), /MemberService\.boot \(line 2\), OtherService\.boot \(line 5\)/);
+  });
+
+  test('get_symbol_callers gives the callers of the method asked', async () => {
+    const answer = await callers('MemberService.boot');
+    assert.strictEqual(answer.error, undefined, JSON.stringify(answer));
+    assert.strictEqual(answer.callerCount, 1, JSON.stringify(answer));
+    assert.match(String(answer.note), /some callers may be missing/);
+  });
+
+  test('get_symbol_callers says why it cannot answer', async () => {
+    assert.match(String((await callers('boot')).error), /MemberService\.boot \(line 2\), OtherService\.boot \(line 5\)/);
+    assert.match(String((await callers('boots')).error), /not found in the call graph index/);
+    assert.match(String((await callers('boot', `${UNIT}/absent.ts`)).error), /^File not found: /);
   });
 });

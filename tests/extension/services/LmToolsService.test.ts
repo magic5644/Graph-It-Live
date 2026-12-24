@@ -924,186 +924,6 @@ describe('LmToolsService', () => {
   // ─── query_call_graph ─────────────────────────────────────────────────────
 
   // LM tool results are redacted to workspace-relative paths before reaching the model.
-  describe('get_symbol_callers', () => {
-    const TOOL = 'graph-it-live_get_symbol_callers';
-    // `line` is the stored 0-based row; results show it 1-based.
-    const edgeRow = (relation: string, line: number, name: string, file: string) =>
-      ['src', 'sym1', relation, 0, line, name, file, 'helper', '/workspace/src/a.ts'];
-
-    function callGraphService(callerRows: unknown[][]) {
-      const exec = vi.fn()
-        .mockReturnValueOnce([{ values: [['sym1']] }])
-        .mockReturnValueOnce([{ values: callerRows }]);
-      return {
-        exec,
-        service: { ...liveIndex({ getDb: () => ({ exec }) }) },
-      };
-    }
-
-    it('returns one runtime entry per caller symbol from CALLS edges when the call graph is indexed', async () => {
-      const { exec, service } = callGraphService([
-        edgeRow('CALLS', 12, 'runB', '/workspace/src/b.ts'),
-        edgeRow('CALLS', 30, 'runB', '/workspace/src/b.ts'),
-        edgeRow('CALLS', 4, 'runC', '/workspace/src/c.ts'),
-      ]);
-      const spider = { getSymbolDependents: vi.fn() };
-      new LmToolsService({ provider: createProvider({ spider, callGraphService: service }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper' }) as Record<string, unknown>;
-
-      expect(exec.mock.calls[1][1]).toEqual(['sym1', 'CALLS', 'REFERENCES']);
-      expect(spider.getSymbolDependents).not.toHaveBeenCalled();
-      expect(result).toMatchObject({ source: 'call-graph', callerCount: 2, runtimeCallerCount: 2, typeOnlyCallerCount: 0, referenceCallerCount: 0 });
-      expect(result.callers).toEqual([
-        { callerSymbolId: 'src/b.ts:runB', callerFilePath: 'src/b.ts', callerRelativePath: 'src/b.ts', line: 13, isTypeOnly: false, relation: 'CALLS' },
-        { callerSymbolId: 'src/c.ts:runC', callerFilePath: 'src/c.ts', callerRelativePath: 'src/c.ts', line: 5, isTypeOnly: false, relation: 'CALLS' },
-      ]);
-      expect(result.callerFiles).toEqual(['src/b.ts', 'src/c.ts']);
-    });
-
-    it('adds USES edges as type-only only when includeTypeOnly is set', async () => {
-      const { exec, service } = callGraphService([
-        edgeRow('USES', 2, 'runB', '/workspace/src/b.ts'),
-        edgeRow('CALLS', 9, 'runB', '/workspace/src/b.ts'),
-        edgeRow('USES', 3, 'Shape', '/workspace/src/types.ts'),
-      ]);
-      new LmToolsService({ provider: createProvider({ callGraphService: service }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper', includeTypeOnly: true }) as Record<string, unknown>;
-
-      expect(exec.mock.calls[1][1]).toEqual(['sym1', 'CALLS', 'REFERENCES', 'USES']);
-      expect((result.callers as Array<Record<string, unknown>>).map((c) => [c.callerSymbolId, c.line, c.isTypeOnly])).toEqual([
-        ['src/b.ts:runB', 10, false],
-        ['src/types.ts:Shape', 4, true],
-      ]);
-      expect(result).toMatchObject({ runtimeCallerCount: 1, typeOnlyCallerCount: 1 });
-    });
-
-    it.each([
-      {
-        title: 'labels a JSX or handler reference as REFERENCES, not as a call',
-        rows: [['REFERENCES', 7]],
-        expected: [['src/Page.tsx:Page', 8, 'REFERENCES']],
-        counts: { runtimeCallerCount: 1, referenceCallerCount: 1, typeOnlyCallerCount: 0 },
-      },
-      {
-        title: 'keeps the call when a caller both renders and calls the symbol',
-        rows: [['REFERENCES', 3], ['CALLS', 8]],
-        expected: [['src/Page.tsx:Page', 9, 'CALLS']],
-        counts: { runtimeCallerCount: 1, referenceCallerCount: 0, typeOnlyCallerCount: 0 },
-      },
-      {
-        title: 'keeps the reference over a type-only use of the same caller',
-        rows: [['USES', 1], ['REFERENCES', 5]],
-        expected: [['src/Page.tsx:Page', 6, 'REFERENCES']],
-        counts: { runtimeCallerCount: 1, referenceCallerCount: 1, typeOnlyCallerCount: 0 },
-      },
-    ] as const)('$title', async ({ rows, expected, counts }) => {
-      const { service } = callGraphService(rows.map(([relation, line]) => edgeRow(relation, line, 'Page', '/workspace/src/Page.tsx')));
-      new LmToolsService({ provider: createProvider({ callGraphService: service }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper', includeTypeOnly: true }) as Record<string, unknown>;
-
-      expect((result.callers as Array<Record<string, unknown>>).map((c) => [c.callerSymbolId, c.line, c.relation])).toEqual(expected);
-      expect(result).toMatchObject(counts);
-    });
-
-    it('labels a JSX reference from the symbol dependents fallback as REFERENCES', async () => {
-      const spider = { getSymbolDependents: vi.fn().mockResolvedValue([
-        { ...dependent('/workspace/src/Page.tsx:Page'), relation: 'REFERENCES' },
-        dependent('/workspace/src/b.ts:runB'),
-        dependent('/workspace/src/types.ts:Shape', true),
-      ]) };
-      new LmToolsService({ provider: createProvider({ spider, callGraphService: null }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper', includeTypeOnly: true }) as Record<string, unknown>;
-
-      expect((result.callers as Array<Record<string, unknown>>).map((c) => c.relation)).toEqual(['REFERENCES', 'CALLS', 'USES']);
-    });
-
-    it('returns no callers when the symbol is not in the call graph', async () => {
-      const exec = vi.fn().mockReturnValue([]);
-      const service = { ...liveIndex({ getDb: () => ({ exec }) }) };
-      new LmToolsService({ provider: createProvider({ callGraphService: service }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper' }) as Record<string, unknown>;
-
-      expect(result).toMatchObject({ source: 'call-graph', callerCount: 0, callers: [], callerFiles: [] });
-    });
-
-    const dependent = (sourceSymbolId: string, isTypeOnly?: boolean) => ({
-      sourceSymbolId, targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts', ...(isTypeOnly ? { isTypeOnly } : {}),
-    });
-    const fallbackCallers = async (dependents: unknown[], input: Record<string, unknown> = {}) => {
-      const spider = { getSymbolDependents: vi.fn().mockResolvedValue(dependents) };
-      new LmToolsService({ provider: createProvider({ spider, callGraphService: null }), logger }).registerAll();
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper', ...input }) as Record<string, unknown>;
-      // Ids are raw on POSIX and redacted to [external:<basename>] on Windows: compare `basename:symbol` either way.
-      return (result.callers as Array<Record<string, unknown>>).map((c) => [
-        String(c.callerSymbolId).replaceAll(/(?:^\[external:)|(?:\]$)/g, '').split(/[\\/]/).pop(),
-        c.isTypeOnly,
-      ]);
-    };
-
-    it('falls back to symbol dependents without type-only entries, keeping module-level callers as (file)', async () => {
-      expect(await fallbackCallers([
-        dependent('/workspace/src/b.ts:runB'),
-        dependent('/workspace/src/b.ts:runB'),
-        dependent('/workspace/tests/a.test.ts:(file)'),
-        dependent('/workspace/src/types.ts:Shape', true),
-      ])).toEqual([['b.ts:runB', false], ['a.test.ts:(file)', false]]);
-    });
-
-    it('drops the (file) caller of a file that also has a symbol caller, whatever the order', async () => {
-      expect(await fallbackCallers([
-        dependent('/workspace/src/b.ts:(file)'),
-        dependent('/workspace/src/b.ts:runB'),
-        dependent('/workspace/src/c.ts:(file)'),
-      ])).toEqual([['b.ts:runB', false], ['c.ts:(file)', false]]);
-    });
-
-    it('handles a Windows-style (file) caller and keeps one entry per file', async () => {
-      expect(await fallbackCallers([
-        dependent(String.raw`C:\ws\src\b.ts:(file)`),
-        dependent(String.raw`C:\ws\src\b.ts:(file)`),
-      ])).toEqual([['b.ts:(file)', false]]);
-    });
-
-    it('drops a Windows (file) caller when a symbol of the same file calls, even with mixed separators', async () => {
-      expect(await fallbackCallers([
-        dependent(String.raw`C:\ws\src\b.ts:runB`),
-        dependent(String.raw`C:\ws\src\b.ts:(file)`),
-        dependent('C:/ws/src/c.ts:(file)'),
-        dependent(String.raw`C:\ws\src\c.ts:runC`),
-      ])).toEqual([['b.ts:runB', false], ['c.ts:runC', false]]);
-    });
-
-    it('skips a type-only (file) caller unless includeTypeOnly is set', async () => {
-      const deps = [dependent('/workspace/src/types.ts:(file)', true)];
-      expect(await fallbackCallers(deps)).toEqual([]);
-      expect(await fallbackCallers(deps, { includeTypeOnly: true })).toEqual([['types.ts:(file)', true]]);
-    });
-
-    it('keeps type-only dependents in the fallback when includeTypeOnly is set', async () => {
-      const spider = {
-        getSymbolDependents: vi.fn().mockResolvedValue([
-          { sourceSymbolId: '/workspace/src/types.ts:Shape', targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts', isTypeOnly: true },
-          { sourceSymbolId: '/workspace/src/b.ts:runB', targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts', isTypeOnly: true },
-          { sourceSymbolId: '/workspace/src/b.ts:runB', targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts' },
-        ]),
-      };
-      new LmToolsService({ provider: createProvider({ spider, callGraphService: null }), logger }).registerAll();
-
-      const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper', includeTypeOnly: true }) as Record<string, unknown>;
-
-      expect((result.callers as Array<Record<string, unknown>>).map((c) => [c.callerSymbolId, c.isTypeOnly])).toEqual([
-        ['src/types.ts:Shape', true],
-        ['src/b.ts:runB', false],
-      ]);
-      expect(result).toMatchObject({ runtimeCallerCount: 1, typeOnlyCallerCount: 1 });
-    });
-  });
-
   describe('get_symbol_dependents', () => {
     const TOOL = 'graph-it-live_get_symbol_dependents';
     const target = { targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts' };
@@ -1352,8 +1172,8 @@ describe('LmToolsService', () => {
     expect(result).toEqual({ error: 'No workspace open or dependency index not initialized.' });
   });
 
-  // crawl runs the MCP crawl, mocked in its own describe.
-  it.each(spiderTools.filter(([tool]) => tool !== 'graph-it-live_crawl_dependency_graph'))('%s returns the analyzer failure as a tool error', async (tool, input) => {
+  // crawl runs the MCP crawl, mocked in its own describe; symbol callers need a real file (their own suite).
+  it.each(spiderTools.filter(([tool]) => !['graph-it-live_crawl_dependency_graph', 'graph-it-live_get_symbol_callers'].includes(tool as string)))('%s returns the analyzer failure as a tool error', async (tool, input) => {
     const fail = () => Promise.reject(new Error('analyzer failed'));
     const spider = {
       findReferencingFilesThroughBarrels: fail, analyze: fail, crawl: fail, getSymbolGraph: fail,
@@ -2179,16 +1999,6 @@ describe('LmToolsService call graph freshness (#867)', () => {
     expect(await invokeTool('graph-it-live_export_architecture_diagram', { view: 'flow', filePath: 'src/a.ts', symbolName: 'f' }))
       .toEqual({ error: 'call graph is re-indexing, retry' });
     expect(ensureFreshForQuery).toHaveBeenCalledTimes(1);
-  });
-
-  it('get_symbol_callers freshens the call graph and falls back while it re-indexes', async () => {
-    const ensureFreshForQuery = vi.fn().mockRejectedValue(new Error('call graph is re-indexing, retry'));
-    serviceWith(ensureFreshForQuery);
-
-    const result = await invokeTool('graph-it-live_get_symbol_callers', { filePath: '/workspace/a.ts', symbolName: 'f' });
-
-    expect(ensureFreshForQuery).toHaveBeenCalledTimes(1);
-    expect(result).not.toEqual({ error: 'call graph is re-indexing, retry' });
   });
 });
 

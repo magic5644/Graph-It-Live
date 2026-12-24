@@ -9,7 +9,7 @@
  * Architecture rule: this file IS in the extension layer and MAY import vscode.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { IndexCache } from '@/analyzer/cache/IndexCache';
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
@@ -23,6 +23,7 @@ import { assertUnusedExportsSupported, confidenceHint, filterByConfidence, scanD
 import type { DeadCodeConfidence } from '@/analyzer/deadcode/deadCodeConfidence';
 import {
   ExportArchitectureDiagramParamsSchema,
+  FilePathSchema,
   FindDecoratorsParamsSchema,
   FindUnusedSymbolsParamsSchema,
   createErrorResponse,
@@ -33,6 +34,7 @@ import {
   QueryCallGraphParamsSchema,
   ReviewPrParamsSchema,
   ScanDeadCodeParamsSchema,
+  SymbolNameSchema,
   toolSchemas,
   type ExportArchitectureDiagramParams,
   type FindDecoratorsParams,
@@ -42,10 +44,13 @@ import {
 } from '@/mcp/types';
 import { formatToolResponse, type ResponseFormat } from '@/mcp/responseFormatter';
 import { formatParamIssues, parseToolParams } from '@/mcp/paramIssues';
-import type { ZodType } from 'zod/v4';
+import { z, type ZodType } from 'zod/v4';
 import { LM_RESPONSE_FORMAT_PROPERTY } from '@/mcp/toolDescriptions';
 import type { Dependency, SymbolDependency } from '@/analyzer/types';
-import { symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
+import { closestNames, closestPathsHint, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
+import { notIndexedMessage, notIndexedReason } from '@/analyzer/callgraph/CallGraphSymbolLookup';
+import { fileExtToLang } from '@/analyzer/callgraph/GraphExtractor';
+import { visibleText } from '@/analyzer/utils/skippedFiles';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
@@ -53,13 +58,28 @@ import { projectNotesField, readBounded } from '@/mcp/shared/helpers';
 import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN } from '@/shared/constants';
 import {
   csharpCallFlow,
+  csharpCallGraphDb,
   csharpImpact,
   csharpMemberId,
   csharpTrace,
   type CsharpToolContext,
   lmMemberImpact,
 } from './LmCsharpTools';
-import { checkImpactSymbol, unroutedMemberNote, type MemberImpactAnswer } from '@/mcp/tools/memberCallGraph';
+import {
+  ambiguousOwners,
+  asksBareName,
+  checkImpactSymbol,
+  indexedNodes,
+  listLimited,
+  noCallerNote,
+  ownersOf,
+  PARTIAL_CALLERS_NOTE,
+  routeRequest,
+  TYPE_KINDS,
+  unroutedMemberNote,
+  type MemberImpactAnswer,
+  type RouteRequest,
+} from '@/mcp/tools/memberCallGraph';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
@@ -205,6 +225,11 @@ function toRelativePath(absolutePath: string, workspaceRoot: string): string {
   return rel.replaceAll('\\', '/');
 }
 
+/** Tools with no MCP twin whose parameters are checked as strictly. */
+const LM_ONLY_SCHEMAS: Partial<Record<string, ZodType>> = {
+  get_symbol_callers: z.object({ filePath: FilePathSchema, symbolName: SymbolNameSchema, includeTypeOnly: z.boolean().optional() }).strict(),
+};
+
 const NO_KEYS: ReadonlySet<string> = new Set();
 /** Keys whose values are source text kept as written, per LM tool: paths in them are already workspace-relative. */
 const UNREDACTED_KEYS: Partial<Record<string, ReadonlySet<string>>> = {
@@ -244,6 +269,155 @@ interface LmCallerInfo {
 }
 
 /** Which edge of a caller wins: a call over a reference over a type-only use. */
+interface SymbolCallersAnswer {
+  callers: LmCallerInfo[];
+  source: 'call-graph' | 'symbol-dependents';
+  note?: string;
+}
+
+/** The symbol a `get_symbol_callers` request asks for, with the call graph and the file that declares it. */
+interface SymbolCallersQuery extends RouteRequest {
+  db: ReturnType<CallGraphIndexer['getDb']>;
+  label: string;
+  includeTypeOnly: boolean;
+}
+
+type IndexedNode = ReturnType<typeof indexedNodes>[number];
+
+/** The index rows that answer a request: `asked` are the names the symbol graph knows them by. */
+interface ChosenSymbol {
+  shownName: string;
+  ids: string[];
+  asked: string[];
+  several: boolean;
+  remark?: string;
+}
+
+const TYPE_USES_NOTE = 'Only type uses were found: pass includeTypeOnly to list them.';
+
+/** The label of a file to analyze; a missing path, a folder or a device is an error, never a symbol without callers. */
+function requireRegularFile(filePath: string, rootDir: string): string {
+  const label = visibleText(toWorkspaceRelativePath(filePath, rootDir));
+  let stats: ReturnType<typeof statSync> | undefined;
+  try {
+    stats = statSync(filePath, { throwIfNoEntry: false });
+  } catch {
+    throw new Error(`${label} cannot be read.`);
+  }
+  if (!stats) throw new Error(`File not found: ${label}.${visibleText(closestPathsHint(filePath, rootDir))}`);
+  if (!stats.isFile()) throw new Error(`filePath must name a file: ${label || '.'} is not one.`);
+  return label;
+}
+
+/** A file without a `file_index` row has no node either, like a barrel: only the row tells them apart. */
+function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, label: string): void {
+  const reason = notIndexedReason(db, filePath);
+  if (reason !== undefined) throw new Error(notIndexedMessage(label, reason));
+  if (db.exec('SELECT 1 FROM file_index WHERE path = ?', [normalizePath(filePath)]).length === 0) {
+    throw new Error(`${label} is not in the call graph index, so its callers could not be determined.`);
+  }
+}
+
+const listedLines = (nodes: IndexedNode[]): string => listLimited(nodes.map((node) => String(node.startLine + 1)));
+
+/** `Owner.name` of the members called `name`, with their line. */
+function membersNamed(nodes: IndexedNode[], name: string): string[] {
+  const owners = ownersOf(nodes);
+  return nodes.flatMap((node) => {
+    const owner = node.name === name && !TYPE_KINDS.has(node.type) ? owners.get(node)?.names[0] : undefined;
+    return owner === undefined ? [] : [`${visibleText(`${owner}.${name}`)} (line ${node.startLine + 1})`];
+  });
+}
+
+/** The top-level declarations of the name, else its local functions; never a member. */
+function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol | undefined {
+  const owners = ownersOf(nodes);
+  const named = nodes.filter((node) => node.name === symbolName);
+  const top = named.filter((node) => owners.get(node) && (TYPE_KINDS.has(node.type) || owners.get(node)?.names.length === 0));
+  const chosen = top.length > 0 ? top : named.filter((node) => owners.get(node) === null);
+  if (chosen.length === 0) return undefined;
+  const shownName = visibleText(symbolName);
+  const remarks: string[] = [];
+  if (top.length === 0) remarks.push(`'${shownName}' is a local function (line ${listedLines(chosen)}).`);
+  if (chosen.length > 1) remarks.push(`'${shownName}' is declared several times (lines ${listedLines(chosen)}); their callers are merged.`);
+  const members = membersNamed(nodes, symbolName);
+  if (members.length > 0) remarks.push(`Members of the same name are not included: ${listLimited(members)}. Ask for one by its qualified name.`);
+  return {
+    shownName,
+    ids: chosen.map((node) => node.id),
+    // The symbol graph lists no local: asked the name, it would answer for another binding.
+    asked: top.length > 0 ? [symbolName] : [],
+    several: top.length > 1,
+    remark: remarks.join(' ') || undefined,
+  };
+}
+
+async function chooseSymbol(query: SymbolCallersQuery, nodes: IndexedNode[]): Promise<ChosenSymbol | undefined> {
+  const lang = fileExtToLang(query.filePath) ?? '';
+  const route = await routeRequest(query, lang, nodes, query.label);
+  if (!route) return chooseDeclared(nodes, query.symbolName);
+  const qualified = `${route.owner}.${route.name}`;
+  return {
+    shownName: visibleText(qualified),
+    ids: route.roots.map((root) => root.id),
+    asked: asksBareName(query, lang, nodes, route) ? [qualified, route.name] : [qualified],
+    several: false,
+  };
+}
+
+/** Whether anything in the index points at the symbol, whatever the relation. */
+function hasRelation(db: SymbolCallersQuery['db'], ids: string[]): boolean {
+  const marks = ids.map(() => '?').join(',');
+  return db.exec(`SELECT 1 FROM edges WHERE target_id IN (${marks}) LIMIT 1`, ids).length > 0;
+}
+
+function undeterminedMessage(shownName: string, label: string, suggestions: string[] = []): string {
+  const hint = suggestions.length > 0 ? ` Did you mean: ${suggestions.map((name) => visibleText(name)).join(', ')}?` : '';
+  return `Callers of '${shownName}' in ${label} could not be determined.${hint}`;
+}
+
+async function dependentsOf(query: SymbolCallersQuery, names: string[]): Promise<SymbolDependency[]> {
+  try {
+    // One after the other: symbol analysis is not safe under parallel calls.
+    const first = names.length > 0 ? await query.spider.getSymbolDependents(query.filePath, names[0]) : [];
+    const second = names.length > 1 ? await query.spider.getSymbolDependents(query.filePath, names[1]) : [];
+    return [...first, ...second];
+  } catch {
+    // The cause may hold an absolute path.
+    throw new Error(undeterminedMessage(visibleText(query.symbolName), query.label));
+  }
+}
+
+async function symbolsOfFile(query: SymbolCallersQuery): Promise<Array<{ name: string; line: number }>> {
+  try {
+    return (await query.spider.getSymbolGraph(query.filePath)).symbols;
+  } catch {
+    return [];
+  }
+}
+
+const lastName = (symbolId: string): string => {
+  const name = symbolId.slice(symbolId.lastIndexOf(':') + 1);
+  return name.slice(name.lastIndexOf('.') + 1);
+};
+
+/** The callers of the call graph, then those only the symbol graph knows. */
+function mergeCallers(indexed: LmCallerInfo[], others: LmCallerInfo[]): LmCallerInfo[] {
+  const key = (caller: LmCallerInfo) => `${normalizePath(caller.callerFilePath)}:${lastName(caller.callerSymbolId)}`;
+  const seen = new Set(indexed.map(key));
+  const files = new Set(indexed.map((caller) => normalizePath(caller.callerFilePath)));
+  return [...indexed, ...others.filter((caller) => !seen.has(key(caller))
+    && !(caller.callerSymbolId.endsWith(FILE_SCOPE_SUFFIX) && files.has(normalizePath(caller.callerFilePath))))];
+}
+
+/** What the answer does not prove, then what was chosen. */
+function callersNote(shownName: string, found: number, typeUsesLeftOut: boolean, remark: string | undefined): string {
+  const notes = [found > 0 ? PARTIAL_CALLERS_NOTE : noCallerNote(shownName)];
+  if (found === 0 && typeUsesLeftOut) notes.push(TYPE_USES_NOTE);
+  if (remark) notes.push(remark);
+  return notes.join(' ');
+}
+
 const CALLER_RELATION_RANK: Record<LmCallerInfo['relation'], number> = { CALLS: 0, REFERENCES: 1, USES: 2 };
 
 function dependentRelation(dep: { isTypeOnly?: boolean; relation?: 'REFERENCES' }): LmCallerInfo['relation'] {
@@ -353,7 +527,8 @@ export class LmToolsService {
         const formatError = invalidResponseFormat(options.input);
         if (formatError !== undefined) return this.errorResult(formatError);
         // A tool with an MCP twin takes exactly its parameters: unknown or invalid ones are refused (#769).
-        const schema = (toolSchemas as Partial<Record<string, ZodType>>)[name.replace('graph-it-live_', '')];
+        const shortName = name.replace('graph-it-live_', '');
+        const schema = (toolSchemas as Partial<Record<string, ZodType>>)[shortName] ?? LM_ONLY_SCHEMAS[shortName];
         const validation = schema === undefined ? undefined : parseToolParams(schema, withoutResponseFormat(options.input));
         if (validation?.success === false) return this.errorResult(validation.error);
         const startedAt = Date.now();
@@ -733,11 +908,9 @@ export class LmToolsService {
           const filePath = this.resolveWorkspacePath(options.input.filePath);
           const rootDir = this.getWorkspaceRoot();
           try {
-            const fromCallGraph = rootDir !== undefined && CSHARP_FILE.test(filePath)
-              ? await this.collectCsharpCallers(this.csharpContext(spider, rootDir), filePath, symbolName, includeTypeOnly)
-              : await this.collectCallersFromCallGraph(filePath, symbolName, includeTypeOnly, rootDir);
-            const callers = fromCallGraph
-              ?? this.collectCallersFromDependents(await spider.getSymbolDependents(filePath, symbolName), includeTypeOnly, rootDir);
+            const { callers, source, note }: SymbolCallersAnswer = rootDir !== undefined && CSHARP_FILE.test(filePath)
+              ? { callers: await this.collectCsharpCallers(this.csharpContext(spider, rootDir), filePath, symbolName, includeTypeOnly), source: 'call-graph' }
+              : await this.collectSymbolCallers(this.requireCsharpContext(spider), filePath, symbolName, includeTypeOnly);
             const typeOnlyCallerCount = callers.filter((c) => c.isTypeOnly).length;
             const referenceCallerCount = callers.filter((c) => c.relation === 'REFERENCES').length;
             return new vscode.LanguageModelToolResult([
@@ -745,13 +918,14 @@ export class LmToolsService {
                 JSON.stringify({
                   filePath,
                   symbolName,
-                  source: fromCallGraph ? 'call-graph' : 'symbol-dependents',
+                  source,
                   callerCount: callers.length,
                   runtimeCallerCount: callers.length - typeOnlyCallerCount,
                   typeOnlyCallerCount,
                   referenceCallerCount,
                   callers,
                   callerFiles: [...new Set(callers.map((c) => c.callerFilePath))],
+                  ...(note ? { note } : {}),
                 }),
               ),
             ]);
@@ -764,10 +938,6 @@ export class LmToolsService {
   }
 
   /**
-   * Call sites from the call graph (CALLS and REFERENCES edges; USES only when requested).
-   * Returns null when the call graph index is not built — it only exists once the Call Graph panel was opened.
-   */
-  /**
    * The call graph index with pending edits applied, or null while none was built (the panel or the
    * background pre-index builds it). Throws `call graph is re-indexing, retry` during a full re-index.
    */
@@ -778,21 +948,79 @@ export class LmToolsService {
     return service.ensureFreshForQuery(root);
   }
 
-  private async collectCallersFromCallGraph(
+  /**
+   * The callers of exactly the symbol asked in a file that is not C#: a member, else a top-level declaration, else a
+   * local function, read from the call graph (built on demand). Anything else is an error, never an empty list.
+   */
+  private async collectSymbolCallers(
+    context: CsharpToolContext,
     filePath: string,
     symbolName: string,
     includeTypeOnly: boolean,
-    rootDir: string | undefined,
-  ): Promise<LmCallerInfo[] | null> {
-    // Re-indexing: answer from the LSP and file graph instead of a stale call graph.
-    const indexer = await this.freshCallGraphIndexer().catch(() => null);
-    if (!indexer) return null;
+  ): Promise<SymbolCallersAnswer> {
+    const { rootDir, spider } = context;
+    const label = requireRegularFile(filePath, rootDir);
+    const db = await csharpCallGraphDb(context);
+    requireIndexedFile(db, filePath, label);
+    const query: SymbolCallersQuery = { filePath, symbolName, rootDir, spider, db, label, includeTypeOnly };
+    const nodes = indexedNodes(db, filePath);
+    const chosen = await chooseSymbol(query, nodes);
+    return chosen ? this.indexedSymbolCallers(query, chosen) : this.unindexedSymbolCallers(query, nodes);
+  }
 
-    const db = indexer.getDb();
-    const symbolRows = db.exec('SELECT id FROM nodes WHERE path = ? AND name = ?', [normalizePath(filePath), symbolName]);
-    const symbolId = symbolRows[0]?.values[0]?.[0] as string | undefined;
-    if (!symbolId) return [];
-    return this.callersOfSymbol(db, symbolId, includeTypeOnly, rootDir);
+  private async indexedSymbolCallers(query: SymbolCallersQuery, chosen: ChosenSymbol): Promise<SymbolCallersAnswer> {
+    const { db, includeTypeOnly, rootDir, label } = query;
+    // Declarations of one name reference each other as types: that is not a caller.
+    const self = `${normalizePath(query.filePath)}:${query.symbolName}`;
+    const all = this.callersOfSymbol(db, chosen.ids, true, rootDir)
+      .filter((caller) => !(chosen.several && caller.isTypeOnly && caller.callerSymbolId === self));
+    const indexed = all.filter((caller) => includeTypeOnly || !caller.isTypeOnly);
+    // Asked where the call graph can miss a call: nothing points at the symbol, or the name is declared several times.
+    const askSymbolGraph = chosen.several || !hasRelation(db, chosen.ids);
+    const dependents = askSymbolGraph ? await dependentsOf(query, chosen.asked) : [];
+    const callers = mergeCallers(indexed, this.collectCallersFromDependents(dependents, includeTypeOnly, rootDir));
+    const typeUsesLeftOut = !includeTypeOnly && (all.some((caller) => caller.isTypeOnly) || dependents.some((dep) => dep.isTypeOnly));
+    if (chosen.several && callers.length === 0 && !typeUsesLeftOut) throw new Error(undeterminedMessage(chosen.shownName, label));
+    return {
+      callers,
+      source: indexed.length === 0 && callers.length > 0 ? 'symbol-dependents' : 'call-graph',
+      note: callersNote(chosen.shownName, callers.length, typeUsesLeftOut, chosen.remark),
+    };
+  }
+
+  /** A name the call graph has no row for (constant, `default`, re-export, arrow property): the symbol graph or an error. */
+  private async unindexedSymbolCallers(query: SymbolCallersQuery, nodes: IndexedNode[]): Promise<SymbolCallersAnswer> {
+    const { symbolName, label, includeTypeOnly, rootDir } = query;
+    const shownName = visibleText(symbolName);
+    const symbols = await symbolsOfFile(query);
+    const exact = symbols.some((symbol) => symbol.name === symbolName);
+    // A Map keeps one entry per name (get and set accessors).
+    const qualified = [...new Map(symbols.filter((symbol) => symbol.name.endsWith(`.${symbolName}`)).map((symbol) => [symbol.name, symbol])).values()];
+    if (!exact && qualified.length > 1) throw ambiguousOwners(symbolName, qualified, label);
+    const asked = !exact && qualified.length === 1 ? qualified[0].name : symbolName;
+    const dependents = symbolName.trim() === '' ? [] : await dependentsOf(query, [asked]);
+    const callers = this.collectCallersFromDependents(dependents, includeTypeOnly, rootDir);
+    if (dependents.length === 0) {
+      const members = ownersOf(nodes);
+      const names = [...new Set([
+        ...symbols.map((symbol) => symbol.name),
+        ...nodes.map((node) => [members.get(node)?.names[0], node.name].filter(Boolean).join('.')),
+      ])].filter((name) => name !== symbolName);
+      const suggestions = closestNames(names, symbolName);
+      throw new Error(exact || qualified.length > 0
+        ? undeterminedMessage(shownName, label, suggestions)
+        : symbolNotFoundMessage(symbolName, `the call graph index of ${label}`, suggestions));
+    }
+    const homonyms = membersNamed(nodes, symbolName);
+    const remark = [
+      `'${shownName}' has no entry in the call graph index: the symbol graph answered.`,
+      ...(homonyms.length > 0 ? [`These callers may include those of ${listLimited(homonyms)}.`] : []),
+    ].join(' ');
+    return {
+      callers,
+      source: 'symbol-dependents',
+      note: callersNote(shownName, callers.length, !includeTypeOnly && callers.length === 0, remark),
+    };
   }
 
   /** C# callers: the call graph is built on demand; an unknown or ambiguous name is an error, never an empty list (#913). */
@@ -803,17 +1031,17 @@ export class LmToolsService {
     includeTypeOnly: boolean,
   ): Promise<LmCallerInfo[]> {
     const { db, id } = await csharpMemberId(context, { filePath, symbolName });
-    return this.callersOfSymbol(db, id, includeTypeOnly, context.rootDir);
+    return this.callersOfSymbol(db, [id], includeTypeOnly, context.rootDir);
   }
 
   private callersOfSymbol(
     db: ReturnType<CallGraphIndexer['getDb']>,
-    symbolId: string,
+    symbolIds: string[],
     includeTypeOnly: boolean,
     rootDir: string | undefined,
   ): LmCallerInfo[] {
     const relations: LmCallerInfo['relation'][] = includeTypeOnly ? ['CALLS', 'REFERENCES', 'USES'] : ['CALLS', 'REFERENCES'];
-    const edges = this.callGraphBfs(db, symbolId, 'callers', 1, relations) as Array<{
+    const edges = symbolIds.flatMap((id) => this.callGraphBfs(db, id, 'callers', 1, relations)) as Array<{
       relation: LmCallerInfo['relation']; sourceLine: number; sourceName: string; sourceFile: string;
     }>;
 
@@ -836,7 +1064,7 @@ export class LmToolsService {
   }
 
   /**
-   * Fallback when the call graph is not indexed: symbol-level dependents,
+   * Callers the call graph cannot give: symbol-level dependents,
    * without file-level imports and, unless requested, without type-only references.
    * JSX and handler references are labelled REFERENCES; ponytail: other references (e.g. a function passed as a
    * callback argument) count as calls here; exact parity needs the shared index (#173).
