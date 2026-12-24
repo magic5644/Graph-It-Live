@@ -326,13 +326,28 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     }
   });
 
-  it.skipIf(os.platform() === 'win32')('never answers [] through a link to an indexed file', async () => {
-    await symlink(path.join(harness.root, 'a.ts'), path.join(harness.root, 'link.ts'));
-    const why = 'is reached through a symbolic link, which the call graph index does not follow, so its callers could not be determined.';
-    expect(await refused('link.ts', 'A.run')).toBe(`link.ts ${why} Ask for a.ts.`);
+  /** What Show Call Graph leaves for a file the workspace walk does not visit: its own row, none of its callers. */
+  const shown = (file: string) =>
+    indexer.getDb().run("INSERT INTO file_index (path, lang, last_modified, indexed_at) VALUES (?, 'typescript', 0, 0)", [normalizePath(path.join(harness.root, file))]);
+
+  it.skipIf(os.platform() === 'win32')('names the target of a link, also once Show Call Graph has indexed the link', async () => {
     await writeFiles(harness.root, { 'real/r.ts': 'export function r() {}\n' });
+    await symlink(path.join(harness.root, 'a.ts'), path.join(harness.root, 'link.ts'));
     await symlink(path.join(harness.root, 'real'), path.join(harness.root, 'linked'));
-    expect(await refused('linked/r.ts', 'r')).toBe(`linked/r.ts ${why} Ask for real/r.ts.`);
+    const why = 'is reached through a symbolic link, which the call graph index does not follow, so its callers could not be determined.';
+    for (const [link, name, target] of [['link.ts', 'A.run', 'a.ts'], ['linked/r.ts', 'r', 'real/r.ts']]) {
+      expect(await refused(link, name)).toBe(`${link} ${why} Ask for ${target}.`);
+      shown(link);
+      expect(await refused(link, name)).toBe(`${link} ${why} Ask for ${target}.`);
+    }
+  });
+
+  it.each(['node_modules/p/i.ts', '.hidden/h.ts', 'generated/g.ts'])('refuses %s, which the index leaves out, also once shown', async (file) => {
+    await writeFiles(harness.root, { [file]: 'export function late() {}\n', '.gitignore': '/generated/\n' });
+    const why = `${file} is left out of the call graph index (ignored folder, .gitignore or .graphitignore), so its callers could not be determined.`;
+    expect(await refused(file, 'late')).toBe(why);
+    shown(file);
+    expect(await refused(file, 'late')).toBe(why);
   });
 
   it('says a file is in no supported language', async () => {
