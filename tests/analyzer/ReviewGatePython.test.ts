@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetPythonSignatures, PYTHON_INIT_FAILED, PYTHON_PARSE_TIME_LIMIT } from "@/analyzer/languages/pythonSignatureParser";
+import { type ReviewGateResult, ReviewGateAnalyzer, renderReviewMarkdown } from "@/analyzer/ReviewGateAnalyzer";
+import { SignatureAnalyzer } from "@/analyzer/SignatureAnalyzer";
+import { Spider } from "@/analyzer/Spider";
+import { NOTE_PREFIX } from "@/analyzer/utils/csharpSignatures";
+import { PYTHON_INIT_LIMITATION } from "@/analyzer/utils/pythonReview";
+import { WasmParserFactory } from "@/analyzer/languages/WasmParserFactory";
+import { createSpiderDependentsProvider } from "@/mcp/tools/impact";
+import * as path from "node:path";
+import { provider, repo, review, symbolNamed } from "./csharpReviewHarness";
+
+type Files = Record<string, string>;
+const text = (...parts: string[]) => `${parts.join("\n")}\n`;
+
+const spiders: Spider[] = [];
+// Every review of this file loads the grammar itself, as a fresh process does.
+beforeEach(() => resetPythonSignatures());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(spiders.splice(0).map((spider) => spider.dispose()));
+});
+
+/** The review a user gets: real git diff, real index. */
+async function indexedReview(base: Files, head: Record<string, string | null>): Promise<ReviewGateResult> {
+  const root = repo(base, head);
+  const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+  spiders.push(spider);
+  await spider.buildFullIndex();
+  return review(root, createSpiderDependentsProvider(spider, root, process.cwd()));
+}
+
+const service = (method: string) => text("class Service:", `    ${method}`, "        return 1");
+const unverified = (result: ReviewGateResult, name: string) => symbolNamed(result, name)?.consumers.unverified;
+
+/** A breaking change must never read as a sure "nobody is affected". */
+function expectNoSureZero(result: ReviewGateResult, name: string): void {
+  const symbol = symbolNamed(result, name)!;
+  expect(symbol.breakingChanges.some((change) => change.severity === "error")).toBe(true);
+  expect(symbol.risk).not.toBe("low");
+  expect(result.isPartial).toBe(true);
+  expect(result.limitations).not.toEqual([]);
+}
+
+describe("review of Python methods (#984)", { timeout: 120_000 }, () => {
+  it("reports a required parameter added to a method, with its caller", async () => {
+    const result = await indexedReview(
+      { "service.py": service("def init(self):"), "use.py": text("from service import Service", "", "def run():", "    s = Service()", "    return s.init()") },
+      { "service.py": service("def init(self, force):") },
+    );
+    expect(symbolNamed(result, "Service.init")).toMatchObject({ score: 75, risk: "high", consumers: { unverified: ["use.py"] } });
+    expect(symbolNamed(result, "Service.init")?.breakingChanges.map((change) => change.type)).toEqual(["parameter-added-required"]);
+    expectNoSureZero(result, "Service.init");
+  });
+
+  const IMPORT = "from service import Service";
+  const REQUIRED = ["def init(self):", "def init(self, force):"];
+  const DEFAULTED = ["def init(self, a, b=1):", "def init(self, a):"];
+  it.each<[string, string[], string, Files, string[]]>([
+    ["a method named constructor", ["def constructor(self, a=0):", "def constructor(self):"], "Service.constructor", { "use.py": text(IMPORT, "Service().constructor(1)") }, ["use.py"]],
+    ["a method named props", ["def props(self, a=0):", "def props(self):"], "Service.props", { "use.py": text(IMPORT, "Service().props(1)") }, ["use.py"]],
+    ["an aliased class", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "use.py": text("from service import Service as T", "T(1)") }, ["use.py"]],
+    ["a constructor call", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "none.py": text(IMPORT, "Service()"), "use.py": text(IMPORT, "Service(1)") }, ["use.py"]],
+    ["a subclass calling super", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "use.py": text(IMPORT, "class Sub(Service):", "    pass", "Sub(1)") }, ["use.py"]],
+    ["getattr with a literal", REQUIRED, "Service.init", { "use.py": text(IMPORT, 'getattr(Service(), "init")()') }, ["use.py"]],
+    ["a full-width name", REQUIRED, "Service.init", { "use.py": text(IMPORT, "Service().\uFF49nit()") }, ["use.py"]],
+    ["an unbound call", DEFAULTED, "Service.init", { "use.py": text(IMPORT, "Service.init(Service(), 1, 2)") }, ["use.py"]],
+    ["a caller behind __init__.py", REQUIRED, "Service.init", { "pkg/__init__.py": text("from .impl import Impl"), "pkg/impl.py": "class Impl: pass\n", "use.py": text(IMPORT, "Service().init()") }, ["use.py"]],
+    ["a keyword call", DEFAULTED, "Service.init", { "few.py": text(IMPORT, "Service().init(1)"), "use.py": text(IMPORT, "Service().init(a=1, b=2)") }, ["use.py"]],
+    ["getattr with a variable", REQUIRED, "Service.init", { "use.py": text(IMPORT, "getattr(Service(), name)()") }, []],
+    ["an importer that never names the method", REQUIRED, "Service.init", { "use.py": text(IMPORT, "s = Service()") }, []],
+    ["a factory import", REQUIRED, "Service.init", { "use.py": text("from service import make", "make().init()") }, ["use.py"]],
+  ])("never reports a sure zero for %s", async (_case, [before, after], name, users, expected) => {
+    const make = text("", "def make():", "    return Service()");
+    const result = await indexedReview({ "service.py": service(before) + make, ...users }, { "service.py": service(after) + make });
+    expect(unverified(result, name)).toEqual(expected);
+    expectNoSureZero(result, name);
+  });
+
+  it("finds a caller through a package __init__.py", async () => {
+    const result = await indexedReview(
+      { "pkg/__init__.py": text("from .service import Service"), "pkg/service.py": service("def init(self):"), "app.py": text("from pkg import Service", "Service().init()") },
+      { "pkg/service.py": service("def init(self, force):") },
+    );
+    expect(unverified(result, "Service.init")).toEqual(["app.py"]);
+    expectNoSureZero(result, "Service.init");
+  });
+
+  it("is sure of zero consumers only when no file imports the module", async () => {
+    const result = await indexedReview({ "service.py": service("def init(self):"), "other.py": "x = 1\n" }, { "service.py": service("def init(self, force):") });
+    expect(symbolNamed(result, "Service.init")?.consumers).toEqual({ updated: [], covered: [], unverified: [] });
+    expect(result).toMatchObject({ isPartial: false, limitations: [] });
+  });
+
+  it.each([
+    ["directly", {}, "from new import Service"],
+    ["with a re-export left behind", { "old.py": "from new import Service\n" }, "from old import Service"],
+  ])("lists the caller of a method that lost a parameter while its class moved %s", async (_case, left, statement) => {
+    const result = await indexedReview(
+      { "old.py": service("def init(self, a, b=1):"), "new.py": "x = 1\n", "use.py": text("from old import Service", "Service().init(1, 2)") },
+      { "old.py": "y = 1\n", ...left, "new.py": service("def init(self, a):"), "use.py": text(statement, "Service().init(1, 2)", "z = 1") },
+    );
+    const moved = result.symbols.find((symbol) => symbol.breakingChanges.some((change) => change.symbolName === "Service.init"))!;
+    expect([...moved.consumers.updated, ...moved.consumers.unverified]).toEqual(["use.py"]);
+    expect(result.isPartial).toBe(true);
+    expect(result.limitations).not.toEqual([]);
+  });
+
+  it("reports a deleted module whose definitions all sit in a try block, by its importers", async () => {
+    const result = await indexedReview(
+      { "service.py": text("try:", "    def load(): return 1", "except ImportError:", "    pass"), "use.py": text("from service import load", "load()") },
+      { "service.py": null },
+    );
+    expect(unverified(result, "(module)")).toEqual(["use.py"]);
+    expect(result.limitations.join("\n")).toContain(`service.py: ${NOTE_PREFIX}`);
+  });
+
+  it.each([
+    ["f(b=2)", ["use.py"]], ["f(*xs)", ["use.py"]], ["f(**kw)", ["use.py"]], ["f(1, 2)", ["use.py"]], ["g = f", ["use.py"]],
+    ["f(a, # 1, 2\n  )", []], ["f(1)", []], ["f('(,,')", []], ["f((1, 2))", []], ["f(1 == 2)", []],
+  ])("keeps a function's caller only when `%s` may pass the removed parameter", async (call, expected) => {
+    const result = await indexedReview(
+      { "lib.py": text("def f(a, b=1):", "    return a"), "use.py": text("from lib import f", "", "def run(xs, kw, a):", `    return ${call.replace("g = f", "[f]")}`) },
+      { "lib.py": text("def f(a):", "    return a") },
+    );
+    expect(unverified(result, "f")).toEqual(expected);
+  });
+});
+
+describe("Python notes and failures in the review (#984)", { timeout: 120_000 }, () => {
+  it("says once that the Python grammar is missing, and compares nothing", async () => {
+    const root = repo({ "a.py": "def f(): pass\n", "b.py": "def g(): pass\n" }, { "a.py": "def f(x): pass\n", "b.py": "def g(x): pass\n" });
+    vi.spyOn(WasmParserFactory.getInstance(), "getParser").mockRejectedValueOnce(new Error(`${root}/missing.wasm`));
+    const failed = await review(root, provider(root));
+    const unknownPath = await review(root, provider(root), { extensionPath: null });
+    expect(failed.limitations).toEqual([`${PYTHON_INIT_LIMITATION}: ${PYTHON_INIT_FAILED}`]);
+    expect(unknownPath.limitations).toEqual([expect.stringContaining(PYTHON_INIT_LIMITATION)]);
+    expect([failed, unknownPath]).toEqual([expect.objectContaining({ symbols: [], isPartial: true }), expect.objectContaining({ symbols: [], isPartial: true })]);
+    // The failure is not remembered: the next run compares.
+    expect(symbolNamed(await review(root, provider(root)), "f")?.breakingChanges).toHaveLength(1);
+  });
+
+  it("does not keep a comparison cut by the time limit", async () => {
+    const root = repo({ "a.py": "def f(): pass\n" }, { "a.py": "def f(x): pass\n" });
+    const cut = `${NOTE_PREFIX}${PYTHON_PARSE_TIME_LIMIT}`;
+    vi.spyOn(SignatureAnalyzer.prototype, "analyzeBreakingChanges").mockReturnValueOnce([{ symbolName: "a", breakingChanges: [], nonBreakingChanges: [cut] } as never]);
+    const gate = new ReviewGateAnalyzer(root, provider(root), new Map(), process.cwd());
+    expect((await gate.analyze({ baseRef: "main" })).limitations).toContain(`a.py: ${cut}`);
+    const second = await gate.analyze({ baseRef: "main" });
+    expect(symbolNamed(second, "f")?.breakingChanges).toHaveLength(1);
+    expect(second.limitations).toEqual([]);
+  });
+
+  it("stays partial when the importers cannot be listed or read", async () => {
+    const root = repo({ "service.py": service("def init(self):") }, { "service.py": service("def init(self, force):") });
+    const index = { ...provider(root), findReferencingFiles: () => Promise.reject(new Error("/secret/path down")) };
+    const result = await review(root, index);
+    expectNoSureZero(result, "Service.init");
+    expect(result.limitations.join("\n")).toContain("could not all be listed");
+    expect(JSON.stringify(result)).not.toContain("/secret");
+  });
+
+  it("keeps source text out of the note and of the Markdown", async () => {
+    const hostile = "x: 'a|b`c <b>bold</b> @user ](http://evil.test) \u202E\u200B' = 1";
+    const before = text("class Service:", "    if True:", `        def init(self, ${hostile}): pass`);
+    const result = await indexedReview({ "service.py": before }, { "service.py": before.replace("self,", "self, force,") });
+    expect(result.limitations.join("\n")).toContain(`service.py: ${NOTE_PREFIX}`);
+    const markdown = renderReviewMarkdown(result);
+    for (const forbidden of ["evil.test", "<b>", "@user", "\u202E", "\u200B"]) expect(markdown).not.toContain(forbidden);
+  });
+
+  it("reads each importer once, whatever the number of changed methods", async () => {
+    const methods = 1000;
+    const importers = Array.from({ length: 100 }, (_, index) => `use${index}.py`);
+    const source = (parameter: string) => text("class Service:", ...Array.from({ length: methods }, (_, index) => `    def m${index}(self${parameter}): pass`));
+    const root = repo(
+      { "service.py": source(""), ...Object.fromEntries(importers.map((file) => [file, text("from service import Service", "Service().m1()")])) },
+      { "service.py": source(", force") },
+    );
+    const searches = vi.fn(() => Promise.resolve(importers.map((file) => ({ path: path.join(root, file) }))));
+    const index = { ...provider(root), findReferencingFiles: searches };
+    const scans = vi.spyOn(String.prototype, "normalize");
+    const result = await review(root, index);
+    const consumerScans = scans.mock.contexts.filter((value) => String(value).startsWith("from service import Service")).length;
+    scans.mockRestore();
+    expect(result.symbols.length).toBeGreaterThan(0);
+    expect(consumerScans).toBeLessThanOrEqual(importers.length * 3);
+    expect(symbolNamed(result, "Service.m1")?.consumers.unverified).toHaveLength(importers.length);
+  });
+});

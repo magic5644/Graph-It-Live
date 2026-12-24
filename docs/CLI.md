@@ -1917,7 +1917,15 @@ graph-it review-pr --base origin/main [--head <ref>] [--depth 3] [--maxFiles 200
 
 `--deltaSvg <file.svg>` writes the [architecture delta](#architecture-delta) of the review's own comparison (no second read of the trees), only when the architecture changed; stdout still holds the review in any `--format`. A value that is missing, `-` or not a `.svg` exits 1, a path outside the workspace exits 5; with nothing to draw, no file is written, and an empty or missing comparison is said on stderr.
 
-The command first ensures that the workspace index is available. It then lists changed files with `git diff` and compares exported TypeScript, JavaScript and Vue signatures, the top-level functions, classes and variables of Python modules, and C# types and members (see **C# review** below), between the base and head. For Python, adding or dropping a type annotation is not breaking, and switching between `def` and `async def` is; methods and definitions nested in `if`/`try` blocks are not compared. Without `--head`, the head is the current working tree (`HEAD` plus staged and unstaged file contents). With `--head <ref>`, both sides come from Git refs and the changed-file list uses the three-dot comparison.
+The command first ensures that the workspace index is available. It then lists changed files with `git diff` and compares exported TypeScript, JavaScript and Vue signatures, the functions, classes, methods and variables of Python modules, and C# types and members (see **C# review** below), between the base and head. For Python, adding or dropping a type annotation is not breaking, and switching between `def` and `async def` is (see **Python review** below). Without `--head`, the head is the current working tree (`HEAD` plus staged and unstaged file contents). With `--head <ref>`, both sides come from Git refs and the changed-file list uses the three-dot comparison.
+
+**Python review.** Public methods are compared like functions, `__init__` included, and reported as `Class.method`.
+
+- Consumers of a method are the files that use or import its class (through `__init__.py` too) and name the method. They are matched by text, so the review is partial (`isPartial`, one limitation) unless no file imports the module. A caller that gets the instance from a factory, an alias or `getattr` may be missing.
+- When a parameter with a default is removed, only the callers whose arguments may reach it are listed: enough positional arguments, a keyword, `*args` or `**kwargs`.
+- A definition inside `if` or `try`, a name defined twice, a syntax error, a decorator or accessor change, and a changed private base class are not compared. Each gives a limitation starting with `Not compared:` after the file name.
+- Not detected, and not reported: `setattr`, `Class.method = f`, metaclasses, custom decorators that change a signature, `method = lambda ...`, changes inside quoted annotations, a base class dropped from `class C(Base)`, a positional parameter made keyword-only, a removed class attribute, `type X = ...`, and members of a private base class.
+- If the Python grammar cannot be loaded, a limitation says `Python signature comparison unavailable`, and the other languages are still reviewed.
 
 **C# review.**
 

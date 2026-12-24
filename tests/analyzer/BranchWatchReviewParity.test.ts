@@ -2,15 +2,12 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { beforeAll, afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BranchWatchAnalyzer } from "@/analyzer/BranchWatchAnalyzer";
 import { ReviewGateAnalyzer, type ReviewGateResult } from "@/analyzer/ReviewGateAnalyzer";
 import { Spider } from "@/analyzer/Spider";
 import { createSpiderDependentsProvider } from "@/mcp/tools/impact";
 import { REACT_CORPUS, REACT_REVIEW_BASE, REACT_REVIEW_FILE } from "./react/reactCorpus";
-import { initPythonSignatures } from "@/analyzer/languages/pythonSignatureParser";
-
-beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 type Files = Record<string, string | null>;
 
@@ -69,7 +66,7 @@ async function bothReviews(base: Files, head: Files) {
   const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
   spiders.push(spider);
   await spider.buildFullIndex();
-  const reviewPr = await new ReviewGateAnalyzer(root, createSpiderDependentsProvider(spider, root, process.cwd())).analyze({ baseRef: "main" });
+  const reviewPr = await new ReviewGateAnalyzer(root, createSpiderDependentsProvider(spider, root, process.cwd()), undefined, process.cwd()).analyze({ baseRef: "main" });
   const branchWatch = new BranchWatchAnalyzer(root, spider, process.cwd());
   const watched = await branchWatch.analyze(await branchWatch.capture("main"));
   return { reviewPr: comparable(reviewPr), branchWatch: comparable(watched.review) };
@@ -237,7 +234,7 @@ describe("Branch Watch and review-pr report the same import cycles (#605)", { ti
     const spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
     spiders.push(spider);
     await spider.buildFullIndex();
-    const reviewPr = await new ReviewGateAnalyzer(root, createSpiderDependentsProvider(spider, root, process.cwd())).analyze({ baseRef: "main" });
+    const reviewPr = await new ReviewGateAnalyzer(root, createSpiderDependentsProvider(spider, root, process.cwd()), undefined, process.cwd()).analyze({ baseRef: "main" });
     const branchWatch = new BranchWatchAnalyzer(root, spider, process.cwd(), "git", 1);
     const watched = await branchWatch.analyze(await branchWatch.capture("main"));
     const watchedCycles = watched.cycles.filter((cycle) => cycle.classification !== "existing-touched")

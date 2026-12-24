@@ -228,6 +228,37 @@ describe.skipIf(!fsSync.existsSync(cliEntry))("review-pr CLI E2E", () => {
       await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   }, 60_000);
+
+  it("reports a changed Python method, its caller and what was not compared, the CLI and MCP alike (#984)", async () => {
+    const root = await createRepository();
+    const service = (parameters: string) => `class Service:\n    def init(${parameters}):\n        return 1\n\nif True:\n    def late(${parameters}): pass\n`;
+    try {
+      await fs.writeFile(path.join(root, "service.py"), service("self"));
+      await fs.writeFile(path.join(root, "use.py"), "from service import Service\n\ndef run():\n    s = Service()\n    return s.init()\n");
+      execFileSync("git", ["add", "."], { cwd: root });
+      execFileSync("git", ["commit", "-m", "python"], { cwd: root });
+      await fs.writeFile(path.join(root, "service.py"), service("self, force"));
+      const review = (format: string) => runCli("review-pr", "--workspace", root, "--base", "main", "--format", format);
+      const cli = JSON.parse(review("json"));
+      expect(cli).toMatchObject({ risk: "high", isPartial: true });
+      expect(cli.symbols.find((symbol: { name: string }) => symbol.name === "Service.init")).toMatchObject({ score: 75, consumers: { unverified: ["use.py"] } });
+      for (const format of ["json", "markdown", "text", "toon"]) {
+        const output = review(format);
+        expect(output).toContain("Not compared: ");
+        expect(output).not.toContain(root);
+      }
+      const session = await startMcpSession(cliEntry, root, root);
+      try {
+        const mcp = JSON.parse((await session.callTool("graphitlive_review_pr", { baseRef: "main", response_format: "json" })).content[0].text);
+        expect(mcp.data).toEqual(cli);
+      } finally {
+        await closeSession(session.child);
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }, 120_000);
+
   it("reports the structure diff of a folder rename in every format, the CLI and MCP alike (#345)", async () => {
     const root = await createFolderRenameRepository();
     try {

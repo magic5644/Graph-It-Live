@@ -91,14 +91,20 @@ vi.mock('@/analyzer/SignatureAnalyzer', () => ({
   },
 }));
 
-const { readCurrentFile, initCSharpSignatures } = vi.hoisted(() => ({
+const { readCurrentFile, initCSharpSignatures, initPythonSignatures } = vi.hoisted(() => ({
   readCurrentFile: vi.fn(),
   initCSharpSignatures: vi.fn(),
+  initPythonSignatures: vi.fn(),
 }));
 vi.mock('@/analyzer/utils/currentFile', () => ({ readCurrentFile }));
 vi.mock('@/analyzer/languages/csharpSignatureParser', () => ({
   initCSharpSignatures,
   INIT_FAILED: 'Failed to initialize C# WASM parser: language files could not be loaded',
+}));
+
+vi.mock('@/analyzer/languages/pythonSignatureParser', () => ({
+  initPythonSignatures,
+  PYTHON_INIT_FAILED: 'Failed to initialize Python WASM parser: language files could not be loaded',
 }));
 
 vi.mock('@/analyzer/ReviewGateAnalyzer', () => ({
@@ -237,6 +243,7 @@ describe('LmToolsService', () => {
     crawlDependencyGraph.mockReset();
     readCurrentFile.mockReset();
     initCSharpSignatures.mockReset();
+    initPythonSignatures.mockReset();
     vi.mocked(fsPromises.readFile).mockRejectedValue(
       Object.assign(new Error('ENOENT'), { code: 'ENOENT' }),
     );
@@ -918,6 +925,25 @@ describe('LmToolsService', () => {
 
       expect(result.error).toBe(message);
       expect(result.error).not.toMatch(/[\\/]/);
+    });
+
+    const PYTHON = { filePath: '/workspace/pkg/user.py', oldContent: 'def f(): pass', newContent: 'def f(a): pass' };
+    const PYTHON_FAILED = 'Failed to initialize Python WASM parser: language files could not be loaded';
+
+    it('initializes the Python grammar before a .py comparison (#984)', async () => {
+      const result = await invokeTool(TOOL, PYTHON) as Record<string, unknown>;
+      expect(initPythonSignatures).toHaveBeenCalledTimes(1);
+      expect(initCSharpSignatures).not.toHaveBeenCalled();
+      expect(result.hasBreakingChanges).toBe(true);
+    });
+
+    it('returns the fixed init error for a .py file when the grammar or the extension path is missing (#984)', async () => {
+      initPythonSignatures.mockRejectedValueOnce(new Error(PYTHON_FAILED));
+      expect(await invokeTool(TOOL, PYTHON)).toMatchObject({ error: PYTHON_FAILED });
+      registeredTools.clear();
+      new LmToolsService({ provider: createProvider(), logger }).registerAll();
+      expect(await invokeTool(TOOL, PYTHON)).toMatchObject({ error: PYTHON_FAILED });
+      expect(initPythonSignatures).toHaveBeenCalledTimes(1);
     });
   });
 

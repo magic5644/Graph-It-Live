@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { describeSkippedFiles } from '@/analyzer/utils/skippedFiles';
 import { BRANCH_WATCH_MAX_FILES, BRANCH_WATCH_MAX_FILES_LIMIT, BranchWatchAnalyzer, BranchWatchError,
   normalizeBranchWatchMaxFiles, parseCatFileBatch } from '@/analyzer/BranchWatchAnalyzer';
@@ -11,9 +11,6 @@ import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import type { Dependency } from '@/analyzer/types';
 import { Spider } from '@/analyzer/Spider';
 import { normalizePath } from '@/shared/path';
-import { initPythonSignatures } from '@/analyzer/languages/pythonSignatureParser';
-
-beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 const roots: string[] = [];
 const git = (root: string, ...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -408,7 +405,7 @@ describe('BranchWatchAnalyzer findings', { timeout: GIT_TEST_TIMEOUT }, () => {
     await fs.writeFile(path.join(root, 'api.py'), 'def value(n):\n    return n\n');
     git(root, 'add', '.'); git(root, 'commit', '-m', 'python');
     await fs.writeFile(path.join(root, 'api.py'), 'def value(n, m):\n    return n\n');
-    const analyzer = new BranchWatchAnalyzer(root);
+    const analyzer = new BranchWatchAnalyzer(root, undefined, process.cwd());
     const result = await analyzer.analyze(await analyzer.capture('main'));
     expect(result.review.symbols.map(symbol => `${symbol.filePath}:${symbol.name}:${symbol.breakingChanges[0]?.type}`)).toEqual(['api.py:value:parameter-added-required']);
     expect(result.limitations.join(' ')).not.toContain('api.py: behavior unverified');

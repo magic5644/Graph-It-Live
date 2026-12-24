@@ -25,7 +25,9 @@ import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
 import { ARCHITECTURE_BASELINE_FILE, ARCHITECTURE_CONFIG_FILE } from "../architecture/architectureRules";
 import type { ReviewGateOptions, ReviewGateResult, ReviewRiskLevel } from "../ReviewGateAnalyzer";
+import { PYTHON_PARSE_TIME_LIMIT } from "../languages/pythonSignatureParser";
 import { CSHARP_DEADLINE_LIMITATION, CSHARP_INIT_LIMITATION, CSHARP_PARSE_TIME_REFUSAL } from "../utils/csharpReview";
+import { PYTHON_INIT_LIMITATION } from "../utils/pythonReview";
 import { createExclusionMatcher, isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { analyzerBuild, IndexCache, LOCK_STALE_MS, REVIEW_CACHE_DIR, writeFileAtomic } from "./IndexCache";
@@ -104,12 +106,12 @@ function fileSha256(file: string): Promise<string> {
 }
 
 /**
- * A review that says the C# grammar could not be loaded, or that the compare deadline cut files, describes this run (a missing
+ * A review that says the C# or Python grammar could not be loaded, or that a time limit cut the comparison, describes this run (a missing
  * asset, a slow machine), not its inputs: kept, the next run would be served the shortfall from the cache.
  */
 function describesThisRun(result: ReviewGateResult): boolean {
   return result.limitations.some((limitation) => limitation.startsWith(CSHARP_INIT_LIMITATION) || limitation.startsWith(CSHARP_DEADLINE_LIMITATION) ||
-    limitation.includes(CSHARP_PARSE_TIME_REFUSAL));
+    limitation.includes(CSHARP_PARSE_TIME_REFUSAL) || limitation.startsWith(PYTHON_INIT_LIMITATION) || limitation.includes(PYTHON_PARSE_TIME_LIMIT));
 }
 
 const RISK_LEVELS: ReadonlySet<unknown> = new Set<ReviewRiskLevel>(["low", "medium", "high", "critical"]);
