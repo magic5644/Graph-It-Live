@@ -177,10 +177,32 @@ describe("corrupt project section", () => {
       expect(loaded?.reverseMap[at("src/x.ts")].map((e) => e.sourcePath)).toEqual(kept);
       expect(Object.keys(loaded?.reverseMap ?? {})).toEqual([at("src/x.ts")]);
       expect(Object.keys(loaded?.fileHashes ?? {})).toEqual(kept);
+      // Each one lost its edge to out/x.ts: none may look fresh.
+      expect(Object.values(loaded?.fileHashes ?? {}).every((loadedHash) => loadedHash.mtime === -1)).toBe(true);
+
+      const projects = new ReverseIndex(ws);
+      for (const [name, target] of [["Lost", "out/x.ts"], ["Same", "src/x.ts"]]) projects.addDependencies(at(`${name}.csproj`), [{ path: at(target), type: "contains", line: 1, module: target }], hash);
+      const reloaded = ReverseIndex.deserialize(projects.serialize(), ws)?.serialize();
+      expect(reloaded?.fileHashes).toEqual({ [at("Lost.csproj")]: { mtime: -1, size: -1 }, [at("Same.csproj")]: hash });
       expect(Object.keys(loaded?.outOfRootImports ?? {})).toEqual(kept);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("keeps the edges of a workspace that is a filesystem or drive root", () => {
+    const top = path.parse(process.cwd()).root;
+    const [a, b] = ["a.ts", "b.ts"].map((file) => normalizePath(path.join(top, "src", file)));
+    const index = new ReverseIndex(top);
+    index.addDependencies(b, [{ path: a, type: "import", line: 1, module: "./a" }], hash);
+    expect(ReverseIndex.deserialize(index.serialize(), top)?.getReferencingFiles(a).map((dep) => dep.path)).toEqual([b]);
+  });
+
+  it.runIf(process.platform === "win32")("a rooted path without a drive: null when loaded in a workspace on a drive", () => {
+    const data = new ReverseIndex(String.raw`C:\ws`).serialize();
+    const load = (file: string) => ReverseIndex.deserialize({ ...data, fileHashes: { [file]: hash } }, String.raw`C:\ws`);
+    expect(load("c:/ws/x.ts")).not.toBeNull();
+    expect(load("/ws/x.ts")).toBeNull();
   });
 
   it("a path that is not normalized: null when loaded", () => {

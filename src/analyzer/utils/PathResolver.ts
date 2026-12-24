@@ -606,9 +606,11 @@ export class PathResolver {
    * Try different file extensions
    */
   private async resolveWithExtensions(
-    basePath: string,
+    requestedPath: string,
   ): Promise<string | null> {
     const extensions = SUPPORTED_FILE_EXTENSIONS;
+    // An alias target keeps the `.` and `..` of its specifier (`@/a/../b`): one file, one path key.
+    const basePath = path.normalize(requestedPath);
 
     // Try exact path first
     if (await this.fileExists(basePath)) {

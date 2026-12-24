@@ -9,6 +9,7 @@ import {
   type DependencyType,
   isProjectLink,
   normalizePath,
+  normalizePathForComparison,
 } from './types';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { getLogger } from '../shared/logger';
@@ -459,8 +460,8 @@ export class ReverseIndex {
       return null;
     }
 
-    restoreMap(data.reverseMap, index.code, staysInside);
-    restoreMap(data.projectReverseMap ?? {}, index.project, staysInside);
+    restoreMap(data.reverseMap, index.code, staysInside, index.fileHashes);
+    restoreMap(data.projectReverseMap ?? {}, index.project, staysInside, index.fileHashes);
 
     return index;
   }
@@ -609,6 +610,7 @@ export class ReverseIndex {
 
   /**
    * Source files with an unresolved import that may name the given file, to re-analyse once it exists.
+   * An import refused outside the workspace counts too: its link may have become a folder of the workspace.
    * Names are the file stem and its folder (`dir/index.ts`, Go packages), ignoring case for
    * case-insensitive file systems.
    * shortcut: matches specifier segments against those names, so false positives cost one re-analysis;
@@ -622,14 +624,14 @@ export class ReverseIndex {
         .map((name) => name.toLowerCase()),
     );
 
-    const importers: string[] = [];
-    for (const [sourcePath, specifiers] of this.unresolvedImports) {
+    const importers = new Set<string>();
+    for (const [sourcePath, specifiers] of [...this.unresolvedImports, ...this.outOfRootImports]) {
       if (sourcePath === normalizedFilePath) continue;
       if (specifiers.some((specifier) => specifier.split(SPECIFIER_SEGMENT).some((segment) => names.has(segment.toLowerCase())))) {
-        importers.push(sourcePath);
+        importers.add(sourcePath);
       }
     }
-    return importers;
+    return [...importers];
   }
 }
 
@@ -659,7 +661,12 @@ const UNSAFE_PATH = /\/\.{1,2}(?:\/|$)|\0/;
 /** The readers open the restored paths (CWE-22): one outside the workspace, or not normalized, is never written, so it makes a loaded index invalid. */
 function isWorkspacePath(filePath: string, rootDir: string): boolean {
   return filePath.length <= MAX_ENTRY_MODULE && filePath === normalizePath(filePath) && !UNSAFE_PATH.test(filePath)
-    && path.isAbsolute(filePath) && isPathWithinRoot(filePath, rootDir);
+    && path.isAbsolute(filePath) && sameVolume(filePath, rootDir) && isPathWithinRoot(filePath, rootDir);
+}
+
+/** Windows reads a rooted path without a drive (`/ws/x.ts`) on the drive of the process, not on the one of the workspace. */
+function sameVolume(filePath: string, rootDir: string): boolean {
+  return normalizePathForComparison(path.parse(filePath).root) === normalizePathForComparison(path.parse(rootDir).root);
 }
 
 /**
@@ -689,9 +696,16 @@ function isLink(filePath: string): boolean {
   }
 }
 
-function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps, staysInside: (filePath: string) => boolean): void {
+/** Matches no file on disk: the next validation analyzes the file again. */
+const STALE_HASH: FileHash = { mtime: -1, size: -1 };
+
+function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps, staysInside: (filePath: string) => boolean, fileHashes: Map<string, FileHash>): void {
   for (const [targetPath, entries] of Object.entries(data)) {
-    if (!staysInside(targetPath)) continue;
+    if (!staysInside(targetPath)) {
+      // Its importers did not change, yet they lose an edge: analyzed again, they record the import as it is now.
+      for (const { sourcePath } of entries) if (fileHashes.has(sourcePath)) fileHashes.set(sourcePath, STALE_HASH);
+      continue;
+    }
     const kept = entries.filter((entry) => staysInside(entry.sourcePath));
     maps.reverse.set(targetPath, new Map(kept.map((entry) => [entry.sourcePath, { ...entry }])));
     for (const { sourcePath } of kept) addForward(maps, sourcePath, targetPath);

@@ -14,10 +14,15 @@ function resolveExistingAncestor(filePath: string): string {
   return fs.realpathSync.native(currentPath);
 }
 
+/** Both normalized for comparison. A file system or drive root (`/`, `c:/`) already ends with the separator. */
+function isSameOrInside(filePath: string, root: string): boolean {
+  return filePath === root || filePath.startsWith(root.endsWith("/") ? root : `${root}/`);
+}
+
 export function isPathWithinRoot(filePath: string, rootDir: string): boolean {
   const resolvedPath = normalizePathForComparison(path.resolve(rootDir, filePath));
   const resolvedRoot = normalizePathForComparison(path.resolve(rootDir));
-  return resolvedPath === resolvedRoot || resolvedPath.startsWith(`${resolvedRoot}/`);
+  return isSameOrInside(resolvedPath, resolvedRoot);
 }
 
 export function isPathWithinRootCanonical(
@@ -32,7 +37,7 @@ export function isPathWithinRootCanonical(
   const resolvedPath = path.resolve(rootDir, filePath);
   const canonicalRoot = normalizePathForComparison(fs.realpathSync.native(resolvedRoot));
   const canonicalPath = normalizePathForComparison(resolveExistingAncestor(resolvedPath));
-  return canonicalPath === canonicalRoot || canonicalPath.startsWith(`${canonicalRoot}/`);
+  return isSameOrInside(canonicalPath, canonicalRoot);
 }
 
 /**
