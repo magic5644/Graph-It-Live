@@ -16,6 +16,7 @@ vi.mock("vscode", () => ({
   commands: { executeCommand: vi.fn() },
 }));
 
+import { IndexCache } from "@/analyzer/cache/IndexCache";
 import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { CallGraphViewService } from "@/extension/services/CallGraphViewService";
 import { normalizePath } from "@/shared/path";
@@ -170,13 +171,45 @@ describe("CallGraphViewService workspace lifecycle", () => {
       }
     });
 
-    it("frees a dropped load that ends last, and gives its callers the newer index", async () => {
+    it("ends a query being read, an invalidation and the query after it", async () => {
+      const service = make();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      try {
+        await service.indexWorkspaceIfNeeded(harness.root);
+        const read = service.withFreshIndex(harness.root, async (indexer) => { await gate; return nodeNames(indexer); });
+        const dropped = service.invalidateIndex();
+        const next = service.withFreshIndex(harness.root, nodeNames);
+        // Long enough for a drop that would not wait for the read.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        release();
+        expect(await Promise.all([read, dropped, next])).toEqual([["a"], undefined, ["a"]]);
+      } finally {
+        release();
+        await service.disposeAsync();
+      }
+    });
+
+    it("retries opening the cache after a failure", async () => {
+      const open = vi.spyOn(IndexCache, "open").mockRejectedValueOnce(new Error("disk"));
+      const service = make();
+      try {
+        await expect(service.ensureFreshForQuery(harness.root)).rejects.toThrow("disk");
+        expect(nodeNames(await service.ensureFreshForQuery(harness.root))).toEqual(["a"]);
+      } finally {
+        open.mockRestore();
+        await service.disposeAsync();
+      }
+    });
+
+    it("frees a dropped load that ends last, and keeps the newer index", async () => {
       const service = make();
       const { gates, started } = gateLoads();
       const dispose = vi.spyOn(CallGraphIndexer.prototype, "dispose");
       try {
         const dropping = service.invalidateIndex();
-        const first = service.ensureFreshForQuery(harness.root);
+        // A background index does not wait for the invalidation, so its load is dropped.
+        const first = service.indexWorkspaceIfNeeded(harness.root);
         await dropping;
         await started(1);
         const second = service.ensureFreshForQuery(harness.root);
@@ -184,7 +217,7 @@ describe("CallGraphViewService workspace lifecycle", () => {
         gates[1].open();
         const newer = await second;
         gates[0].open();
-        expect(await first).toBe(newer);
+        await first;
         expect(dispose).toHaveBeenCalledTimes(1);
         expect(await service.ensureFreshForQuery(harness.root)).toBe(newer);
       } finally {
@@ -197,7 +230,8 @@ describe("CallGraphViewService workspace lifecycle", () => {
       const { gates, init, started } = gateLoads();
       try {
         const dropping = service.invalidateIndex();
-        const first = service.ensureFreshForQuery(harness.root);
+        // A background index does not wait for the invalidation, so its load is dropped.
+        const first = service.indexWorkspaceIfNeeded(harness.root);
         await dropping;
         await started(1);
         const second = service.ensureFreshForQuery(harness.root);

@@ -9,7 +9,7 @@
  * Architecture rule: this file IS in the extension layer and MAY import vscode.
  */
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, statSync } from 'node:fs';
 import { IndexCache } from '@/analyzer/cache/IndexCache';
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
@@ -57,7 +57,7 @@ import { projectNotesField, readBounded } from '@/mcp/shared/helpers';
 import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN } from '@/shared/constants';
 import {
   csharpCallFlow,
-  csharpCallGraphDb,
+  CALL_GRAPH_NOT_BUILT,
   csharpImpact,
   csharpMemberId,
   csharpTrace,
@@ -83,6 +83,7 @@ import { mapWithConcurrency } from '@/shared/concurrency';
 import { convertSpiderToLspFormat } from '@/shared/converters';
 import { normalizePath } from '@/shared/path';
 import {
+  isPathWithinRoot,
   toWorkspaceRelativePath,
   validateWorkspacePath,
 } from '@/shared/pathSecurity';
@@ -310,12 +311,27 @@ function requireRegularFile(filePath: string, rootDir: string): string {
   return label;
 }
 
+/** Why the index holds no row for a file, and what to do about it. */
+function notHeld(filePath: string, rootDir: string, label: string): { reason: string; next: string } {
+  if (!isPathWithinRoot(filePath, rootDir)) {
+    return {
+      reason: `${visibleText(nodePath.basename(filePath))} is outside the indexed workspace folder`,
+      next: ' Open it, run Show Call Graph, then ask again.',
+    };
+  }
+  if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return { reason: `${label} is a symbolic link, which the call graph index does not follow`, next: ' Ask for the file it points to.' };
+  }
+  return { reason: `${label} is not in the call graph index`, next: '' };
+}
+
 /** A file without a `file_index` row has no node either, like a barrel: only the row tells them apart. */
-function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, label: string): void {
+function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, rootDir: string, label: string): void {
   const reason = notIndexedReason(db, filePath);
   if (reason !== undefined) throw new Error(notIndexedMessage(label, reason));
   if (db.exec('SELECT 1 FROM file_index WHERE path = ?', [normalizePath(filePath)]).length === 0) {
-    throw new Error(`${label} is not in the call graph index, so its callers could not be determined.`);
+    const { reason: why, next } = notHeld(filePath, rootDir, label);
+    throw new Error(`${why}, so its callers could not be determined.${next}`);
   }
 }
 
@@ -333,7 +349,7 @@ function membersNamed(nodes: IndexedNode[], name: string): string[] {
 }
 
 /** The top-level declarations of the name, else its local functions; never a member. */
-function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol | undefined {
+function chooseDeclared(nodes: IndexedNode[], symbolName: string, lang: string): ChosenSymbol | undefined {
   const owners = ownersOf(nodes);
   const named = nodes.filter((node) => node.name === symbolName);
   const top = named.filter((node) => owners.get(node) && (TYPE_KINDS.has(node.type) || owners.get(node)?.names.length === 0));
@@ -344,7 +360,8 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol 
   if (top.length === 0) remarks.push(`'${shownName}' is a local function (line ${listedLines(chosen)}).`);
   const repeated = chosen.length > 1 ? `'${shownName}' is declared several times (lines ${listedLines(chosen)})` : undefined;
   if (repeated) remarks.push(`${repeated}; their callers are merged.`);
-  const members = membersNamed(nodes, symbolName);
+  // In Java, a member named like its type is a constructor: its uses are those of the type.
+  const members = lang === 'java' ? [] : membersNamed(nodes, symbolName);
   if (members.length > 0) remarks.push(`Members of the same name are not included: ${listLimited(members)}. Ask for one by its qualified name.`);
   return {
     shownName,
@@ -361,7 +378,7 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol 
 async function chooseSymbol(query: SymbolCallersQuery, nodes: IndexedNode[]): Promise<ChosenSymbol | undefined> {
   const lang = fileExtToLang(query.filePath) ?? '';
   const route = await routeRequest(query, lang, nodes, query.label);
-  if (!route) return chooseDeclared(nodes, query.symbolName);
+  if (!route) return chooseDeclared(nodes, query.symbolName, lang);
   const qualified = `${route.owner}.${route.name}`;
   // Two classes of one name: the index can miss the calls of either.
   const ownerName = route.owner.slice(route.owner.lastIndexOf('.') + 1);
@@ -968,14 +985,17 @@ export class LmToolsService {
     symbolName: string,
     includeTypeOnly: boolean,
   ): Promise<SymbolCallersAnswer> {
-    const { rootDir, spider } = context;
+    const { rootDir, spider, callGraph } = context;
     const label = requireRegularFile(filePath, rootDir);
-    const db = await csharpCallGraphDb(context);
-    requireIndexedFile(db, filePath, label);
-    const query: SymbolCallersQuery = { filePath, symbolName, rootDir, spider, db, label, includeTypeOnly };
-    const nodes = indexedNodes(db, filePath);
-    const chosen = await chooseSymbol(query, nodes);
-    return chosen ? this.indexedSymbolCallers(query, chosen) : this.unindexedSymbolCallers(query, nodes);
+    if (!callGraph) throw new Error(CALL_GRAPH_NOT_BUILT);
+    return callGraph.withFreshIndex(rootDir, async (indexer) => {
+      const db = indexer.getDb();
+      requireIndexedFile(db, filePath, rootDir, label);
+      const query: SymbolCallersQuery = { filePath, symbolName, rootDir, spider, db, label, includeTypeOnly };
+      const nodes = indexedNodes(db, filePath);
+      const chosen = await chooseSymbol(query, nodes);
+      return chosen ? this.indexedSymbolCallers(query, chosen) : this.unindexedSymbolCallers(query, nodes);
+    });
   }
 
   private async indexedSymbolCallers(query: SymbolCallersQuery, chosen: ChosenSymbol): Promise<SymbolCallersAnswer> {
