@@ -237,26 +237,40 @@ function refuseOverlap(state, files, repo) {
   const found = overlaps(state, files, repo.otherItems());
   if (found.length === 0) return;
   const list = found.map((other) => `${other.files.join(', ')} (ticket ${other.id}, ${other.checkout})`).join('; ');
-  throw new AiddError(`Another open ticket already holds: ${list}. Wait for its merge, or ask the human, then "share ${state.id} ${[...new Set(found.flatMap((other) => other.files))].join(',')} --reason <text>".`, 3);
+  throw new AiddError(`Another open ticket already holds: ${list}. Wait for its merge (an abandoned ticket: "close <id> --reason <text>" in its checkout), or ask the human, then "share ${state.id} ${[...new Set(found.flatMap((other) => other.files))].join(',')} --reason <text>".`, 3);
 }
 
-/** The human lets this item change files another open ticket holds. */
-export function share(state, files, reason) {
-  const names = (files ?? '').split(',').map((name) => name.trim()).filter(Boolean);
-  if (names.length === 0 || files.startsWith('--')) throw new AiddError(`share needs files: "share ${state.id} src/a.ts,src/b.ts --reason <text>".`);
+/** The human lets this item change files another open ticket holds; a third ticket is still refused. */
+export function share(state, list, reason, repo) {
+  const files = (list ?? '').split(',').map((name) => path.posix.normalize(name.trim().replaceAll('\\', '/'))).filter((name) => name !== '.');
+  if (files.length === 0 || list.startsWith('--')) throw new AiddError(`share needs files: "share ${state.id} src/a.ts,src/b.ts --reason <text>".`);
   if (!reason) throw new AiddError('share needs --reason <text>: why the human lets two open tickets change these files.');
-  state.shared = [...new Set([...(state.shared ?? []), ...names.map((name) => path.posix.normalize(name))])];
-  log(state, 'share', `${names.join(', ')}: ${reason}`);
+  const found = overlaps(state, files, repo.otherItems());
+  const free = files.filter((file) => !found.some((other) => other.files.includes(file)));
+  if (free.length > 0) throw new AiddError(`No other open ticket holds ${free.join(', ')}: check the path, relative to the repository.`);
+  state.shared ??= {};
+  for (const file of files) state.shared[file] = [...(state.shared[file] ?? []), ...found.filter((other) => other.files.includes(file)).map((other) => other.id)];
+  log(state, 'share', `${files.join(', ')} with ${found.map((other) => other.id).join(', ')}: ${reason}`);
+}
+
+// Compared before it is recorded: a refused ticket must not hold the file against the one that had it first.
+function holdChanged(state, repo) {
+  const changed = repo.changedFiles();
+  refuseOverlap(state, changed, repo);
+  state.changed = changed;
 }
 
 // The human decides, and the merge happens, on code tried with the source merged meanwhile by the other tickets.
 function verifyUpToDate(state, artifacts, repo) {
   const behind = repo.behindMain();
   if (behind.length > 0) throw new AiddError(behindMessage(state.id, behind));
-  if (state.artifacts.prBase && state.artifacts.prBase !== repo.mergeBase()) verifyPrepush(state, 'GATE-6', artifacts, repo.readText, repo.head(), repo.headTree());
+  if (rebasedSincePrepush(state, repo)) verifyPrepush(state, 'GATE-6', artifacts, repo.readText, repo.head(), repo.headTree());
 }
 
-export const behindMessage = (id, behind) => `main has ${behind.length} source file(s) this branch does not have (${behind.slice(0, 3).join(', ')}): git rebase origin/main, prepush, push, wait for the CI, then "gate ${id} GATE-6 approve --artifact prepush=<report>".`;
+/** The branch sits on another main than the one its last prepush ran on. */
+export const rebasedSincePrepush = (state, repo) => Boolean(state.artifacts.prBase) && state.artifacts.prBase !== repo.mergeBase();
+
+export const behindMessage = (id, behind) => `main has ${behind.length} changed file(s) this branch does not have (${behind.slice(0, 3).join(', ')}): git rebase origin/main, prepush, push, wait for the CI, then "gate ${id} GATE-6 approve --artifact prepush=<report>".`;
 
 /** Approval holds for the content recorded at "plan": any later step refuses a plan file that differs. */
 export function planChanged(state, repo) {
@@ -334,7 +348,8 @@ function verifySkips(file, checks, step) {
 
 export function verifyPrepush(state, step, artifacts, readText, head, headTree) {
   const file = artifacts.prepush;
-  if (!file) throw new AiddError(`"${step}" needs a green report for HEAD: the hand-back report when HEAD has not moved since (--artifact prepush=.claude/aidd-state/${state.id}/handback.json), else npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json; then "done ${state.id} ${step} --artifact prepush=<report>".`);
+  const record = isGate(step) ? `gate ${state.id} ${step} approve` : `done ${state.id} ${step}`;
+  if (!file) throw new AiddError(`"${step}" needs a green report for HEAD: the hand-back report when HEAD has not moved since (--artifact prepush=.claude/aidd-state/${state.id}/handback.json), else npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json; then "${record} --artifact prepush=<report>".`);
   let report;
   try {
     report = JSON.parse(readText(file));
@@ -431,8 +446,7 @@ function verifyImplement(state, artifacts, repo) {
   if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
   verifyAcceptanceKept(state, artifacts, repo);
   verifyShortChange(state, repo);
-  state.changed = repo.changedFiles();
-  refuseOverlap(state, state.changed, repo);
+  holdChanged(state, repo);
 }
 
 // The evidence a step needs before it counts as done; returns the artifacts to record.
@@ -483,7 +497,9 @@ function skipOne(state, step, reason) {
 }
 
 export function gate(state, step, decision, artifacts = {}, repo = null) {
-  expectNext(state, step);
+  // Approved again while the merge waits: the branch was rebased on main since.
+  const again = step === 'GATE-6' && decision === 'approve' && !state.closed && nextStep(state) === 'merge';
+  if (!again) expectNext(state, step);
   if (!isGate(step)) throw new AiddError(`"${step}" is not a human gate.`);
   if (decision === 'approve') {
     if (repo) refusePlanChanged(state, repo);
@@ -491,8 +507,10 @@ export function gate(state, step, decision, artifacts = {}, repo = null) {
     if (step === 'GATE-6' && repo) {
       verifyUpToDate(state, artifacts, repo);
       verifyReviewedDelta(state, artifacts, repo);
+      holdChanged(state, repo);
+      state.artifacts.prBase = repo.mergeBase();
     }
-    state.done.push(step);
+    if (!again) state.done.push(step);
     state.gates[step] = { decision, at: now() };
     log(state, 'gate', `${step} approved`);
     closeWhenFinished(state);
@@ -902,10 +920,10 @@ export const gitRepo = {
   otherItems: () => itemsOfCheckouts(git('worktree', 'list', '--porcelain')),
   // Files changed since main, uncommitted, renamed-from and deleted ones included.
   changedFiles: () => git('diff', '--name-only', '--no-renames', git('merge-base', 'origin/main', 'HEAD'), worktreeTree()).split('\n').filter(Boolean),
-  /** Source files merged on main that HEAD does not have. */
+  /** Files merged on main that HEAD does not have; documentation alone breaks no ticket. */
   behindMain: () => {
     git('fetch', '--quiet', 'origin', 'main');
-    return git('diff', '--name-only', 'HEAD...origin/main', '--', 'src').split('\n').filter(Boolean);
+    return git('diff', '--name-only', 'HEAD...origin/main', '--', '.', ':(exclude)*.md').split('\n').filter(Boolean);
   },
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
@@ -951,7 +969,7 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
       }));
       round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null, blocks);
     },
-    share: () => share(state, rest[0], option(rest, '--reason')),
+    share: () => share(state, rest[0], option(rest, '--reason'), repo),
     retier: () => retier(state, rest[0]),
     defer: () => defer(state, option(rest, '--issue'), option(rest, '--reason')),
     undo: () => undo(state, rest[0]),

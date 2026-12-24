@@ -1082,7 +1082,7 @@ describe('tickets worked on at the same time', () => {
     ['a finished ticket', { closed: true }],
     ['a plan not approved yet', { gates: {} }],
     ['its parent', { id: 'epic' }],
-    ['a file the human let the other ticket share', { shared: ['src/a.ts'] }],
+    ['a file the human let the other ticket share with it', { shared: { 'src/a.ts': ['p'] } }],
     ['a sub-ticket that only inherited the plan', { gates: { 'GATE-PLAN': { decision: 'approve', from: 'epic2' } } }],
     ['itself in another checkout', { id: 'p' }],
   ])('approves next to %s', (name, state) => {
@@ -1097,6 +1097,7 @@ describe('tickets worked on at the same time', () => {
     other({ plan: { files: ['src/c.ts'] } });
     others.changed = ['src/a.ts', 'src/c.ts'];
     expect(errorOf(implement)).toMatchObject({ code: 3, message: expect.stringContaining('src/c.ts (ticket other') });
+    expect(load('p').changed).toBeUndefined(); // refused: the ticket that had the file first is not blocked in turn
     others.changed = ['src/a.ts'];
     expect(implement().next).toBe('checks');
     expect(load('p')).toMatchObject({ changed: ['src/a.ts'] });
@@ -1113,7 +1114,12 @@ describe('tickets worked on at the same time', () => {
     other();
     expect(errorOf(() => cli('share', 'p', 'src/a.ts')).message).toContain('--reason');
     expect(errorOf(() => cli('share', 'p', '--reason', 'x')).message).toContain('needs files');
-    cli('share', 'p', './src/a.ts', '--reason', 'two far apart functions');
+    expect(errorOf(() => cli('share', 'p', 'src/typo.ts', '--reason', 'x')).message).toContain('No other open ticket holds src/typo.ts');
+    cli('share', 'p', String.raw`.\src\a.ts`, '--reason', 'two far apart functions');
+    expect(load('p').shared).toEqual({ 'src/a.ts': ['other'] });
+    others.items.push({ checkout: '/w/third', state: { ...PLANNED, id: 'third' } });
+    expect(errorOf(approve).message).toContain('ticket third');
+    others.items.pop();
     expect(approve().next).toBe('implement');
     expect(load('p').history.some((entry: { event: string; detail: string }) => entry.event === 'share' && entry.detail.includes('two far apart functions'))).toBe(true);
   });
@@ -1125,6 +1131,13 @@ describe('tickets worked on at the same time', () => {
     Object.assign(main, { behind: [], base: 'f'.repeat(40) });
     expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('needs a green report');
     expect(cli('gate', 'p', 'GATE-6', 'approve', '--artifact', 'prepush=green.json').next).toBe('merge');
+    expect(load('p').artifacts.prBase).toBe(main.base);
+    // Rebased once more while the merge waits: approved again, without a round.
+    main.base = '1'.repeat(40);
+    expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('gate p GATE-6 approve --artifact prepush');
+    expect(cli('gate', 'p', 'GATE-6', 'approve', '--artifact', 'prepush=green.json').next).toBe('merge');
+    expect(load('p').done.filter((step: string) => step === 'GATE-6')).toHaveLength(1);
+    expect(cli('status', 'p').totalRounds).toBe('0/3');
   });
 
   it('refuses a plan whose Files field names no file', () => {

@@ -12,23 +12,22 @@ export function planField(text, name) {
   return lines.slice(start, length === -1 ? undefined : start + 1 + length).join('\n');
 }
 
-/** Files an item keeps the others away from; a file the human let it share is held by the other item only. */
+/** Files an item keeps the others away from. */
 export function heldFiles(state) {
   if (state.closed) return [];
   const gate = state.gates?.['GATE-PLAN'];
   // A sub-ticket inherits the whole plan of its parent, which holds it: its siblings only avoid what it changed.
   const planned = gate?.decision === 'approve' && !gate.from ? (state.plan?.files ?? []) : [];
-  const shared = new Set(state.shared ?? []);
-  return [...new Set([...planned, ...(state.changed ?? [])])].filter((file) => !shared.has(file));
+  return [...new Set([...planned, ...(state.changed ?? [])])];
 }
 
-/** The other open items that hold one of these files: [{ id, checkout, files }]. */
+/** The other open items that hold one of these files: [{ id, checkout, files }]. A file the human let two items share (state.shared: file to ids) counts for the others only. */
 export function overlaps(state, files, others) {
-  const shared = new Set(state.shared ?? []);
-  const wanted = new Set(files.map((file) => path.posix.normalize(file)).filter((file) => !shared.has(file)));
+  const wanted = new Set(files);
+  const isShared = (file, other) => state.shared?.[file]?.includes(other.id) || other.shared?.[file]?.includes(state.id);
   return others
     .filter((other) => other.state.id !== state.id && other.state.id !== state.parent && other.state.parent !== state.id)
-    .map((other) => ({ id: other.state.id, checkout: other.checkout, files: heldFiles(other.state).filter((file) => wanted.has(file)) }))
+    .map((other) => ({ id: other.state.id, checkout: other.checkout, files: heldFiles(other.state).filter((file) => wanted.has(file) && !isShared(file, other.state)) }))
     .filter((other) => other.files.length > 0);
 }
 
