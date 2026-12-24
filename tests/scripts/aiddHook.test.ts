@@ -22,7 +22,7 @@ const TREE = 'b'.repeat(40);
 const GREEN = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: Object.fromEntries(PREPUSH_CHECKS.map((name) => [name, { ok: true }])) });
 const FILES: Record<string, string> = { 'green.json': GREEN, 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'review.md': `HEAD: ${HEAD}\nVERDICT: APPROVED`, 'julien.md': `PLAN: ${'d'.repeat(40)}\nVERDICT: PASS` };
 const planHash = { value: 'd'.repeat(40) };
-const repo = { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, headTree: () => TREE, sonarFindings: () => [], hashFile: () => planHash.value, added: () => [] };
+const repo = { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, headTree: () => TREE, sonarFindings: () => [], hashFile: () => planHash.value, added: () => [], mergeBase: () => HEAD, behindMain: (): string[] => [], otherItems: () => [], changedFiles: () => [] };
 const PLAN = ['# Plan', ...PLAN_FIELDS.map((name) => `**${name}:** \`src/a.ts\``)].join('\n');
 const state = (...args: string[]) => run(args, (file) => (file.endsWith('plan.md') ? PLAN : (FILES[file] ?? '')), repo);
 const approvePlan = (id: string) => {
@@ -127,7 +127,7 @@ describe('agent hook', () => {
 });
 
 describe('merge hook', () => {
-  const pr = (branch: string, ...files: string[]) => ({ lookup: () => ({ branch, files }) });
+  const pr = (branch: string, ...files: string[]) => ({ lookup: () => ({ branch, files }), repo });
   const SOURCE = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
 
   it('finds the pull request a command merges', () => {
@@ -182,6 +182,10 @@ describe('merge hook', () => {
     expect(before.err).toContain('gate 42 GATE-6 approve');
     state('gate', '42', 'GATE-6', 'approve');
     expect(main('merge', bash('gh pr merge 7 --rebase'), pr('fix/42-cache', ...SOURCE)).code).toBe(0);
+    // Another ticket merged since the approval, then a comparison that fails: neither may pass.
+    const merge = (behindMain: () => string[]) => main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', ...SOURCE), repo: { ...repo, behindMain } });
+    expect(merge(() => ['src/x.ts'])).toMatchObject({ code: 2, err: expect.stringContaining('undo 42 GATE-6') });
+    expect(merge(() => { throw new Error('offline'); })).toMatchObject({ code: 2, err: expect.stringContaining('offline') });
   });
 
   it('blocks when the pull request cannot be read, and lets a call without a command through', () => {

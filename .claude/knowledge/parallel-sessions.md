@@ -6,12 +6,12 @@ One ticket = one session = one checkout = one branch = one AIDD item. Several ti
 
 1. **Choose** at most 3 tickets in different areas of the code. Two tickets of the call graph never run together: they change the same files and the same index version.
 2. **Launch** one session per ticket (below).
-3. **Plans**: each session stops at `GATE-PLAN` and shows its plan. Read the plans side by side: two plans that name the same file run one after the other.
+3. **Plans**: each session stops at `GATE-PLAN` and shows its plan. Approving a plan compares its files with those the other open tickets of this machine hold (plan approved, or code changed), in every worktree. A shared file refuses the approval and names the ticket: the second ticket waits for the merge of the first, or you allow it with `node scripts/aidd-state.mjs share <id> <file> --reason <text>`. The end of `implement` compares again, with the files really changed. Two tickets can still clash without a shared file (one changes a function the other calls): step 8 catches that. Cloud sessions do not see each other: compare their plans yourself.
 4. **Approve** each plan in its own session, or ask for a change. Nothing is coded before.
 5. **Code**: the sessions work at the same time. Heavy validations of one machine wait for each other (`scripts/aidd-lock.mjs`).
 6. **Pull requests**: each session opens its own and reports the CI.
 7. **GATE-6**: approve one pull request at a time.
-8. **Merge** one by one. After each merge, the other branches run `git fetch && git rebase origin/main`, then `npm run aidd:prepush` again.
+8. **Merge** one by one. After each merge that changes `src/`, `GATE-6` and the merge refuse the other branches until they run `git rebase origin/main` and `npm run aidd:prepush` again.
 9. **Clean up** the worktrees.
 
 ## Local
