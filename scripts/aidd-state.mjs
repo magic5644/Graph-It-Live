@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { itemsOfCheckouts, overlaps, planField } from './aidd-overlap.mjs';
+
 export const WORKFLOWS = {
   epic: ['brief', 'GATE-0', 'stories', 'stories-review', 'design', 'design-review', 'ux', 'security', 'security-review', 'plan', 'plan-review', 'GATE-4'],
   feature: ['classify', 'plan', 'plan-review', 'GATE-PLAN', 'spec', 'spec-review', 'GATE-5', 'branch', 'acceptance', 'implement', 'checks', 'qa', 'review', 'package', 'docs', 'pr', 'ci', 'demo', 'GATE-6', 'merge'],
@@ -80,7 +82,7 @@ function rewind(state, target) {
     delete state.skipped[step];
     delete state.gates[step];
   }
-  if (reopened.includes('pr')) delete state.artifacts.prHead;
+  if (reopened.includes('pr')) for (const key of ['prHead', 'prBase']) delete state.artifacts[key];
   if (reopened.includes('review')) delete state.artifacts.reviewHead;
   if (reopened.includes('ci')) delete state.ciCommits;
   return reopened;
@@ -225,8 +227,36 @@ export function verifyPlan(state, repo) {
   if (names.length === 0) refuse('cites no file: `path/file.ext`, or `./package.json` at the root');
   if (missing.length > 0) refuse(`cites ${missing.join(', ')}, not found: fix the path, or write "(new)" after a file to create`);
   if (short && (created.size > 0 || names.filter((name) => !name.startsWith('tests/')).length !== 1)) refuse('is short: it changes one existing file besides tests; write the full plan');
-  return { hash: repo.hashFile(file), short };
+  const files = [...new Set(citedFiles(planField(lines.join('\n'), 'Files')).map((entry) => path.posix.normalize(entry.file)))];
+  if (files.length === 0) refuse('names no file under "**Files:**": the other tickets of this machine must know what this one changes');
+  return { hash: repo.hashFile(file), short, files };
 }
+
+// Exit 3: the human decides which ticket waits.
+function refuseOverlap(state, files, repo) {
+  const found = overlaps(state, files, repo.otherItems());
+  if (found.length === 0) return;
+  const list = found.map((other) => `${other.files.join(', ')} (ticket ${other.id}, ${other.checkout})`).join('; ');
+  throw new AiddError(`Another open ticket already holds: ${list}. Wait for its merge, or ask the human, then "share ${state.id} ${[...new Set(found.flatMap((other) => other.files))].join(',')} --reason <text>".`, 3);
+}
+
+/** The human lets this item change files another open ticket holds. */
+export function share(state, files, reason) {
+  const names = (files ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0 || files.startsWith('--')) throw new AiddError(`share needs files: "share ${state.id} src/a.ts,src/b.ts --reason <text>".`);
+  if (!reason) throw new AiddError('share needs --reason <text>: why the human lets two open tickets change these files.');
+  state.shared = [...new Set([...(state.shared ?? []), ...names.map((name) => path.posix.normalize(name))])];
+  log(state, 'share', `${names.join(', ')}: ${reason}`);
+}
+
+// The human decides, and the merge happens, on code tried with the source merged meanwhile by the other tickets.
+function verifyUpToDate(state, artifacts, repo) {
+  const behind = repo.behindMain();
+  if (behind.length > 0) throw new AiddError(behindMessage(state.id, behind));
+  if (state.artifacts.prBase && state.artifacts.prBase !== repo.mergeBase()) verifyPrepush(state, 'GATE-6', artifacts, repo.readText, repo.head(), repo.headTree());
+}
+
+export const behindMessage = (id, behind) => `main has ${behind.length} source file(s) this branch does not have (${behind.slice(0, 3).join(', ')}): git rebase origin/main, prepush, push, wait for the CI, then "gate ${id} GATE-6 approve --artifact prepush=<report>".`;
 
 /** Approval holds for the content recorded at "plan": any later step refuses a plan file that differs. */
 export function planChanged(state, repo) {
@@ -282,6 +312,7 @@ export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complex
 export const SKIPS = {
   checks: { e2e: ['no-file-event-code', 'runs-on-the-PR-CI', 'runs-before-the-push'], tests: ['runs-before-the-push'] },
   pr: { e2e: ['no-file-event-code', 'runs-on-the-PR-CI'] },
+  'GATE-6': { e2e: ['no-file-event-code', 'runs-on-the-PR-CI'] }, // after a rebase on main
 };
 
 /** True in a Claude Code cloud session. */
@@ -400,6 +431,8 @@ function verifyImplement(state, artifacts, repo) {
   if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
   verifyAcceptanceKept(state, artifacts, repo);
   verifyShortChange(state, repo);
+  state.changed = repo.changedFiles();
+  refuseOverlap(state, state.changed, repo);
 }
 
 // The evidence a step needs before it counts as done; returns the artifacts to record.
@@ -415,7 +448,7 @@ function verifyStep(state, step, artifacts, repo) {
   if (step === 'branch' && !artifacts.branch) throw new AiddError(`"branch" needs its name, which the merge hook reads: "done ${state.id} branch --artifact branch=<name>".`);
   if (step === 'review') return { ...artifacts, reviewHead: repo.head() };
   // Commits pushed after the PR opened = CI fixes, counted from git rather than from recorded rounds.
-  if (step === 'pr') return { ...artifacts, prHead: repo.head() };
+  if (step === 'pr') return { ...artifacts, prHead: repo.head(), prBase: repo.mergeBase() };
   if (step === 'ci') verifyCi(state, repo);
   return artifacts;
 }
@@ -454,7 +487,11 @@ export function gate(state, step, decision, artifacts = {}, repo = null) {
   if (!isGate(step)) throw new AiddError(`"${step}" is not a human gate.`);
   if (decision === 'approve') {
     if (repo) refusePlanChanged(state, repo);
-    if (step === 'GATE-6' && repo) verifyReviewedDelta(state, artifacts, repo);
+    if (step === 'GATE-PLAN' && repo) refuseOverlap(state, state.plan?.files ?? [], repo);
+    if (step === 'GATE-6' && repo) {
+      verifyUpToDate(state, artifacts, repo);
+      verifyReviewedDelta(state, artifacts, repo);
+    }
     state.done.push(step);
     state.gates[step] = { decision, at: now() };
     log(state, 'gate', `${step} approved`);
@@ -804,6 +841,8 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
                                         a heuristic-accuracy finding under the spec's Definition of Done threshold
                                         goes to issue <n>, not a round; refused for security, complexity, layers,
                                         coverage or regression
+  share <id> <file>[,<file>] --reason <text>
+                                        human lets this item change files another open ticket of this machine holds
   retier <id> <tier>                    change tier once
   override <id> --reason <text>         human grants one more correction round
   handoff <id> <agent> <file>           store a five-field handoff for an agent
@@ -844,6 +883,12 @@ function readPrSonar() {
   return sonarFindings(api(`issues/search?componentKeys=${key}&pullRequest=${pr}&resolved=false&ps=100`).issues ?? [], gate);
 }
 
+// The source change of the branch at ref, whatever main it sits on. No pager or external diff: git patch-id reads it.
+function branchPatch(ref) {
+  const patch = git('diff', '--no-ext-diff', '--no-color', git('merge-base', 'origin/main', ref), ref, '--', 'src');
+  return patch && tool('git', ['patch-id', '--verbatim'], { input: `${patch}\n` }).split(' ')[0];
+}
+
 export const gitRepo = {
   root: ROOT,
   // A deleted file hashes as null, so removing an acceptance test counts as a change.
@@ -851,7 +896,17 @@ export const gitRepo = {
   mtime: (file) => (existsSync(path.join(ROOT, file)) ? statSync(path.join(ROOT, file)).mtimeMs : Infinity),
   head: () => git('rev-parse', 'HEAD'),
   headTree: () => git('rev-parse', 'HEAD^{tree}'),
-  sourceChanged: (sha) => git('diff', '--name-only', `${sha}..HEAD`, '--', 'src').split('\n').filter(Boolean),
+  // A rebase alone brings the source of other tickets, already reviewed: only a different change of this branch counts.
+  sourceChanged: (sha) => (branchPatch(sha) === branchPatch('HEAD') ? [] : git('diff', '--name-only', `${sha}..HEAD`, '--', 'src').split('\n').filter(Boolean)),
+  mergeBase: () => git('merge-base', 'origin/main', 'HEAD'),
+  otherItems: () => itemsOfCheckouts(git('worktree', 'list', '--porcelain')),
+  // Files changed since main, uncommitted, renamed-from and deleted ones included.
+  changedFiles: () => git('diff', '--name-only', '--no-renames', git('merge-base', 'origin/main', 'HEAD'), worktreeTree()).split('\n').filter(Boolean),
+  /** Source files merged on main that HEAD does not have. */
+  behindMain: () => {
+    git('fetch', '--quiet', 'origin', 'main');
+    return git('diff', '--name-only', 'HEAD...origin/main', '--', 'src').split('\n').filter(Boolean);
+  },
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
   // Added lines per changed file since main, uncommitted ones included, tests and docs excluded.
@@ -896,6 +951,7 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
       }));
       round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null, blocks);
     },
+    share: () => share(state, rest[0], option(rest, '--reason')),
     retier: () => retier(state, rest[0]),
     defer: () => defer(state, option(rest, '--issue'), option(rest, '--reason')),
     undo: () => undo(state, rest[0]),

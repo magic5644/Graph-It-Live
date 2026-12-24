@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checkMemory, memoryDir } from './aidd-memory.mjs';
-import { begin, gitRepo, isCloud, listOpen, load, nextStep, planChanged, runningAgents, save, stateDir, WORKFLOWS } from './aidd-state.mjs';
+import { begin, behindMessage, gitRepo, isCloud, listOpen, load, nextStep, planChanged, runningAgents, save, stateDir, WORKFLOWS } from './aidd-state.mjs';
 
 const STATE = 'node scripts/aidd-state.mjs';
 const DEVELOPERS = ['lucas', 'kevin', 'marco', 'emma', 'alex', 'leo'];
@@ -99,7 +99,17 @@ export function mergeTarget(line) {
   return null;
 }
 
-export function checkMerge(input, { repoName, lookup }) {
+// Another ticket may have been merged since GATE-6.
+function checkUpToDate(item, repo) {
+  try {
+    const behind = repo.behindMain();
+    return behind.length > 0 ? `${behindMessage(item.id, behind)} First "${STATE} undo ${item.id} GATE-6".` : null;
+  } catch (error) {
+    return `Cannot compare the branch with main (${error.message.split('\n')[0]}): retry.`;
+  }
+}
+
+export function checkMerge(input, { repoName, lookup, repo = gitRepo }) {
   const target = mergeTarget(input.tool_input?.command ?? '');
   if (!target || (target.repo && target.repo !== repoName)) return null; // another repository
   if (isCloud()) return 'A cloud session never merges: the human reads the pull request and merges it.';
@@ -112,7 +122,8 @@ export function checkMerge(input, { repoName, lookup }) {
   if (view.repo && view.repo !== repoName) return null; // reached through "cd"
   const { branch, files } = view;
   const item = openStates().find((state) => state.artifacts?.branch === branch);
-  if (item) return item.gates?.['GATE-6']?.decision === 'approve' ? null : `${item.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${item.id} GATE-6 approve".`;
+  if (item?.gates?.['GATE-6']?.decision === 'approve') return checkUpToDate(item, repo);
+  if (item) return `${item.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${item.id} GATE-6 approve".`;
   const source = files.filter((file) => file.startsWith('src/')).length;
   // No code without an approved plan, whatever the size: only an item proves it.
   if (source === 0) return null;
@@ -186,7 +197,7 @@ export function main(mode, stdinText, { agentsDir, lookup = lookupPr, memory, re
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   let reason;
   if (mode === 'agent') reason = checkAgent(input, agentsDir ?? path.join(projectDir, '.claude', 'agents'), repo);
-  else if (mode === 'merge') reason = checkMerge(input, { repoName: 'Graph-It-Live', lookup });
+  else if (mode === 'merge') reason = checkMerge(input, { repoName: 'Graph-It-Live', lookup, repo });
   else if (mode === 'memory') reason = checkMemoryWrite(input, memory);
   else if (mode === 'stop') reason = checkStop(input);
   else return { code: 1, err: `Unknown hook mode "${mode}": use agent, merge, memory, session or stop.` };

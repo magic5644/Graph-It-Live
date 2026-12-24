@@ -4,11 +4,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { itemsOfCheckouts } from '../../scripts/aidd-overlap.mjs';
 import {
   ACTION_MAX_CHARS,
   AiddError,
@@ -51,7 +52,9 @@ const source = { changed: [] as string[] };
 const PLAN = ['# Plan', ...PLAN_FIELDS.map((name) => `**${name}:** ${name === 'Files' ? '`src/a.ts:12`, `src/gone/new.ts` (new)' : 'none'}`)].join('\n');
 const SHORT = '# Short plan\n**Goal:** x\n**Cause or need:** y\n**Files:** `src/a.ts`\n**Callers:** none\n**Tests:** `tests/a.test.ts`';
 const plan = { text: PLAN, hash: 'd'.repeat(40), added: [] as number[] };
-const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings, hashFile: (file: string) => (file.endsWith('plan.md') ? plan.hash : file.startsWith('src/gone') ? null : 'c'.repeat(40)), added: () => plan.added };
+const main = { base: 'e'.repeat(40), behind: [] as string[] };
+const others = { items: [] as { checkout: string; state: Record<string, unknown> }[], changed: [] as string[] };
+const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings, mergeBase: () => main.base, behindMain: () => main.behind, otherItems: () => others.items, changedFiles: () => others.changed, hashFile: (file: string) => (file.endsWith('plan.md') ? plan.hash : file.startsWith('src/gone') ? null : 'c'.repeat(40)), added: () => plan.added };
 const HANDBACK = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: ALL_GREEN });
 const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK, 'block.md': 'src/a.ts:1: BLOCK: x. Fix: y', 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'sophie.md': `HEAD: ${HEAD}\nsrc/a.ts:3: PASS: read\nVERDICT: APPROVED` };
 const EVIDENCE: Record<string, string> = { branch: 'branch=feat/x', checks: 'prepush=green.json', pr: 'prepush=green.json', qa: 'qa=qa.md', review: 'review-sophie=sophie.md', 'plan-review': 'plan-review=julien.md' };
@@ -1046,5 +1049,102 @@ describe('plan before code', () => {
     const set = cli('start', 'g2', 'bugfix', '--goal');
     expect(briefLine('start', set)).not.toContain('goal mode');
     expect(briefLine('start', cli('start', 'g3', 'bug-hunt'))).not.toContain('goal mode');
+  });
+});
+
+describe('tickets worked on at the same time', () => {
+  const PLANNED = { id: 'other', plan: { files: ['src/a.ts', 'src/z.ts'] }, gates: { 'GATE-PLAN': { decision: 'approve' } } };
+  const other = (state: Record<string, unknown> = {}) => { others.items = [{ checkout: '/w/other', state: { ...PLANNED, ...state } }]; };
+  const at = (step: string) => {
+    cli('start', 'p', 'bugfix');
+    advanceTo('p', step);
+  };
+  const approve = () => cli('gate', 'p', 'GATE-PLAN', 'approve');
+  const implement = () => cli('done', 'p', 'implement', '--artifact', 'handback=handback.json');
+
+  afterEach(() => {
+    Object.assign(others, { items: [], changed: [] });
+    Object.assign(main, { base: 'e'.repeat(40), behind: [] });
+  });
+
+  it('refuses the plan that names a file another ticket holds, with the ticket and the file', () => {
+    at('GATE-PLAN');
+    other();
+    const error = errorOf(approve);
+    expect(error.code).toBe(3);
+    expect(error.message).toContain('src/a.ts (ticket other, /w/other)');
+    expect(error.message).not.toContain('src/z.ts');
+    expect(cli('status', 'p').next).toBe('GATE-PLAN');
+  });
+
+  it.each([
+    ['no shared file', { plan: { files: ['src/z.ts'] } }],
+    ['a finished ticket', { closed: true }],
+    ['a plan not approved yet', { gates: {} }],
+    ['its parent', { id: 'epic' }],
+    ['a file the human let the other ticket share', { shared: ['src/a.ts'] }],
+    ['a sub-ticket that only inherited the plan', { gates: { 'GATE-PLAN': { decision: 'approve', from: 'epic2' } } }],
+    ['itself in another checkout', { id: 'p' }],
+  ])('approves next to %s', (name, state) => {
+    cli('start', 'p', 'bugfix', ...(name === 'its parent' ? ['--parent', 'epic'] : []));
+    advanceTo('p', 'GATE-PLAN');
+    other(state);
+    expect(approve().next).toBe('implement');
+  });
+
+  it('checks again the files really changed, when the code outgrew its plan', () => {
+    at('implement');
+    other({ plan: { files: ['src/c.ts'] } });
+    others.changed = ['src/a.ts', 'src/c.ts'];
+    expect(errorOf(implement)).toMatchObject({ code: 3, message: expect.stringContaining('src/c.ts (ticket other') });
+    others.changed = ['src/a.ts'];
+    expect(implement().next).toBe('checks');
+    expect(load('p')).toMatchObject({ changed: ['src/a.ts'] });
+  });
+
+  it('sees the files a ticket changed outside its plan', () => {
+    at('GATE-PLAN');
+    other({ plan: { files: [] }, changed: ['src/a.ts'] });
+    expect(errorOf(approve).message).toContain('src/a.ts');
+  });
+
+  it('lets the human share a file, with a recorded reason', () => {
+    at('GATE-PLAN');
+    other();
+    expect(errorOf(() => cli('share', 'p', 'src/a.ts')).message).toContain('--reason');
+    expect(errorOf(() => cli('share', 'p', '--reason', 'x')).message).toContain('needs files');
+    cli('share', 'p', './src/a.ts', '--reason', 'two far apart functions');
+    expect(approve().next).toBe('implement');
+    expect(load('p').history.some((entry: { event: string; detail: string }) => entry.event === 'share' && entry.detail.includes('two far apart functions'))).toBe(true);
+  });
+
+  it('refuses GATE-6 while main has source this branch lacks, then asks a report for the rebased commit', () => {
+    at('GATE-6');
+    main.behind = ['src/x.ts'];
+    expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('git rebase origin/main');
+    Object.assign(main, { behind: [], base: 'f'.repeat(40) });
+    expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('needs a green report');
+    expect(cli('gate', 'p', 'GATE-6', 'approve', '--artifact', 'prepush=green.json').next).toBe('merge');
+  });
+
+  it('refuses a plan whose Files field names no file', () => {
+    at('plan');
+    plan.text = PLAN.replace('`src/a.ts:12`, `src/gone/new.ts` (new)', 'some').replace('**Callers:** none', '**Callers:** `src/a.ts`');
+    expect(errorOf(() => cli('done', 'p', 'plan')).message).toContain('names no file under');
+  });
+
+  it('reads the items of every checkout, skips a deleted one, stops on an unreadable one', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'aidd-overlap-'));
+    try {
+      const dir = path.join(root, 'one', '.claude', 'aidd-state');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, '7.json'), '{"id":"7"}');
+      const list = ['one', 'gone'].map((name) => `worktree ${path.join(root, name)}\nHEAD x\n`).join('\n');
+      expect(itemsOfCheckouts(list)).toEqual([{ checkout: path.join(root, 'one'), state: { id: '7' } }]);
+      writeFileSync(path.join(dir, '8.json'), '{');
+      expect(() => itemsOfCheckouts(list)).toThrow('8.json');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
