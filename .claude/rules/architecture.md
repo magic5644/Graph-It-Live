@@ -9,7 +9,7 @@ paths:
 - Keep layers distinct: `analyzer` is pure Node analysis; `extension` owns VS Code APIs and orchestration; `mcp` is standalone Node stdio; `webview` is browser React; `shared` contains pure types/utilities.
 - Put extension orchestration in `src/extension/services/`. Keep `GraphProvider` as coordinator, not feature implementation.
 - Define extension↔webview protocol in `src/shared/messages.ts` (re-exported by `src/shared/types.ts`); update message type, sender, router, and receiver together.
-- Prefer `@/` imports for `src/`, named/type-only imports, strict types, and existing naming conventions. Use `SpiderError`/`SpiderErrorCode` when callers branch on failure reason, and keep the original cause.
+- Prefer `@/` imports for `src/`, named/type-only imports, strict types, and existing naming conventions. Use `SpiderError`/`SpiderErrorCode` when callers branch on failure reason, with actionable context and the original cause.
 - Preserve separate outputs: extension host, CLI, MCP server, workers, file/symbol webview, and call-graph webview.
 
 ## Architecture Rules (`graphit.architecture.json`)
