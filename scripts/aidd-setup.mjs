@@ -55,7 +55,8 @@ function checkAccount(root, env, tool) {
   const expected = env.AIDD_GITHUB_ACCOUNT;
   let user = {};
   try {
-    user = JSON.parse(tool('gh', ['api', 'user'], root));
+    // The account that pushes is the connected one, whatever GH_TOKEN the environment sets: ask with the proxy's own placeholder.
+    user = JSON.parse(tool('env', ['GH_TOKEN=proxy-injected', 'gh', 'api', 'user'], root));
   } catch {
     // Unknown account: refused below.
   }
