@@ -102,6 +102,7 @@ export function mergeTarget(line) {
 export function checkMerge(input, { repoName, lookup }) {
   const target = mergeTarget(input.tool_input?.command ?? '');
   if (!target || (target.repo && target.repo !== repoName)) return null; // another repository
+  if (isCloud()) return 'A cloud session never merges: the human reads the pull request and merges it.';
   let view;
   try {
     view = lookup(target.pr, path.resolve(input.cwd ?? process.cwd(), (target.cwd ?? '').replace(/^~(?=\/|$)/, homedir())));
@@ -147,10 +148,21 @@ const goalMode = (item, env) => isCloud(env) || (item.goal ?? env.AIDD_GOAL === 
 // Cloud: gh cannot read a pull request there, so the item ends once the pull request is open.
 const goalEnds = (step, env) => step.startsWith('GATE-') || step === 'merge' || (isCloud(env) && step === 'ci');
 
+function currentBranch() {
+  try {
+    return execFileSync('git', ['branch', '--show-current'], { cwd: process.env.CLAUDE_PROJECT_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); // NOSONAR S4036: developer tool, trusted PATH
+  } catch {
+    return '';
+  }
+}
+
 /** Goal mode: why the turn must go on, or null. Three tries on one step without progress hand it back to the human. */
-export function checkStop(input, env = process.env) {
+export function checkStop(input, env = process.env, branchOf = currentBranch) {
   if ((input.background_tasks ?? []).length > 0) return null;
-  const item = listOpen().find((open) => !open.corrupt && !open.bound && goalMode(open, env) && !goalEnds(open.next, env));
+  const wanted = listOpen().filter((open) => !open.corrupt && !open.bound && goalMode(open, env) && !goalEnds(open.next, env));
+  // An item of another branch is another session's work.
+  const branch = wanted.some((open) => open.branch) ? branchOf() : '';
+  const item = wanted.find((open) => !open.branch || open.branch === branch);
   if (!item) return null;
   const file = path.join(stateDir(), 'goal', `${String(input.session_id ?? 'none').replaceAll(/[^\w-]/g, '_')}.json`);
   const last = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};

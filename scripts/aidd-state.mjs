@@ -191,7 +191,7 @@ function verifyReviewedDelta(state, artifacts, repo) {
 // The plan the human approves before any code. "# Short plan": one changed line, five fields, no plan-review.
 const SHORT_FIELDS = ['Goal', 'Cause or need', 'Files', 'Callers', 'Tests'];
 export const PLAN_FIELDS = [...SHORT_FIELDS, 'Edge cases', 'Risks', 'Out of scope', 'Questions'];
-export const PLAN_LIMITS = { lines: 25, shortLines: 6, shortAdded: 3 }; // title included; shortAdded = lines added outside tests and docs
+export const PLAN_LIMITS = { lines: 25, shortLines: 6, shortAdded: 3 }; // title included; shortAdded = lines added or deleted outside tests and docs
 const planFile = (id) => path.join(stateDir(), id, 'plan.md');
 
 /** Files a plan cites: `path/with.ext` or `path/with.ext:12`, "(new)" after the ones it creates. */
@@ -240,7 +240,7 @@ function refusePlanChanged(state, repo) {
 
 function verifyShortChange(state, repo) {
   const added = state.plan?.short ? repo.added() : [];
-  if (added.length > 1 || added.some((count) => count > PLAN_LIMITS.shortAdded)) throw new AiddError(`The change outgrew its short plan (one file, ${PLAN_LIMITS.shortAdded} added lines outside tests and docs): "undo ${state.id} plan" and write the full plan.`);
+  if (added.length > 1 || added.some((count) => count > PLAN_LIMITS.shortAdded)) throw new AiddError(`The change outgrew its short plan (one file, ${PLAN_LIMITS.shortAdded} changed lines outside tests and docs): "undo ${state.id} plan" and write the full plan.`);
 }
 
 // Steps a recorded plan settles: a short one needs no devil, one its parent item had approved needs no second approval.
@@ -491,6 +491,7 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
   if (state.closed) throw new AiddError(`${state.id} is closed.`);
   const bad = by.filter((name) => !AGENT_NAME.test(name));
   if (bad.length > 0) throw new AiddError(`Invalid --by agent "${bad[0]}": use agent names separated by commas (sophie,nathan).`);
+  if (step === 'plan-review' && by.length > 0) throw new AiddError('A plan-review round takes no --by: the plan is not in git, so the whole plan is reviewed again.');
   const empty = by.filter((name) => !blocks[name]?.length);
   if (step === 'review' && by.length === 0) throw new AiddError('A review round names who blocked: --by <agent> --blocks <agent>=<review>.');
   if (empty.length > 0) throw new AiddError(`--by ${empty[0]} needs its review: --blocks ${empty[0]}=<file> with its "path:line: BLOCK: ..." lines.`);
@@ -671,7 +672,7 @@ export function listOpen() {
     .flatMap((name) => {
       try {
         const state = load(name.slice(0, -5));
-        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), goal: state.goal ?? null, bound: state.history.at(-1)?.event === 'bound', interrupted: runningAgents(state).length > 0, updatedAt: state.updatedAt }];
+        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), goal: state.goal ?? null, branch: state.artifacts?.branch ?? null, bound: state.history.at(-1)?.event === 'bound', interrupted: runningAgents(state).length > 0, updatedAt: state.updatedAt }];
       } catch (error) {
         return [{ id: name.slice(0, -5), corrupt: error.message }];
       }
@@ -849,7 +850,8 @@ export const gitRepo = {
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
   // Added lines per changed file since main, uncommitted ones included, tests and docs excluded.
-  added: () => git('diff', '--numstat', git('merge-base', 'origin/main', 'HEAD'), '--', '.', ':!tests', ':!docs', ':!*.md').split('\n').filter(Boolean).map((line) => Number.parseInt(line, 10) || 0),
+  // The working tree, so that a file not yet committed counts; a deleted line counts like an added one.
+  added: () => git('diff', '--numstat', git('merge-base', 'origin/main', 'HEAD'), worktreeTree(), '--', '.', ':!tests', ':!docs', ':!*.md').split('\n').filter(Boolean).map((line) => Math.max(...line.split('\t', 2).map((count) => Number.parseInt(count, 10) || 0))),
   sonarFindings: readPrSonar,
 };
 

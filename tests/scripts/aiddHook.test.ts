@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { STEP_AGENTS, checkStop, cli, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
 import { PLAN_FIELDS, PREPUSH_CHECKS, WORKFLOWS, run } from '../../scripts/aidd-state.mjs';
 
+// The scripts read them, and so would the tests run by such a session.
+delete process.env.CLAUDE_CODE_REMOTE;
+delete process.env.AIDD_GOAL;
+
 let dir: string;
 let agentsDir: string;
 const HEAD = 'a'.repeat(40);
@@ -161,6 +165,15 @@ describe('merge hook', () => {
     expect(result.err).toContain('branch "feat/x", which changes 3 file(s)');
   });
 
+  it('never merges from a cloud session', () => {
+    process.env.CLAUDE_CODE_REMOTE = 'true';
+    try {
+      expect(main('merge', bash('gh api -X PUT repos/magic5644/Graph-It-Live/pulls/1/merge'), pr('docs/x', 'README.md')).err).toContain('never merges');
+    } finally {
+      delete process.env.CLAUDE_CODE_REMOTE;
+    }
+  });
+
   it("follows the pull request's branch, blocks before GATE-6 and allows after approval", () => {
     state('start', '42', 'bugfix');
     toGate6('42');
@@ -221,7 +234,7 @@ describe('session hook and modes', () => {
 });
 
 describe('goal mode', () => {
-  const stop = (env = {}, session_id = 's1') => checkStop({ session_id }, env);
+  const stop = (env = {}, session_id = 's1', branch = 'fix/x') => checkStop({ session_id }, env, () => branch);
 
   it('goes on only for an item with goal on, three times per step and session, and stops at a human gate', () => {
     state('start', '42', 'bugfix');
@@ -234,6 +247,8 @@ describe('goal mode', () => {
     state('done', '42', 'diagnose');
     expect(stop({}, 'a')).toContain('"branch"');
     state('done', '42', 'branch', '--artifact', 'branch=fix/x');
+    expect(stop({}, 'e', 'fix/other')).toBeNull();
+    expect(stop({}, 'e')).toContain('"plan"');
     state('done', '42', 'plan');
     state('done', '42', 'plan-review', '--artifact', 'plan-review=julien.md');
     expect(stop({}, 'c')).toBeNull();

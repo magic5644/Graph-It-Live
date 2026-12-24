@@ -62,7 +62,7 @@ Start them on a signal:
 
 | Tier | Signal | When |
 |---|---|---|
-| `/aidd-optimize` (cost budget) | L story in `src/analyzer/` (about 1000 added lines); indexing, cache or WASM loading | before GATE-5, in the spec |
+| `/aidd-optimize` (cost budget) | L story in `src/analyzer/` (about 1000 added lines); indexing, cache or WASM loading | in the plan |
 | `/aidd-adr` | a persisted format or its version, an identity key, a layer rule changes | before GATE-PLAN |
 | `/aidd-leak-check` | a new worker, timer, watcher or long-lived listener | before GATE-6, and at a release |
 | `/aidd-bug-hunt` | a bug nobody reproduced; a second failed fix of one bug | before `/aidd-bugfix` |
