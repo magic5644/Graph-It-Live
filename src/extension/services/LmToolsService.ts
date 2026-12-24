@@ -9,7 +9,7 @@
  * Architecture rule: this file IS in the extension layer and MAY import vscode.
  */
 
-import { existsSync, lstatSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { IndexCache } from '@/analyzer/cache/IndexCache';
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
 import { LspCallHierarchyAnalyzer } from '@/analyzer/LspCallHierarchyAnalyzer';
@@ -311,38 +311,53 @@ function requireRegularFile(filePath: string, rootDir: string): string {
   return label;
 }
 
-/** Why the index holds no row for a file, and what to do about it. */
-function notHeld(filePath: string, rootDir: string, label: string): { reason: string; next: string } {
-  if (!isPathWithinRoot(filePath, rootDir)) {
-    return {
-      reason: `${visibleText(nodePath.basename(filePath))} is outside the indexed workspace folder`,
-      next: ' Open it, run Show Call Graph, then ask again.',
-    };
+/** The workspace-relative target of a path that goes through a symbolic link, itself or one of its folders. */
+function linkTarget(filePath: string, rootDir: string): string | undefined {
+  try {
+    const realRoot = realpathSync(rootDir);
+    const real = realpathSync(filePath);
+    const direct = nodePath.join(realRoot, nodePath.relative(rootDir, filePath));
+    return normalizePath(real) === normalizePath(direct) ? undefined : toWorkspaceRelativePath(real, realRoot);
+  } catch {
+    // Deleted meanwhile; the system error would show an absolute path.
+    return undefined;
   }
-  if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    return { reason: `${label} is a symbolic link, which the call graph index does not follow`, next: ' Ask for the file it points to.' };
+}
+
+/** Why the index holds no row for a file of the workspace folder, and what to do about it. */
+function notHeldMessage(filePath: string, rootDir: string, label: string): string {
+  const undetermined = 'so its callers could not be determined.';
+  const target = linkTarget(filePath, rootDir);
+  if (target !== undefined) {
+    return `${label} is reached through a symbolic link, which the call graph index does not follow, ${undetermined} Ask for ${visibleText(target)}.`;
   }
-  return { reason: `${label} is not in the call graph index`, next: '' };
+  if (fileExtToLang(filePath) === null) return `${label} is not in a language the call graph index supports, ${undetermined}`;
+  return `${label} is not in the call graph index, ${undetermined}`;
 }
 
 /** A file without a `file_index` row has no node either, like a barrel: only the row tells them apart. */
 function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, rootDir: string, label: string): void {
+  // Before the lookup: Show Call Graph indexes such a file, but not the files that call it.
+  if (!isPathWithinRoot(filePath, rootDir)) {
+    const name = visibleText(nodePath.basename(filePath));
+    throw new Error(`${name} is outside the indexed workspace folder, so its callers could not be determined. Open its folder alone in VS Code, then ask again.`);
+  }
   const reason = notIndexedReason(db, filePath);
   if (reason !== undefined) throw new Error(notIndexedMessage(label, reason));
   if (db.exec('SELECT 1 FROM file_index WHERE path = ?', [normalizePath(filePath)]).length === 0) {
-    const { reason: why, next } = notHeld(filePath, rootDir, label);
-    throw new Error(`${why}, so its callers could not be determined.${next}`);
+    throw new Error(notHeldMessage(filePath, rootDir, label));
   }
 }
 
 const listedLines = (nodes: IndexedNode[]): string => listLimited(nodes.map((node) => String(node.startLine + 1)));
 
 /** `Owner.name` of the members called `name`, with their line. */
-function membersNamed(nodes: IndexedNode[], name: string): string[] {
+function membersNamed(nodes: IndexedNode[], name: string, lang: string): string[] {
   const owners = ownersOf(nodes);
   return nodes.flatMap((node) => {
     const owner = node.name === name && !TYPE_KINDS.has(node.type) ? owners.get(node)?.names[0] : undefined;
-    if (owner === undefined) return [];
+    // A Java member named like its type is a constructor: its uses are those of the type.
+    if (owner === undefined || (lang === 'java' && owner.slice(owner.lastIndexOf('.') + 1) === name)) return [];
     const qualified = visibleText([owner, name].join('.'));
     return [`${qualified} (line ${node.startLine + 1})`];
   });
@@ -360,8 +375,7 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string, lang: string):
   if (top.length === 0) remarks.push(`'${shownName}' is a local function (line ${listedLines(chosen)}).`);
   const repeated = chosen.length > 1 ? `'${shownName}' is declared several times (lines ${listedLines(chosen)})` : undefined;
   if (repeated) remarks.push(`${repeated}; their callers are merged.`);
-  // In Java, a member named like its type is a constructor: its uses are those of the type.
-  const members = lang === 'java' ? [] : membersNamed(nodes, symbolName);
+  const members = membersNamed(nodes, symbolName, lang);
   if (members.length > 0) remarks.push(`Members of the same name are not included: ${listLimited(members)}. Ask for one by its qualified name.`);
   return {
     shownName,
@@ -1043,7 +1057,7 @@ export class LmToolsService {
         ? undeterminedMessage(shownName, label, suggestions)
         : symbolNotFoundMessage(symbolName, `the call graph index of ${label}`, suggestions));
     }
-    const homonyms = membersNamed(nodes, symbolName);
+    const homonyms = membersNamed(nodes, symbolName, fileExtToLang(query.filePath) ?? '');
     const remark = [
       `'${shownName}' has no entry in the call graph index: the symbol graph answered.`,
       ...(homonyms.length > 0 ? [`These callers may include those of ${listLimited(homonyms)}.`] : []),
