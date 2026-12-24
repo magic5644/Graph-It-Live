@@ -42,9 +42,10 @@ export type PythonUses = ReadonlyMap<string, NameUse>;
 interface Frame { callee?: string; bases: boolean; commas: number; filled: boolean; uncounted: boolean }
 
 const WORD = /[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*/uy;
+const WORDS = new RegExp(WORD.source, "gu");
+const IMPORT = /(?:from[ \t]+\S+[ \t]+)?import\b[ \t]*/y;
 // shortcut: a parenthesised import over 4,000 characters is read as code, so its names count as used; raise the bound if that noise shows up.
-const IMPORT = /(?:from[ \t]+\S+[ \t]+)?import\b[ \t]*(?:\([^)]{0,4000}\)|(?:\\\r?\n|[^\n;])*)/y;
-const ALIAS = /([\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*)[ \t]+as[ \t]/gu;
+const MAX_IMPORT_LIST = 4000;
 const QUOTED_NAME = /^[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*$/u;
 
 /** Every name a Python file uses, in one linear pass: the file is read once whatever the number of changed methods. */
@@ -88,7 +89,7 @@ class UseScanner {
     const end = stringEnd(this.text, at);
     this.fill();
     const body = this.text.slice(at + 1, end - 1);
-    if (/f/i.test(prefix)) new UseScanner(this.uses, true).scan(this.text.slice(at, end).replaceAll(/^["']+|["']+$/g, ""));
+    if (/f/i.test(prefix)) new UseScanner(this.uses, true).scan(unquoted(this.text.slice(at, end)));
     else if (QUOTED_NAME.test(body)) this.use(body).other = true;
     return end;
   }
@@ -99,16 +100,21 @@ class UseScanner {
     if ((next === '"' || next === "'") && /^[a-z]{1,2}$/i.test(word)) return this.string(end, word);
     if ((word === "import" || word === "from") && this.startsStatement(at)) {
       IMPORT.lastIndex = at;
-      const statement = IMPORT.exec(this.text)?.[0];
-      if (statement) {
-        for (const alias of statement.matchAll(ALIAS)) this.use(alias[1]).renamed = true;
-        return at + statement.length;
-      }
+      if (IMPORT.test(this.text)) return this.importNames(IMPORT.lastIndex, at);
     }
     this.fill();
     this.name(word, end);
     if (word === "class") this.classHead = true;
     this.previousWord = word;
+    return end;
+  }
+
+  /** Marks the names an import renames, and returns the index after the statement. */
+  private importNames(names: number, at: number): number {
+    const list = this.text[names] === "(" ? this.text.slice(names, names + MAX_IMPORT_LIST).indexOf(")") : -1;
+    const end = list < 0 ? statementEnd(this.text, names) : names + list + 1;
+    const words = Array.from(this.text.slice(at, end).matchAll(WORDS), ([word]) => word);
+    for (const [index, word] of words.entries()) if (words[index + 1] === "as") this.use(word).renamed = true;
     return end;
   }
 
@@ -236,4 +242,17 @@ export function functionCalls(uses: PythonUses, name: string, minArgs: number): 
   const use = uses.get(name.normalize("NFKC"));
   if (use && use.args >= minArgs) return "break";
   return !use || use.args < 0 || use.other || use.renamed ? "unclear" : "safe";
+}
+
+/** End of a statement that a backslash may continue on the next line. */
+function statementEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length && text[end] !== ";" && (text[end] !== "\n" || /\\\r?$/.test(text.slice(Math.max(from, end - 2), end)))) end++;
+  return end;
+}
+
+/** The text between the quotes of a string literal, single or triple. */
+function unquoted(literal: string): string {
+  const width = literal.startsWith(literal[0].repeat(3)) ? 3 : 1;
+  return literal.slice(width, literal.length - width);
 }
