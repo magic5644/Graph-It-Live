@@ -216,7 +216,8 @@ export function verifyPlan(state, repo) {
     const at = fieldAt(name);
     return at === -1 || (lines[at].trim() === `**${name}:**` && /^(?:\*\*|$)/.test(lines[at + 1] ?? ''));
   });
-  if (empty.length > 0) refuse(`misses ${empty.map((name) => `"**${name}:**"`).join(', ')} (write "none" when there is nothing to say)`);
+  const unfilled = empty.map((name) => `"**${name}:**"`).join(', ');
+  if (unfilled) refuse(`misses ${unfilled} (write "none" when there is nothing to say)`);
   const cited = citedFiles(lines.join('\n'));
   const created = new Set(cited.filter(({ isNew }) => isNew).map((entry) => entry.file));
   const names = [...new Set(cited.map((entry) => entry.file))];
@@ -390,21 +391,25 @@ function verifyCi(state, repo) {
   if (state.artifacts.prHead) state.ciCommits = repo.commitsSince(state.artifacts.prHead);
 }
 
+function verifyPlanReview(state, artifacts, repo) {
+  if (!artifacts['plan-review']) throw new AiddError(`"plan-review" needs Julien's report: "done ${state.id} plan-review --artifact plan-review=<report>".`);
+  verifyVerdict(artifacts['plan-review'], 'plan-review', repo.readText, state.plan.hash, 'PLAN');
+}
+
+function verifyImplement(state, artifacts, repo) {
+  if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
+  verifyAcceptanceKept(state, artifacts, repo);
+  verifyShortChange(state, repo);
+}
+
 // The evidence a step needs before it counts as done; returns the artifacts to record.
 function verifyStep(state, step, artifacts, repo) {
   if (state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
   refusePlanChanged(state, repo);
   if (step === 'plan' && hasPlanGate(state)) state.plan = verifyPlan(state, repo);
-  if (step === 'plan-review' && hasPlanGate(state)) {
-    if (!artifacts['plan-review']) throw new AiddError(`"plan-review" needs Julien's report: "done ${state.id} plan-review --artifact plan-review=<report>".`);
-    verifyVerdict(artifacts['plan-review'], step, repo.readText, state.plan.hash, 'PLAN');
-  }
+  if (step === 'plan-review' && hasPlanGate(state)) verifyPlanReview(state, artifacts, repo);
   if (REPORT_STEPS.has(step)) verifyReports(state, step, artifacts, repo);
-  if (step === 'implement') {
-    if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
-    verifyAcceptanceKept(state, artifacts, repo);
-    verifyShortChange(state, repo);
-  }
+  if (step === 'implement') verifyImplement(state, artifacts, repo);
   if (step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
   if (PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head(), repo.headTree());
   if (step === 'branch' && !artifacts.branch) throw new AiddError(`"branch" needs its name, which the merge hook reads: "done ${state.id} branch --artifact branch=<name>".`);

@@ -538,6 +538,8 @@ function removeSonarScratch() {
   for (const file of git('ls-files', '--others', '--exclude-standard').split('\n').filter((name) => SONAR_SCRATCH.test(name))) rmSync(path.join(ROOT, file), { force: true });
 }
 
+const withCloudSkips = (asked) => (isCloud() ? { ...asked, ...CLOUD_SKIPS } : asked);
+
 export async function main(argv) {
   const { base, report, only, handback, skips: asked } = parseOptions(argv);
   removeSonarScratch();
@@ -547,7 +549,7 @@ export async function main(argv) {
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
   const deleted = git('diff', '--name-only', '--no-renames', '--diff-filter=D', git('merge-base', base, 'HEAD')).split('\n').filter(Boolean);
-  const skips = effectiveSkips(isCloud() ? { ...asked, ...CLOUD_SKIPS } : asked, files, deleted);
+  const skips = effectiveSkips(withCloudSkips(asked), files, deleted);
   let suite;
   const checks = {
     layers: () => checkLayers(),
@@ -589,7 +591,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     const args = process.argv.slice(2);
     const run = () => main(args);
     const lock = path.resolve(ROOT, git('rev-parse', '--git-common-dir'), 'aidd-prepush.lock');
-    process.exitCode = (await (args.includes('--only') ? run() : withLock(lock, run))).ok ? 0 : 1;
+    const result = await (args.includes('--only') ? run() : withLock(lock, run));
+    process.exitCode = result.ok ? 0 : 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;
