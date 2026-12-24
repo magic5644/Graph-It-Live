@@ -19,7 +19,7 @@ import { normalizePath } from '../shared/path';
 import { parseSfc, scriptKindOf } from './sfc/sfcBlocks';
 import { closestNames, symbolNotFoundMessage } from './utils/SymbolLookup';
 import { pythonImportBindings, pythonReExports, pythonStarExports } from './utils/pyRsImports';
-import { ASSIGNED, isPublicPythonName, pythonModuleView, readPythonModule, type PythonDeclaration, type PythonModule } from './languages/pythonSignatureParser';
+import { ASSIGNED, isPublicPythonName, nfkc, PYTHON_PARSE_TIME_LIMIT, pythonModuleView, readPythonModule, type PythonDeclaration, type PythonModule } from './languages/pythonSignatureParser';
 import { visibleText } from './utils/skippedFiles';
 import { startLineOf } from './utils/lineNumbers';
 import { compareCSharpModules } from './utils/csharpApiDiff';
@@ -678,7 +678,7 @@ export class SignatureAnalyzer {
     if (csharp && symbolName && symbolName.length > MAX_CSHARP_SYMBOL_FILTER_CHARS) {
       throw limitError('symbolName length', symbolName.length, MAX_CSHARP_SYMBOL_FILTER_CHARS, filePath, this.rootDir);
     }
-    if (isPythonFile(filePath)) return this.analyzePythonChanges(filePath, oldContent, newContent, symbolName?.normalize('NFKC'));
+    if (isPythonFile(filePath)) return this.analyzePythonChanges(filePath, oldContent, newContent, symbolName === undefined ? undefined : nfkc(symbolName));
     const results = this.analyzeAllBreakingChanges(filePath, oldContent, newContent);
     if (!symbolName) return results;
 
@@ -703,8 +703,7 @@ export class SignatureAnalyzer {
 
   /** `analyzeBreakingChanges` for Python: a symbol in code that could not be read gives a note, not an "unknown symbol" error. */
   private analyzePythonChanges(filePath: string, oldContent: string, newContent: string, symbolName: string | undefined): SignatureComparisonResult[] {
-    // A cancelled parse may succeed this time.
-    for (const content of [oldContent, newContent]) if (this.pythonModules.get(content)?.limit) this.pythonModules.delete(content);
+    this.forgetCutPythonModules();
     const before = this.pythonModule(oldContent);
     const after = this.pythonModule(newContent);
     const results = this.comparePythonModules(filePath, before, after);
@@ -793,6 +792,7 @@ export class SignatureAnalyzer {
   ): Promise<{ results: SignatureComparisonResult[]; limitations: string[] }> {
     // Nothing changed, nothing removed: no need to parse the new content.
     if (results.length === 0) return { results, limitations: [] };
+    this.forgetCutPythonModules();
     const newNames = new Set(this.declaredNames(filePath, 'new', newContent));
     // Limitations are collected per result and merged in input order, so output stays deterministic.
     const resolutions = await Promise.all(results.map(async (result) => {
@@ -902,6 +902,8 @@ export class SignatureAnalyzer {
     const reexports = isPythonFile(fromFile)
       ? pythonReexportsOf(content, name)
       : this.reexportsOf(this.getOrCreateSourceFile(fromFile, content), name);
+    // A Python target that was not read may declare the name: kept for when no other one does.
+    let unread: MovedDeclaration | undefined;
     // Load every candidate up front (bounded); the walk below stays in order, so results do not change.
     const targets = await mapWithConcurrency(reexports, 8, ({ specifier }) => loadModule(fromFile, specifier).catch(() => null));
     for (const [index, { specifier, importedName, wildcard }] of reexports.entries()) {
@@ -917,11 +919,12 @@ export class SignatureAnalyzer {
       if (visited.has(key)) continue;
       visited.add(key);
       if (this.declaresReachable(target, importedName, wildcard)) return { ...target, importedName };
+      if (isPythonFile(target.filePath) && this.pythonLimit(target.content) !== undefined) unread ??= { ...target, importedName };
       // eslint-disable-next-line no-await-in-loop -- depth-first walk: the shared visited set and the first match decide the result
       const moved = await this.findMovedDeclaration(target.filePath, target.content, importedName, loadModule, limitations, visited);
       if (moved) return moved;
     }
-    return undefined;
+    return unread;
   }
 
   /**
@@ -1302,6 +1305,16 @@ export class SignatureAnalyzer {
     return `${path.basename(filePath, path.extname(filePath))}.props`;
   }
 
+  /** Why `content` was not read as a Python module; undefined when it was. */
+  public pythonLimit(content: string): string | undefined {
+    return this.pythonModule(content).limit;
+  }
+
+  /** A parse cut by the time limit may succeed in a later comparison. */
+  private forgetCutPythonModules(): void {
+    for (const [content, module] of this.pythonModules) if (module.limit === PYTHON_PARSE_TIME_LIMIT) this.pythonModules.delete(content);
+  }
+
   private pythonModule(content: string): PythonModule {
     const known = this.pythonModules.get(content);
     if (known) return known;
@@ -1356,6 +1369,10 @@ export class SignatureAnalyzer {
     const target = this.pythonModule(moved.content);
     const [exportedName] = symbolName.split('.', 1);
     const movedName = moved.importedName + symbolName.slice(exportedName.length);
+    if (target.limit) {
+      const { nonBreakingChanges } = notComparedResult(moved.filePath, `'${shownName(symbolName)}' may come from a module that was not read: ${target.limit}`);
+      return { symbolName, hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges };
+    }
     if (!target.declarations.has(movedName)) return undefined;
     const results = this.comparePythonModules(
       filePath,

@@ -856,7 +856,7 @@ export class ReviewGateAnalyzer {
         });
         return moved ? [{ target, moved }] : [];
       });
-    if (matches.length === 0) return scope.deleted ? removal : this.withRemovalImporters(removal, scope);
+    if (matches.length === 0) return (await this.unreadMove(removal, scope)) ?? (scope.deleted ? removal : this.withRemovalImporters(removal, scope));
     if (matches.length > 1) {
       addLimitation(scope.limitations, `${scope.relativePath}: '${exportedName}' is newly exported by ${matches.map((match) => match.target.relativePath).join(", ")}; its removal is kept because the move target is ambiguous.`);
       return removal;
@@ -866,6 +866,26 @@ export class ReviewGateAnalyzer {
     const [{ target, moved }] = matches;
     if (isPythonFile(target.absolutePath)) takeNotes([moved], target.relativePath, scope.limitations);
     return movedComparison(removal, moved.breakingChanges, target.relativePath, importers);
+  }
+
+  /**
+   * A changed Python file that names a removed symbol but could not be read may be where it moved: reported as a move,
+   * with a limitation, so importers of the old module stay listed. Undefined when there is no such file.
+   */
+  private async unreadMove(removal: ReviewComparison, scope: MoveScope): Promise<ReviewComparison | undefined> {
+    if (!isPythonFile(scope.relativePath)) return undefined;
+    const name = exportedNameOf(removal.symbolName);
+    for (const { relativePath, newContent } of scope.moves.sources.values()) {
+      if (relativePath === scope.relativePath || !isPythonFile(relativePath) || !newContent?.includes(name)) continue;
+      const limit = this.signatures.pythonLimit(newContent);
+      if (limit === undefined) continue;
+      // eslint-disable-next-line no-await-in-loop -- stops at the first unread file
+      const importers = await this.staleImporters(scope, name);
+      if (importers === null) return undefined;
+      addLimitation(scope.limitations, `${relativePath}: '${shown(name)}' may have moved there from ${scope.relativePath}, but the file was not read, because ${limit}`);
+      return movedComparison(removal, [], relativePath, importers);
+    }
+    return undefined;
   }
 
   /**
@@ -1132,7 +1152,7 @@ export class ReviewGateAnalyzer {
     const wholeClass = changes.some((change) => !change.symbolName.includes("."));
     const callees = changes.map((change) => pythonCallee(change.symbolName, change.breaksCallsWithArgs));
     const kept = wholeClass ? impact : await this.keepConsumerFiles(impact, ref, (content, file) => {
-      const uses = this.pythonUses(file, content, ref);
+      const uses = this.pythonUses(file, content, ref, scope.fileEvidence.limitations);
       return callees.some((callee) => mayUseMember(uses, callee));
     }, { keepReferences: false });
     const none = kept.consumerFiles.length === 0 && kept.testDependents.length === 0;
@@ -1172,11 +1192,15 @@ export class ReviewGateAnalyzer {
     const minArgs = argumentsThatBreak(changes);
     if (minArgs === undefined || impact.count === 0) return impact;
     let unclear = false;
+    let unread = false;
     const kept = await this.keepConsumerFiles(impact, ref, (content, file) => {
-      const calls = functionCalls(this.pythonUses(file, content, ref), symbolName, minArgs);
-      if (calls === "unclear") unclear = true;
+      const uses = this.pythonUses(file, content, ref, fileEvidence.limitations);
+      const calls = functionCalls(uses, symbolName, minArgs);
+      if (uses.unread !== undefined) unread = true;
+      else if (calls === "unclear") unclear = true;
       return calls !== "safe";
     });
+    if (unread && !unclear) return { ...kept, partial: true, textMatched: true };
     if (unclear) {
       addLimitation(fileEvidence.limitations, `callers of '${shown(symbolName)}' that use it under another name or as a value are listed without reading their calls`);
       return { ...kept, partial: true, textMatched: true };
@@ -1184,11 +1208,15 @@ export class ReviewGateAnalyzer {
     return kept.consumerFiles.length === 0 && kept.testDependents.length === 0 ? { ...EMPTY_IMPACT, partial: impact.partial } : kept;
   }
 
-  private pythonUses(file: string, content: string, ref: ReviewRef): PythonUses {
+  /** The uses of one consumer, read once; a file that could not be read in full is named in `limitations`. */
+  private pythonUses(file: string, content: string, ref: ReviewRef, limitations: string[]): PythonUses {
     let uses = ref.moves.pythonUses.get(file);
     if (!uses) {
       uses = readPythonUses(content);
       ref.moves.pythonUses.set(file, uses);
+    }
+    if (uses.unread !== undefined) {
+      addLimitation(limitations, `${this.toWorkspaceRelative(file)}: its calls could not all be read, because ${uses.unread}; it is listed as a consumer`);
     }
     return uses;
   }

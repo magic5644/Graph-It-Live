@@ -75,6 +75,18 @@ export const PYTHON_INIT_FAILED = "Failed to initialize Python WASM parser: lang
 
 class PythonParseTimeError extends Error {}
 
+/**
+ * `normalize("NFKC")` is quadratic on a run of combining marks, and Unicode's stream-safe format allows 30. The two
+ * half-width sound marks are the only other code points that decompose to one.
+ */
+const LONG_MARK_RUN = /[\p{M}\uFF9E\uFF9F]{31}/u;
+const PYTHON_MARKS_LIMIT = "it holds more than 30 combining marks in a row";
+
+/** NFKC, as Python compares identifiers; a text past the mark limit is returned as it is. */
+export function nfkc(text: string): string {
+  return LONG_MARK_RUN.test(text) ? text : text.normalize("NFKC");
+}
+
 const loader = createSignatureParser({
   label: "Python",
   language: "python",
@@ -95,22 +107,31 @@ export function isPublicPythonName(name: string): boolean {
   return !name.startsWith("_") || (name.startsWith("__") && name.endsWith("__"));
 }
 
-/** Reads one side of a Python file. Throws only when the grammar is not loaded. */
-export function readPythonModule(content: string): PythonModule {
-  if (content.length > MAX_PYTHON_SOURCE_CHARS) return emptyModule(PYTHON_SOURCE_LIMIT);
+/**
+ * Parses a Python file for `read`, and frees the tree. `refused` gets the reason when the file is past a limit, so
+ * nothing was read. Throws only when the grammar is not loaded.
+ */
+export function withPythonTree<T>(content: string, read: (root: Node, code: string) => T, refused: (limit: string) => T): T {
+  if (content.length > MAX_PYTHON_SOURCE_CHARS) return refused(PYTHON_SOURCE_LIMIT);
+  if (LONG_MARK_RUN.test(content)) return refused(PYTHON_MARKS_LIMIT);
   // Python ends a line at a lone CR, the grammar does not: `# note<CR>def f(): ...` would stay a comment. Same length.
   const code = content.replaceAll(/\r(?!\n)/g, "\n");
   try {
     const tree = loader.parse(code);
     try {
-      return new ModuleReader(code).read(tree.rootNode);
+      return read(tree.rootNode, code);
     } finally {
       tree.delete();
     }
   } catch (error) {
-    if (error instanceof PythonParseTimeError) return emptyModule(PYTHON_PARSE_TIME_LIMIT);
+    if (error instanceof PythonParseTimeError) return refused(PYTHON_PARSE_TIME_LIMIT);
     throw error;
   }
+}
+
+/** Reads one side of a Python file. */
+export function readPythonModule(content: string): PythonModule {
+  return withPythonTree(content, (root, code) => new ModuleReader(code).read(root), emptyModule);
 }
 
 /**
@@ -284,7 +305,7 @@ class ModuleReader {
     const headerError = unreadable || hasHeaderError(node, body);
     if (headerError) this.markUnread(node, at);
     const superclasses = node.childForFieldName("superclasses");
-    const bases = superclasses ? [...new Set(this.text(superclasses).normalize("NFKC").match(IDENTIFIERS))] : [];
+    const bases = superclasses ? [...new Set(nfkc(this.text(superclasses)).match(IDENTIFIERS))] : [];
     for (const base of bases) this.module.inherited.add(base);
     const members: Scope = { prefix: qualified, depth, entries: new Map() };
     if (at.conditional) this.skip(qualified, `${decoratorText}\n${this.headerText(node, body)}`);
@@ -350,7 +371,7 @@ class ModuleReader {
     const isRest = SPLATS.has(inner.type);
     const annotation = node.childForFieldName("type");
     return {
-      name: this.flatText(isRest ? firstCode(inner) : inner).normalize("NFKC"),
+      name: nfkc(this.flatText(isRest ? firstCode(inner) : inner)),
       type: annotation ? this.typeText(annotation) : "",
       isOptional: isRest,
       hasDefault: node.childForFieldName("value") !== null,
@@ -398,7 +419,7 @@ class ModuleReader {
 
   /** The name as Python compares it, undefined past the limit. */
   private name(node: Node): string | undefined {
-    return node.endIndex - node.startIndex > MAX_NAME_CHARS ? undefined : this.text(node).normalize("NFKC");
+    return node.endIndex - node.startIndex > MAX_NAME_CHARS ? undefined : nfkc(this.text(node));
   }
 
   private qualify({ prefix }: Scope, name: string): string | undefined {
@@ -413,7 +434,7 @@ class ModuleReader {
 
   /** Text of a decorator that may be a plain dotted name; '' for a longer one. */
   private shortText(node: Node): string {
-    return node.endIndex - node.startIndex > 2 * MAX_NAME_CHARS ? "" : this.text(node).normalize("NFKC");
+    return node.endIndex - node.startIndex > 2 * MAX_NAME_CHARS ? "" : nfkc(this.text(node));
   }
 
   private flatText(node: Node): string {

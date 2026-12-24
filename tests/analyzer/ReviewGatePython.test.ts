@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetPythonSignatures, PYTHON_INIT_FAILED, PYTHON_PARSE_TIME_LIMIT } from "@/analyzer/languages/pythonSignatureParser";
+import { resetPythonSignatures, MAX_PYTHON_SOURCE_CHARS, PYTHON_INIT_FAILED, PYTHON_PARSE_TIME_LIMIT } from "@/analyzer/languages/pythonSignatureParser";
 import { type ReviewGateResult, ReviewGateAnalyzer, renderReviewMarkdown } from "@/analyzer/ReviewGateAnalyzer";
 import { SignatureAnalyzer } from "@/analyzer/SignatureAnalyzer";
 import { Spider } from "@/analyzer/Spider";
@@ -61,6 +61,8 @@ describe("review of Python methods (#984)", { timeout: 120_000 }, () => {
     ["a method named props", ["def props(self, a=0):", "def props(self):"], "Service.props", { "use.py": text(IMPORT, "Service().props(1)") }, ["use.py"]],
     ["an aliased class", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "use.py": text("from service import Service as T", "T(1)") }, ["use.py"]],
     ["a constructor call", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "none.py": text(IMPORT, "Service()"), "use.py": text(IMPORT, "Service(1)") }, ["use.py"]],
+    ["a __new__ call", ["def __new__(cls, a=0):", "def __new__(cls):"], "Service.__new__", { "none.py": text(IMPORT, "Service()"), "use.py": text(IMPORT, "Service(1)") }, ["use.py"]],
+    ["a class passed as a value", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "use.py": text(IMPORT, "list(map(Service, [1]))") }, ["use.py"]],
     ["a subclass calling super", ["def __init__(self, a=0):", "def __init__(self):"], "Service.__init__", { "use.py": text(IMPORT, "class Sub(Service):", "    pass", "Sub(1)") }, ["use.py"]],
     ["getattr with a literal", REQUIRED, "Service.init", { "use.py": text(IMPORT, 'getattr(Service(), "init")()') }, ["use.py"]],
     ["a full-width name", REQUIRED, "Service.init", { "use.py": text(IMPORT, "Service().\uFF49nit()") }, ["use.py"]],
@@ -124,6 +126,80 @@ describe("review of Python methods (#984)", { timeout: 120_000 }, () => {
       { "lib.py": text("def f(a):", "    return a") },
     );
     expect(unverified(result, "f")).toEqual(expected);
+  });
+});
+
+describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, () => {
+  const METHOD = [service("def init(self):"), service("def init(self, force):")];
+  const FUNCTION = [text("def init(a, b=1):", "    return a"), text("def init(a):", "    return a")];
+  const caller = (call: string) => text("from service import Service, init", call);
+
+  it.each<[string, string, string]>([
+    ["a syntax error", "def (:", "syntax error"],
+    ["more text than the size cap", `#${"x".repeat(MAX_PYTHON_SOURCE_CHARS)}`, "longer than"],
+    ["a long run of combining marks", `a${"\u0301".repeat(40)} = 1`, "combining marks"],
+  ])("lists a method's caller with %s, and says so", async (_case, line, why) => {
+    const result = await indexedReview({ "service.py": METHOD[0], "use.py": caller(line) }, { "service.py": METHOD[1] });
+    expect(unverified(result, "Service.init")).toEqual(["use.py"]);
+    expectNoSureZero(result, "Service.init");
+    expect(result.limitations.join("\n")).toMatch(new RegExp(`use\\.py: its calls could not all be read, because .*${why}`));
+  });
+
+  it.each(["def (:", `#${"x".repeat(MAX_PYTHON_SOURCE_CHARS)}`])("lists a function's importer it cannot read, case %#", async (line) => {
+    const result = await indexedReview({ "service.py": FUNCTION[0], "use.py": caller(`init(1)\n${line}`) }, { "service.py": FUNCTION[1] });
+    expect(unverified(result, "init")).toEqual(["use.py"]);
+    expectNoSureZero(result, "init");
+    expect(result.limitations.join("\n")).toContain("use.py: its calls could not all be read");
+  });
+
+  it("keeps an importer whose content is not given listed (row 48)", async () => {
+    const root = repo({ "service.py": METHOD[0], "use.py": caller("x = 1") }, { "service.py": METHOD[1] });
+    vi.spyOn(ReviewGateAnalyzer.prototype as never as { readConsumerContent: () => Promise<string | null> }, "readConsumerContent").mockResolvedValue(null);
+    const result = await review(root, provider(root, { Service: ["use.py"] }));
+    expect(unverified(result, "Service.init")).toEqual(["use.py"]);
+    expectNoSureZero(result, "Service.init");
+  });
+
+  // Row 56: the class moved, and the file it moved to is not read.
+  const MOVED = text("class Service:", "    def init(self, a): pass");
+  const OVER_CAP = `${MOVED}#${"x".repeat(MAX_PYTHON_SOURCE_CHARS)}\n`;
+  it.each<[string, Record<string, string>]>([
+    ["moved", { "old.py": "y = 1\n", "use.py": text("from new import Service", "Service().init(1)") }],
+    ["moved behind a re-export", { "old.py": "from new import Service\n" }],
+  ])("never reports a removal for a class %s into a file over the size cap", async (_case, head) => {
+    const result = await indexedReview(
+      { "old.py": text("class Service:", "    def init(self, a): pass"), "new.py": "x = 1\n", "use.py": text("from old import Service", "Service().init(1)") },
+      { ...head, "new.py": OVER_CAP },
+    );
+    expect(result.symbols.flatMap((symbol) => symbol.breakingChanges).map((change) => change.type)).not.toContain("member-removed");
+    expect(result.isPartial).toBe(true);
+    expect(result.limitations.join("\n")).toContain("longer than");
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["moved", { "old.py": "y = 1\n" }],
+    ["moved behind a re-export", { "old.py": "from new import Service\n" }],
+  ])("does not keep the answer for a class %s into a file cut by the time limit", async (_case, left) => {
+    const root = repo(
+      { "old.py": text("class Service:", "    def init(self, a): pass"), "new.py": "x = 1\n" },
+      { ...left, "new.py": `${MOVED}# cut here\n` },
+    );
+    const parser = await WasmParserFactory.getInstance().getParser("python", process.cwd());
+    const parse = parser.parse.bind(parser);
+    const cut = vi.spyOn(parser, "parse").mockImplementation((...args: Parameters<typeof parse>) => {
+      if (!String(args[0]).includes("# cut here")) return parse(...args);
+      vi.spyOn(Date, "now").mockReturnValueOnce(Date.now() + 1_000_000);
+      (args[2]!.progressCallback as unknown as () => void)();
+      return null;
+    });
+    const index = { ...provider(root), findReferencingFiles: () => Promise.resolve([]) };
+    const gate = new ReviewGateAnalyzer(root, index, new Map(), process.cwd());
+    const first = await gate.analyze({ baseRef: "main" });
+    expect(first.limitations.join("\n")).toContain(PYTHON_PARSE_TIME_LIMIT);
+    expect(first.symbols.flatMap((symbol) => symbol.breakingChanges).map((change) => change.type)).not.toContain("member-removed");
+    cut.mockRestore();
+    const second = await gate.analyze({ baseRef: "main" });
+    expect(second.limitations.join("\n")).not.toContain(PYTHON_PARSE_TIME_LIMIT);
   });
 });
 
