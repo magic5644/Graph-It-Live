@@ -41,8 +41,9 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { getLogger } from '../../shared/logger';
 import { detectLanguageFromExtension } from '../../shared/utils/languageDetection';
-import { isCSharpFile, SignatureAnalyzer } from '../SignatureAnalyzer';
+import { isCSharpFile, isPythonFile, SignatureAnalyzer } from '../SignatureAnalyzer';
 import { initCSharpSignatures } from '../languages/csharpSignatureParser';
+import { initPythonSignatures } from '../languages/pythonSignatureParser';
 import { SymbolAnalyzer } from '../SymbolAnalyzer';
 import { NameUseSymbolAnalyzer, type NameUseLanguage } from '../languages/NameUseSymbolAnalyzer';
 import { PythonSymbolAnalyzer } from '../languages/PythonSymbolAnalyzer';
@@ -116,6 +117,12 @@ function detectLanguage(filePath: string): 'python' | 'rust' | 'typescript' | Na
   return 'typescript';
 }
 
+/** The C# and Python grammars load once per worker; reading and comparing signatures stays synchronous. */
+async function loadSignatureGrammar(filePath: string): Promise<void> {
+  if (isCSharpFile(filePath)) await initCSharpSignatures(extensionPath);
+  if (isPythonFile(filePath)) await initPythonSignatures(extensionPath);
+}
+
 /**
  * Handle incoming messages from the parent thread
  */
@@ -179,6 +186,7 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
       }
 
       case 'extractSignatures': {
+        await loadSignatureGrammar(message.filePath);
         result = signatureAnalyzer.extractSignatures(message.filePath, message.content);
         break;
       }
@@ -204,8 +212,7 @@ async function handleMessage(message: WorkerRequest): Promise<void> {
       }
 
       case 'analyzeBreakingChanges': {
-        // The C# grammar loads once per worker; the comparison itself stays synchronous.
-        if (isCSharpFile(message.filePath)) await initCSharpSignatures(extensionPath);
+        await loadSignatureGrammar(message.filePath);
         result = signatureAnalyzer.analyzeBreakingChanges(
           message.filePath,
           message.oldContent,

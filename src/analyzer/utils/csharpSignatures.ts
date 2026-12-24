@@ -308,9 +308,10 @@ export function csharpDeclaredNames(api: CSharpApi, typesOnly = false): string[]
   return [...names];
 }
 
-const NOTE_PREFIX = "Not compared: ";
+/** Starts every line that says what a comparison left out. */
+export const NOTE_PREFIX = "Not compared: ";
 
-/** A filtered C# result keeps the file's notes: they say what the whole comparison left out. */
+/** A filtered C# or Python result keeps the file's notes: they say what the whole comparison left out. */
 export function withFileNotes(all: readonly SignatureComparisonResult[], filtered: SignatureComparisonResult[], filePath: string): SignatureComparisonResult[] {
   const notes = [...new Set(all.flatMap((result) => result.nonBreakingChanges.filter((line) => line.startsWith(NOTE_PREFIX))))];
   const kept = new Set(filtered.flatMap((result) => result.nonBreakingChanges));

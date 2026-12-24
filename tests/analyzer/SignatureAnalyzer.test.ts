@@ -1,11 +1,16 @@
 import * as path from 'node:path';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { beforeAll, describe, it, expect, beforeEach } from 'vitest';
 import {
   SignatureAnalyzer,
   SignatureInfo,
   splitLiterals,
   InterfaceMemberInfo,
 } from '../../src/analyzer/SignatureAnalyzer';
+import { initPythonSignatures, MAX_PYTHON_SOURCE_CHARS, PYTHON_SOURCE_LIMIT } from '@/analyzer/languages/pythonSignatureParser';
+import { NOTE_PREFIX } from '@/analyzer/utils/csharpSignatures';
+import { countArrayScans } from './csharpSignatureHarness';
+
+beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 describe('SignatureAnalyzer', () => {
   let analyzer: SignatureAnalyzer;
@@ -1310,6 +1315,240 @@ describe('SignatureAnalyzer - Python modules (#524)', () => {
     expect(analyzer.compareMovedRemoval(file, old, 'Box', moved)).toEqual({ symbolName: 'Box', hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges: [] });
     expect(analyzer.compareMovedRemoval(file, old, 'LIMIT', moved)).toBeUndefined();
   });
+});
+
+describe('SignatureAnalyzer - Python methods (#984)', () => {
+  const file = path.join('/repo', 'pkg', 'shapes.py');
+  let analyzer: SignatureAnalyzer;
+  beforeEach(() => { analyzer = new SignatureAnalyzer('/repo'); });
+
+  /** One line per result: `name: change types`, or `NOTE names` for what was not compared. */
+  const summary = (before: string, after: string, symbolName?: string) =>
+    analyzer.analyzeBreakingChanges(file, before, after, symbolName).map(({ symbolName: name, breakingChanges, nonBreakingChanges }) => {
+      const note = nonBreakingChanges.find((text) => text.startsWith(NOTE_PREFIX));
+      if (!note) return `${name}: ${breakingChanges.map((change) => change.type).join()}`;
+      expect(name).toBe('shapes.py');
+      return `NOTE ${note.slice(NOTE_PREFIX.length).replace(/ \(defined conditionally.*?parameters\)/, '')}`;
+    });
+  const OLD = 'def init(self): pass';
+  const NEW = 'def init(self, force): pass';
+  const ADDED = 'S.init: parameter-added-required';
+  const UNREAD = 'NOTE code that could not be read (syntax error) and that is not the same in the two versions';
+
+  it('reports a required parameter added to a method, with its line', () => {
+    const [result] = analyzer.analyzeBreakingChanges(file, `class S:\n    ${OLD}\n`, `class S:\n    ${NEW}\n`);
+    expect(result).toMatchObject({ symbolName: 'S.init', hasBreakingChanges: true, breakingChanges: [{ type: 'parameter-added-required', line: 2 }] });
+  });
+
+  // `#` stands for the method that gains a parameter.
+  it.each([
+    ['9: tabs', 'class S:\n\t#\n', 2],
+    ['9: two spaces', 'class S:\n  #\n', 2],
+    ['9: CRLF', 'class S:\r\n    x = 1\r\n    #\r\n', 3],
+    ['9: a blank and a comment line at column 0', 'class S:\n\n# note\n    #\n', 4],
+    ['11: a byte order mark', '\uFEFFclass S:\n    #\n', 2],
+    ['12: a form feed before the class', '\fclass S:\n    #\n', 2],
+    ['14: a string that ends at column 0', 'class S:\n    X = """\n""".strip()\n    #\n', 4],
+    ['15: a line continued at column 0', 'class S:\n    Y = 1 + \\\n2\n    #\n', 4],
+    ['19: definitions in comments and strings', 'class S:\n    # def init(self, a, b)\n    """\n    def init(self, c): pass\n    """\n    #\n', 6],
+    ['45: beside a method named `props`', 'class S:\n    def props(self): pass\n    #\n', 3],
+  ])('row %s: is reported', (_row, source, line) => {
+    const at = source.lastIndexOf('#');
+    const [before, after] = [OLD, NEW].map((method) => source.slice(0, at) + method + source.slice(at + 1));
+    const results = analyzer.analyzeBreakingChanges(file, before, after);
+    expect(results.map((result) => [result.symbolName, result.breakingChanges.map((change) => [change.type, change.line])]))
+      .toEqual([['S.init', [['parameter-added-required', line]]]]);
+  });
+
+  const inClass = (body: string) => `class S:\n    ${body.replaceAll('\n', '\n    ')}\n`;
+  const accessors = (getter: string, setter = 'self, v', deleter = 'self') =>
+    inClass(`@property\ndef size(${getter}): pass\n@size.setter\ndef size(${setter}): pass\n@size.deleter\ndef size(${deleter}): pass`);
+  const overloads = (header: string, last: string) => inClass(`@overload\ndef init(${header}): ...\n@overload\ndef init(self, a: str): ...\ndef init(${last}): pass`);
+
+  it.each([
+    ['10: tab and 8 spaces mixed', `class S:\n\tdef a(self): pass\n        ${OLD}\n`, `class S:\n\tdef a(self): pass\n        ${NEW}\n`, [ADDED]],
+    ['13: a lone CR ends a line', '# note\rdef f(a): pass\n', '# note\rdef f(a, b): pass\n', ['f: parameter-added-required']],
+    ['16: `def` continued on the next line', inClass('def \\\n  init(self): pass'), inClass('def \\\n  init(self, force): pass'), [ADDED]],
+    ['23: type parameters', 'class S[T]:\n    def init[U](self): pass\n', 'class S[T]:\n    def init[U](self, a: U): pass\n', [ADDED]],
+    ['24: a lambda default', 'def f(a=lambda x, y: x): pass\n', 'def f(a=lambda x, y: x, b=1): pass\n', ['f: ']],
+    ['27: a static method keeps its first parameter', inClass('@builtins.staticmethod\n# why\ndef f(a): pass'), inClass('@builtins.staticmethod\n# why\ndef f(): pass'), ['S.f: parameter-removed']],
+    ['28: a class on one line', 'class S: pass\ndef init(a): pass\n', 'class S: pass\ndef init(a, b): pass\n', ['init: parameter-added-required']],
+    ['35: the implementation of an overload set', overloads('self', 'self'), overloads('self', 'self, b'), ['S.init: parameter-added-required']],
+    ['39: accented names', inClass('def café(self, a): pass\ndef cafà(self): pass'), inClass('def café(self, a, b): pass\ndef cafà(self): pass'), ['S.café: parameter-added-required']],
+    ['removed method', inClass(`${OLD}\nx = 1`), inClass('x = 1'), ['S.init: member-removed']],
+    ['removed class, reported once', `${inClass(OLD)}def f(): pass\n`, 'def f(): pass\n', ['S: member-removed']],
+    ['removed nested class, reported once', inClass(`class In:\n    ${OLD}\nx = 1`), inClass('x = 1'), ['S.In: member-removed']],
+    ['45: a method named `props`', inClass('def props(self): pass'), inClass('def props(self, a): pass'), ['S.props: parameter-added-required']],
+  ])('row %s: is reported once', (_row, before, after, expected) => {
+    expect(summary(before, after)).toEqual(expected);
+  });
+
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', '__class__'])('row 38: %s is a plain name, for a method and for a class', (name) => {
+    const at = (parameters: string) => `class S:\n    def ${name}(${parameters}): pass\nclass ${name}:\n    def m(${parameters}): pass\n`;
+    expect(summary(at('self'), at('self, a')).sort((a, b) => a.localeCompare(b)))
+      .toEqual([`S.${name}: parameter-added-required`, `${name}.m: parameter-added-required`].sort((a, b) => a.localeCompare(b)));
+  });
+
+  const block = (opening: string, closing = ''): [string, string, string] =>
+    [`30: ${opening} in a module`, `${opening}\n    def f(a): pass\n${closing}`, `${opening}\n    def f(a, b): pass\n${closing}`];
+  it.each([
+    block('if X:'),
+    block('if X:\n    pass\nelse:'),
+    block('try:', 'except E:\n    pass\n'),
+    block('try:\n    pass\nexcept E:'),
+    block('with x:'),
+    block('for x in y:'),
+    ['30: match in a module', 'match x:\n    case 1:\n        def f(a): pass\n', 'match x:\n    case 1:\n        def f(a, b): pass\n'],
+  ])('row %s: is a note when it changed, nothing when it did not', (_row, before, after) => {
+    expect(summary(before, after)).toEqual(["NOTE 'f'"]);
+    expect(summary(before, before)).toEqual([]);
+  });
+
+  it.each([
+    ['3: nesting over the limit', `${Array.from({ length: 120 }, (_, i) => `${' '.repeat(i)}class C${i}:`).join('\n')}\n${' '.repeat(120)}${OLD}\n`, `${Array.from({ length: 120 }, (_, i) => `${' '.repeat(i)}class C${i}:`).join('\n')}\n${' '.repeat(120)}${NEW}\n`, [expect.stringMatching(/^NOTE /)]],
+    ['4: a qualified name over the limit', `class ${'S'.repeat(600)}:\n    ${OLD}\n`, `class ${'S'.repeat(600)}:\n    ${NEW}\n`, [expect.stringMatching(/^NOTE /)]],
+    ['18: an unclosed bracket in the class body', inClass(`x = (\n${OLD}`), inClass(`x = (\n${NEW}`), [UNREAD]],
+    ['22: a string never closed, new version', inClass(OLD), `x = """\n${inClass(OLD)}`, [UNREAD]],
+    ['22: a string never closed, old version', `x = """\n${inClass(OLD)}`, inClass(OLD), [UNREAD]],
+    ['26: the receiver dropped', inClass(OLD), inClass('def init(): pass'), ["NOTE 'S.init'"]],
+    ['29: a header unreadable on one side', inClass(OLD), inClass('def init(self, 1 +): pass'), [expect.stringMatching(/^NOTE /)]],
+    ['29: a header unreadable on both sides', inClass('def init(self, 1 +): pass'), inClass('def init(self, 2 +): pass'), [expect.stringMatching(/^NOTE /)]],
+    ['30: in a class', inClass(`if X:\n    ${OLD}`), inClass(`if X:\n    ${NEW}`), ["NOTE 'S.init'"]],
+    ['31: the method of a conditional class', `if X:\n    class S:\n        ${OLD}\n`, `if X:\n    class S:\n        ${NEW}\n`, [expect.stringContaining("'S.init'")]],
+    ['32: also defined in a condition', inClass(OLD), inClass(`${OLD}\nif X:\n    ${NEW}`), ["NOTE 'S.init'"]],
+    ['32: also assigned', inClass(OLD), inClass(`${OLD}\ninit = other`), ["NOTE 'S.init'"]],
+    ['35: an `@overload` line alone', overloads('self', 'self, a=None'), overloads('self, b', 'self, a=None'), ["NOTE 'S.init'"]],
+    ['35: a setter', accessors('self'), accessors('self', 'self, v, w'), ["NOTE 'S.size'"]],
+    ['37: a private base class', `class _Base:\n    ${OLD}\nclass S(_Base): pass\n`, `class _Base:\n    ${NEW}\nclass S(_Base): pass\n`, ["NOTE '_Base.init'"]],
+    ['new constructor with a required parameter', inClass('x = 1'), inClass('x = 1\ndef __init__(self, a): pass'), ["NOTE 'S.__init__'"]],
+  ])('row %s: is one note', (_row, before, after, expected) => {
+    expect(summary(before, after)).toEqual(expected);
+    expect(summary(before, before)).toEqual([]);
+  });
+
+  it('row 33: a method lost to a second class of the same name is never silent', () => {
+    const results = summary(inClass(OLD), `${inClass(OLD)}class S:\n    x = 1\n`);
+    expect(results.join()).toContain('S.init');
+  });
+
+  it.each([
+    ['17: a keyword argument at column 0', 'x = dict(\nfoo=2)\n', 'x = dict(\nbar=2)\n'],
+    ['20: a string continued over CRLF', 'x = "a\\\r\ndef f(x):"\r\n', 'x = "a\\\r\ndef f(x, y):"\r\n'],
+    ['34: overloads', overloads('self', 'self, a=None'), `${overloads('self', 'self, a=None')}# more\n`],
+    ['34: property accessors', accessors('self'), `${accessors('self')}# more\n`],
+    ['34: a wrapper and an async method', inClass(`@functools.wraps(f)\n${OLD}\nasync def g(self): pass`), inClass(`@functools.wraps(f)\ndef init(self): return 1\nasync def g(self): return 2`)],
+    ['36: a function and a class in a function', 'def f():\n    def g(a): pass\n    class C:\n        def m(self): pass\n', 'def f():\n    def g(a, b): pass\n    class C:\n        def m(self, a): pass\n'],
+    ['40: a ligature', inClass('def ﬁx(self): pass'), inClass('def fix(self): pass')],
+    ['40: an accent composed or not', inClass('def caf\u00e9(self): pass'), inClass('def cafe\u0301(self): pass')],
+    ['a private method', inClass(`def _init(self): pass`), inClass(`def _init(self, a): pass`)],
+    ['a private class nobody inherits', `class _S:\n    ${OLD}\n`, `class _S:\n    ${NEW}\n`],
+  ])('row %s: gives nothing', (_row, before, after) => {
+    expect(summary(before, after)).toEqual([]);
+  });
+
+  it('row 21: nested quotes in an f-string hide nothing after them', () => {
+    const at = (method: string) => `A = f"{'''\n'''}"\n${inClass(method)}`;
+    expect(summary(at(OLD), at(NEW))).not.toEqual([]);
+  });
+
+  it('row 2: a name defined many times gives at most one note', () => {
+    const at = (last: string) => inClass(OLD).repeat(2_000) + inClass(last);
+    expect(summary(at(OLD), at(NEW))).toEqual([ADDED]);
+  });
+
+  it('row 5: a file over the limit gives one note, not a removal', () => {
+    const results = summary(inClass(OLD), `${inClass(OLD)}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`);
+    expect(results).toEqual([`NOTE the new version: ${PYTHON_SOURCE_LIMIT}`]);
+    expect(summary(inClass(OLD), `${inClass(OLD)}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`, 'S.init')).toEqual(results);
+  });
+
+  it('row 41: names three definitions, then counts the others', () => {
+    const at = (parameters: string) => `if X:\n${Array.from({ length: 5_000 }, (_, i) => `    def f${i}(${parameters}): pass\n`).join('')}`;
+    expect(summary(at('a'), at('a, b'))).toEqual(["NOTE 'f0', 'f1', 'f2' and 4997 more"]);
+  });
+
+  it('row 42: a note holds names, never the text of a header', () => {
+    const at = (hostile: string) => inClass(`if X:\n    def init(self, a='${hostile}'): pass`);
+    const [note] = analyzer.analyzeBreakingChanges(file, at('x'), at('<b>`|@user](http://x)\u202E'))[0].nonBreakingChanges;
+    expect(note).toContain("'S.init'");
+    expect(note).not.toMatch(/<b>|@user|http|\u202E|`|\|/);
+  });
+
+  it('row 43: a note stays with a filter on another name, without an absolute path', () => {
+    const at = (method: string) => `def g(a): pass\nif X:\n    ${method}\n`;
+    const results = analyzer.analyzeBreakingChanges(file, at(OLD), at(NEW), 'g');
+    expect(results.map((result) => result.symbolName)).toEqual(['shapes.py']);
+    expect(JSON.stringify(results)).not.toContain('/repo');
+  });
+
+  describe('with a symbol filter', () => {
+    const before = `${inClass(OLD)}def g(a): pass\n`;
+
+    it.each([
+      ['the qualified name', `${inClass(NEW)}def g(a): pass\n`, 'S.init', [ADDED]],
+      ['the method name alone', `${inClass(NEW)}def g(a): pass\n`, 'init', [ADDED]],
+      ['the class', `${inClass(NEW)}def g(a): pass\n`, 'S', [ADDED]],
+      ['another name', `${inClass(NEW)}def g(a): pass\n`, 'g', []],
+      ['a method of a removed class', 'def g(a): pass\n', 'S.init', ['S: member-removed']],
+      ['a name in code that cannot be read', `${before}x = (\n`, 'lost', [expect.stringContaining("'lost' was not found")]],
+    ])('answers for %s', (_case, after, name, expected) => {
+      const results = summary(before, after, name);
+      expect(results).toEqual(expected);
+    });
+
+    it('says that a name is new, and refuses an unknown one', () => {
+      const [result] = analyzer.analyzeBreakingChanges(file, before, `${before}def h(): pass\n`, 'h');
+      expect(result.nonBreakingChanges[0]).toContain("'h' is new");
+      expect(() => analyzer.analyzeBreakingChanges(file, before, before, 'nope')).toThrow(/nope/);
+      expect(() => analyzer.analyzeBreakingChanges(file, 'print(1)\n', before, 'g')).toThrow('not declared in oldContent');
+    });
+  });
+
+  describe('row 49: a class moved to another module', () => {
+    const old = `class S:\n    def init(self, a, force=None): pass\n`;
+    const moved = (content: string) => ({ filePath: path.join('/repo', 'pkg', 'impl.py'), content });
+    const changed = 'class S:\n    def init(self, a): pass\n';
+
+    it('is compared with its members, in one result without an argument count', () => {
+      const result = analyzer.compareMovedRemoval(file, old, 'S', moved(changed));
+      expect(result).toMatchObject({ symbolName: 'S', hasBreakingChanges: true, breakingChanges: [{ type: 'parameter-removed' }] });
+      expect(result?.breakingChanges[0]).not.toHaveProperty('breaksCallsWithArgs');
+    });
+
+    it('is compared through a re-export', async () => {
+      const after = 'from .impl import S\n';
+      const removals = analyzer.analyzeBreakingChanges(file, old, after);
+      const { results } = await analyzer.resolveReexportedRemovals(file, old, after, removals, async () => moved(changed));
+      expect(results.map((result) => [result.symbolName, result.breakingChanges.map((change) => change.type)])).toEqual([['S', ['parameter-removed']]]);
+    });
+
+    it('keeps the removal of a method whose class stays', async () => {
+      const after = 'from .impl import init\nclass S: pass\n';
+      const { results } = await analyzer.resolveReexportedRemovals(file, old, after, analyzer.analyzeBreakingChanges(file, old, after), async () => moved('def init(self, a, force=None): pass\n'));
+      expect(results.map((result) => result.breakingChanges.map((change) => change.type))).toEqual([['member-removed']]);
+    });
+
+    it.each([
+      ['lacks the class', 'x = 1\n'],
+      ['is over the size limit', `${old}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`],
+    ])('has no comparison when the target %s', (_case, content) => {
+      expect(analyzer.compareMovedRemoval(file, old, 'S', moved(content))).toBeUndefined();
+    });
+  });
+
+  it.each([
+    ['changed methods (row 1)', (n: number, parameters: string) => `class S:\n${Array.from({ length: n }, (_, i) => `    def m${i}(${parameters}): pass\n`).join('')}`],
+    ['conditional definitions', (n: number, parameters: string) => `if X:\n${Array.from({ length: n }, (_, i) => `    def f${i}(${parameters}): pass\n`).join('')}`],
+    ['accessors of one property', (n: number, parameters: string) => `class S:\n${`    @p.setter\n    def p(${parameters}): pass\n`.repeat(n)}`],
+    ['classes that gain a constructor', (n: number, parameters: string) => Array.from({ length: n }, (_, i) => `class C${i}:\n    def ${parameters === 'self' ? 'a' : '__init__'}(self, b): pass\n`).join('')],
+  ])('work grows with the size of the file: %s', (_case, source) => {
+    const work = (n: number) => {
+      const [before, after] = [source(n, 'self'), source(n, 'self, a')];
+      return countArrayScans(() => analyzer.analyzeBreakingChanges(file, before, after));
+    };
+    // Four times the source: at most twice the linear growth.
+    expect(work(2_000) / Math.max(work(500), 1)).toBeLessThan(8);
+  }, 60_000);
 });
 
 describe('splitLiterals (#958)', () => {

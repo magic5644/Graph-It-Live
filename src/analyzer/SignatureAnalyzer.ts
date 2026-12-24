@@ -19,17 +19,18 @@ import { normalizePath } from '../shared/path';
 import { parseSfc, scriptKindOf } from './sfc/sfcBlocks';
 import { closestNames, symbolNotFoundMessage } from './utils/SymbolLookup';
 import { pythonImportBindings, pythonReExports, pythonStarExports } from './utils/pyRsImports';
-import { isPublicPythonName, pythonDeclarations, type PythonDeclarationKind } from './utils/pythonSignatures';
+import { ASSIGNED, isPublicPythonName, pythonModuleView, readPythonModule, type PythonDeclaration, type PythonModule } from './languages/pythonSignatureParser';
+import { visibleText } from './utils/skippedFiles';
 import { startLineOf } from './utils/lineNumbers';
 import { compareCSharpModules } from './utils/csharpApiDiff';
-import { csharpDeclaredNames, readCSharpApi, withFileNotes, type CSharpApi } from './utils/csharpSignatures';
+import { csharpDeclaredNames, NOTE_PREFIX, readCSharpApi, withFileNotes, type CSharpApi } from './utils/csharpSignatures';
 import { MAX_CSHARP_SYMBOL_FILTER_CHARS, limitError } from './languages/csharpLimits';
 
 /** Export name `export * from '<module>'` is reported under. */
 const wildcardExport = (specifier: string | undefined): string => `* from '${specifier}'`;
 
-/** Python modules are compared by the text scan in pythonSignatures.ts, never parsed as TypeScript. */
-const isPythonFile = (filePath: string): boolean => /\.py(?:\.(?:old|new))?$/i.test(filePath);
+/** Python modules are compared by the tree-sitter reader in languages/pythonSignatureParser.ts, never parsed as TypeScript. */
+export const isPythonFile = (filePath: string): boolean => /\.py(?:\.(?:old|new))?$/i.test(filePath);
 
 /** C# modules are compared by the tree-sitter reader in utils/csharpSignatures.ts, never parsed as TypeScript. `.cs.old`/`.cs.new` are the names of the two sides. */
 export const isCSharpFile = (filePath: string): boolean => /\.cs(?:\.(?:old|new))?$/i.test(filePath);
@@ -38,7 +39,9 @@ const csharpUnsupported = (what: string): Error => new Error(`C# files are compa
 
 const csharpNoReexports = (): Error => new Error('Re-export resolution is not supported for C#: C# has no re-exports');
 
-const PYTHON_KIND_LABELS: Record<PythonDeclarationKind, string> = { function: 'Function', class: 'Class', variable: 'Variable' };
+const PYTHON_KIND_LABELS: Record<PythonDeclaration['kind'], string> = { function: 'Function', method: 'Method', class: 'Class', variable: 'Variable' };
+/** Python modules kept read: the sides of a comparison and the modules a declaration moved to. */
+const MAX_PYTHON_MODULES = 8;
 
 /** Scratch in-memory file used to parse a parameter's declared type text. */
 const PARAMETER_TYPE_FILE = '__parameter_type__.ts';
@@ -118,6 +121,97 @@ interface MovedDeclaration extends ReexportedModule {
   importedName: string;
 }
 
+/** Result for a symbol the old version does not declare; throws when that version declares nothing. */
+function newSymbolResult(symbolName: string, oldNameCount: number, oldContent: string): SignatureComparisonResult {
+  // An old version that declares nothing (e.g. a placeholder) is not a baseline: a
+  // blank one is a new file, but anything else means the real content was not passed.
+  if (oldNameCount === 0 && oldContent.trim() !== '') {
+    throw new Error(
+      `Symbol '${symbolName}' is not declared in oldContent; cannot compare. Pass the full previous file content.`,
+    );
+  }
+  return {
+    symbolName,
+    hasBreakingChanges: false,
+    breakingChanges: [],
+    nonBreakingChanges: [`'${symbolName}' is new: it is not declared in oldContent, so no existing caller can break`],
+  };
+}
+
+/** A name from the source, safe to print. */
+const shownName = (name: string): string => visibleText(name).slice(0, 512);
+
+/** What a comparison left out, under the name of the file: it belongs to no symbol. */
+const notComparedResult = (filePath: string, what: string): SignatureComparisonResult => ({
+  symbolName: shownName(path.basename(filePath)), hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges: [`${NOTE_PREFIX}${what}`],
+});
+
+function listed(names: string[]): string {
+  const shown = names.slice(0, 3).map((name) => `'${shownName(name)}'`).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+}
+
+/** `A.B.c`: `A` and `A.B`. */
+function enclosingNames(name: string): string[] {
+  const names: string[] = [];
+  for (let dot = name.indexOf('.'); dot !== -1; dot = name.indexOf('.', dot + 1)) names.push(name.slice(0, dot));
+  return names;
+}
+
+/** Whether every definition of `name` is an assignment in a class body: those are not compared. */
+function isClassAttribute(name: string, { declarations, skipped }: PythonModule): boolean {
+  const kind = declarations.get(name)?.kind;
+  return name.includes('.') && (kind === undefined || kind === 'variable') && isOnlyAssigned(skipped.get(name));
+}
+
+const isOnlyAssigned = (headers = ''): boolean => headers.split('\0').every((header) => header === '' || header === ASSIGNED);
+
+const comparablePythonNames = (module: PythonModule): string[] =>
+  [...new Set([...module.declarations.keys(), ...module.skipped.keys()])].filter((name) => !isClassAttribute(name, module));
+
+/** Who uses `name`: importers of the module, only the classes that inherit from a private class, or nobody outside. */
+function pythonReach(name: string, { inherited }: PythonModule): 'public' | 'inherited' | undefined {
+  const segments = name.split('.');
+  const member = segments.pop() ?? '';
+  if (!isPublicPythonName(member)) return undefined;
+  const hidden = segments.filter((segment) => !isPublicPythonName(segment));
+  if (hidden.length === 0) return 'public';
+  return hidden.every((segment) => inherited.has(segment)) ? 'inherited' : undefined;
+}
+
+/** Whether something that `compareSignatures` does not see changed in a name that both sides declare. */
+function isOtherwiseChanged(name: string, before: PythonModule, after: PythonModule): boolean {
+  const old = before.declarations.get(name);
+  const now = after.declarations.get(name);
+  if (!old || !now) return false;
+  const isVariable = old.kind === 'variable' && now.kind === 'variable';
+  const oldHeaders = before.skipped.get(name);
+  const newHeaders = after.skipped.get(name);
+  if (oldHeaders !== newHeaders && !(isVariable && isOnlyAssigned(oldHeaders) && isOnlyAssigned(newHeaders))) return true;
+  if (old.kind !== now.kind && old.kind !== 'variable') return true;
+  if (old.decorators !== now.decorators || old.receiver !== now.receiver) return true;
+  const accessors = after.accessors.get(name);
+  return [...(before.accessors.get(name) ?? [])].some((header) => !accessors?.has(header));
+}
+
+/** What the "Not compared" line of a file says: the names left unsure, and code with a syntax error. */
+function pythonNotes(unsure: string[], isUnreadChanged: boolean): string[] {
+  const notes: string[] = [];
+  if (unsure.length > 0) notes.push(`${listed(unsure)} (defined conditionally or more than once, inherited, or changed in more than its parameters)`);
+  if (isUnreadChanged) notes.push('code that could not be read (syntax error) and that is not the same in the two versions');
+  return notes;
+}
+
+/** `X.__init__` that a class of both sides gained with a required parameter: `X()` worked, or ran an inherited constructor. */
+function newRequiredConstructors(before: PythonModule, after: PythonModule): string[] {
+  return [...after.declarations].filter(([name, { signature }]) => {
+    if (!signature || !/\.__(?:init|new)__$/.test(name) || before.declarations.has(name) || before.skipped.has(name)) return false;
+    return before.declarations.get(name.slice(0, name.lastIndexOf('.')))?.kind === 'class'
+      && signature.parameters.some((parameter) => !parameter.hasDefault && !parameter.isOptional)
+      && pythonReach(name, before) !== undefined;
+  }).map(([name]) => name);
+}
+
 /**
  * SignatureAnalyzer extracts and compares signatures to detect breaking changes.
  */
@@ -138,6 +232,8 @@ export class SignatureAnalyzer {
   private readonly project: Project;
   /** The two versions of the file whose functions are compared: where a parameter type's names are declared. */
   private lastCSharp: { oldContent: string; newContent: string; old: CSharpApi; now: CSharpApi } | null = null;
+  /** Python modules by content, oldest first: a text is not parsed twice. */
+  private readonly pythonModules = new Map<string, PythonModule>();
   private typeScope: { old: SourceFile; new: SourceFile } | undefined;
 
   /** `rootDir`: the workspace root, so C# limit messages name a workspace-relative path (never an absolute one). */
@@ -158,7 +254,7 @@ export class SignatureAnalyzer {
    */
   public extractSignatures(filePath: string, content: string): SignatureInfo[] {
     if (isCSharpFile(filePath)) throw csharpUnsupported('extractSignatures');
-    if (isPythonFile(filePath)) return pythonDeclarations(content).functions;
+    if (isPythonFile(filePath)) return [...this.pythonModule(content).declarations.values()].flatMap(({ signature }) => signature ?? []);
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const signatures: SignatureInfo[] = [];
 
@@ -582,6 +678,7 @@ export class SignatureAnalyzer {
     if (csharp && symbolName && symbolName.length > MAX_CSHARP_SYMBOL_FILTER_CHARS) {
       throw limitError('symbolName length', symbolName.length, MAX_CSHARP_SYMBOL_FILTER_CHARS, filePath, this.rootDir);
     }
+    if (isPythonFile(filePath)) return this.analyzePythonChanges(filePath, oldContent, newContent, symbolName?.normalize('NFKC'));
     const results = this.analyzeAllBreakingChanges(filePath, oldContent, newContent);
     if (!symbolName) return results;
 
@@ -590,8 +687,8 @@ export class SignatureAnalyzer {
       name === symbolName || name.startsWith(`${symbolName}.`) || name.endsWith(`.${symbolName}`) || (csharp && name.includes(`.${symbolName}.`));
     // The "not compared" notes belong to the file, not to a symbol: a filter must not drop them.
     const finish = (list: SignatureComparisonResult[]) => (csharp ? withFileNotes(results, list, filePath) : list);
-    // A Python or C# module exports what it declares: there is no export syntax to add.
-    const exportsOf = (side: string, content: string) => (isPythonFile(filePath) || csharp ? [] : [...this.exportNames(`${filePath}.${side}`, content)]);
+    // A C# module exports what it declares: there is no export syntax to add.
+    const exportsOf = (side: string, content: string) => (csharp ? [] : [...this.exportNames(`${filePath}.${side}`, content)]);
     const oldNames = [...this.declaredNames(filePath, 'old', oldContent), ...exportsOf('old', oldContent)];
     const newNames = [...this.declaredNames(filePath, 'new', newContent), ...exportsOf('new', newContent)];
     if (oldNames.some(matches)) {
@@ -601,19 +698,35 @@ export class SignatureAnalyzer {
       const names = [...new Set([...oldNames, ...newNames])];
       throw new Error(symbolNotFoundMessage(symbolName, 'oldContent or newContent', closestNames(names, symbolName)));
     }
-    // An old version that declares nothing (e.g. a placeholder) is not a baseline: a
-    // blank one is a new file, but anything else means the real content was not passed.
-    if (oldNames.length === 0 && oldContent.trim() !== '') {
-      throw new Error(
-        `Symbol '${symbolName}' is not declared in oldContent; cannot compare. Pass the full previous file content.`,
-      );
+    return finish([newSymbolResult(symbolName, oldNames.length, oldContent)]);
+  }
+
+  /** `analyzeBreakingChanges` for Python: a symbol in code that could not be read gives a note, not an "unknown symbol" error. */
+  private analyzePythonChanges(filePath: string, oldContent: string, newContent: string, symbolName: string | undefined): SignatureComparisonResult[] {
+    // A cancelled parse may succeed this time.
+    for (const content of [oldContent, newContent]) if (this.pythonModules.get(content)?.limit) this.pythonModules.delete(content);
+    const before = this.pythonModule(oldContent);
+    const after = this.pythonModule(newContent);
+    const results = this.comparePythonModules(filePath, before, after);
+    if (!symbolName || before.limit || after.limit) return results;
+
+    const matches = (name: string) => name === symbolName || name.startsWith(`${symbolName}.`) || name.endsWith(`.${symbolName}`);
+    const finish = (list: SignatureComparisonResult[]) => withFileNotes(results, list, filePath);
+    const oldNames = comparablePythonNames(before);
+    const matched = oldNames.filter(matches);
+    if (matched.length > 0) {
+      // A removed class is reported once, under its own name.
+      const enclosing = new Set(matched.flatMap(enclosingNames));
+      return finish(results.filter((result) => matches(result.symbolName) || enclosing.has(result.symbolName)));
     }
-    return finish([{
-      symbolName,
-      hasBreakingChanges: false,
-      breakingChanges: [],
-      nonBreakingChanges: [`'${symbolName}' is new: it is not declared in oldContent, so no existing caller can break`],
-    }]);
+    if (before.unread || after.unread) {
+      return finish([notComparedResult(filePath, `'${shownName(symbolName)}' was not found in the code that could be read, and part of the file has a syntax error`)]);
+    }
+    const newNames = comparablePythonNames(after);
+    if (!newNames.some(matches)) {
+      throw new Error(symbolNotFoundMessage(symbolName, 'oldContent or newContent', closestNames([...new Set([...oldNames, ...newNames])], symbolName)));
+    }
+    return finish([newSymbolResult(symbolName, oldNames.length, oldContent)]);
   }
 
   private analyzeAllBreakingChanges(
@@ -621,7 +734,6 @@ export class SignatureAnalyzer {
     oldContent: string,
     newContent: string
   ): SignatureComparisonResult[] {
-    if (isPythonFile(filePath)) return this.comparePythonModules(oldContent, newContent);
     if (isCSharpFile(filePath)) return this.compareCSharp(filePath, oldContent, newContent);
     const results: SignatureComparisonResult[] = [];
 
@@ -685,7 +797,9 @@ export class SignatureAnalyzer {
     // Limitations are collected per result and merged in input order, so output stays deterministic.
     const resolutions = await Promise.all(results.map(async (result) => {
       const limitations = new Set<string>();
-      const isRemoval = result.breakingChanges.length === 1 && !newNames.has(result.symbolName);
+      // A member removed from a Python class that is still declared here did not move with it.
+      const kept = isPythonFile(filePath) ? result.symbolName.split('.')[0] : result.symbolName;
+      const isRemoval = result.breakingChanges.length === 1 && !newNames.has(kept);
       const moved = isRemoval
         ? await this.findMovedDeclaration(filePath, newContent, result.symbolName.split('.')[0], loadModule, limitations, new Set())
         : undefined;
@@ -703,7 +817,7 @@ export class SignatureAnalyzer {
   /** Names of the top-level declarations `content` exports directly (re-exports excluded). */
   public exportedDeclarationNames(filePath: string, content: string): Set<string> {
     if (isCSharpFile(filePath)) return new Set(csharpDeclaredNames(this.csharpApi(filePath, 'new', content), true));
-    if (isPythonFile(filePath)) return new Set([...pythonDeclarations(content).names.keys()].filter(isPublicPythonName));
+    if (isPythonFile(filePath)) return new Set([...this.pythonModule(content).declarations.keys()].filter((name) => !name.includes('.') && isPublicPythonName(name)));
     const sourceFile = this.getOrCreateSourceFile(filePath, content);
     const names = new Set<string>();
     for (const declaration of [
@@ -850,7 +964,7 @@ export class SignatureAnalyzer {
   }
 
   private declaresTopLevel(module: ReexportedModule, name: string): boolean {
-    if (isPythonFile(module.filePath)) return pythonDeclarations(module.content).names.has(name);
+    if (isPythonFile(module.filePath)) return this.pythonModule(module.content).declarations.has(name);
     const sourceFile = this.getOrCreateSourceFile(module.filePath, module.content);
     return [
       ...sourceFile.getFunctions(),
@@ -872,15 +986,12 @@ export class SignatureAnalyzer {
     symbolName: string,
     moved: MovedDeclaration,
   ): SignatureComparisonResult | undefined {
+    if (isPythonFile(filePath)) return this.comparePythonMove(filePath, oldContent, symbolName, moved);
     const exportedName = symbolName.split('.')[0];
     const toOldName = (name: string) => exportedName + name.slice(moved.importedName.length);
     const oldPath = `${filePath}.old`;
 
     const oldSig = this.extractSignatures(oldPath, oldContent).find((s) => s.name === symbolName);
-    if (isPythonFile(filePath) && !oldSig) {
-      // A Python class or variable has no comparable signature: declaring it is all its importers need.
-      return this.declaresTopLevel(moved, moved.importedName) ? { symbolName, hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges: [] } : undefined;
-    }
     if (oldSig) {
       const newSig = this.extractSignatures(moved.filePath, moved.content)
         .find((s) => toOldName(s.name) === symbolName && (s.name === moved.importedName || s.name.startsWith(`${moved.importedName}.`)));
@@ -1162,7 +1273,7 @@ export class SignatureAnalyzer {
    * so a declared symbol with nothing comparable (an enum, a constant) is not reported as unknown.
    */
   private declaredNames(filePath: string, side: 'old' | 'new', content: string): string[] {
-    if (isPythonFile(filePath)) return [...pythonDeclarations(content).names.keys()];
+    if (isPythonFile(filePath)) return comparablePythonNames(this.pythonModule(content));
     if (isCSharpFile(filePath)) return csharpDeclaredNames(this.csharpApi(filePath, side, content));
     const sideFilePath = `${filePath}.${side}`;
     const names = [
@@ -1191,27 +1302,71 @@ export class SignatureAnalyzer {
     return `${path.basename(filePath, path.extname(filePath))}.props`;
   }
 
+  private pythonModule(content: string): PythonModule {
+    const known = this.pythonModules.get(content);
+    if (known) return known;
+    const module = readPythonModule(content);
+    if (this.pythonModules.size >= MAX_PYTHON_MODULES) this.pythonModules.delete([...this.pythonModules.keys()][0]);
+    this.pythonModules.set(content, module);
+    return module;
+  }
+
   /**
-   * Public top-level names of a Python module that are gone or whose function signature changed. A name that
-   * changed kind (a function turned into a class) is still importable, so it is not reported as removed.
+   * Public names of a Python module, methods included, that are gone or whose signature changed. What cannot be compared
+   * for sure and is not the same on both sides ends in one "Not compared" note: never in silence, never as a removal.
    */
-  private comparePythonModules(oldContent: string, newContent: string): SignatureComparisonResult[] {
-    const before = pythonDeclarations(oldContent);
-    const after = pythonDeclarations(newContent);
-    const newFunctions = new Map(after.functions.map((fn) => [fn.name, fn]));
+  private comparePythonModules(filePath: string, before: PythonModule, after: PythonModule): SignatureComparisonResult[] {
+    const limits = [before.limit && `the old version: ${before.limit}`, after.limit && `the new version: ${after.limit}`].filter(Boolean);
+    if (limits.length > 0) return [notComparedResult(filePath, limits.join('; '))];
     const results: SignatureComparisonResult[] = [];
-    for (const oldFn of before.functions) {
-      const newFn = newFunctions.get(oldFn.name);
-      if (!oldFn.isExported || !newFn) continue;
-      const result = this.comparePythonFunctions(oldFn, newFn);
-      if (result.hasBreakingChanges || result.nonBreakingChanges.length > 0) results.push(result);
+    const unsure: string[] = [];
+    for (const name of new Set([...before.declarations.keys(), ...before.skipped.keys()])) {
+      const reach = pythonReach(name, before);
+      if (!reach) continue;
+      const { result, isUnsure } = this.comparePythonName(name, before, after);
+      const isChanged = result !== undefined && (result.hasBreakingChanges || result.nonBreakingChanges.length > 0);
+      if (isChanged && reach === 'public') results.push(result);
+      // A private class is compared for the public classes that inherit from it: their callers are not known by its name.
+      if (isUnsure || (isChanged && reach === 'inherited')) unsure.push(name);
     }
-    for (const [name, { kind, line }] of before.names) {
-      if (isPublicPythonName(name) && !after.names.has(name)) {
-        results.push(this.createRemovedResult(name, 'member-removed', `${PYTHON_KIND_LABELS[kind]} '${name}' was removed`, line));
-      }
-    }
+    unsure.push(...newRequiredConstructors(before, after));
+    const notes = pythonNotes(unsure, before.unread !== after.unread);
+    if (notes.length > 0) results.push(notComparedResult(filePath, notes.join('; ')));
     return results;
+  }
+
+  private comparePythonName(name: string, before: PythonModule, after: PythonModule): { result?: SignatureComparisonResult; isUnsure?: boolean } {
+    const old = before.declarations.get(name);
+    const now = after.declarations.get(name);
+    if (!old) return { isUnsure: before.skipped.get(name) !== after.skipped.get(name) && !isClassAttribute(name, before) };
+    if (now) {
+      const result = old.signature && now.signature && this.comparePythonFunctions(old.signature, now.signature);
+      return { result, isUnsure: isOtherwiseChanged(name, before, after) };
+    }
+    if (after.skipped.has(name)) return { isUnsure: true };
+    const parent = name.slice(0, Math.max(name.lastIndexOf('.'), 0));
+    // The class that is gone is reported, not each of its members.
+    if (parent && after.declarations.get(parent)?.kind !== 'class') return { isUnsure: !isPublicPythonName(parent.slice(parent.lastIndexOf('.') + 1)) };
+    if (after.unread !== before.unread || isClassAttribute(name, before)) return {};
+    return { result: this.createRemovedResult(name, 'member-removed', `${PYTHON_KIND_LABELS[old.kind]} '${name}' was removed`, old.line) };
+  }
+
+  /** Undefined when the module `moved` does not declare the symbol for sure. A class is compared with its members, in one result. */
+  private comparePythonMove(filePath: string, oldContent: string, symbolName: string, moved: MovedDeclaration): SignatureComparisonResult | undefined {
+    const target = this.pythonModule(moved.content);
+    const [exportedName] = symbolName.split('.', 1);
+    const movedName = moved.importedName + symbolName.slice(exportedName.length);
+    if (!target.declarations.has(movedName)) return undefined;
+    const results = this.comparePythonModules(
+      filePath,
+      pythonModuleView(this.pythonModule(oldContent), symbolName, symbolName),
+      pythonModuleView(target, movedName, symbolName),
+    );
+    // Without `breaksCallsWithArgs`: it counts the arguments of one function, and the calls found are those of the class.
+    const isClass = target.declarations.get(movedName)?.kind === 'class';
+    const breakingChanges = results.flatMap((result) => result.breakingChanges)
+      .map(({ breaksCallsWithArgs, ...change }) => (isClass || breaksCallsWithArgs === undefined ? change : { ...change, breaksCallsWithArgs }));
+    return { symbolName, hasBreakingChanges: breakingChanges.length > 0, breakingChanges, nonBreakingChanges: results.flatMap((result) => result.nonBreakingChanges) };
   }
 
   /**

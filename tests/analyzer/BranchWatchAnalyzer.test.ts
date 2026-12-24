@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { describeSkippedFiles } from '@/analyzer/utils/skippedFiles';
 import { BRANCH_WATCH_MAX_FILES, BRANCH_WATCH_MAX_FILES_LIMIT, BranchWatchAnalyzer, BranchWatchError,
   normalizeBranchWatchMaxFiles, parseCatFileBatch } from '@/analyzer/BranchWatchAnalyzer';
@@ -11,6 +11,9 @@ import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import type { Dependency } from '@/analyzer/types';
 import { Spider } from '@/analyzer/Spider';
 import { normalizePath } from '@/shared/path';
+import { initPythonSignatures } from '@/analyzer/languages/pythonSignatureParser';
+
+beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 const roots: string[] = [];
 const git = (root: string, ...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
