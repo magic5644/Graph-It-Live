@@ -1,6 +1,10 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_PROJECT_LINK_ENTRIES, ReverseIndex } from "@/analyzer/ReverseIndex";
 import type { Dependency, FileHash, ReverseIndexEntry, SerializedReverseIndex } from "@/analyzer/types";
+import { normalizePath } from "@/shared/path";
 
 // #958 D4: project links live in their own maps; every code reader stays as it was.
 const root = "/ws";
@@ -143,6 +147,32 @@ describe("corrupt project section", () => {
     expect(written.reverseMap["/ws/a.ts"].map((e) => e.sourcePath)).toEqual(["/ws/b.ts"]);
     expect(Object.keys(written.fileHashes)).toEqual(["/ws/b.ts"]);
     expect(ReverseIndex.deserialize(written, root)).not.toBeNull();
+  });
+
+  it("a path that leaves the workspace through a link: null when loaded; one that stays inside loads", async () => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "reverse-links-")));
+    try {
+      const ws = path.join(dir, "ws");
+      for (const folder of ["ws/src", "lib"]) {
+        await fs.mkdir(path.join(dir, folder), { recursive: true });
+        await fs.writeFile(path.join(dir, folder, "x.ts"), "");
+      }
+      await fs.symlink(path.join(dir, "lib"), path.join(ws, "out"), "junction");
+      await fs.symlink(path.join(ws, "src"), path.join(ws, "in"), "junction");
+      const load = (file: string): ReverseIndex | null => {
+        const index = new ReverseIndex(ws);
+        index.addDependencies(normalizePath(path.join(ws, file)), [{ path: normalizePath(path.join(ws, "src/x.ts")), type: "import", line: 1, module: "./x" }], hash);
+        return ReverseIndex.deserialize(index.serialize(), ws);
+      };
+      expect(load("out/x.ts")).toBeNull();
+      for (const file of ["in/x.ts", "src/x.ts", "src/deleted.ts"]) expect(load(file)).not.toBeNull();
+      if (process.platform !== "win32") { // a file link needs a privilege on Windows
+        await fs.symlink(path.join(dir, "lib/x.ts"), path.join(ws, "link.ts"));
+        expect(load("link.ts")).toBeNull();
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("drops the skipped imports of a path outside the workspace, and a specifier over 4096 characters", () => {

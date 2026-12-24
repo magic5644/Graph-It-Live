@@ -167,12 +167,19 @@ describe("CallGraphIndexer cache validation after load", () => {
     expect(warnings).toEqual([expect.stringContaining("is damaged")]);
   });
 
-  it.each([
-    ["names a page many times", 1, 200],
-    ["has several levels", 3, 20],
-  ])("runs no query on a database whose schema table %s", async (_name, levels, times) => {
-    const dbPath = await savedCache(dir);
-    await fs.writeFile(dbPath, nestSchema(await fs.readFile(dbPath), levels, times));
+  const edited = (edit: (file: Buffer) => void) => (file: Buffer): Buffer => { edit(file); return file; };
+  it.each<[string, (file: Buffer) => Buffer, string?]>([
+    ["names a page many times", (file) => nestSchema(file, 1, 200)],
+    ["has several levels", (file) => nestSchema(file, 3, 20)],
+    ["has a cell offset past its page", edited((file) => file.writeUInt16BE(file.readUInt16BE(112) + 4096, 112))],
+    ["is cut in the middle of a row", (file) => file.subarray(0, (file.readUInt32BE(108) - 1) * 4096 + 100)],
+    ["is read with another page size", edited((file) => file.writeUInt16BE(8192, 16))],
+    ["is read with another text encoding", edited((file) => file.writeUInt32BE(2, 56))],
+    ["names a statistics table", (file) => file, "ANALYZE"],
+    ["names a table of another tool", (file) => file, "CREATE TABLE other (id INTEGER)"],
+  ])("runs no query on a database whose schema table %s", async (_name, change, sql) => {
+    const dbPath = await savedCache(dir, (indexer) => { if (sql) indexer.getDb().run(sql); });
+    await fs.writeFile(dbPath, change(await fs.readFile(dbPath)));
     await fresh.init();
     const exec = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { exec(sql: string): unknown }, "exec");
     try {
@@ -201,9 +208,10 @@ describe("CallGraphIndexer cache validation after load", () => {
     const close = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { close(): void }, "close");
     try {
       const dbPath = path.join(dir, "callgraph.db");
-      const page = Buffer.alloc(4096);
-      page[100] = 13; // an empty schema page, without the SQLite header
-      await fs.writeFile(dbPath, page);
+      const file = await fs.readFile(await savedCache(dir));
+      file.write("not a database");
+      await fs.writeFile(dbPath, file);
+      close.mockClear();
       await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
       expect(close).toHaveBeenCalledTimes(1);
       expect(close.mock.contexts[0]).not.toBe(fresh.getDb());
