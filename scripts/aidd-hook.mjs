@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checkMemory, memoryDir } from './aidd-memory.mjs';
-import { begin, behindMessage, gitRepo, isCloud, listOpen, load, nextStep, planChanged, runningAgents, save, stateDir, WORKFLOWS } from './aidd-state.mjs';
+import { begin, behindMessage, gitRepo, isCloud, listOpen, load, nextStep, planChanged, rebasedSincePrepush, runningAgents, save, stateDir, WORKFLOWS } from './aidd-state.mjs';
 
 const STATE = 'node scripts/aidd-state.mjs';
 const DEVELOPERS = ['lucas', 'kevin', 'marco', 'emma', 'alex', 'leo'];
@@ -103,9 +103,10 @@ export function mergeTarget(line) {
 function checkUpToDate(item, repo) {
   try {
     const behind = repo.behindMain();
-    return behind.length > 0 ? `${behindMessage(item.id, behind)} First "${STATE} undo ${item.id} GATE-6".` : null;
+    if (behind.length > 0) return behindMessage(item.id, behind);
+    return rebasedSincePrepush(item, repo) ? `${item.id}: rebased on main since GATE-6. Run the prepush again, then "${STATE} gate ${item.id} GATE-6 approve --artifact prepush=<report>".` : null;
   } catch (error) {
-    return `Cannot compare the branch with main (${error.message.split('\n')[0]}): retry.`;
+    return `Cannot compare the branch with main (${error.message.split('\n')[0]}): retry when online.`;
   }
 }
 

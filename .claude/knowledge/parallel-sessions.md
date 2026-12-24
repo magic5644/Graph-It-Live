@@ -11,7 +11,7 @@ One ticket = one session = one checkout = one branch = one AIDD item. Several ti
 5. **Code**: the sessions work at the same time. Heavy validations of one machine wait for each other (`scripts/aidd-lock.mjs`).
 6. **Pull requests**: each session opens its own and reports the CI.
 7. **GATE-6**: approve one pull request at a time.
-8. **Merge** one by one. After each merge that changes `src/`, `GATE-6` and the merge refuse the other branches until they run `git rebase origin/main` and `npm run aidd:prepush` again.
+8. **Merge** one by one. After each merge that changes more than Markdown, `GATE-6` and the merge refuse the other branches until they run `git rebase origin/main` and `npm run aidd:prepush` again, then `gate <id> GATE-6 approve --artifact prepush=<report>`.
 9. **Clean up** the worktrees.
 
 ## Local

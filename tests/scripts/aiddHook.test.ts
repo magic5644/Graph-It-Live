@@ -184,7 +184,8 @@ describe('merge hook', () => {
     expect(main('merge', bash('gh pr merge 7 --rebase'), pr('fix/42-cache', ...SOURCE)).code).toBe(0);
     // Another ticket merged since the approval, then a comparison that fails: neither may pass.
     const merge = (behindMain: () => string[]) => main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', ...SOURCE), repo: { ...repo, behindMain } });
-    expect(merge(() => ['src/x.ts'])).toMatchObject({ code: 2, err: expect.stringContaining('undo 42 GATE-6') });
+    expect(merge(() => ['src/x.ts'])).toMatchObject({ code: 2, err: expect.stringContaining('gate 42 GATE-6 approve --artifact prepush') });
+    expect(main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', ...SOURCE), repo: { ...repo, mergeBase: () => TREE } })).toMatchObject({ code: 2, err: expect.stringContaining('rebased on main since GATE-6') });
     expect(merge(() => { throw new Error('offline'); })).toMatchObject({ code: 2, err: expect.stringContaining('offline') });
   });
 
