@@ -8,21 +8,30 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { STEP_AGENTS, cli, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
-import { PREPUSH_CHECKS, WORKFLOWS, run } from '../../scripts/aidd-state.mjs';
+import { STEP_AGENTS, checkStop, cli, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
+import { PLAN_FIELDS, PREPUSH_CHECKS, WORKFLOWS, run } from '../../scripts/aidd-state.mjs';
 
 let dir: string;
 let agentsDir: string;
 const HEAD = 'a'.repeat(40);
 const TREE = 'b'.repeat(40);
 const GREEN = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: Object.fromEntries(PREPUSH_CHECKS.map((name) => [name, { ok: true }])) });
-const FILES: Record<string, string> = { 'green.json': GREEN, 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'review.md': `HEAD: ${HEAD}\nVERDICT: APPROVED` };
-const state = (...args: string[]) => run(args, (file) => FILES[file] ?? '', { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, headTree: () => TREE, sonarFindings: () => [] });
+const FILES: Record<string, string> = { 'green.json': GREEN, 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'review.md': `HEAD: ${HEAD}\nVERDICT: APPROVED`, 'julien.md': `PLAN: ${'d'.repeat(40)}\nVERDICT: PASS` };
+const planHash = { value: 'd'.repeat(40) };
+const repo = { head: () => HEAD, commitsSince: () => 0, tree: () => TREE, headTree: () => TREE, sonarFindings: () => [], hashFile: () => planHash.value, added: () => [] };
+const PLAN = ['# Plan', ...PLAN_FIELDS.map((name) => `**${name}:** \`src/a.ts\``)].join('\n');
+const state = (...args: string[]) => run(args, (file) => (file.endsWith('plan.md') ? PLAN : (FILES[file] ?? '')), repo);
+const approvePlan = (id: string) => {
+  state('done', id, 'plan');
+  state('done', id, 'plan-review', '--artifact', 'plan-review=julien.md');
+  state('gate', id, 'GATE-PLAN', 'approve');
+};
 const agentCall = (subagent_type: string) => JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type, prompt: 'x' } });
 const bash = (command: string) => JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
 const toGate6 = (id: string) => {
   for (let next = state('status', id).next; next !== 'GATE-6'; next = state('status', id).next) {
     if (next === 'branch') state('done', id, 'branch', '--artifact', 'branch=fix/42-cache');
+    else if (next === 'plan') approvePlan(id);
     else if (next === 'acceptance') state('skip', id, next, '--reason', 'no tests-first run');
     else if (next === 'qa') state('done', id, next, '--artifact', 'qa=qa.md');
     else if (next === 'review') state('done', id, next, '--artifact', 'review-sophie=review.md');
@@ -48,7 +57,7 @@ afterEach(() => {
 const readdirNames = () => readdirSync(path.join(process.cwd(), '.claude', 'agents')).map((file) => file.split('-')[0]);
 
 describe('agent hook', () => {
-  const call = (name: string, prompt = 'x') => main('agent', JSON.stringify({ tool_input: { subagent_type: name, prompt } }), { agentsDir });
+  const call = (name: string, prompt = 'x') => main('agent', JSON.stringify({ tool_input: { subagent_type: name, prompt } }), { agentsDir, repo });
 
   it('starts the step of the one open item the agent works on, for each agent of a parallel step', () => {
     state('start', '42', 'bugfix');
@@ -56,6 +65,11 @@ describe('agent hook', () => {
     expect(state('status', '42').interrupted).toContain('diagnose (nathan-security-analyst)');
     state('done', '42', 'diagnose');
     state('done', '42', 'branch', '--artifact', 'branch=fix/42-cache');
+    expect(call('lucas-analyzer-developer').code).toBe(2);
+    approvePlan('42');
+    planHash.value = 'e'.repeat(40);
+    expect(call('lucas-analyzer-developer').err).toContain('changed since "plan"');
+    planHash.value = 'd'.repeat(40);
     expect(call('lucas-analyzer-developer').code).toBe(0);
     expect(state('status', '42').interrupted).toContain('implement (lucas-analyzer-developer)');
     for (const step of [['implement', 'handback=green.json'], ['checks', 'prepush=green.json'], ['qa', 'qa=qa.md']]) state('done', '42', step[0], '--artifact', step[1]);
@@ -77,6 +91,7 @@ describe('agent hook', () => {
       state('start', id, 'bugfix');
       state('done', id, 'diagnose');
       state('done', id, 'branch', '--artifact', 'branch=fix/x');
+      approvePlan(id);
     }
     expect(call('lucas-analyzer-developer').err).toContain('fits several open items');
     state('begin', '2', 'implement', 'lucas-analyzer-developer');
@@ -138,11 +153,12 @@ describe('merge hook', () => {
     expect(read).toBe(path.resolve('/work', 'sub'));
   });
 
-  it('lets a small change merge without an item, and blocks a larger one', () => {
-    expect(main('merge', bash('gh pr merge 1'), pr('docs/x', 'README.md', 'src/a.ts')).code).toBe(0);
+  it('lets a change outside src/ merge without an item, and blocks any source change', () => {
+    expect(main('merge', bash('gh pr merge 1'), pr('docs/x', 'README.md')).code).toBe(0);
+    expect(main('merge', bash('gh pr merge 1'), pr('fix/x', 'README.md', 'src/a.ts')).code).toBe(2);
     const result = main('merge', bash('gh pr merge 1'), pr('feat/x', ...SOURCE));
     expect(result.code).toBe(2);
-    expect(result.err).toContain('branch "feat/x", which changes 3 files');
+    expect(result.err).toContain('branch "feat/x", which changes 3 file(s)');
   });
 
   it("follows the pull request's branch, blocks before GATE-6 and allows after approval", () => {
@@ -193,13 +209,34 @@ describe('session hook and modes', () => {
 
   it('rejects an unknown mode and warns, never blocks, on malformed input', () => {
     expect(main('nope', '{}')).toEqual({ code: 1, err: expect.stringContaining('Unknown hook mode') });
-    for (const mode of ['agent', 'merge', 'memory']) expect(cli([mode], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
+    for (const mode of ['agent', 'merge', 'memory', 'stop']) expect(cli([mode], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
     expect(cli(['session'], () => { throw new Error('stdin must not be read'); }).code).toBe(0);
   });
 
   it('is wired in .claude/settings.json for every mode', () => {
     const settings = readFileSync(path.join(process.cwd(), '.claude', 'settings.json'), 'utf8');
-    for (const mode of ['agent', 'merge', 'memory', 'session']) expect(settings).toContain(`aidd-hook.mjs\\" ${mode}`);
+    for (const mode of ['agent', 'merge', 'memory', 'session', 'stop']) expect(settings).toContain(`aidd-hook.mjs\\" ${mode}`);
     expect(existsSync(path.join(process.cwd(), 'scripts', 'aidd-hook.mjs'))).toBe(true);
+  });
+});
+
+describe('goal mode', () => {
+  const stop = (env = {}, session_id = 's1') => checkStop({ session_id }, env);
+
+  it('goes on only for an item with goal on, three times per step and session, and stops at a human gate', () => {
+    state('start', '42', 'bugfix');
+    expect(stop()).toBeNull();
+    expect(stop({ AIDD_GOAL: '1' })).toContain('42 is at "diagnose"');
+    state('goal', '42', 'off');
+    expect(stop({ AIDD_GOAL: '1' })).toBeNull();
+    state('goal', '42', 'on');
+    expect([stop({}, 'a'), stop({}, 'b'), stop({}, 'a'), stop({}, 'b'), stop({}, 'a'), stop({}, 'a')].map(Boolean)).toEqual([true, true, true, true, true, false]);
+    state('done', '42', 'diagnose');
+    expect(stop({}, 'a')).toContain('"branch"');
+    state('done', '42', 'branch', '--artifact', 'branch=fix/x');
+    state('done', '42', 'plan');
+    state('done', '42', 'plan-review', '--artifact', 'plan-review=julien.md');
+    expect(stop({}, 'c')).toBeNull();
+    expect(checkStop({ session_id: 'd', background_tasks: [{}] }, {})).toBeNull();
   });
 });

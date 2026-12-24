@@ -16,7 +16,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { DEFAULT_MAX_RATIO, runProbe } from './complexity-probe.mjs';
-import { PREPUSH_CHECKS, worktreeTree } from './aidd-state.mjs';
+import { withLock } from './aidd-lock.mjs';
+import { CLOUD_SKIPS, PREPUSH_CHECKS, isCloud, worktreeTree } from './aidd-state.mjs';
 import { duplicatedBlocks, duplicationResult } from './duplication.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -242,9 +243,9 @@ export function checkTests(files, vitest = runVitest, deleted = []) {
 /** True when `vitest related` reaches every change: a source or a test file. Scripts, prompts, fixtures and configuration are read or spawned, not imported. */
 export const relatedTestsSuffice = (files) => files.every((file) => !needsTests([file]) || TEST_FILE.test(file) || touchedSources([file]).length > 0);
 
-/** The skips a run honours: `tests` only when the related tests reach the whole change, deletions included. */
+/** The skips a run honours: `tests` only when the related tests reach the whole change, deletions included, or when the pull request runs the suite. */
 export function effectiveSkips(skips, files, deleted) {
-  if (!skips.tests || (relatedTestsSuffice(files) && !needsTests(deleted))) return skips;
+  if (!skips.tests || skips.tests === CLOUD_SKIPS.tests || (relatedTestsSuffice(files) && !needsTests(deleted))) return skips;
   console.log('--skip tests ignored: the related tests cannot reach the whole change, the whole suite runs.');
   return Object.fromEntries(Object.entries(skips).filter(([name]) => name !== 'tests'));
 }
@@ -546,7 +547,7 @@ export async function main(argv) {
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
   const deleted = git('diff', '--name-only', '--no-renames', '--diff-filter=D', git('merge-base', base, 'HEAD')).split('\n').filter(Boolean);
-  const skips = effectiveSkips(asked, files, deleted);
+  const skips = effectiveSkips(isCloud() ? { ...asked, ...CLOUD_SKIPS } : asked, files, deleted);
   let suite;
   const checks = {
     layers: () => checkLayers(),
@@ -585,7 +586,10 @@ export async function main(argv) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   try {
-    process.exitCode = (await main(process.argv.slice(2))).ok ? 0 : 1;
+    const args = process.argv.slice(2);
+    const run = () => main(args);
+    const lock = path.resolve(ROOT, git('rev-parse', '--git-common-dir'), 'aidd-prepush.lock');
+    process.exitCode = (await (args.includes('--only') ? run() : withLock(lock, run))).ok ? 0 : 1;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;

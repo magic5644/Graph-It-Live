@@ -1,4 +1,7 @@
 {
+  "env": {
+    "AIDD_GITHUB_ACCOUNT": "magic5644"
+  },
   "permissions": {
     "allow": [
       "Bash(npm run build)",
@@ -63,6 +66,16 @@
     ],
     "SessionStart": [
       {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-setup.mjs\" || true",
+            "timeout": 600
+          }
+        ]
+      },
+      {
         "matcher": "",
         "hooks": [
           {
@@ -80,6 +93,17 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" memory",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" stop",
             "timeout": 10
           }
         ]

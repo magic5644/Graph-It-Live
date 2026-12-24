@@ -15,6 +15,7 @@ Scripts already check layer isolation (vscode imports), architecture rules, touc
 ## Checklist (in order)
 
 1. **Pre-push report**: present, `ok: true`, every check listed, `head` = the HEAD under review → BLOCK otherwise (missing, red, or stale).
+2. **Plan**: the diff does what the approved `plan.md` beside it says, no more → BLOCK on a file or behavior outside it.
 2. **Output correctness**: for each changed output (graph edges, findings, counts, verdicts, formatted text), name one input where it is now right and one where it could be wrong (false positive or false negative); BLOCK when the second exists with no test (NOTE when `main` answers the same).
 3. **Edge cases tested** on every changed branch/function → BLOCK if missing
    - Empty/null input (`[]`, `''`, `undefined`, missing or empty file), bounds (0, 1, max, off-by-one)

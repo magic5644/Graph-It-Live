@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
 
 export const WORKFLOWS = {
   epic: ['brief', 'GATE-0', 'stories', 'stories-review', 'design', 'design-review', 'ux', 'security', 'security-review', 'plan', 'plan-review', 'GATE-4'],
-  feature: ['classify', 'spec', 'spec-review', 'GATE-5', 'branch', 'acceptance', 'implement', 'checks', 'qa', 'review', 'package', 'docs', 'pr', 'ci', 'demo', 'GATE-6', 'merge'],
-  'quick-win': ['branch', 'spec', 'spec-review', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
-  bugfix: ['diagnose', 'branch', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
+  feature: ['classify', 'plan', 'plan-review', 'GATE-PLAN', 'spec', 'spec-review', 'GATE-5', 'branch', 'acceptance', 'implement', 'checks', 'qa', 'review', 'package', 'docs', 'pr', 'ci', 'demo', 'GATE-6', 'merge'],
+  'quick-win': ['branch', 'plan', 'plan-review', 'GATE-PLAN', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
+  bugfix: ['diagnose', 'branch', 'plan', 'plan-review', 'GATE-PLAN', 'implement', 'checks', 'qa', 'review', 'pr', 'ci', 'GATE-6', 'merge'],
   'bug-hunt': ['investigate', 'report'],
   'leak-check': ['audit', 'report'],
-  optimize: ['analyze', 'baseline', 'implement', 'measure', 'report'],
+  optimize: ['analyze', 'baseline', 'plan', 'plan-review', 'GATE-PLAN', 'implement', 'measure', 'report'],
   'security-audit': ['threat-model', 'attack', 'harden', 'report'],
   adr: ['options', 'challenge', 'write', 'GATE-ADR'],
 };
@@ -40,11 +40,18 @@ const now = () => new Date().toISOString();
 
 // Steps added after items already ran: a state written before (no version) never gets them, so its next step stays put.
 const ADDED_IN_V2 = new Set(['acceptance']);
-export const STATE_VERSION = 2;
+const PLAN_STEPS = new Set(['plan', 'plan-review', 'GATE-PLAN']);
+export const STATE_VERSION = 3;
+
+const hasPlanGate = (state) => WORKFLOWS[state.tier].includes('GATE-PLAN'); // an epic's plan is approved at GATE-4
+// An item whose code was started before the plan step existed goes on without one; read from the history, because a round reopens implement.
+const startedUnplanned = (state) => (state.version ?? 1) < 3 && state.history.some(({ event, detail }) => ['begin', 'done'].includes(event) && detail.split(' ')[0] === 'implement');
 
 function steps(state) {
-  const list = WORKFLOWS[state.tier];
-  return (state.version ?? 1) >= 2 ? list : list.filter((step) => !ADDED_IN_V2.has(step));
+  let list = WORKFLOWS[state.tier];
+  if ((state.version ?? 1) < 2) list = list.filter((step) => !ADDED_IN_V2.has(step));
+  if (hasPlanGate(state) && state.skipped.spec) list = list.filter((step) => step !== 'GATE-5'); // no spec written: GATE-PLAN approved it all
+  return hasPlanGate(state) && startedUnplanned(state) ? list.filter((step) => !PLAN_STEPS.has(step)) : list;
 }
 
 export function nextStep(state) {
@@ -56,6 +63,7 @@ export function rewindTarget(tier, step) {
   const list = WORKFLOWS[tier];
   if (['checks', 'qa', 'review', 'measure'].includes(step) && list.includes('implement')) return 'implement';
   if (step === 'ci' || DIAGNOSTIC_STEPS.has(step)) return step;
+  if (step === 'GATE-PLAN') return 'plan';
   if (step.endsWith('-review') || isGate(step)) return list[list.indexOf(step) - 1];
   if (['attack', 'challenge'].includes(step)) return list[list.indexOf(step) - 1];
   throw new AiddError(`Step "${step}" cannot raise a correction round in tier ${tier}.`);
@@ -83,10 +91,10 @@ function log(state, event, detail = '', extra = {}) {
   state.updatedAt = now();
 }
 
-export function createState(id, tier, parent = null) {
+export function createState(id, tier, parent = null, goal = null) {
   if (!ID_PATTERN.test(id)) throw new AiddError(`Invalid id "${id}": use letters, digits, ".", "_" or "-" (max 64).`);
   if (!WORKFLOWS[tier]) throw new AiddError(`Unknown tier "${tier}". Known: ${Object.keys(WORKFLOWS).join(', ')}.`);
-  const state = { id, tier, parent, version: STATE_VERSION, done: [], skipped: {}, rounds: {}, totalRounds: 0, designRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
+  const state = { id, tier, parent, goal, version: STATE_VERSION, done: [], skipped: {}, rounds: {}, totalRounds: 0, designRounds: 0, ciFixes: 0, overrides: 0, tierChanges: 0, gates: {}, running: null, artifacts: {}, handoffs: {}, history: [], closed: false };
   log(state, 'start', tier);
   return state;
 }
@@ -139,7 +147,7 @@ export function verifyRereview(state, artifacts, readText, head) {
 
 // QA and reviews prove themselves like checks do: a report for HEAD with a verdict. Before, both were recorded done on
 // a word alone (audit of 2026-12-22: an item merged with six fix commits no reviewer had read).
-const VERDICTS = { qa: 'PASS', review: 'APPROVED' };
+const VERDICTS = { qa: 'PASS', review: 'APPROVED', 'plan-review': 'PASS' };
 
 function readReport(file, readText) {
   try {
@@ -150,10 +158,10 @@ function readReport(file, readText) {
 }
 
 /** A QA or review report: "HEAD: <sha>" first, no BLOCK line, "VERDICT: PASS|APPROVED" on a line of its own. */
-export function verifyVerdict(file, step, readText, head) {
+export function verifyVerdict(file, step, readText, head, label = 'HEAD') {
   const text = readReport(file, readText);
   const [first] = text.split('\n');
-  if (!first.startsWith('HEAD: ') || !sameSha(first.slice(6).trim(), head)) throw new AiddError(`Report ${file} must start with "HEAD: ${head.slice(0, 12)}" (the commit it covers, which must be HEAD).`);
+  if (!first.startsWith(`${label}: `) || !sameSha(first.slice(6).trim(), head)) throw new AiddError(`Report ${file} must start with "${label}: ${head.slice(0, 12)}" (${label === 'HEAD' ? 'the commit it covers, which must be HEAD' : 'git hash-object of the plan it covers'}).`);
   const blocks = reviewLines(text).filter((line) => line.verdict === 'BLOCK').map((line) => line.key);
   if (blocks.length > 0) throw new AiddError(`Report ${file} blocks at ${blocks.join(', ')}: record a round, not "done".`);
   if (!text.split('\n').some((line) => line.trim() === `VERDICT: ${VERDICTS[step]}`)) throw new AiddError(`Report ${file} needs the line "VERDICT: ${VERDICTS[step]}".`);
@@ -180,8 +188,78 @@ function verifyReviewedDelta(state, artifacts, repo) {
   verifyVerdict(file, 'review', repo.readText, head);
 }
 
-export function begin(state, step, agent) {
+// The plan the human approves before any code. "# Short plan": one changed line, five fields, no plan-review.
+const SHORT_FIELDS = ['Goal', 'Cause or need', 'Files', 'Callers', 'Tests'];
+export const PLAN_FIELDS = [...SHORT_FIELDS, 'Edge cases', 'Risks', 'Out of scope', 'Questions'];
+export const PLAN_LIMITS = { lines: 25, shortLines: 6, shortAdded: 3 }; // title included; shortAdded = lines added outside tests and docs
+const planFile = (id) => path.join(stateDir(), id, 'plan.md');
+
+/** Files a plan cites: `path/with.ext` or `path/with.ext:12`, "(new)" after the ones it creates. */
+export function citedFiles(text) {
+  const parts = text.split('`');
+  return parts.flatMap((part, at) => (at % 2 === 1 && /^[^\s/]*\/\S*\.\w+(?::[\d-]+)?$/.test(part) ? [{ file: part.replace(/:[\d-]+$/, ''), isNew: /^\s*\(new\)/.test(parts[at + 1] ?? '') }] : []));
+}
+
+export function verifyPlan(state, repo) {
+  const file = planFile(state.id);
+  const lines = readReport(file, repo.readText).split(/\r?\n/).filter((line) => line.trim());
+  const refuse = (why) => {
+    throw new AiddError(`Plan ${file} ${why}.`);
+  };
+  const short = lines[0] === '# Short plan';
+  if (!short && lines[0] !== '# Plan') refuse('must start with "# Plan" (or "# Short plan" for a one-line change)');
+  if (short && !['quick-win', 'bugfix'].includes(state.tier)) refuse(`cannot be short in tier ${state.tier}`);
+  const max = short ? PLAN_LIMITS.shortLines : PLAN_LIMITS.lines;
+  if (lines.length > max) refuse(`has ${lines.length} lines (limit ${max})`);
+  const fieldAt = (name) => lines.findIndex((line) => line.startsWith(`**${name}:**`));
+  const empty = (short ? SHORT_FIELDS : PLAN_FIELDS).filter((name) => {
+    const at = fieldAt(name);
+    return at === -1 || (lines[at].trim() === `**${name}:**` && /^(?:\*\*|$)/.test(lines[at + 1] ?? ''));
+  });
+  if (empty.length > 0) refuse(`misses ${empty.map((name) => `"**${name}:**"`).join(', ')} (write "none" when there is nothing to say)`);
+  const cited = citedFiles(lines.join('\n'));
+  const created = new Set(cited.filter(({ isNew }) => isNew).map((entry) => entry.file));
+  const names = [...new Set(cited.map((entry) => entry.file))];
+  const missing = names.filter((name) => !created.has(name) && repo.hashFile(name) === null);
+  if (names.length === 0) refuse('cites no file: `path/file.ext`, or `./package.json` at the root');
+  if (missing.length > 0) refuse(`cites ${missing.join(', ')}, not found: fix the path, or write "(new)" after a file to create`);
+  if (short && (created.size > 0 || names.filter((name) => !name.startsWith('tests/')).length !== 1)) refuse('is short: it changes one existing file besides tests; write the full plan');
+  return { hash: repo.hashFile(file), short };
+}
+
+/** Approval holds for the content recorded at "plan": any later step refuses a plan file that differs. */
+export function planChanged(state, repo) {
+  if (!state.plan || !state.done.includes('plan') || repo.hashFile(planFile(state.id)) === state.plan.hash) return null;
+  return `${planFile(state.id)} changed since "plan", so its approval no longer holds: restore it, or "undo ${state.id} plan" and pass plan-review and GATE-PLAN again.`;
+}
+
+function refusePlanChanged(state, repo) {
+  const changed = planChanged(state, repo);
+  if (changed) throw new AiddError(changed);
+}
+
+function verifyShortChange(state, repo) {
+  const added = state.plan?.short ? repo.added() : [];
+  if (added.length > 1 || added.some((count) => count > PLAN_LIMITS.shortAdded)) throw new AiddError(`The change outgrew its short plan (one file, ${PLAN_LIMITS.shortAdded} added lines outside tests and docs): "undo ${state.id} plan" and write the full plan.`);
+}
+
+// Steps a recorded plan settles: a short one needs no devil, one its parent item had approved needs no second approval.
+function settlePlan(state) {
+  const parent = state.parent && existsSync(fileOf(state.parent)) ? load(state.parent) : null;
+  const inherited = parent?.gates['GATE-PLAN']?.decision === 'approve' && parent.plan?.hash === state.plan.hash;
+  if (!inherited && !state.plan.short) return;
+  state.done.push('plan-review');
+  state.skipped['plan-review'] = inherited ? `approved in ${state.parent}` : 'short plan';
+  log(state, 'skip', `plan-review: ${state.skipped['plan-review']}`);
+  if (!inherited) return;
+  state.done.push('GATE-PLAN');
+  state.gates['GATE-PLAN'] = { ...parent.gates['GATE-PLAN'], from: state.parent };
+  log(state, 'gate', `GATE-PLAN approved in ${state.parent}`);
+}
+
+export function begin(state, step, agent, repo = null) {
   expectNext(state, step);
+  if (repo) refusePlanChanged(state, repo);
   state.running = [...runningAgents(state).filter((entry) => entry.agent !== agent), { step, agent, at: now() }];
   log(state, 'begin', `${step} ${agent}`);
 }
@@ -205,9 +283,16 @@ export const SKIPS = {
   pr: { e2e: ['no-file-event-code', 'runs-on-the-PR-CI'] },
 };
 
+/** True in a Claude Code cloud session. */
+export const isCloud = (env = process.env) => env.CLAUDE_CODE_REMOTE === 'true';
+
+// A cloud machine has 4 cores, no Sonar login and no list of private names: the pull request runs the first two.
+export const CLOUD_SKIPS = { tests: 'runs-on-the-PR-CI', sonar: 'runs-on-the-PR-CI', private: 'no-private-code-in-the-cloud' };
+
 function verifySkips(file, checks, step) {
   const skipped = Object.entries(checks).filter(([, check]) => check.skipped);
-  const allowed = SKIPS[step];
+  const allowed = { ...SKIPS[step] };
+  if (isCloud()) for (const [name, reason] of Object.entries(CLOUD_SKIPS)) allowed[name] = [...(allowed[name] ?? []), reason];
   const other = skipped.filter(([name]) => !Object.hasOwn(allowed, name)).map(([name]) => name);
   if (other.length > 0) throw new AiddError(`Report ${file} skips ${other.join(', ')}: "${step}" lets only ${Object.keys(allowed).join(', ')} be skipped.`);
   for (const [name, { skipped: reason }] of skipped) {
@@ -308,10 +393,17 @@ function verifyCi(state, repo) {
 // The evidence a step needs before it counts as done; returns the artifacts to record.
 function verifyStep(state, step, artifacts, repo) {
   if (state.rerun?.step === step) verifyRereview(state, artifacts, repo.readText, repo.head());
+  refusePlanChanged(state, repo);
+  if (step === 'plan' && hasPlanGate(state)) state.plan = verifyPlan(state, repo);
+  if (step === 'plan-review' && hasPlanGate(state)) {
+    if (!artifacts['plan-review']) throw new AiddError(`"plan-review" needs Julien's report: "done ${state.id} plan-review --artifact plan-review=<report>".`);
+    verifyVerdict(artifacts['plan-review'], step, repo.readText, state.plan.hash, 'PLAN');
+  }
   if (REPORT_STEPS.has(step)) verifyReports(state, step, artifacts, repo);
   if (step === 'implement') {
     if (steps(state).includes('checks')) verifyHandback(state, artifacts, repo.readText, repo.tree());
     verifyAcceptanceKept(state, artifacts, repo);
+    verifyShortChange(state, repo);
   }
   if (step === 'acceptance') state.acceptance = verifyAcceptance(state, artifacts, repo);
   if (PREPUSH_STEPS.has(step)) verifyPrepush(state, step, artifacts, repo.readText, repo.head(), repo.headTree());
@@ -332,6 +424,7 @@ export function complete(state, step, artifacts = {}, repo = null) {
   if (state.rerun?.step === step) delete state.rerun;
   stopRunning(state, step);
   log(state, 'done', step);
+  if (step === 'plan' && state.plan) settlePlan(state);
   closeWhenFinished(state);
 }
 
@@ -355,6 +448,7 @@ export function gate(state, step, decision, artifacts = {}, repo = null) {
   expectNext(state, step);
   if (!isGate(step)) throw new AiddError(`"${step}" is not a human gate.`);
   if (decision === 'approve') {
+    if (repo) refusePlanChanged(state, repo);
     if (step === 'GATE-6' && repo) verifyReviewedDelta(state, artifacts, repo);
     state.done.push(step);
     state.gates[step] = { decision, at: now() };
@@ -447,9 +541,10 @@ export function retier(state, tier) {
   }
   const kept = state.done.filter((step) => WORKFLOWS[tier].includes(step) && ['branch', 'diagnose', 'classify'].includes(step));
   log(state, 'retier', `${state.tier} → ${tier}`);
-  Object.assign(state, { tier, done: kept, gates: {}, tierChanges: state.tierChanges + 1, running: [] });
+  Object.assign(state, { tier, version: STATE_VERSION, done: kept, gates: {}, tierChanges: state.tierChanges + 1, running: [] });
   delete state.rerun;
   delete state.acceptance;
+  delete state.plan;
 }
 
 // A step recorded done by mistake: reopen it and every later step. Not a correction round, so no bound.
@@ -460,6 +555,13 @@ export function undo(state, step) {
   const reopened = rewind(state, step);
   state.running = []; // a running step is always the next one, so it lies after the step undone
   log(state, 'undo', reopened.join(', '));
+}
+
+/** Goal mode of this item: the Stop hook keeps it going to its next human gate. */
+export function setGoal(state, value) {
+  if (!['on', 'off'].includes(value)) throw new AiddError(`goal needs on or off: "goal ${state.id} on".`);
+  state.goal = value === 'on';
+  log(state, 'goal', value);
 }
 
 export function override(state, reason) {
@@ -513,6 +615,7 @@ export function summary(state) {
     tier: state.tier,
     parent: state.parent,
     closed: state.closed,
+    goal: state.goal ?? null,
     next,
     nextIsHumanGate: next ? isGate(next) : false,
     interrupted: interruptedText(state),
@@ -568,7 +671,7 @@ export function listOpen() {
     .flatMap((name) => {
       try {
         const state = load(name.slice(0, -5));
-        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), interrupted: runningAgents(state).length > 0, updatedAt: state.updatedAt }];
+        return state.closed ? [] : [{ id: state.id, tier: state.tier, next: nextStep(state), goal: state.goal ?? null, bound: state.history.at(-1)?.event === 'bound', interrupted: runningAgents(state).length > 0, updatedAt: state.updatedAt }];
       } catch (error) {
         return [{ id: name.slice(0, -5), corrupt: error.message }];
       }
@@ -665,7 +768,7 @@ function option(args, name) {
 const artifactsOf = (args) => Object.fromEntries(args.flatMap((arg, i) => (args[i - 1] === '--artifact' ? [arg.split('=')] : [])));
 
 const USAGE = `Usage: node scripts/aidd-state.mjs <command>
-  start <id> <tier> [--parent <id>]     tiers: ${Object.keys(WORKFLOWS).join(', ')}
+  start <id> <tier> [--parent <id>] [--goal]   tiers: ${Object.keys(WORKFLOWS).join(', ')}
   status [<id>]                         no id: list open items (resume after a stop or crash)
   begin <id> <step> <agent>             mark a step running before invoking its agent
                                         (again for each agent running the same step in parallel)
@@ -675,6 +778,10 @@ const USAGE = `Usage: node scripts/aidd-state.mjs <command>
                                         "qa" --artifact qa=<report> and "review" --artifact review-<agent>=<report> each:
                                         "HEAD: <sha>" first, no BLOCK, "VERDICT: PASS" (qa) or "VERDICT: APPROVED" (review);
                                         "ci" a SonarCloud PR analysis with a passed gate and no open issue)
+                                        "plan" reads .claude/aidd-state/<id>/plan.md (# Plan: ${PLAN_FIELDS.join(', ')}; at most ${PLAN_LIMITS.lines} lines.
+                                        # Short plan, one-line change: ${SHORT_FIELDS.join(', ')}), whose content must not change afterwards;
+                                        "plan-review" needs --artifact plan-review=<report>, like qa
+  goal <id> on|off                      goal mode for this item: go on to each human gate without stopping
   undo <id> <step>                      reopen a step recorded done by mistake, and every later step (no round counted)
   skip <id> <step>[,<step>] --reason <text>
                                         skip one or several optional steps in a row
@@ -731,16 +838,18 @@ function readPrSonar() {
   return sonarFindings(api(`issues/search?componentKeys=${key}&pullRequest=${pr}&resolved=false&ps=100`).issues ?? [], gate);
 }
 
-const gitRepo = {
+export const gitRepo = {
   root: ROOT,
   // A deleted file hashes as null, so removing an acceptance test counts as a change.
-  hashFile: (file) => (existsSync(path.join(ROOT, file)) ? git('hash-object', '--', file) : null),
+  hashFile: (file) => (existsSync(path.resolve(ROOT, file)) ? git('hash-object', '--', file) : null),
   mtime: (file) => (existsSync(path.join(ROOT, file)) ? statSync(path.join(ROOT, file)).mtimeMs : Infinity),
   head: () => git('rev-parse', 'HEAD'),
   headTree: () => git('rev-parse', 'HEAD^{tree}'),
   sourceChanged: (sha) => git('diff', '--name-only', `${sha}..HEAD`, '--', 'src').split('\n').filter(Boolean),
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
+  // Added lines per changed file since main, uncommitted ones included, tests and docs excluded.
+  added: () => git('diff', '--numstat', git('merge-base', 'origin/main', 'HEAD'), '--', '.', ':!tests', ':!docs', ':!*.md').split('\n').filter(Boolean).map((line) => Number.parseInt(line, 10) || 0),
   sonarFindings: readPrSonar,
 };
 
@@ -756,14 +865,15 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
   if (!command || !id) throw new AiddError(USAGE);
   if (command === 'start') {
     if (existsSync(fileOf(id))) throw new AiddError(`State for "${id}" already exists: use "status ${id}" to resume.`);
-    const state = createState(id, rest[0], option(rest, '--parent') ?? null);
+    const state = createState(id, rest[0], option(rest, '--parent') ?? null, rest.includes('--goal') || process.env.AIDD_GOAL === '1' || null);
     save(state);
     return summary(state);
   }
   const state = load(id);
   const actions = {
     status: () => {},
-    begin: () => begin(state, rest[0], rest[1] ?? 'main'),
+    begin: () => begin(state, rest[0], rest[1] ?? 'main', repo),
+    goal: () => setGoal(state, rest[0]),
     done: () => complete(state, rest[0], artifactsOf(rest), { ...repo, readText }),
     skip: () => skip(state, rest[0], option(rest, '--reason')),
     gate: () => gate(state, rest[0], rest[1], artifactsOf(rest), { ...repo, readText }),
@@ -800,7 +910,8 @@ export function briefLine(command, s) {
   if (!s.closed) next = s.nextIsHumanGate ? `${s.next} (human gate)` : s.next;
   let redo = command === 'round' ? `; redo from ${s.next}` : '';
   if (command === 'round' && s.rerun) redo += `; ${s.rerun.step} rerun: ${s.rerun.agents.join(', ')} on git diff ${s.rerun.reviewBase.slice(0, 12)}..HEAD`;
-  return `${s.id} [${s.tier}] ${command} ok${redo}; next: ${next}; design rounds ${s.designRounds}, code rounds ${s.totalRounds}, CI fixes ${s.ciFixes}`;
+  const ask = command === 'start' && s.goal === null && !isCloud() && WORKFLOWS[s.tier].includes('implement') ? `; ask the human once whether to turn goal mode on (work on to each human gate), then "goal ${s.id} on|off"` : '';
+  return `${s.id} [${s.tier}] ${command} ok${redo}; next: ${next}${ask}; design rounds ${s.designRounds}, code rounds ${s.totalRounds}, CI fixes ${s.ciFixes}`;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

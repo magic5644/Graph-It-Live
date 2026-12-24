@@ -8,21 +8,20 @@ paths:
 
 # AIDD Agent Workflow
 
-Apply this file by explicit routing for AIDD orchestration tasks, even when no matched file is open. The steps from code to merge are in `.claude/rules/aidd-delivery.md`.
+Apply this file by explicit routing for AIDD orchestration tasks, even when no matched file is open. The steps from plan to merge are in `.claude/rules/aidd-delivery.md`.
 
 ## Orchestration
 
 - The main conversation runs the `/aidd-*` commands, invokes agents, holds human gates and arbitrates. Run it on `opus`. marc-orchestrator classifies and routes only; agents never spawn agents.
-- One item per session, and a new session or `/clear` between items: the main conversation cost three times all the agents together, mostly context resent at every call. The project compacts it at 200k tokens (`autoCompactWindow` in `.claude/settings.json`).
+- One item per session, and a new session or `/clear` between items.
 - Send independent calls in one message.
-- Every agent sets `model` and `effort`: `opus` for architecture, security and root cause; `sonnet` for specs, implementation and reviews; `haiku` for checklists. The aliases follow new model versions, whose default effort may differ: always set it. After a new version, compare its items with the previous ones (`aidd-state.mjs report --since <date>`: rounds, duration, agent calls) before changing a model or an effort.
+- Every agent sets `model` and `effort`: `opus` for architecture, security and root cause; `sonnet` for specs, implementation and reviews; `haiku` for checklists. After a new model version, compare its items with the previous ones (`aidd-state.mjs report --since <date>`) before changing a model or an effort.
 - Never override a model upward, except lucas-analyzer-developer on `opus` for an L story in `src/analyzer/` and for work that adds a guard, a cap or an algorithm or touches untrusted input. Downward only for a review or re-check (nathan-security-analyst on a diff: `sonnet`).
 
 ## Mode Boundary
 
-- Plan mode produces analysis, requirements, ADRs, and specifications only. No code changes.
-- Implementation starts only after explicit implementation request and required human gate.
-- Never cross GATE-0, GATE-4, GATE-5, GATE-6, or GATE-7 without explicit human approval.
+- No code before the human approved the plan at GATE-PLAN; the approval holds for that exact text.
+- Never cross GATE-0, GATE-PLAN, GATE-4, GATE-5, GATE-6 or GATE-7 without explicit human approval.
 
 ## Output Contract
 
@@ -33,9 +32,8 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 - A handoff contains exactly CONTEXT, PHASE, BLOCKERS, PRIOR OUTPUTS (at most two lines), ACTION (at most 800 characters); `handoff` refuses more. It cites artifacts by path and never pastes a previous agent's output.
 - Each correction round goes to a fresh agent with such a handoff. Never resume a finished agent with a new round: it reloads its whole history. Resume a running agent only for a short clarification.
-- Split an L story into one developer call per spec section: past runs spent two thirds of the cost in developer calls over 200 tool calls.
 - Hand-back checks, the one list (the spec's `## Hand-back checks` keeps those that apply; the first handoff cites it by path): tests with the code, black-box failure cases, A/B benchmark `scripts/bench-e2e.mjs` on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, a complexity probe per new loop over input (one key repeated many times, deep nesting; work count or time ratio ≤ ~2x when the input doubles), Sonar, duplication.
-- A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each corpus before handing back (the handoff states the expected file count; a different count means a stale copy) and gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks. This does not replace QA.
+- A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each corpus before handing back (the handoff states the expected file count; a different count means a stale copy) and gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks.
 
 ## Blocking Bar
 
@@ -52,7 +50,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 ## Loop Bounds
 
 - Every return to a developer or spec writer is one correction round, whatever gate raised it (deterministic check, QA, review, security, devil).
-- At most two rounds per gate. Per story or bug, three design rounds (spec, stories, design reviews and their gates, before implement) and three code rounds (implement onwards), counted apart. Next failure: stop, report state, open BLOCKs and options to the human.
+- At most two rounds per gate. Per story or bug, three design rounds (plan, spec, stories, design reviews and their gates, before implement) and three code rounds (implement onwards), counted apart. Next failure: stop, report state, open BLOCKs and options to the human.
 - CI or SonarCloud failures on a PR: at most two fix pushes, then stop and report.
 - An item changes tier at most once (`/aidd-quick-win` ↔ `/aidd-feature`, `/aidd-bug-hunt` ↔ `/aidd-bugfix`, `/aidd-bugfix` → `/aidd-feature`, diagnostic → delivery). A second change goes to the human.
 - Diagnostics (`/aidd-bug-hunt`, `/aidd-leak-check`, `/aidd-optimize`) get one follow-up investigation or iteration, then the human decides.
@@ -65,7 +63,7 @@ Start them on a signal:
 | Tier | Signal | When |
 |---|---|---|
 | `/aidd-optimize` (cost budget) | L story in `src/analyzer/` (about 1000 added lines); indexing, cache or WASM loading | before GATE-5, in the spec |
-| `/aidd-adr` | a persisted format or its version, an identity key, a layer rule changes | before GATE-5 |
+| `/aidd-adr` | a persisted format or its version, an identity key, a layer rule changes | before GATE-PLAN |
 | `/aidd-leak-check` | a new worker, timer, watcher or long-lived listener | before GATE-6, and at a release |
 | `/aidd-bug-hunt` | a bug nobody reproduced; a second failed fix of one bug | before `/aidd-bugfix` |
 | `/aidd-opportunities` (Iris), `/aidd-competitive-scan` (Diane) | a minor release is published | before the next milestone is filled |
@@ -74,12 +72,12 @@ Start them on a signal:
 
 ## State and Resume
 
-- `scripts/aidd-state.mjs` holds each item's state in `.claude/aidd-state/<id>.json` (local): tier, steps, correction rounds, gate decisions, artifacts, handoffs, running step. It enforces step order, evidence and the loop bounds above; exit code 3 = stop and ask the human.
+- `scripts/aidd-state.mjs` holds each item's state in `.claude/aidd-state/<id>.json` (local): tier, steps, correction rounds, gate decisions, artifacts, handoffs, running step. Exit code 3 = stop and ask the human.
 - Start of any stateful command: `node scripts/aidd-state.mjs status <id>`. If the item exists, resume at `next`; an `interrupted` step is rerun with a fresh agent after checking the branch with `git status`. Otherwise `start <id> <tier> [--parent <epic id>]`. `status` without id lists open items.
-- `done <id> <step> --artifact k=path` completes a step, `skip <id> <step>[,<step>] --reason` skips optional ones, `gate <id> GATE-n approve|reject` records a human decision, `undo <id> <step>` reopens a step recorded by mistake, `close <id> --reason` ends a superseded item, `retier` changes tier.
-- A fix round after a report whose `e2e` passed (Sonar, lint or refactor fixes, no change to what a suite drives) reruns with `--skip e2e=runs-on-the-PR-CI`.
+- Without arguments the script prints its commands (`done`, `skip`, `gate`, `undo`, `close`, `retier`). `goal <id> on|off` sets goal mode: go on to each human gate.
+- After a report whose `e2e` passed, a fix that changes nothing a suite drives reruns with `--skip e2e=runs-on-the-PR-CI`.
 - A BLOCK is `round <id> <step> --reason <text>`, `<step>` being the step whose check, review or devil blocked: it rewinds to the step printed as `redo from`. At `review` it names the blockers and their saved reports: `--by sophie,nathan --blocks sophie=<report> --blocks nathan=<report>`. Only they re-review `git diff <reviewBase>..HEAD`, and `done <id> review` then needs `--artifact rereview-<agent>=<report>` per blocker (the script prints the format). Nathan re-reviews anyway when the delta touches untrusted input or adds a loop over input. QA reruns the tests of the delta's files.
-- Hooks in `.claude/settings.json` (`scripts/aidd-hook.mjs`) apply to every session. Calling an AIDD agent begins its step when one open item waits for it, and is blocked when the step is out of order; `begin <id> <step> <agent>` settles which item when two are ready; a prompt starting `AD-HOC:` is work outside an item. A merge of more than two source files needs an item with GATE-6 approved.
+- Hooks in `.claude/settings.json` (`scripts/aidd-hook.mjs`) apply to every session. Calling an AIDD agent begins its step, or is blocked when out of order; `begin <id> <step> <agent>` settles which item when two are ready; a prompt starting `AD-HOC:` works outside items.
 
 ## Agent Memory Scope
 

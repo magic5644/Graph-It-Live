@@ -1,6 +1,6 @@
 ---
 name: diego-bug-investigator
-description: Read-only bug investigator for "I think there is a bug, find it". Returns a root-cause hypothesis with evidence and confidence. Never fixes. Use in /aidd-bug-hunt.
+description: Read-only bug investigator for "I think there is a bug, find it". Returns a root-cause hypothesis with evidence and confidence. Never fixes. Use in /aidd-bug-hunt and at `diagnose` of /aidd-bugfix.
 model: opus
 effort: high
 tools: [Read, Grep, Glob, Bash]

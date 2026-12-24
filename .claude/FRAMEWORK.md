@@ -44,7 +44,7 @@ Pick the smallest tier that fits; `marc-orchestrator` decides when unsure.
 | CI, build or packaging only | alex-devops-engineer, then `/aidd-quick-win` gates |
 | Release | `.claude/rules/release.md` with eva-release-manager |
 | Multi-file refactor | skill `graph-it-refactor`, then `/aidd-quick-win` or `/aidd-feature` |
-| 1–2 file fix | main conversation, no agent |
+| 1–2 file fix | main conversation codes it, once its plan is approved |
 
 Manual-only commands (`disable-model-invocation`, heavy or with side effects): `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-plan-mvp`, `/aidd-onboard`, `/aidd-sprint-end`. Claude may suggest them but never starts them itself.
 
@@ -58,12 +58,13 @@ Every delivery tier shares the steps from branch to merge: `.claude/rules/aidd-d
 | GATE-1 | Internal | `/aidd-analyze-req` | Stories pass Julien |
 | GATE-2 | Internal | `/aidd-bug-hunt`, `/aidd-bugfix` | Root cause validated |
 | GATE-3 | Internal | `/aidd-design-archi` | ADRs pass Marine |
+| GATE-PLAN | Human | `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix`, `/aidd-optimize` | `plan.md` approved, before any code; a changed plan loses the approval |
 | GATE-4 | Human | `/aidd-plan-mvp` | MVP plan approved |
-| GATE-5 | Human | `/aidd-feature` | Spec approved before implementation |
+| GATE-5 | Human | `/aidd-feature` | Spec approved, when one was written |
 | GATE-6 | Human | `/aidd-feature`, `/aidd-quick-win`, `/aidd-bugfix` | Hugo PASS, Sophie APPROVED, PR green, demo or fix accepted |
 | GATE-7 | Human | `/aidd-sprint-end` | Retro approved |
 
-Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd-opportunities`, `/aidd-competitive-scan`) have no human gate: they end with a report the human routes.
+Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-leak-check`, `/aidd-opportunities`, `/aidd-competitive-scan`) have no human gate: they end with a report the human routes.
 
 ## Agents
 
@@ -85,7 +86,7 @@ Diagnostic tiers (`/aidd-bug-hunt`, `/aidd-optimize`, `/aidd-leak-check`, `/aidd
 | alex-devops-engineer | Build, package, CI | sonnet | yes |
 | eva-release-manager | Demo, release notes, release | haiku | yes |
 | noa-retrospective-facilitator | Retro, memory consolidation | sonnet | yes |
-| julien-spec-devil | Challenges Julie and Paul | sonnet | read-only |
+| julien-spec-devil | Challenges Julie, Antoine's plans and Paul | sonnet | read-only |
 | marine-architecture-devil | Challenges Antoine, Clara | opus | read-only |
 | adrien-security-devil | Challenges Nathan | opus | read-only |
 | theo-code-review-devil | Challenges Sophie when output or classification logic changes | sonnet | read-only |
@@ -102,7 +103,7 @@ Read-only agents (Hugo, Sophie, Théo, Diego, the devils) keep Bash to run tests
 ## State, hooks and memory
 
 - `scripts/aidd-state.mjs`: item state, step order, evidence, loop bounds, gates (`.claude/rules/agent-workflow.md` § State and Resume).
-- `scripts/aidd-hook.mjs`, wired in `.claude/settings.json`: begins the step of a called agent, checks a merge, checks a written memory, lists open items at session start.
+- `scripts/aidd-hook.mjs`, wired in `.claude/settings.json`: begins the step of a called agent, checks a merge, checks a written memory, lists open items at session start, keeps goal mode going at `Stop`.
 - `scripts/aidd-prepush.mjs` (`npm run aidd:prepush`): every check before a push. `scripts/aidd-signals.mjs` (`npm run aidd:signals`): on-demand tiers a diff calls for. `scripts/aidd-memory.mjs` (`npm run aidd:memory`): memory budgets and unread files.
 - Agent memory is local, shared knowledge is versioned in `.claude/knowledge/`: scopes, budgets and promotion in `.claude/rules/agent-workflow.md` § Agent Memory Scope.
 
@@ -114,4 +115,4 @@ Tests ship with the code, in the same loop. Developers write them; Hugo validate
 
 - Running the full loop for everything: pick the tier.
 - Calling a devil alone: devils challenge a named agent inside a command flow.
-- Skipping GATE-5 or GATE-6: no implementation without an approved spec, no merge without an accepted demo or fix.
+- Skipping GATE-PLAN or GATE-6: no code without an approved plan, no merge without an accepted demo or fix.

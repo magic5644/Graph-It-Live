@@ -4,15 +4,16 @@
 //   merge   (PreToolUse Bash):       a pull request merges with GATE-6 approved, or without an item when it is small.
 //   memory  (PostToolUse Edit|Write): an agent memory over its budget goes back to the agent that wrote it.
 //   session (SessionStart):          lists open items and over-budget memories.
+//   stop    (Stop):                  goal mode (cloud session, or an item with goal on): keeps an open item going to its next human gate.
 // Exit 2 blocks the call (or, after it, hands stderr to Claude); a broken hook warns (exit 1), it never blocks.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checkMemory, memoryDir } from './aidd-memory.mjs';
-import { begin, listOpen, load, nextStep, runningAgents, save, WORKFLOWS } from './aidd-state.mjs';
+import { begin, gitRepo, isCloud, listOpen, load, nextStep, planChanged, runningAgents, save, stateDir, WORKFLOWS } from './aidd-state.mjs';
 
 const STATE = 'node scripts/aidd-state.mjs';
 const DEVELOPERS = ['lucas', 'kevin', 'marco', 'emma', 'alex', 'leo'];
@@ -20,7 +21,7 @@ const DEVELOPERS = ['lucas', 'kevin', 'marco', 'emma', 'alex', 'leo'];
 // Who works on a step, by first name. An agent runs without a "begin" call when its item is obvious.
 export const STEP_AGENTS = {
   brief: ['julie'], stories: ['julie'], 'stories-review': ['julien'], design: ['antoine', 'clara'], 'design-review': ['marine'],
-  ux: ['clara', 'marine'], security: ['nathan'], 'security-review': ['adrien'], plan: ['paul'], 'plan-review': ['julien'],
+  ux: ['clara', 'marine'], security: ['nathan'], 'security-review': ['adrien'], plan: ['antoine', 'paul'], 'plan-review': ['julien', 'nathan'],
   classify: ['marc'], spec: ['paul', 'antoine', 'marine', 'clara', 'ines'], 'spec-review': ['julien', 'nathan', 'marine', 'adrien', 'ines'],
   acceptance: DEVELOPERS, implement: DEVELOPERS, qa: ['hugo'], review: ['sophie', 'nathan', 'theo', 'adrien', 'ines'],
   package: ['alex'], docs: ['leo'], ci: [...DEVELOPERS, 'sophie'], demo: ['eva', 'sophie'], 'GATE-6': ['sophie'], diagnose: ['diego', 'nathan'], investigate: ['diego'], audit: ['ines'],
@@ -34,7 +35,7 @@ function openStates() {
 }
 
 /** Agent work outside every item (a dependency audit, a docs fix) says so: a prompt starting with "AD-HOC:". */
-export function checkAgent(input, agentsDir) {
+export function checkAgent(input, agentsDir, repo = gitRepo) {
   const agent = input.tool_input?.subagent_type;
   if (!agent || !existsSync(path.join(agentsDir, `${agent}.md`))) return null; // not an AIDD agent
   if (/^\s*AD-HOC:/.test(input.tool_input.prompt ?? '')) return null;
@@ -42,6 +43,8 @@ export function checkAgent(input, agentsDir) {
   if (states.some((state) => runningAgents(state).some((entry) => entry.agent === agent))) return null;
   const ready = states.filter((state) => worksOn(agent, nextStep(state) ?? ''));
   if (ready.length === 1) {
+    const changed = planChanged(ready[0], repo);
+    if (changed) return changed;
     begin(ready[0], nextStep(ready[0]), agent);
     save(ready[0]);
     return null;
@@ -52,9 +55,6 @@ export function checkAgent(input, agentsDir) {
   const why = ready.length > 1 ? 'fits several open items' : 'is out of order';
   return `AIDD agent ${agent} ${why}. Open items: ${open}. Finish the step before it, run "${STATE} begin <id> <step> ${agent}", or start its prompt with "AD-HOC:" for work outside these items.`;
 }
-
-/** Source files a pull request may change without an AIDD item (.claude/FRAMEWORK.md: a 1-2 file fix needs no agent). */
-export const SMALL_CHANGE = 2;
 
 /** The simple commands of a shell line, as word lists. Quoted text is one word, so text that names a command is not one. */
 export function shellCommands(line) {
@@ -113,8 +113,9 @@ export function checkMerge(input, { repoName, lookup }) {
   const item = openStates().find((state) => state.artifacts?.branch === branch);
   if (item) return item.gates?.['GATE-6']?.decision === 'approve' ? null : `${item.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${item.id} GATE-6 approve".`;
   const source = files.filter((file) => file.startsWith('src/')).length;
-  if (source <= SMALL_CHANGE) return null;
-  return `No AIDD item records branch "${branch}", which changes ${source} files of src/. Record it with "${STATE} done <id> branch --artifact branch=${branch}" and pass GATE-6, or ask the human to merge it.`;
+  // No code without an approved plan, whatever the size: only an item proves it.
+  if (source === 0) return null;
+  return `No AIDD item records branch "${branch}", which changes ${source} file(s) of src/. Record it with "${STATE} done <id> branch --artifact branch=${branch}" and pass GATE-6, or ask the human to merge it.`;
 }
 
 /** After a write to an agent memory: its problems, for the agent to fix now, while it knows what the bullets mean. */
@@ -134,9 +135,31 @@ export function sessionContext(dir = memoryDir()) {
   });
   const problems = checkMemory(dir);
   return [
+    ...(isCloud() ? ['Cloud session: read .claude/knowledge/parallel-sessions.md (section Cloud) first. The work ends at an open pull request; never merge.'] : []),
     ...(items.length > 0 ? [`Open AIDD items (${STATE} status <id>):`, ...items] : []),
     ...(problems.length > 0 ? [`Agent memory: ${problems.length} problem(s), see "npm run aidd:memory".`] : []),
   ].join('\n');
+}
+
+const GOAL_TRIES = 3;
+// AIDD_GOAL=1 starts a session on an item that never got an answer; the answer stored in the item wins.
+const goalMode = (item, env) => isCloud(env) || (item.goal ?? env.AIDD_GOAL === '1');
+// Cloud: gh cannot read a pull request there, so the item ends once the pull request is open.
+const goalEnds = (step, env) => step.startsWith('GATE-') || step === 'merge' || (isCloud(env) && step === 'ci');
+
+/** Goal mode: why the turn must go on, or null. Three tries on one step without progress hand it back to the human. */
+export function checkStop(input, env = process.env) {
+  if ((input.background_tasks ?? []).length > 0) return null;
+  const item = listOpen().find((open) => !open.corrupt && !open.bound && goalMode(open, env) && !goalEnds(open.next, env));
+  if (!item) return null;
+  const file = path.join(stateDir(), 'goal', `${String(input.session_id ?? 'none').replaceAll(/[^\w-]/g, '_')}.json`);
+  const last = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const at = `${item.id} ${item.next}`;
+  const tries = last.at === at ? last.tries + 1 : 1;
+  if (tries > GOAL_TRIES) return null;
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ at, tries }));
+  return `Goal mode: ${item.id} is at "${item.next}". Go on to its next human gate${isCloud(env) ? ' or its open pull request' : ''}. If only the human can unblock it, say what you need and stop (try ${tries} of ${GOAL_TRIES}).`;
 }
 
 function lookupPr(pr, cwd) {
@@ -145,15 +168,16 @@ function lookupPr(pr, cwd) {
   return { repo: new URL(view.url).pathname.split('/')[2], branch: view.headRefName, files: view.files.map((file) => file.path) };
 }
 
-export function main(mode, stdinText, { agentsDir, lookup = lookupPr, memory } = {}) {
+export function main(mode, stdinText, { agentsDir, lookup = lookupPr, memory, repo } = {}) {
   const input = stdinText ? JSON.parse(stdinText) : {};
   if (mode === 'session') return { code: 0, out: sessionContext(memory) };
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   let reason;
-  if (mode === 'agent') reason = checkAgent(input, agentsDir ?? path.join(projectDir, '.claude', 'agents'));
+  if (mode === 'agent') reason = checkAgent(input, agentsDir ?? path.join(projectDir, '.claude', 'agents'), repo);
   else if (mode === 'merge') reason = checkMerge(input, { repoName: 'Graph-It-Live', lookup });
   else if (mode === 'memory') reason = checkMemoryWrite(input, memory);
-  else return { code: 1, err: `Unknown hook mode "${mode}": use agent, merge, memory or session.` };
+  else if (mode === 'stop') reason = checkStop(input);
+  else return { code: 1, err: `Unknown hook mode "${mode}": use agent, merge, memory, session or stop.` };
   return reason ? { code: 2, err: reason } : { code: 0 };
 }
 
