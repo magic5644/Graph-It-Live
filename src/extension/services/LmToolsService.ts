@@ -54,6 +54,7 @@ import { createIgnoreMatcher, isSupportedSourceFile, shouldSkipDirectory } from 
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
+import { PYTHON_INIT_FAILED, initPythonSignatures } from '@/analyzer/languages/pythonSignatureParser';
 import { projectNotesField, readBounded } from '@/mcp/shared/helpers';
 import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN } from '@/shared/constants';
 import {
@@ -2017,10 +2018,14 @@ export class LmToolsService {
             }
           }
           try {
-            if (nodePath.extname(filePath).toLowerCase() === '.cs') {
-              // Without the extension path the grammar cannot be found: fail closed with the fixed init error, never a guessed path.
+            const extension = nodePath.extname(filePath).toLowerCase();
+            // Without the extension path the grammar cannot be found: fail closed with the fixed init error, never a guessed path.
+            if (extension === '.cs') {
               if (this.extensionPath === undefined) return this.errorResult(INIT_FAILED);
               await initCSharpSignatures(this.extensionPath);
+            } else if (extension === '.py') {
+              if (this.extensionPath === undefined) return this.errorResult(PYTHON_INIT_FAILED);
+              await initPythonSignatures(this.extensionPath);
             }
             const { SignatureAnalyzer } = await import('../../analyzer/SignatureAnalyzer.js');
             const analyzer = new SignatureAnalyzer(this.getWorkspaceRoot());

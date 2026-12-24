@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SpiderError, SpiderErrorCode } from "../../src/analyzer/types";
 import { ArchitectureReviewError, treeAnalyzer } from "../../src/analyzer/architecture/architectureReview";
 import type { ArchitectureStructureDiff } from "../../src/shared/architecture-model";
@@ -10,9 +10,6 @@ import { addedFileCycles } from "../../src/analyzer/BranchWatchAnalyzer";
 import { createSpiderDependentsProvider } from "../../src/mcp/tools/impact";
 import { mapWithConcurrency } from "../../src/shared/concurrency";
 import { mayBuildType, ReviewGateAnalyzer, renderReviewMarkdown, riskForScore, type SymbolDependentsProvider } from "../../src/analyzer/ReviewGateAnalyzer";
-import { initPythonSignatures } from "@/analyzer/languages/pythonSignatureParser";
-
-beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 const temporaryDirectories: string[] = [];
 
@@ -2355,7 +2352,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
 
   it("reports a renamed Python function and every file importing it, directly, aliased or through the package", async () => {
     const workspace = await workspaceWith(PY_BASE, { "pkg/lib.py": "def pfn_renamed(a):\n    return a + 1\n" }, true);
-    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, PY_REFERRERS)).analyze({ baseRef: "main", headRef: "b1" });
+    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, PY_REFERRERS), undefined, process.cwd()).analyze({ baseRef: "main", headRef: "b1" });
 
     const pfn = symbolNamed(result, "pfn");
     expect(pfn?.breakingChanges).toEqual([expect.objectContaining({ type: "member-removed", description: "Function 'pfn' was removed" })]);
@@ -2366,7 +2363,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
   it("reports a required parameter added to a Python function, with its calling consumer", async () => {
     const workspace = await workspaceWith(PY_BASE, { "pkg/lib.py": "def pfn(a, b):\n    return a + b\n" }, true);
     const index = importIndex(workspace, PY_REFERRERS, { "pkg/lib.py:pfn": ["pkg/user1.py:u1"] });
-    const result = await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main", headRef: "b1" });
+    const result = await new ReviewGateAnalyzer(workspace, index, undefined, process.cwd()).analyze({ baseRef: "main", headRef: "b1" });
 
     const pfn = symbolNamed(result, "pfn");
     expect(pfn?.breakingChanges.map((change) => change.type)).toEqual(["parameter-added-required"]);
@@ -2388,7 +2385,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
       },
       { "pkg/lib.py": null },
     );
-    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, {})).analyze({ baseRef: "main" });
+    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, {}), undefined, process.cwd()).analyze({ baseRef: "main" });
 
     expect(symbolNamed(result, "pfn")?.consumers.unverified).toEqual(["pkg/rel.py", "pkg/sibling.py", "pkg/sub/up.py", "top.py"]);
   });
@@ -2398,7 +2395,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
       { "lib/json.py": "def dumps(a):\n    return a\n", "app/main.py": "import json\n", "lib/user.py": "import json\njson.dumps(1)\n" },
       { "lib/json.py": null },
     );
-    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, {})).analyze({ baseRef: "main" });
+    const result = await new ReviewGateAnalyzer(workspace, importIndex(workspace, {}), undefined, process.cwd()).analyze({ baseRef: "main" });
 
     // `lib/user.py` resolves `import json` from its own folder first, as the index does; `app/main.py` cannot reach it.
     expect(symbolNamed(result, "dumps")?.consumers.unverified).toEqual(["lib/user.py"]);
@@ -2415,7 +2412,7 @@ describe("ReviewGateAnalyzer - importers of a removed name (#524)", { timeout: G
       { "pkg/lib.py": "def pfn(a, b):\n    return a\n" },
     );
     const index = importIndex(workspace, { "pkg/user1.py": ["pkg/user1_test.py"] }, { "pkg/lib.py:pfn": ["pkg/user1.py:u1", "pkg/test_lib.py:(file)"] });
-    const result = await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" });
+    const result = await new ReviewGateAnalyzer(workspace, index, undefined, process.cwd()).analyze({ baseRef: "main" });
 
     const pfn = symbolNamed(result, "pfn");
     expect(pfn?.testCandidates).toEqual(expect.arrayContaining(["pkg/test_lib.py"]));
@@ -2766,7 +2763,7 @@ describe("ReviewGateAnalyzer - compatible contract changes (#546)", { timeout: G
   ])("lists the consumers of an optional %s parameter to re-check, charging none", async (_language, file, before, after, consumer) => {
     const workspace = await workspaceWith({ [file]: before, [consumer]: "" }, { [file]: after });
     const index = importIndex(workspace, {}, { [`${file}:f`]: [`${consumer}:g`] });
-    const [symbol] = (await new ReviewGateAnalyzer(workspace, index).analyze({ baseRef: "main" })).symbols;
+    const [symbol] = (await new ReviewGateAnalyzer(workspace, index, undefined, process.cwd()).analyze({ baseRef: "main" })).symbols;
     expect(symbol).toMatchObject({
       name: "f", breakingChanges: [], consumers: { unverified: [consumer] },
       scoreFactors: { breakingChanges: 5, unverifiedConsumers: 0, missingTestCandidate: 0 }, score: 5,

@@ -12,6 +12,8 @@ import {
 } from "@/analyzer/cache/ReviewCache";
 import type { ReviewGateOptions, ReviewGateResult } from "@/analyzer/ReviewGateAnalyzer";
 import { captureWarnings } from "./logCapture";
+import { PYTHON_INIT_FAILED, PYTHON_PARSE_TIME_LIMIT } from "@/analyzer/languages/pythonSignatureParser";
+import { PYTHON_INIT_LIMITATION } from "@/analyzer/utils/pythonReview";
 
 const SETTINGS = { excludeNodeModules: true };
 const OPTIONS: ReviewGateOptions = { baseRef: "main" };
@@ -226,6 +228,8 @@ describe("ReviewCache", () => {
     ["the C# grammar could not load", "C# signature comparison unavailable: Failed to initialize C# WASM parser: language files could not be loaded"],
     ["the C# compare deadline cut files", "C# comparison deadline reached (30 s): 2 file(s) not compared: a.cs, b.cs"],
     ["a C# file hit the parse-time limit", "Signature evidence unavailable for a.cs: C# analysis limit exceeded: parse time (1503 > 1500) in a.cs"],
+    ["the Python grammar could not load", `${PYTHON_INIT_LIMITATION}: ${PYTHON_INIT_FAILED}`],
+    ["a Python file hit the parse-time limit", `a.py: Not compared: ${PYTHON_PARSE_TIME_LIMIT}`],
   ])("does not keep a review that says %s: it describes this run, not its inputs (#920)", async (_name, limitation) => {
     const compute = vi.fn(async () => review(5, [limitation]));
     const first = await cache().getOrCompute(OPTIONS, compute);

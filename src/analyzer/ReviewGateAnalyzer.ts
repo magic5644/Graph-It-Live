@@ -10,9 +10,10 @@ import { detectCycles } from "../shared/cycleUtils";
 import { ArchitectureReviewError, renderArchitectureMarkdown, type ArchitectureReview } from "./architecture/architectureReview";
 import { renderStructureMarkdown } from "./architecture/architectureStructure";
 import type { ArchitectureStructureDiff } from "../shared/architecture-model";
-import { isCSharpFile, SignatureAnalyzer, type BreakingChange, type ReexportedModule, type SignatureComparisonResult, type SignatureInfo } from "./SignatureAnalyzer";
+import { isCSharpFile, isPythonFile, SignatureAnalyzer, type BreakingChange, type ReexportedModule, type SignatureComparisonResult, type SignatureInfo } from "./SignatureAnalyzer";
 import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } from "./types";
 import { initCSharpSignatures, INIT_FAILED } from "./languages/csharpSignatureParser";
+import { initPythonSignatures, PYTHON_INIT_FAILED } from "./languages/pythonSignatureParser";
 import { csharpDeclaredNames, csharpGraphParts, fileNoteKind, type CSharpApi } from "./utils/csharpSignatures";
 import {
   CSharpReviewState, CSHARP_GREP_MAX_BUFFER, CSHARP_INIT_LIMITATION, CSHARP_REVIEW_COMPARE_DEADLINE_MS, csharpTestCandidates, gitFailureReason, globalImportArgs, grepArgs,
@@ -20,8 +21,9 @@ import {
 } from "./utils/csharpReview";
 import { compareVueContracts, readVueContract } from "./sfc/vueContract";
 import { PathResolver } from "./utils/PathResolver";
+import { functionCalls, hitTimeLimit, mayUseMember, pythonCallee, PYTHON_INIT_LIMITATION, readPythonUses, takeNotes, type PythonUses } from "./utils/pythonReview";
 import { maskNonCode } from "./utils/maskNonCode";
-import { findRemovedNameImporters } from "./utils/removedNameImporters";
+import { findRemovedNameImporters, type ImporterSource } from "./utils/removedNameImporters";
 import { visibleText } from "./utils/skippedFiles";
 import { checkText, isMissingFile, MAX_TEXT_FILE_BYTES, readWorkspaceText } from "./utils/workspaceText";
 
@@ -292,6 +294,12 @@ interface MoveIndex {
   csharp: CSharpReviewState;
   /** The C# comparison of each changed `.cs` file, made before the per-file analysis. */
   csharpPrepared: Map<string, CSharpPrepared>;
+  /** False when the Python grammar could not be loaded: no `.py` file is compared, one limitation says so. */
+  pythonReady: boolean;
+  /** Users of a Python class, per module and class: its changed methods share one walk and one importer search. */
+  pythonClasses: Map<string, Promise<SymbolImpact>>;
+  /** The names each Python consumer uses, read once per review. */
+  pythonUses: Map<string, PythonUses>;
 }
 
 /** The changed file whose removals are being matched against the other changed files. */
@@ -331,7 +339,7 @@ export class ReviewGateAnalyzer {
   /**
    * `signatureCache`: signature comparisons kept between reviews by a caller that repeats them (Branch
    * Watch, on every file event); a comparison only depends on the path and both contents (#605).
-   * `extensionPath`: where `dist/wasm` is, for the C# grammar; without it a changed `.cs` file is reported as not compared.
+   * `extensionPath`: where `dist/wasm` is, for the C# and Python grammars; without it a changed `.cs` or `.py` file is reported as not compared.
    */
   constructor(
     private readonly workspaceRoot: string,
@@ -372,6 +380,7 @@ export class ReviewGateAnalyzer {
     const moves: MoveIndex = {
       sources, targets: () => (targets ??= this.collectMoveTargets(sources)), stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
       walks: new Map(), exhaustive: new Map(), code: new Map(), reads: new Map(), parens: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
+      pythonReady: await this.initPython(changedFiles, limitations), pythonClasses: new Map(), pythonUses: new Map(),
     };
     await this.prepareCSharp(changedFiles, moves, headRef, limitations);
     // Each file gets its own limitations, merged in file order, so the report matches a sequential run.
@@ -587,6 +596,22 @@ export class ReviewGateAnalyzer {
     }
   }
 
+  /** Loads the Python grammar when a `.py` file changed; false, with one limitation, when it cannot be loaded. */
+  private async initPython(changedFiles: string[], limitations: string[]): Promise<boolean> {
+    if (!changedFiles.some((file) => isPythonFile(file))) return true;
+    if (!this.extensionPath) {
+      limitations.push(`${PYTHON_INIT_LIMITATION}: the host gave the review no extension path, so the Python grammar cannot be loaded`);
+      return false;
+    }
+    try {
+      await initPythonSignatures(this.extensionPath);
+      return true;
+    } catch {
+      limitations.push(`${PYTHON_INIT_LIMITATION}: ${PYTHON_INIT_FAILED}`);
+      return false;
+    }
+  }
+
   private preparedCSharp(relativePath: string, moves: MoveIndex, limitations: string[]): ReviewComparison[] {
     const prepared = moves.csharpPrepared.get(relativePath);
     if (!prepared) return [];
@@ -770,6 +795,7 @@ export class ReviewGateAnalyzer {
     const key = `${normalizePath(filePath)}\0${digest(oldContent)}\0${digest(newContent)}`;
     const comparisons = this.signatureCache.get(key) ?? this.signatures.analyzeBreakingChanges(filePath, oldContent, newContent);
     this.signatureCache.delete(key);
+    if (hitTimeLimit(comparisons)) return comparisons;
     this.signatureCache.set(key, comparisons);
     if (this.signatureCache.size > SIGNATURE_CACHE_SIZE) this.signatureCache.delete(this.signatureCache.keys().next().value!);
     return structuredClone(comparisons);
@@ -779,8 +805,12 @@ export class ReviewGateAnalyzer {
     // C# has no re-exports, no module to move and no import to follow: its comparisons were made, and their consumers found, before the files were analyzed.
     if (isCSharpFile(scope.absolutePath)) return this.preparedCSharp(scope.relativePath, scope.moves, limitations);
     const { absolutePath, relativePath, oldContent, headRef } = scope;
+    const python = isPythonFile(absolutePath);
+    if (python && !scope.moves.pythonReady) return [];
     try {
-      const comparisons = this.breakingChanges(absolutePath, oldContent, newContent);
+      const compared = this.breakingChanges(absolutePath, oldContent, newContent);
+      // Before moves, re-exports and deleted modules: a note is no changed symbol.
+      const comparisons = python ? takeNotes(compared, relativePath, limitations) : compared;
       // Every removed symbol walks its re-export chain: load each module once, not once per symbol.
       const loaded = new Map<string, Promise<ReexportedModule | null>>();
       const reexports = await this.signatures.resolveReexportedRemovals(
@@ -800,7 +830,8 @@ export class ReviewGateAnalyzer {
       const removals = new Set(comparisons.filter((comparison) => comparison.breakingChanges.length === 1));
       // Parsed only when a removal needs it: most edits remove nothing.
       const headExports = removals.size > 0 ? this.signatures.exportedDeclarationNames(absolutePath, newContent) : new Set<string>();
-      const resolved = await Promise.all(reexports.results.map((result) =>
+      const results = python ? takeNotes(reexports.results, relativePath, limitations) : reexports.results;
+      const resolved = await Promise.all(results.map((result) =>
         removals.has(result) && !headExports.has(exportedNameOf(result.symbolName)) ? this.resolveMove(result, scope) : Promise.resolve(result)));
       return scope.deleted ? await this.withDeletedImporters(resolved, scope) : resolved;
     } catch (error) {
@@ -833,6 +864,7 @@ export class ReviewGateAnalyzer {
     const importers = await this.staleImporters(scope, exportedName);
     if (importers === null) return removal;
     const [{ target, moved }] = matches;
+    if (isPythonFile(target.absolutePath)) takeNotes([moved], target.relativePath, scope.limitations);
     return movedComparison(removal, moved.breakingChanges, target.relativePath, importers);
   }
 
@@ -844,19 +876,23 @@ export class ReviewGateAnalyzer {
   private async withRemovalImporters(removal: ReviewComparison, scope: MoveScope): Promise<ReviewComparison> {
     if (!this.dependents?.findReferencingFiles) return removal;
     const name = exportedNameOf(removal.symbolName);
-    const importers = await findRemovedNameImporters(scope.relativePath, name, [...scope.changedFiles], {
-      referencingFiles: (file) => this.referencingFiles(this.toAbsolute(file)),
-      read: (file) => this.cachedConsumerContent(file, scope),
-      resolve: async (fromFile, specifier) => {
-        const target = await this.resolver.resolve(this.toAbsolute(fromFile), specifier);
-        return target ? this.toWorkspaceRelative(target) : null;
-      },
-    });
+    const importers = await findRemovedNameImporters(scope.relativePath, name, [...scope.changedFiles], this.importerSource(scope));
     if (typeof importers === "string") {
       addLimitation(scope.limitations, `${scope.relativePath}: files importing '${name}' could not all be listed (${importers}); its consumers may be incomplete.`);
       return removal;
     }
     return importers.length > 0 ? { ...removal, staleImporters: importers } : removal;
+  }
+
+  private importerSource(ref: ReviewRef): ImporterSource {
+    return {
+      referencingFiles: (file) => this.referencingFiles(this.toAbsolute(file)),
+      read: (file) => this.cachedConsumerContent(file, ref),
+      resolve: async (fromFile, specifier) => {
+        const target = await this.resolver.resolve(this.toAbsolute(fromFile), specifier);
+        return target ? this.toWorkspaceRelative(target) : null;
+      },
+    };
   }
 
   /**
@@ -952,9 +988,9 @@ export class ReviewGateAnalyzer {
   }
 
   /** Head content of a candidate importer, read once per review; null when unreadable or not a language the review parses. */
-  private cachedConsumerContent(file: string, scope: MoveScope): Promise<string | null> {
+  private cachedConsumerContent(file: string, { headRef, moves }: ReviewRef): Promise<string | null> {
     if (!hasSignatureAnalysis(file)) return Promise.resolve(null);
-    return this.readConsumerContent(file, { headRef: scope.headRef, moves: scope.moves });
+    return this.readConsumerContent(file, { headRef, moves });
   }
 
   /** Whether `file` imports `exportedName` (any name when omitted) from the old module, or references that module in a form not followed. */
@@ -1052,17 +1088,109 @@ export class ReviewGateAnalyzer {
     const memberLevel = errorBreakingChanges.length > 0 && errorBreakingChanges.every((change) => isMemberLevelChange(change.type));
     const effectiveMaxDepth = memberLevel ? 1 : maxDepth;
     const declaringPath = comparison.movedTo ? this.toAbsolute(comparison.movedTo) : absolutePath;
+    const stale = comparison.staleImporters ?? [];
+    // A file still importing a moved symbol from its old path is a verified consumer, indexed or not.
+    const withStale = (impact: SymbolImpact) => (stale.length > 0 ? mergeImpacts(impact, { ...EMPTY_IMPACT, count: stale.length, consumerFiles: stale }) : impact);
+    if (isPythonFile(absolutePath) && changesPythonMember(comparison, errorBreakingChanges)) {
+      return withStale(await this.getPythonMemberImpact(comparison, errorBreakingChanges, { declaringPath, maxDepth, fileEvidence, changedFiles }, ref));
+    }
     const contractImpact = this.isVuePropsSymbol(comparison.symbolName)
       ? await this.getVuePropsImpact(absolutePath)
       : await this.getTypeImpactOrPartial(declaringPath, comparison.symbolName, effectiveMaxDepth, fileEvidence, ref);
-    const calls = await this.keepCallsThatBreak(directCallersOnly(contractImpact, errorBreakingChanges), comparison.symbolName, errorBreakingChanges, ref);
+    const callers = directCallersOnly(contractImpact, errorBreakingChanges);
+    if (isPythonFile(absolutePath)) return withStale(await this.keepPythonCallsThatBreak(callers, comparison.symbolName, errorBreakingChanges, fileEvidence, ref));
+    const calls = await this.keepCallsThatBreak(callers, comparison.symbolName, errorBreakingChanges, ref);
     // A parent passes Vue props as template attributes (kebab-case, no type name): not matched by text.
     const impact = this.isVuePropsSymbol(comparison.symbolName)
       ? calls
       : await this.keepMemberUsersThatBreak(calls, { typeName: comparison.symbolName, declaringPath, changedFiles }, errorBreakingChanges, ref);
-    const stale = comparison.staleImporters ?? [];
-    // A file still importing a moved symbol from its old path is a verified consumer, indexed or not.
-    return stale.length > 0 ? mergeImpacts(impact, { ...EMPTY_IMPACT, count: stale.length, consumerFiles: stale }) : impact;
+    return withStale(impact);
+  }
+
+  /**
+   * Consumers of the changed members of a Python class: the users of the class and the files importing it that may use one of
+   * them. The index does not link a call to a method, and an instance can come from a factory, an alias or `getattr`: zero is
+   * certain only when no file imports the module. Otherwise the impact stays partial, even with no consumer left.
+   */
+  private async getPythonMemberImpact(
+    comparison: ReviewComparison,
+    errors: BreakingChange[],
+    scope: { declaringPath: string; maxDepth: number; fileEvidence: FileEvidence; changedFiles: ReadonlySet<string> },
+    ref: ReviewRef,
+  ): Promise<SymbolImpact> {
+    const container = exportedNameOf(comparison.symbolName);
+    const key = `${normalizePath(scope.declaringPath)}\0${container}`;
+    let users = ref.moves.pythonClasses.get(key);
+    if (!users) {
+      users = this.pythonClassUsers(container, scope, ref);
+      ref.moves.pythonClasses.set(key, users);
+    }
+    const impact = await users;
+    if (!impact.partial) return impact;
+    const changes = errors.length > 0 ? errors : comparison.breakingChanges;
+    // A change to the class itself concerns every user of it.
+    const wholeClass = changes.some((change) => !change.symbolName.includes("."));
+    const callees = changes.map((change) => pythonCallee(change.symbolName, change.breaksCallsWithArgs));
+    const kept = wholeClass ? impact : await this.keepConsumerFiles(impact, ref, (content, file) => {
+      const uses = this.pythonUses(file, content, ref);
+      return callees.some((callee) => mayUseMember(uses, callee));
+    }, { keepReferences: false });
+    const none = kept.consumerFiles.length === 0 && kept.testDependents.length === 0;
+    if (errors.length === 0) return none ? EMPTY_IMPACT : kept;
+    addLimitation(scope.fileEvidence.limitations, `${this.toWorkspaceRelative(scope.declaringPath)}: ${PYTHON_CALLERS_LIMITATION}`);
+    return none ? { ...EMPTY_IMPACT, partial: true, textMatched: true } : kept;
+  }
+
+  /** The walked dependents of a Python class plus the files importing it, through `__init__.py` too; not partial only when no file imports its module. */
+  private async pythonClassUsers(
+    container: string,
+    { declaringPath, maxDepth, fileEvidence, changedFiles }: { declaringPath: string; maxDepth: number; fileEvidence: FileEvidence; changedFiles: ReadonlySet<string> },
+    ref: ReviewRef,
+  ): Promise<SymbolImpact> {
+    if (!this.dependents) return EMPTY_IMPACT;
+    const module = this.toWorkspaceRelative(declaringPath);
+    const walk = await this.getTypeImpactOrPartial(declaringPath, container, maxDepth, fileEvidence, ref);
+    const referrers = await this.referencingFiles(declaringPath);
+    const importers = await findRemovedNameImporters(module, container, [...changedFiles], this.importerSource(ref));
+    if (typeof importers === "string") {
+      addLimitation(fileEvidence.limitations, `${module}: files importing '${shown(container)}' could not all be listed (${importers}); its consumers may be incomplete.`);
+    }
+    const known = new Set([...walk.consumerFiles, ...walk.testDependents]);
+    const added = typeof importers === "string" ? [] : importers.filter((file) => !known.has(file));
+    const unimported = typeof referrers !== "string" && referrers.every((file) => file === module);
+    if (unimported && typeof importers !== "string" && added.length === 0 && walk.count === 0 && !walk.partial) return EMPTY_IMPACT;
+    const isTest = (file: string) => this.isTestFilePath(file);
+    const imported = { ...EMPTY_IMPACT, count: added.length, consumerFiles: added.filter((file) => !isTest(file)), testDependents: added.filter(isTest) };
+    return { ...mergeImpacts(walk, imported), partial: true, textMatched: true };
+  }
+
+  /**
+   * `keepCallsThatBreak` for a Python function: a keyword or `*args` may pass the removed parameter, and a consumer whose calls
+   * cannot be read (an alias, the function passed as a value) is kept, as a partial impact.
+   */
+  private async keepPythonCallsThatBreak(impact: SymbolImpact, symbolName: string, changes: BreakingChange[], fileEvidence: FileEvidence, ref: ReviewRef): Promise<SymbolImpact> {
+    const minArgs = argumentsThatBreak(changes);
+    if (minArgs === undefined || impact.count === 0) return impact;
+    let unclear = false;
+    const kept = await this.keepConsumerFiles(impact, ref, (content, file) => {
+      const calls = functionCalls(this.pythonUses(file, content, ref), symbolName, minArgs);
+      if (calls === "unclear") unclear = true;
+      return calls !== "safe";
+    });
+    if (unclear) {
+      addLimitation(fileEvidence.limitations, `callers of '${shown(symbolName)}' that use it under another name or as a value are listed without reading their calls`);
+      return { ...kept, partial: true, textMatched: true };
+    }
+    return kept.consumerFiles.length === 0 && kept.testDependents.length === 0 ? { ...EMPTY_IMPACT, partial: impact.partial } : kept;
+  }
+
+  private pythonUses(file: string, content: string, ref: ReviewRef): PythonUses {
+    let uses = ref.moves.pythonUses.get(file);
+    if (!uses) {
+      uses = readPythonUses(content);
+      ref.moves.pythonUses.set(file, uses);
+    }
+    return uses;
   }
 
   /**
@@ -1368,6 +1496,8 @@ export class ReviewGateAnalyzer {
         kind: "partial",
         detail: "Vue prop consumers are tracked at the component file boundary; template-level prop usage still requires review.",
       });
+    } else if (input.impact.textMatched) {
+      evidence.push({ kind: "partial", detail: PYTHON_CALLERS_EVIDENCE });
     } else if (input.impact.containerScoped) {
       evidence.push({
         kind: "partial",
@@ -2205,6 +2335,14 @@ function escapeRegExp(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
+const PYTHON_CALLERS_LIMITATION = "callers of changed Python methods are matched by name in the files that use the class; a caller that gets the instance from a factory, an alias or getattr may be missing";
+const PYTHON_CALLERS_EVIDENCE = "Python callers are matched by the names they write: a caller reached through a factory, an alias or getattr may be missing, and a listed file may call another object.";
+
+/** Whether the change is about members of a Python class: `S.init`, or a moved class `S` whose `S.init` changed. */
+function changesPythonMember(comparison: ReviewComparison, errors: BreakingChange[]): boolean {
+  return comparison.symbolName.includes(".") || errors.some((change) => change.symbolName.includes("."));
+}
+
 const NO_SHAPE: TypeShape = { required: [], all: [] };
 
 function memberName(symbolName: string): string {
@@ -2706,6 +2844,8 @@ interface SymbolImpact {
   partial: boolean;
   /** Counted against the containing symbol because members are not tracked. */
   containerScoped?: boolean;
+  /** Python: consumers were matched by the names they write, so some may be missing or unaffected. */
+  textMatched?: boolean;
   /** Consumer files were found through a Vue component's file-level imports. */
   fileScoped?: boolean;
   testDependents: string[];

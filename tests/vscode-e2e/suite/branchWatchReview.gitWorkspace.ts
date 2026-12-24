@@ -72,6 +72,47 @@ suite('Branch Watch review in a Git workspace (#546)', function () {
     await waitForReview(labels => labels.length === 0);
   });
 
+  test('shows a changed Python method and its caller, in Branch Watch and both language model tools (#984)', async () => {
+    const source = path.join(root(), 'python', 'api.py');
+    const consumer = path.join(root(), 'python', 'method_consumer.py');
+    const content = await fs.readFile(source, 'utf8');
+    const service = (parameters: string): string => `${content}\nclass Service:\n    def init(${parameters}):\n        return 1\n`;
+    const invoke = async (tool: string, input: object): Promise<string> => {
+      const invoked = await vscode.lm.invokeTool(tool, { input, toolInvocationToken: undefined });
+      return invoked.content.map(part => (part instanceof vscode.LanguageModelTextPart ? part.value : '')).join('');
+    };
+    const [head, main] = ['HEAD', 'main'].map(ref => fixtureGit(root(), 'rev-parse', ref));
+    try {
+      await fs.writeFile(source, service('self'));
+      await fs.writeFile(consumer, 'from api import Service\n\ndef run():\n    return Service().init()\n');
+      fixtureGit(root(), 'add', 'python');
+      fixtureGit(root(), '-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '-m', 'python method');
+      // Reviews compare with `main`: it must hold the first version of the class.
+      fixtureGit(root(), 'update-ref', 'refs/heads/main', 'HEAD');
+      await fs.writeFile(source, service('self, force'));
+
+      if (typeof vscode.lm.invokeTool === 'function') {
+        const changes = JSON.parse(await invoke('graph-it-live_analyze_breaking_changes', { filePath: source, oldContent: service('self'), response_format: 'json' })) as { breakingChanges?: Array<{ type: string; symbolName: string }> };
+        assert.deepStrictEqual(changes.breakingChanges?.map(change => [change.type, change.symbolName]), [['parameter-added-required', 'Service.init']], JSON.stringify(changes));
+        await waitUntil(async () => (await getIndexStatus<{ isReady?: boolean }>()).isReady === true, 'the index to be ready', 120_000);
+        const review = await invoke('graph-it-live_review_pr', { baseRef: 'main', response_format: 'json' });
+        assert.ok(review.includes('Service.init') && review.includes('python/method_consumer.py'), review.slice(0, 1500));
+      }
+
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+      await waitForReview(labels => labels.some(label => label.startsWith('Service.init: ')));
+      assert.ok(JSON.stringify(await snapshotOf()).includes('python/method_consumer.py'), 'The caller of the method must be listed');
+    } finally {
+      fixtureGit(root(), 'reset', '--soft', head);
+      fixtureGit(root(), 'update-ref', 'refs/heads/main', main);
+      await fs.rm(consumer, { force: true });
+      await fs.writeFile(source, content);
+      fixtureGit(root(), 'reset', '--', 'python');
+      await vscode.commands.executeCommand('graph-it-live.branchWatch.refresh');
+      await waitForReview(labels => labels.length === 0);
+    }
+  });
+
   test('shows a review for a deleted module that is still imported', async () => {
     const source = path.join(root(), 'typescript', 'api.ts');
     const content = await fs.readFile(source, 'utf8');
