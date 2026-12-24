@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ saveListener: null as null | ((doc: { uri: { fsPath: string }; languageId: string }) => void), deleted: vi.fn() }));
 
@@ -16,7 +16,7 @@ vi.mock("vscode", () => ({
   commands: { executeCommand: vi.fn() },
 }));
 
-import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
+import { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
 import { CallGraphViewService } from "@/extension/services/CallGraphViewService";
 import { normalizePath } from "@/shared/path";
 import { createTreeSitterHarness } from "../analyzer/callgraph/treeSitterHarness";
@@ -111,5 +111,138 @@ describe("CallGraphViewService workspace lifecycle", () => {
     } finally {
       await service.disposeAsync();
     }
+  });
+
+  describe("one shared index load (#985)", () => {
+    const realInit = CallGraphIndexer.prototype.init;
+    // No persisted DB: every load goes through init().
+    beforeEach(() => fs.rm(path.join(harness.root, ".graph-it"), { recursive: true, force: true }));
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Holds each load inside init() until the test releases or fails it. */
+    function gateLoads() {
+      const gates: Array<{ open: () => void; fail: (error: Error) => void }> = [];
+      const init = vi.spyOn(CallGraphIndexer.prototype, "init").mockImplementation(async function (this: CallGraphIndexer) {
+        await new Promise<void>((open, fail) => gates.push({ open, fail }));
+        await realInit.call(this);
+      });
+      return { gates, init, started: (count: number) => vi.waitFor(() => expect(gates).toHaveLength(count)) };
+    }
+    const nodeNames = (indexer: CallGraphIndexer) => indexer.getIndexSnapshot().nodes.map((n) => n.name);
+
+    it("answers five parallel cold calls from one load", async () => {
+      const service = make();
+      const init = vi.spyOn(CallGraphIndexer.prototype, "init");
+      try {
+        const answers = await Promise.all(Array.from({ length: 5 }, () => service.ensureFreshForQuery(harness.root)));
+        expect(new Set(answers).size).toBe(1);
+        expect(nodeNames(answers[0])).toEqual(["a"]);
+        expect(init).toHaveBeenCalledTimes(1);
+      } finally {
+        await service.disposeAsync();
+      }
+    });
+
+    it("frees a failed load, and the next call retries", async () => {
+      const service = make();
+      vi.spyOn(CallGraphIndexer.prototype, "init").mockRejectedValueOnce(new Error("boom"));
+      const dispose = vi.spyOn(CallGraphIndexer.prototype, "dispose");
+      try {
+        await expect(service.ensureFreshForQuery(harness.root)).rejects.toThrow("boom");
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(nodeNames(await service.ensureFreshForQuery(harness.root))).toEqual(["a"]);
+      } finally {
+        await service.disposeAsync();
+      }
+    });
+
+    it("gives a query started during an invalidation a usable index", async () => {
+      const service = make();
+      try {
+        const dropping = service.invalidateIndex();
+        const query = service.ensureFreshForQuery(harness.root);
+        await dropping;
+        const indexer = await query;
+        expect(nodeNames(indexer)).toEqual(["a"]);
+        expect(service.getCallGraphIndexerForLmTools()).toBe(indexer);
+      } finally {
+        await service.disposeAsync();
+      }
+    });
+
+    it("frees a dropped load that ends last, and gives its callers the newer index", async () => {
+      const service = make();
+      const { gates, started } = gateLoads();
+      const dispose = vi.spyOn(CallGraphIndexer.prototype, "dispose");
+      try {
+        const dropping = service.invalidateIndex();
+        const first = service.ensureFreshForQuery(harness.root);
+        await dropping;
+        await started(1);
+        const second = service.ensureFreshForQuery(harness.root);
+        await started(2);
+        gates[1].open();
+        const newer = await second;
+        gates[0].open();
+        expect(await first).toBe(newer);
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(await service.ensureFreshForQuery(harness.root)).toBe(newer);
+      } finally {
+        await service.disposeAsync();
+      }
+    });
+
+    it("keeps the newer load when a dropped one fails", async () => {
+      const service = make();
+      const { gates, init, started } = gateLoads();
+      try {
+        const dropping = service.invalidateIndex();
+        const first = service.ensureFreshForQuery(harness.root);
+        await dropping;
+        await started(1);
+        const second = service.ensureFreshForQuery(harness.root);
+        await started(2);
+        gates[0].fail(new Error("boom"));
+        await expect(first).rejects.toThrow("boom");
+        const third = service.ensureFreshForQuery(harness.root);
+        gates[1].open();
+        expect(await third).toBe(await second);
+        expect(init).toHaveBeenCalledTimes(2);
+      } finally {
+        await service.disposeAsync();
+      }
+    });
+
+    it("does not restore the persisted DB while its deletion is pending (#432)", async () => {
+      const service = make();
+      const other = make();
+      let deleted = () => {};
+      mocks.deleted.mockImplementationOnce(() => new Promise<void>((resolve) => { deleted = resolve; }));
+      const restore = vi.spyOn(service as unknown as { restoreDb: () => Promise<boolean> }, "restoreDb");
+      try {
+        const dropping = service.invalidateIndex();
+        await vi.waitFor(() => expect(mocks.deleted).toHaveBeenCalled());
+        const query = service.ensureFreshForQuery(harness.root);
+        // A whole load and walk of another service: an unguarded load would have restored by then.
+        await other.ensureFreshForQuery(harness.root);
+        expect(restore).not.toHaveBeenCalled();
+        deleted();
+        await dropping;
+        expect(nodeNames(await query)).toEqual(["a"]);
+        expect(restore).toHaveBeenCalledTimes(1);
+      } finally {
+        deleted();
+        await service.disposeAsync();
+        await other.disposeAsync();
+      }
+    });
+
+    it("keeps nothing of a load still running at shutdown", async () => {
+      const service = make();
+      const query = service.ensureFreshForQuery(harness.root);
+      await service.disposeAsync();
+      await expect(query).resolves.toBeInstanceOf(CallGraphIndexer);
+      expect(service.getCallGraphIndexerForLmTools()).toBeNull();
+    });
   });
 });

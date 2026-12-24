@@ -126,6 +126,9 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   /** Sidebar webview managed by GraphProvider — set via setSidebarWebview(). */
   private sidebarWebview: vscode.WebviewView | null = null;
   private indexer: CallGraphIndexer | null = null;
+  private indexerLoad: Promise<CallGraphIndexer> | null = null;
+  /** The persisted DB being deleted: a load must not restore it (#432). */
+  private cacheDeletion: Promise<void> = Promise.resolve();
   /** Long-lived GraphExtractor — caches compiled tree-sitter Query objects across files */
   private extractor: GraphExtractor | null = null;
   private readonly outputChannel: vscode.OutputChannel;
@@ -265,6 +268,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   }
   /** Expose the indexer for LM Tools (query_call_graph). Returns null if not yet initialized. */
   public getCallGraphIndexerForLmTools(): CallGraphIndexer | null { return this.indexer; }
+  /** True while the index loads: a query joins the load instead of answering "not built". */
+  public isIndexLoading(): boolean { return this.indexerLoad !== null; }
   /**
    * The index for a language model tool query (#414): built on first use, joined while a walk runs, with the
    * file events since the last pass applied (dependents included). Throws while a full re-index runs.
@@ -590,11 +595,19 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     this.workspaceIndexedRoot = null;
     this.indexWorkspacePromise = null;
     this.changedFiles.clear();
+    this.indexerLoad = null;
     if (this.indexer) {
       this.indexer.dispose();
       this.indexer = null;
     }
-    // Delete persisted DB so loadFromFile won't restore stale data
+    const deletion = this.deletePersistedDb();
+    // A failed deletion is reported to this caller only: later loads must not inherit it.
+    this.cacheDeletion = deletion.catch(() => {});
+    await deletion;
+  }
+
+  /** So loadFromFile won't restore stale data. */
+  private async deletePersistedDb(): Promise<void> {
     const cache = await this.getCache();
     if (cache) {
       try { await vscode.workspace.fs.delete(vscode.Uri.file(cache.callGraphPath)); }
@@ -663,21 +676,46 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   // Private helpers
   // ---------------------------------------------------------------------------
 
-  private async ensureIndexer(): Promise<CallGraphIndexer> {
-    if (!this.indexer) {
-      const wasmPath = getSqlJsWasmPath(this.context.extensionPath);
-      this.indexer = new CallGraphIndexer(wasmPath);
+  /** The published index, else the one load every caller joins (#985). */
+  private ensureIndexer(): Promise<CallGraphIndexer> {
+    if (this.indexer) return Promise.resolve(this.indexer);
+    if (this.indexerLoad) return this.indexerLoad;
+    const load: Promise<CallGraphIndexer> = this.loadIndexer().then(
+      (indexer) => {
+        // Dropped while loading: free it, and give the waiters the newer index.
+        if (this.indexerLoad !== load) {
+          indexer.dispose();
+          return this.ensureIndexer();
+        }
+        this.indexerLoad = null;
+        this.indexer = indexer;
+        return indexer;
+      },
+      (error: unknown) => {
+        if (this.indexerLoad === load) this.indexerLoad = null;
+        throw error;
+      },
+    );
+    this.indexerLoad = load;
+    return load;
+  }
 
+  private async loadIndexer(): Promise<CallGraphIndexer> {
+    await this.cacheDeletion;
+    const indexer = new CallGraphIndexer(getSqlJsWasmPath(this.context.extensionPath));
+    try {
       // Try to restore the DB shared with the CLI and MCP server (fast path — avoids full re-index)
       const cache = await this.getCache();
-      if (cache && (await this.restoreDb(this.indexer, cache))) {
+      if (cache && (await this.restoreDb(indexer, cache))) {
         this.log("[CallGraph] Restored DB from disk");
-        return this.indexer;
+        return indexer;
       }
-
-      await this.indexer.init();
+      await indexer.init();
+      return indexer;
+    } catch (error) {
+      indexer.dispose();
+      throw error;
     }
-    return this.indexer;
   }
 
   private ensureExtractor(workspaceRoot: string): GraphExtractor {
