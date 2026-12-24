@@ -116,6 +116,9 @@ describe("corrupt project section", () => {
     ["a type-only flag that is a text", (data) => { data.reverseMap["/ws/a.ts"] = [entry({ type: "import", typeOnly: "yes" }) as ReverseIndexEntry]; }],
     ["a null entry", (data) => { data.reverseMap["/ws/a.ts"] = [null as unknown as ReverseIndexEntry]; }],
     ["entries that are no list", (data) => { data.reverseMap["/ws/a.ts"] = {} as ReverseIndexEntry[]; }],
+    ["dropped targets that are no list", (data) => { data.droppedTargets = "x" as unknown as string[]; }],
+    ["a dropped target outside the workspace", (data) => { data.droppedTargets = ["/elsewhere/x.ts"]; }],
+    ["a dropped target that is no text", (data) => { data.droppedTargets = [7 as unknown as string]; }],
     ["a file hash without a size", (data) => { data.fileHashes["/ws/a.ts"] = { mtime: 1 } as FileHash; }],
   ])("code edges with %s: null, rebuild", (_name, edit) => {
     const data = base();
@@ -179,6 +182,8 @@ describe("corrupt project section", () => {
       expect(Object.keys(loaded?.fileHashes ?? {})).toEqual(kept);
       // Each one lost its edge to out/x.ts: none may look fresh.
       expect(Object.values(loaded?.fileHashes ?? {}).every((loadedHash) => loadedHash.mtime === -1)).toBe(true);
+
+      expect(loaded?.droppedTargets).toEqual([at("out/x.ts")]);
 
       const projects = new ReverseIndex(ws);
       for (const [name, target] of [["Lost", "out/x.ts"], ["Same", "src/x.ts"]]) projects.addDependencies(at(`${name}.csproj`), [{ path: at(target), type: "contains", line: 1, module: target }], hash);

@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
@@ -103,6 +103,9 @@ export class ReverseIndex {
    * so creating their target can re-analyse the source (its own mtime never moves)
    */
   private readonly unresolvedImports: Map<string, string[]> = new Map();
+
+  /** Targets whose edges were dropped on load, a link taking them out of the workspace: kept, `clear()` included, until one is back. */
+  private readonly droppedTargets: Set<string> = new Set();
 
   /**
    * Root directory of the workspace (used for validation on deserialize)
@@ -407,6 +410,7 @@ export class ReverseIndex {
       outOfRootImports: Object.fromEntries(this.outOfRootImports),
       unresolvedImports: Object.fromEntries(this.unresolvedImports),
       ...(Object.keys(projectMapObj).length > 0 ? { projectReverseMap: projectMapObj } : {}),
+      ...(this.droppedTargets.size > 0 ? { droppedTargets: [...this.droppedTargets] } : {}),
     };
   }
 
@@ -443,6 +447,14 @@ export class ReverseIndex {
     }
 
     const staysInside = linkCheck(rootDir);
+    for (const target of data.droppedTargets ?? []) {
+      // No importer changed, and its specifier may not name the target (an alias, a project reference): only a rebuild finds them all.
+      if (staysInside(target) && existsSync(target)) {
+        log.info('A folder that was a link is back in the workspace; the cached index is rebuilt');
+        return null;
+      }
+      index.droppedTargets.add(target);
+    }
     for (const [filePath, hash] of Object.entries(data.fileHashes)) {
       if (staysInside(filePath)) index.fileHashes.set(filePath, hash);
     }
@@ -460,8 +472,9 @@ export class ReverseIndex {
       return null;
     }
 
-    restoreMap(data.reverseMap, index.code, staysInside, index.fileHashes);
-    restoreMap(data.projectReverseMap ?? {}, index.project, staysInside, index.fileHashes);
+    const drops: DropRecord = { fileHashes: index.fileHashes, droppedTargets: index.droppedTargets };
+    restoreMap(data.reverseMap, index.code, staysInside, drops);
+    restoreMap(data.projectReverseMap ?? {}, index.project, staysInside, drops);
 
     return index;
   }
@@ -610,7 +623,6 @@ export class ReverseIndex {
 
   /**
    * Source files with an unresolved import that may name the given file, to re-analyse once it exists.
-   * An import refused outside the workspace counts too: its link may have become a folder of the workspace.
    * Names are the file stem and its folder (`dir/index.ts`, Go packages), ignoring case for
    * case-insensitive file systems.
    * shortcut: matches specifier segments against those names, so false positives cost one re-analysis;
@@ -624,14 +636,14 @@ export class ReverseIndex {
         .map((name) => name.toLowerCase()),
     );
 
-    const importers = new Set<string>();
-    for (const [sourcePath, specifiers] of [...this.unresolvedImports, ...this.outOfRootImports]) {
+    const importers: string[] = [];
+    for (const [sourcePath, specifiers] of this.unresolvedImports) {
       if (sourcePath === normalizedFilePath) continue;
       if (specifiers.some((specifier) => specifier.split(SPECIFIER_SEGMENT).some((segment) => names.has(segment.toLowerCase())))) {
-        importers.add(sourcePath);
+        importers.push(sourcePath);
       }
     }
-    return [...importers];
+    return importers;
   }
 }
 
@@ -696,12 +708,18 @@ function isLink(filePath: string): boolean {
   }
 }
 
+interface DropRecord {
+  fileHashes: Map<string, FileHash>;
+  droppedTargets: Set<string>;
+}
+
 /** Matches no file on disk: the next validation analyzes the file again. */
 const STALE_HASH: FileHash = { mtime: -1, size: -1 };
 
-function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps, staysInside: (filePath: string) => boolean, fileHashes: Map<string, FileHash>): void {
+function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps, staysInside: (filePath: string) => boolean, { fileHashes, droppedTargets }: DropRecord): void {
   for (const [targetPath, entries] of Object.entries(data)) {
     if (!staysInside(targetPath)) {
+      droppedTargets.add(targetPath);
       // Its importers did not change, yet they lose an edge: analyzed again, they record the import as it is now.
       for (const { sourcePath } of entries) if (fileHashes.has(sourcePath)) fileHashes.set(sourcePath, STALE_HASH);
       continue;
@@ -729,8 +747,9 @@ function validProjectSection(section: unknown, rootDir: string): boolean {
 const DEPENDENCY_TYPES: ReadonlySet<unknown> = new Set<DependencyType>(['import', 'require', 'export', 'dynamic', 'side-effect', 'mod', 'project', 'contains']);
 
 /** The code edges and file hashes hold what `serialize` writes: their values reach answers as they are. */
-function validCodeSections({ reverseMap, fileHashes }: SerializedReverseIndex, rootDir: string): boolean {
-  return Object.entries(reverseMap).every(([targetPath, entries]: [string, unknown]) => isWorkspacePath(targetPath, rootDir)
+function validCodeSections({ reverseMap, fileHashes, droppedTargets = [] }: SerializedReverseIndex, rootDir: string): boolean {
+  return Array.isArray(droppedTargets) && droppedTargets.every((target: unknown) => typeof target === 'string' && isWorkspacePath(target, rootDir))
+    && Object.entries(reverseMap).every(([targetPath, entries]: [string, unknown]) => isWorkspacePath(targetPath, rootDir)
       && Array.isArray(entries) && entries.every((entry) => validEntry(entry, rootDir)))
     && Object.entries(fileHashes).every(([filePath, hash]: [string, FileHash | null]) => isWorkspacePath(filePath, rootDir) && Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));
 }

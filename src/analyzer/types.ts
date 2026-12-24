@@ -295,6 +295,8 @@ export interface SerializedReverseIndex {
   unresolvedImports?: Record<string, string[]>;
   /** .NET project links (#958), target path -> entries; kept apart from `reverseMap` (code edges only) */
   projectReverseMap?: Record<string, ReverseIndexEntry[]>;
+  /** Targets dropped on load because a link takes them out of the workspace; once one is back, the index is rebuilt */
+  droppedTargets?: string[];
 }
 
 export interface SymbolInfo {
