@@ -979,7 +979,7 @@ export class LmToolsService {
    * The callers of exactly the symbol asked in a file that is not C#: a member, else a top-level declaration, else a
    * local function, read from the call graph (built on demand). Anything else is an error, never an empty list.
    */
-  private async collectSymbolCallers(
+  private collectSymbolCallers(
     context: CsharpToolContext,
     filePath: string,
     symbolName: string,
