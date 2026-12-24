@@ -52,6 +52,7 @@ Before modifying matching paths—or when task topic matches—read correspondin
 | Live call graph or Cytoscape | `.claude/rules/callgraph-wasm.md` |
 | Markdown or Mermaid diagrams | `.claude/rules/documentation-diagrams.md` |
 | AIDD agents, gates, memory, handoffs | `.claude/rules/agent-workflow.md` |
+| Parallel or cloud sessions | `.claude/knowledge/parallel-sessions.md` |
 | Broad-task bootstrap, exploration, refactoring, codemaps | `.claude/rules/development-workflow.md` |
 | Source changes or SonarQube | `.claude/rules/quality-gates.md` |
 | Release preparation (docs audit, media, site, changelog, tag) | `.claude/rules/release.md` |

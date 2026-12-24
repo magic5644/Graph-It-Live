@@ -13,6 +13,7 @@ import {
   ACTION_MAX_CHARS,
   AiddError,
   LIMITS,
+  PLAN_FIELDS,
   PREPUSH_CHECKS,
   REQUIRED_CHECKS,
   briefLine,
@@ -43,11 +44,14 @@ const GREEN = JSON.stringify({ head: HEAD, ok: true, checks: ALL_GREEN });
 const TREE = 'b'.repeat(40);
 const sonar = { findings: [] as string[] };
 const source = { changed: [] as string[] };
-const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings };
+const PLAN = ['# Plan', ...PLAN_FIELDS.map((name) => `**${name}:** ${name === 'Files' ? '`src/a.ts:12`, `src/gone/new.ts` (new)' : 'none'}`)].join('\n');
+const SHORT = '# Short plan\n**Goal:** x\n**Cause or need:** y\n**Files:** `src/a.ts`\n**Callers:** none\n**Tests:** `tests/a.test.ts`';
+const plan = { text: PLAN, hash: 'd'.repeat(40), added: [] as number[] };
+const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings, hashFile: (file: string) => (file.endsWith('plan.md') ? plan.hash : file.startsWith('src/gone') ? null : 'c'.repeat(40)), added: () => plan.added };
 const HANDBACK = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: ALL_GREEN });
 const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK, 'block.md': 'src/a.ts:1: BLOCK: x. Fix: y', 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'sophie.md': `HEAD: ${HEAD}\nsrc/a.ts:3: PASS: read\nVERDICT: APPROVED` };
-const EVIDENCE: Record<string, string> = { branch: 'branch=feat/x', checks: 'prepush=green.json', pr: 'prepush=green.json', qa: 'qa=qa.md', review: 'review-sophie=sophie.md' };
-const readText = (file: string) => reports[file] ?? HANDOFF;
+const EVIDENCE: Record<string, string> = { branch: 'branch=feat/x', checks: 'prepush=green.json', pr: 'prepush=green.json', qa: 'qa=qa.md', review: 'review-sophie=sophie.md', 'plan-review': 'plan-review=julien.md' };
+const readText = (file: string) => (file.endsWith('plan.md') ? plan.text : file === 'julien.md' ? `PLAN: ${plan.hash}\nplan.md:3: NOTE: x\nVERDICT: PASS` : (reports[file] ?? HANDOFF));
 const cli = (...args: string[]) => run(args, readText, repo);
 const errorOf = (fn: () => unknown): AiddError => {
   try {
@@ -62,7 +66,7 @@ const advanceTo = (id: string, step: string) => {
   for (let next = cli('status', id).next; next !== step; next = cli('status', id).next) {
     if (next.startsWith('GATE-')) cli('gate', id, next, 'approve');
     else if (next === 'acceptance') cli('skip', id, next, '--reason', 'no tests-first run');
-    else if (EVIDENCE[next]) cli('done', id, next, '--artifact', EVIDENCE[next]);
+    else if (EVIDENCE[next] && !(next === 'plan-review' && cli('status', id).tier === 'epic')) cli('done', id, next, '--artifact', EVIDENCE[next]);
     else if (next === 'implement' && cli('status', id).tier !== 'optimize') cli('done', id, next, '--artifact', 'handback=handback.json');
     else cli('done', id, next);
   }
@@ -70,6 +74,7 @@ const advanceTo = (id: string, step: string) => {
 
 beforeEach(() => {
   sonar.findings = [];
+  Object.assign(plan, { text: PLAN, hash: 'd'.repeat(40), added: [] });
   source.changed = [];
   dir = mkdtempSync(path.join(tmpdir(), 'aidd-state-'));
   process.env.AIDD_STATE_DIR = dir;
@@ -118,9 +123,11 @@ describe('step order', () => {
   it('skips only optional steps, with a reason', () => {
     cli('start', 'qw', 'quick-win');
     cli('done', 'qw', 'branch', '--artifact', 'branch=feat/x');
-    expect(errorOf(() => cli('skip', 'qw', 'spec')).message).toContain('--reason');
-    cli('skip', 'qw', 'spec', '--reason', 'two-file fix');
-    cli('skip', 'qw', 'spec-review', '--reason', 'two-file fix');
+    for (const step of ['plan', 'plan-review', 'GATE-PLAN']) {
+      expect(errorOf(() => cli('skip', 'qw', step, '--reason', 'x')).code).toBe(2);
+      if (step === 'GATE-PLAN') cli('gate', 'qw', step, 'approve');
+      else cli('done', 'qw', step, ...(step === 'plan' ? [] : ['--artifact', EVIDENCE[step]]));
+    }
     expect(errorOf(() => cli('skip', 'qw', 'implement', '--reason', 'x')).message).toContain('mandatory');
   });
 
@@ -136,8 +143,8 @@ describe('step order', () => {
 
   it('stores artifacts passed with done', () => {
     cli('start', 'f', 'feature');
-    cli('done', 'f', 'classify');
-    expect(cli('done', 'f', 'spec', '--artifact', 'spec=docs/specs/f.md').artifacts).toEqual({ spec: 'docs/specs/f.md' });
+    advanceTo('f', 'spec');
+    expect(cli('done', 'f', 'spec', '--artifact', 'spec=docs/specs/f.md').artifacts).toMatchObject({ spec: 'docs/specs/f.md' });
   });
 });
 
@@ -356,7 +363,7 @@ describe('acceptance (tests first)', () => {
     'blank.md': '  \n',
     'stale.json': JSON.stringify({ startTime: 10, testResults: [file('tests/a.test.ts', [{ fullName: 'a > finds x', status: 'failed' }])] }),
   };
-  const arepo = { ...repo, root: ROOT_DIR, hashFile: (name: string) => (name in hashes ? hashes[name] : 'h0'), mtime: () => 50 };
+  const arepo = { ...repo, root: ROOT_DIR, hashFile: (name: string) => (name.endsWith('plan.md') ? plan.hash : name in hashes ? hashes[name] : 'h0'), mtime: () => 50 };
   const acli = (...args: string[]) => run(args, (f) => {
     if (f === 'nofile.md') throw new Error('ENOENT');
     return reportsA[f] ?? readText(f);
@@ -475,7 +482,9 @@ describe('evidence of QA, reviews and skipped checks', () => {
 
   it('skips several optional steps in one command and stops at a mandatory one', () => {
     cli('start', 'f', 'feature');
-    expect(cli('skip', 'f', 'classify,spec,spec-review', '--reason', 'spec in the parent').next).toBe('GATE-5');
+    expect(cli('skip', 'f', 'classify', '--reason', 'size known').next).toBe('plan');
+    advanceTo('f', 'spec');
+    expect(cli('skip', 'f', 'spec,spec-review', '--reason', 'the plan is enough').next).toBe('branch');
     advanceTo('f', 'acceptance');
     expect(errorOf(() => cli('skip', 'f', 'acceptance,implement', '--reason', 'x')).message).toContain('"implement" is mandatory');
   });
@@ -909,5 +918,124 @@ describe('evidence for the files that ship', () => {
   it('refuses a branch step without the branch name', () => {
     cli('start', 'b', 'quick-win');
     expect(errorOf(() => cli('done', 'b', 'branch')).message).toContain('--artifact branch=<name>');
+  });
+});
+
+describe('plan before code', () => {
+  const done = (id: string, step = 'plan') => cli('done', id, step, ...(EVIDENCE[step] ? ['--artifact', EVIDENCE[step]] : []));
+  const at = (tier: string, step: string) => {
+    cli('start', 'p', tier);
+    advanceTo('p', step);
+  };
+
+  it.each(['feature', 'quick-win', 'bugfix', 'optimize'])('stops %s at GATE-PLAN, and no code step starts before it', (tier) => {
+    at(tier, 'GATE-PLAN');
+    expect(cli('status', 'p').nextIsHumanGate).toBe(true);
+    expect(errorOf(() => cli('begin', 'p', 'implement', 'lucas-analyzer-developer')).message).toContain('"GATE-PLAN"');
+  });
+
+  it.each([
+    ['no title', PLAN.replace('# Plan', 'Plan'), 'must start with'],
+    ['a missing field', PLAN.replace('**Risks:** none\n', ''), 'misses "**Risks:**"'],
+    ['an empty field', PLAN.replace('**Risks:** none', '**Risks:**'), 'misses "**Risks:**"'],
+    ['too many lines', `${PLAN}\n${'- x\n'.repeat(16)}`, 'has 26 lines'],
+    ['no cited file', PLAN.replaceAll('`', ''), 'cites no file'],
+    ['a file not found', PLAN.replace(' (new)', ''), 'cites src/gone/new.ts, not found'],
+  ])('refuses a plan with %s', (_name, text, message) => {
+    at('bugfix', 'plan');
+    plan.text = text;
+    expect(errorOf(() => done('p')).message).toContain(message);
+    expect(cli('status', 'p').next).toBe('plan');
+  });
+
+  it('takes a field continued on the next lines, CRLF ends and exactly 25 lines', () => {
+    at('bugfix', 'plan');
+    plan.text = `${PLAN.replace('**Risks:** none', '**Risks:**\n- a')}\n${'- x\n'.repeat(14)}`.replaceAll('\n', '\r\n');
+    expect(done('p').next).toBe('plan-review');
+  });
+
+  it('refuses a review that covers another plan, blocks, or is missing', () => {
+    at('bugfix', 'plan-review');
+    expect(errorOf(() => cli('done', 'p', 'plan-review')).message).toContain("Julien's report");
+    for (const text of [`HEAD: ${HEAD}\nVERDICT: PASS`, `PLAN: ${'e'.repeat(40)}\nVERDICT: PASS`, `PLAN: ${plan.hash}\nplan.md:1: BLOCK: x\nVERDICT: PASS`]) {
+      expect(errorOf(() => run(['done', 'p', 'plan-review', '--artifact', 'plan-review=r.md'], () => text, repo)).code).toBe(2);
+    }
+  });
+
+  it('drops the approval when the plan changes, and takes it back when the text is restored', () => {
+    at('bugfix', 'implement');
+    const { hash } = plan;
+    plan.hash = 'e'.repeat(40);
+    for (const command of [['begin', 'p', 'implement', 'x'], ['done', 'p', 'implement', '--artifact', EVIDENCE.implement ?? 'handback=handback.json']]) expect(errorOf(() => cli(...command)).message).toContain('changed since "plan"');
+    plan.hash = hash;
+    expect(cli('begin', 'p', 'implement', 'x').next).toBe('implement');
+    expect(cli('undo', 'p', 'plan').next).toBe('plan');
+    expect(load('p').gates['GATE-PLAN']).toBeUndefined();
+  });
+
+  it('sends a rejected plan back to plan, as a design round', () => {
+    at('bugfix', 'GATE-PLAN');
+    expect(cli('gate', 'p', 'GATE-PLAN', 'reject', '--reason', 'forgot the MCP').next).toBe('plan');
+    expect(cli('status', 'p').totalRounds).toBe('0/3');
+  });
+
+  it('takes a short plan without plan-review, only for one existing file and a small change', () => {
+    at('quick-win', 'plan');
+    plan.text = SHORT.replace('`src/a.ts`', '`src/a.ts`, `src/b.ts`');
+    expect(errorOf(() => done('p')).message).toContain('one existing file');
+    plan.text = SHORT;
+    expect(done('p').next).toBe('GATE-PLAN');
+    cli('gate', 'p', 'GATE-PLAN', 'approve');
+    plan.added = [4];
+    expect(errorOf(() => cli('done', 'p', 'implement', '--artifact', 'handback=handback.json')).message).toContain('outgrew its short plan');
+    plan.added = [1];
+    expect(cli('done', 'p', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
+  });
+
+  it('refuses a short plan in a feature', () => {
+    at('feature', 'plan');
+    plan.text = SHORT;
+    expect(errorOf(() => done('p')).message).toContain('cannot be short');
+  });
+
+  it('asks once for one plan shared by an optimize item and its child', () => {
+    at('optimize', 'implement');
+    cli('start', 'c', 'quick-win', '--parent', 'p');
+    cli('done', 'c', 'branch', '--artifact', 'branch=feat/c');
+    expect(done('c').next).toBe('implement');
+    cli('start', 'd', 'quick-win', '--parent', 'p');
+    cli('done', 'd', 'branch', '--artifact', 'branch=feat/d');
+    plan.hash = 'e'.repeat(40);
+    expect(done('d').next).toBe('plan-review');
+  });
+
+  it('leaves an epic plan alone', () => {
+    cli('start', 'e', 'epic');
+    plan.text = 'free text';
+    advanceTo('e', 'GATE-4');
+    expect(load('e').plan).toBeUndefined();
+  });
+
+  it('lets an item whose code started before version 3 go on, and asks a plan of one that had not', () => {
+    const old = (id: string, done: string[], events: string[]) => writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ ...createState(id, 'bugfix'), version: 2, done, history: events.map((detail) => ({ at: '', event: 'done', detail })) }));
+    old('o1', ['diagnose', 'branch', 'implement', 'checks', 'qa'], ['diagnose', 'branch', 'implement', 'checks', 'qa']);
+    expect(cli('status', 'o1').next).toBe('review');
+    expect(cli('round', 'o1', 'review', ...REVIEW_BLOCK, '--reason', 'x').next).toBe('implement');
+    old('o2', ['diagnose', 'branch'], ['diagnose', 'branch']);
+    expect(cli('status', 'o2').next).toBe('plan');
+    expect(cli('retier', 'o1', 'feature').next).toBe('classify');
+    advanceTo('o1', 'GATE-PLAN');
+  });
+
+  it('stores goal mode in the item and asks once at a local start', () => {
+    delete process.env.AIDD_GOAL;
+    const started = cli('start', 'g', 'bugfix');
+    if (process.env.CLAUDE_CODE_REMOTE !== 'true') expect(briefLine('start', started)).toContain('goal g on|off');
+    expect(cli('goal', 'g', 'on').goal).toBe(true);
+    expect(cli('goal', 'g', 'off').goal).toBe(false);
+    expect(errorOf(() => cli('goal', 'g', 'maybe')).message).toContain('on or off');
+    const set = cli('start', 'g2', 'bugfix', '--goal');
+    expect(briefLine('start', set)).not.toContain('goal mode');
+    expect(briefLine('start', cli('start', 'g3', 'bug-hunt'))).not.toContain('goal mode');
   });
 });

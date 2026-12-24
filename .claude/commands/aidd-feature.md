@@ -1,5 +1,5 @@
 ---
-description: AIDD full feature loop for one story — spec, GATE-5, implementation with tests, QA, review, security, package, PR, demo, GATE-6. Use for M/L stories, cross-layer work, a new MCP tool or an architecture change. Not for S one-layer stories (/aidd-quick-win) or bugs (/aidd-bugfix).
+description: AIDD full feature loop for one story — plan, GATE-PLAN, spec, GATE-5, implementation with tests, QA, review, security, package, PR, demo, GATE-6. Use for M/L stories, cross-layer work, a new MCP tool or an architecture change. Not for S one-layer stories (/aidd-quick-win) or bugs (/aidd-bugfix).
 argument-hint: <issue number or story>
 disable-model-invocation: true
 allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(npx vitest run *), Bash(npm run build), Bash(npm run aidd:prepush *), Bash(npm run aidd:signals *), Bash(npm run lint), Bash(npm run check:types), Bash(gh issue view *), Bash(git status), Bash(git diff *), Bash(node scripts/aidd-state.mjs *)
@@ -9,13 +9,13 @@ allowed-tools: Read, Write, Agent, Bash(graph-it *), Bash(npx vitest run *), Bas
 
 Story: $ARGUMENTS
 
-State: tier `feature` in `scripts/aidd-state.mjs`; resume with `status <id>`; exit 3 = stop and ask the human. The main conversation orchestrates and holds the gates under `.claude/rules/agent-workflow.md`. One story per session. Announce the estimated cost before each heavy agent.
+State: tier `feature` in `scripts/aidd-state.mjs`; resume with `status <id>`; exit 3 = stop and ask the human. The main conversation orchestrates and holds the gates under `.claude/rules/agent-workflow.md`. Announce the estimated cost before each heavy agent.
 
-## Spec, to GATE-5
+## Plan and spec
 
 1. `classify`: **marc-orchestrator** gives size, layers, add-on specialists. S, one layer, no new MCP tool, no architecture change: `/aidd-quick-win` instead, unless the story came from it.
-2. Run `graph-it architecture --format toon` once; point later agents to the result.
-3. `spec`: **paul-spec-writer** writes interfaces, estimate and `## Hand-back checks`, after the specialists the story needs:
+2. Run `graph-it architecture --format toon` once; point later agents to the result. Then `plan` to GATE-PLAN: `.claude/rules/aidd-delivery.md`.
+3. `spec`, when the approved plan is not enough (else `skip <id> spec,spec-review`, which drops GATE-5): **paul-spec-writer** details it, never repeats it: interfaces, estimate and `## Hand-back checks`, after the specialists the story needs:
    - **clara-frontend-architect** when `package.json` `contributes` or a webview panel changes;
    - **antoine-system-architect** then **marine-architecture-devil** when a persisted format, an identity key or a layer rule changes (an ADR or its addendum, as in `/aidd-adr`);
    - **ines-performance-analyst** when the story is L in `src/analyzer/` (about 1000 added lines or more), or touches indexing, cache or WASM loading: the cost budget of `/aidd-optimize`, written into the spec (each new loop over input, its expected work, the probe that proves it).
