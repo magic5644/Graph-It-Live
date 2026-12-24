@@ -1,4 +1,5 @@
-import { PYTHON_PARSE_TIME_LIMIT } from "../languages/pythonSignatureParser";
+import type { Node } from "web-tree-sitter";
+import { nfkc, PYTHON_PARSE_TIME_LIMIT, withPythonTree } from "../languages/pythonSignatureParser";
 import { NOTE_PREFIX } from "./csharpSignatures";
 
 /** Limitation prefix of a review whose Python files were not compared; such a result must never be cached: it describes the run. */
@@ -37,175 +38,131 @@ export interface NameUse {
   renamed: boolean;
 }
 
-export type PythonUses = ReadonlyMap<string, NameUse>;
-
-interface Frame { callee?: string; bases: boolean; commas: number; filled: boolean; uncounted: boolean }
-
-const WORD = /[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*/uy;
-const WORDS = new RegExp(WORD.source, "gu");
-const IMPORT = /(?:from[ \t]+\S+[ \t]+)?import\b[ \t]*/y;
-// shortcut: a parenthesised import over 4,000 characters is read as code, so its names count as used; raise the bound if that noise shows up.
-const MAX_IMPORT_LIST = 4000;
-const QUOTED_NAME = /^[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*$/u;
-
-/** Every name a Python file uses, in one linear pass: the file is read once whatever the number of changed methods. */
-export function readPythonUses(content: string): PythonUses {
-  // Python compares identifiers after NFKC: full-width `init` is `init`.
-  const scanner = new UseScanner(new Map(), false);
-  scanner.scan(content.normalize("NFKC"));
-  return scanner.uses;
+export interface PythonUses {
+  names: ReadonlyMap<string, NameUse>;
+  /** Why some uses may be missing: then the file is never "safe". */
+  unread?: string;
 }
 
-class UseScanner {
-  private readonly frames: Frame[] = [];
-  private text = "";
-  private previousWord = "";
-  private classHead = false;
+const QUOTED_NAME = /^[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*$/u;
+/** Nodes whose `name` is declared or bound there, not used. */
+const BINDS_NAME = new Set(["function_definition", "class_definition", "keyword_argument", "default_parameter", "typed_default_parameter"]);
+const IMPORTS = new Set(["import_statement", "import_from_statement", "future_import_statement"]);
+const UNCOUNTED = new Set(["keyword_argument", "list_splat", "dictionary_splat"]);
 
-  /** `callsOnly`: the text of an f-string, where a word outside a call is prose. */
-  constructor(readonly uses: Map<string, NameUse>, private readonly callsOnly: boolean) {}
+/** Every name a Python file uses, from one walk of its tree: the file is read once whatever the number of changed methods. */
+export function readPythonUses(content: string): PythonUses {
+  return withPythonTree<PythonUses>(
+    content,
+    (root) => ({ names: new UseReader().read(root), ...(root.hasError ? { unread: "it has a syntax error" } : {}) }),
+    (limit) => ({ names: new Map(), unread: limit }),
+  );
+}
 
-  scan(text: string): void {
-    this.text = text;
-    let at = 0;
-    while (at < text.length) at = this.step(at);
-    // A call left open cannot be counted.
-    for (const frame of this.frames) this.close({ ...frame, uncounted: true });
+/** A node still to read, and whether it is part of a superclass list. */
+type Pending = [node: Node, bases: boolean];
+
+/** An explicit stack: the nesting of a file is chosen by its author. */
+class UseReader {
+  private readonly names = new Map<string, NameUse>();
+  private readonly pending: Pending[] = [];
+
+  read(root: Node): ReadonlyMap<string, NameUse> {
+    this.pending.push([root, false]);
+    for (let next = this.pending.pop(); next; next = this.pending.pop()) this.visit(...next);
+    return this.names;
   }
 
-  /** Reads one token and returns the index after it. */
-  private step(at: number): number {
-    const char = this.text[at];
-    if (char === "#" && !this.callsOnly) return lineEnd(this.text, at);
-    if (char === '"' || char === "'") return this.string(at, "");
-    WORD.lastIndex = at;
-    const word = WORD.exec(this.text)?.[0];
-    if (word) return this.word(word, at);
-    this.punctuation(char, at);
-    return at + 1;
-  }
-
-  private string(at: number, prefix: string): number {
-    const end = stringEnd(this.text, at);
-    this.fill();
-    const body = this.text.slice(at + 1, end - 1);
-    if (/f/i.test(prefix)) new UseScanner(this.uses, true).scan(unquoted(this.text.slice(at, end)));
-    else if (QUOTED_NAME.test(body)) this.use(body).other = true;
-    return end;
-  }
-
-  private word(word: string, at: number): number {
-    const end = at + word.length;
-    const next = this.text[end];
-    if ((next === '"' || next === "'") && /^[a-z]{1,2}$/i.test(word)) return this.string(end, word);
-    if ((word === "import" || word === "from") && this.startsStatement(at)) {
-      IMPORT.lastIndex = at;
-      if (IMPORT.test(this.text)) return this.importNames(IMPORT.lastIndex, at);
+  private visit(node: Node, bases: boolean): void {
+    if (node.type === "identifier") {
+      this.use(node, bases).other = true;
+    } else if (IMPORTS.has(node.type)) {
+      this.imports(node);
+    } else if (node.type === "string") {
+      this.string(node, bases);
+    } else if (node.type === "call") {
+      this.call(node, bases);
+    } else if (node.type === "assignment") {
+      this.binding(node, node.childForFieldName("left"), bases);
+    } else if (node.type === "type" && node.firstNamedChild?.type === "identifier" && node.namedChildCount === 1) {
+      // An annotation is no value: `def f(x: S)` does not pass the class on.
+      this.use(node.firstNamedChild, bases);
+    } else if (BINDS_NAME.has(node.type)) {
+      this.binding(node, node.childForFieldName("name"), bases);
+    } else {
+      this.push(node.namedChildren, bases);
     }
-    this.fill();
-    this.name(word, end);
-    if (word === "class") this.classHead = true;
-    this.previousWord = word;
-    return end;
   }
 
-  /** Marks the names an import renames, and returns the index after the statement. */
-  private importNames(names: number, at: number): number {
-    const list = this.text[names] === "(" ? this.text.slice(names, names + MAX_IMPORT_LIST).indexOf(")") : -1;
-    const end = list < 0 ? statementEnd(this.text, names) : names + list + 1;
-    const words = Array.from(this.text.slice(at, end).matchAll(WORDS), ([word]) => word);
-    for (const [index, word] of words.entries()) if (words[index + 1] === "as") this.use(word).renamed = true;
-    return end;
+  private push(nodes: ReadonlyArray<Node | null>, bases: boolean): void {
+    for (const node of nodes) if (node) this.pending.push([node, bases]);
   }
 
-  private name(word: string, end: number): void {
-    const use = this.use(word);
-    if (this.previousWord === "def" || this.previousWord === "class") return;
-    if (this.frames.at(-1)?.bases) use.renamed = true;
-    const after = /^[ \t]*(\(|=(?!=))?/.exec(this.text.slice(end, end + 200))?.[1];
-    // A keyword argument or an assignment target is another name.
-    if (after === undefined && !this.callsOnly) use.other = true;
-  }
-
-  private punctuation(char: string, at: number): void {
-    const top = this.frames.at(-1);
-    if (char === "(" || char === "[" || char === "{") this.open(char, at);
-    else if (char === ")" || char === "]" || char === "}") {
-      const frame = this.frames.pop();
-      if (frame) this.close(frame);
-    } else if (top) feed(top, char, this.text[at - 1], this.text[at + 1]);
-    if (char === ":" || char === "(") this.classHead = false;
-    if (!/\s/.test(char)) this.previousWord = "";
-  }
-
-  private open(char: string, at: number): void {
-    this.fill();
-    const callee = char === "(" ? this.calleeBefore(at) : undefined;
-    this.frames.push({ callee, bases: char === "(" && this.classHead, commas: 0, filled: false, uncounted: false });
-  }
-
-  /** The name called by the `(` at `at`; none after `def f` or `class C`. */
-  private calleeBefore(at: number): string | undefined {
-    if (this.previousWord === "" || this.classHead) return undefined;
-    const before = this.text.slice(Math.max(0, at - 400), at).trimEnd();
-    if (!before.endsWith(this.previousWord)) return undefined;
-    return /(?:^|\s)def\s+$/.test(before.slice(0, before.length - this.previousWord.length)) ? undefined : this.previousWord;
-  }
-
-  private close(frame: Frame): void {
-    if (frame.callee === undefined) return;
-    const use = this.use(frame.callee);
-    use.args = Math.max(use.args, frame.uncounted ? Infinity : frame.commas + Number(frame.filled));
-  }
-
-  private use(name: string): NameUse {
-    let use = this.uses.get(name);
+  private use(node: Node, bases: boolean): NameUse {
+    const name = nfkc(node.text);
+    let use = this.names.get(name);
     if (!use) {
       use = { args: -1, other: false, renamed: false };
-      this.uses.set(name, use);
+      this.names.set(name, use);
     }
+    if (bases) use.renamed = true;
     return use;
   }
 
-  private fill(): void {
-    const top = this.frames.at(-1);
-    if (top) top.filled = true;
+  /** A definition, keyword or assignment: `bound` is a name it gives, so only the rest of the node is read. */
+  private binding(node: Node, bound: Node | null, bases: boolean): void {
+    const superclasses = node.type === "class_definition" ? node.childForFieldName("superclasses") : null;
+    if (bound?.type === "identifier") this.use(bound, bases);
+    else if (bound?.type === "attribute") {
+      this.use(bound.childForFieldName("attribute")!, bases);
+      this.push([bound.childForFieldName("object")], bases);
+    }
+    const skipped = bound?.type === "identifier" || bound?.type === "attribute" ? bound.id : undefined;
+    for (const child of node.namedChildren) if (child && child.id !== skipped) this.pending.push([child, bases || child.id === superclasses?.id]);
   }
 
-  private startsStatement(at: number): boolean {
-    let before = at - 1;
-    while (before >= 0 && (this.text[before] === " " || this.text[before] === "\t")) before--;
-    return before < 0 || "\n\r;:".includes(this.text[before]);
+  private call(node: Node, bases: boolean): void {
+    const called = node.childForFieldName("function");
+    const callee = called?.type === "attribute" ? called.childForFieldName("attribute") : called;
+    if (!called || callee?.type !== "identifier") {
+      this.push(node.namedChildren, bases);
+      return;
+    }
+    const args = node.childForFieldName("arguments");
+    const use = this.use(callee, bases);
+    use.args = Math.max(use.args, argumentCount(args));
+    this.push([called.type === "attribute" ? called.childForFieldName("object") : null, args], bases);
+  }
+
+  /** The fields of an f-string are code; a string that is one name may be a `getattr` argument. */
+  private string(node: Node, bases: boolean): void {
+    const fields = node.namedChildren.filter((child) => child?.type === "interpolation");
+    if (fields.length > 0) {
+      this.push(fields, bases);
+      return;
+    }
+    const body = node.namedChildren.find((child) => child?.type === "string_content")?.text;
+    if (body === undefined || !QUOTED_NAME.test(body)) return;
+    const name = nfkc(body);
+    const use = this.names.get(name) ?? { args: -1, other: false, renamed: false };
+    this.names.set(name, { ...use, other: true });
+  }
+
+  /** Imports are no use of a name, but `as` gives it another one. */
+  private imports(node: Node): void {
+    for (const child of node.namedChildren) {
+      const original = child?.type === "aliased_import" ? child.childForFieldName("name")?.lastNamedChild : undefined;
+      if (original) this.use(original, false).renamed = true;
+    }
   }
 }
 
-/** One character directly inside a bracket: `,` ends an argument; `*` first or a lone `=` makes the call uncountable. */
-function feed(frame: Frame, char: string, before: string | undefined, after: string | undefined): void {
-  if (char === ",") {
-    frame.commas++;
-    frame.filled = false;
-  } else if (/[^\s\\]/.test(char)) {
-    if (char === "*" && !frame.filled) frame.uncounted = true;
-    if (char === "=" && after !== "=" && !"=!<>:".includes(before ?? "=")) frame.uncounted = true;
-    frame.filled = true;
-  }
-}
-
-function lineEnd(text: string, at: number): number {
-  const end = text.indexOf("\n", at);
-  return end < 0 ? text.length : end;
-}
-
-/** Index after the string opening at `at`; an unterminated one-line string ends with its line. */
-function stringEnd(text: string, at: number): number {
-  const triple = text[at].repeat(3);
-  const quote = text.startsWith(triple, at) ? triple : text[at];
-  for (let index = at + quote.length; index < text.length; index++) {
-    if (text[index] === "\\") index++;
-    else if (text.startsWith(quote, index)) return index + quote.length;
-    else if (quote.length === 1 && text[index] === "\n") return index;
-  }
-  return text.length;
+/** Arguments of one call; Infinity when a keyword or `*` makes them uncountable. */
+function argumentCount(args: Node | null): number {
+  // `f(x for x in y)` has a generator for its argument list.
+  if (args?.type !== "argument_list") return 1;
+  const passed = args.namedChildren.filter((child) => child !== null && child.type !== "comment");
+  return passed.some((child) => UNCOUNTED.has(child!.type)) ? Infinity : passed.length;
 }
 
 /** A changed Python function or method, as its callers write it. */
@@ -219,19 +176,21 @@ export interface PythonCallee {
 
 /** The callee of a changed `Class.member`; only `__init__` and `__new__` are constructors, `constructor` is a plain name. */
 export function pythonCallee(symbolName: string, minArgs: number | undefined): PythonCallee {
-  const parts = symbolName.normalize("NFKC").split(".");
+  const parts = nfkc(symbolName).split(".");
   const name = parts.at(-1)!;
   const constructs = (name === "__init__" || name === "__new__") && parts.length > 1 ? parts.at(-2) : undefined;
   return { name, ...(constructs === undefined ? {} : { constructs }), ...(minArgs === undefined ? {} : { minArgs }) };
 }
 
 /** Whether a file may use the changed member: a call that can break, or a use no call shows. */
-export function mayUseMember(uses: PythonUses, callee: PythonCallee): boolean {
-  const use = uses.get(callee.name);
+export function mayUseMember({ names, unread }: PythonUses, callee: PythonCallee): boolean {
+  if (unread !== undefined) return true;
+  const use = names.get(callee.name);
   const breaks = (candidate: NameUse | undefined) => candidate !== undefined && candidate.args >= (callee.minArgs ?? 0);
   if (callee.constructs !== undefined) {
-    const owner = uses.get(callee.constructs);
-    return breaks(owner) || owner?.renamed === true || breaks(use);
+    const owner = names.get(callee.constructs);
+    // The class passed as a value (`map(S, xs)`) is built where no call names it.
+    return breaks(owner) || owner?.renamed === true || owner?.other === true || breaks(use);
   }
   if (use === undefined) return false;
   return callee.minArgs === undefined || breaks(use) || use.other || use.renamed;
@@ -239,20 +198,7 @@ export function mayUseMember(uses: PythonUses, callee: PythonCallee): boolean {
 
 /** What a file's calls to a function say: one that can break, none that can, or no answer (alias, passed as a value, no call written). */
 export function functionCalls(uses: PythonUses, name: string, minArgs: number): "break" | "safe" | "unclear" {
-  const use = uses.get(name.normalize("NFKC"));
+  const use = uses.names.get(nfkc(name));
   if (use && use.args >= minArgs) return "break";
-  return !use || use.args < 0 || use.other || use.renamed ? "unclear" : "safe";
-}
-
-/** End of a statement that a backslash may continue on the next line. */
-function statementEnd(text: string, from: number): number {
-  let end = from;
-  while (end < text.length && text[end] !== ";" && (text[end] !== "\n" || /\\\r?$/.test(text.slice(Math.max(from, end - 2), end)))) end++;
-  return end;
-}
-
-/** The text between the quotes of a string literal, single or triple. */
-function unquoted(literal: string): string {
-  const width = literal.startsWith(literal[0].repeat(3)) ? 3 : 1;
-  return literal.slice(width, literal.length - width);
+  return uses.unread !== undefined || !use || use.args < 0 || use.other || use.renamed ? "unclear" : "safe";
 }

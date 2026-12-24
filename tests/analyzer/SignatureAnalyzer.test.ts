@@ -1374,6 +1374,8 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
     ['27: a static method keeps its first parameter', inClass('@builtins.staticmethod\n# why\ndef f(a): pass'), inClass('@builtins.staticmethod\n# why\ndef f(): pass'), ['S.f: parameter-removed']],
     ['28: a class on one line', 'class S: pass\ndef init(a): pass\n', 'class S: pass\ndef init(a, b): pass\n', ['init: parameter-added-required']],
     ['35: the implementation of an overload set', overloads('self', 'self'), overloads('self', 'self, b'), ['S.init: parameter-added-required']],
+    ['35: a changed getter', accessors('self'), accessors('self, b'), ['S.size: parameter-added-required']],
+
     ['39: accented names', inClass('def café(self, a): pass\ndef cafà(self): pass'), inClass('def café(self, a, b): pass\ndef cafà(self): pass'), ['S.café: parameter-added-required']],
     ['removed method', inClass(`${OLD}\nx = 1`), inClass('x = 1'), ['S.init: member-removed']],
     ['removed class, reported once', `${inClass(OLD)}def f(): pass\n`, 'def f(): pass\n', ['S: member-removed']],
@@ -1528,11 +1530,14 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       expect(results.map((result) => result.breakingChanges.map((change) => change.type))).toEqual([['member-removed']]);
     });
 
-    it.each([
-      ['lacks the class', 'x = 1\n'],
-      ['is over the size limit', `${old}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`],
-    ])('has no comparison when the target %s', (_case, content) => {
-      expect(analyzer.compareMovedRemoval(file, old, 'S', moved(content))).toBeUndefined();
+    it('has no comparison when the target lacks the class', () => {
+      expect(analyzer.compareMovedRemoval(file, old, 'S', moved('x = 1\n'))).toBeUndefined();
+    });
+
+    it('says a target over the size limit was not read, without a change (row 56)', () => {
+      const result = analyzer.compareMovedRemoval(file, old, 'S', moved(`${old}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`));
+      expect(result).toMatchObject({ symbolName: 'S', hasBreakingChanges: false, breakingChanges: [] });
+      expect(result?.nonBreakingChanges.join('\n')).toContain('was not read');
     });
   });
 
