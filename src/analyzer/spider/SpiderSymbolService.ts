@@ -23,7 +23,7 @@ import { isPythonOrRust, namesModule, pythonStarExports, readImportBindings } fr
 import { mayReExport, readModuleReExports, type ModuleReExports, type ReExportTarget } from '../utils/reExports';
 import { DEFAULT_ONLY, findDeclaration, type DeclarationReads } from '../utils/declarations';
 import { getRelativePath } from '../../shared/path';
-import { toWorkspaceRelativePath } from '../../shared/pathSecurity';
+import { isPathWithinRootCanonical, toWorkspaceRelativePath } from '../../shared/pathSecurity';
 import { classifyUnused, codeForNames, EVIDENCE_PATHS, inDeepImportedPackage, isGeneratedFile, isMigrationFile, isTestFile, runsAsProgram, loadsReaching, namedAgain, rustQualifiedUse, type DeadCodeConfidence, type ExcludedExport, type ExcludedFile, type UnreferencedFile, type UnusedSymbol } from '../deadcode/deadCodeConfidence';
 import { declaredReason, isDeployCommandReason, type DeclaredEntryPoints } from '../deadcode/declaredEntryPoints';
 import { DeadCodeTextIndex, type WorkspaceTextFacts } from '../deadcode/DeadCodeTextIndex';
@@ -1018,6 +1018,8 @@ export class SpiderSymbolService {
     // A same-file dependency (`<Row />`, `fibonacci()`) names a local declaration, imported by nobody.
     // modulePath is normalized above: normalizePath is idempotent, and a trace calls this once per edge (#575).
     const local = modulePath === normalizePath(fromFilePath);
+    // A specifier the resolver refused keeps its text: an absolute one outside the workspace is not opened (CWE-22).
+    if (modulePath && !local && !isPathWithinRootCanonical(modulePath, this.getConfig().rootDir)) return { resolvedFilePath: null, name };
     if (!modulePath || local || name === '*' || !JS_TS_MODULE.test(modulePath) || isInIgnoredDirectory(modulePath, this.getConfig().rootDir)) {
       return { resolvedFilePath: modulePath, name };
     }

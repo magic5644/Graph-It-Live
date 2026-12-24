@@ -27,6 +27,32 @@ async function savedCache(dir: string, change?: (indexer: CallGraphIndexer) => v
   return dbPath;
 }
 
+/** Puts the last leaf of the schema table under `levels` pages that each name the next one `times` times. */
+function nestSchema(file: Buffer, levels: number, times: number): Buffer {
+  const pageSize = file.readUInt16BE(16);
+  const inner = (child: number, header: number): Buffer => {
+    const page = Buffer.alloc(pageSize);
+    page[header] = 5;
+    page.writeUInt16BE(times - 1, header + 3);
+    page.writeUInt16BE(pageSize - 5 * (times - 1), header + 5);
+    page.writeUInt32BE(child, header + 8);
+    for (let i = 0; i < times - 1; i++) {
+      const cell = pageSize - 5 * (i + 1);
+      page.writeUInt32BE(child, cell);
+      page[cell + 4] = 100;
+      page.writeUInt16BE(cell, header + 12 + 2 * i);
+    }
+    return page;
+  };
+  expect(file[100]).toBe(5); // our schema takes two levels: every test that loads a cache covers them
+  const added = Array.from({ length: levels - 1 }, (_, i) => file.length / pageSize + 1 + i);
+  const chain = [file.readUInt32BE(108), ...added];
+  const root = inner(chain[levels - 1], 100);
+  file.copy(root, 0, 0, 100);
+  root.writeUInt32BE(file.length / pageSize + added.length, 28);
+  return Buffer.concat([root, file.subarray(pageSize), ...added.map((_, i) => inner(chain[i], 0))]);
+}
+
 function hasFts5(indexer: CallGraphIndexer): boolean {
   return indexer.getDb().exec("SELECT 1 FROM sqlite_master WHERE name = 'nodes_fts'").length > 0;
 }
@@ -141,6 +167,22 @@ describe("CallGraphIndexer cache validation after load", () => {
     expect(warnings).toEqual([expect.stringContaining("is damaged")]);
   });
 
+  it.each([
+    ["names a page many times", 1, 200],
+    ["has several levels", 3, 20],
+  ])("runs no query on a database whose schema table %s", async (_name, levels, times) => {
+    const dbPath = await savedCache(dir);
+    await fs.writeFile(dbPath, nestSchema(await fs.readFile(dbPath), levels, times));
+    await fresh.init();
+    const exec = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { exec(sql: string): unknown }, "exec");
+    try {
+      await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
+      expect(exec).not.toHaveBeenCalled();
+    } finally {
+      exec.mockRestore();
+    }
+  });
+
   it("queries no table before the schema is known to be ours", async () => {
     const dbPath = await savedCache(dir, (indexer) =>
       indexer.getDb().run("DROP TABLE metadata; CREATE VIEW metadata AS SELECT 'schema_version' AS key, 1 AS value;"));
@@ -159,7 +201,9 @@ describe("CallGraphIndexer cache validation after load", () => {
     const close = vi.spyOn(Object.getPrototypeOf(fresh.getDb()) as { close(): void }, "close");
     try {
       const dbPath = path.join(dir, "callgraph.db");
-      await fs.writeFile(dbPath, "not a database");
+      const page = Buffer.alloc(4096);
+      page[100] = 13; // an empty schema page, without the SQLite header
+      await fs.writeFile(dbPath, page);
       await expect(fresh.loadFromFile(dbPath)).resolves.toBe(false);
       expect(close).toHaveBeenCalledTimes(1);
       expect(close.mock.contexts[0]).not.toBe(fresh.getDb());
