@@ -118,6 +118,13 @@ export interface FileSymbols {
   rootDir: string;
 }
 
+/** Whether the index (or one file of it) holds edges to a target `resolveExternalEdges()` has not linked yet: `@@import:`, `@@external:`… */
+function hasProvisionalEdges(indexer: CallGraphIndexer, filePath?: string): boolean {
+  const ofFile = filePath === undefined ? "" : " AND source_id IN (SELECT id FROM nodes WHERE path = ?)";
+  // A range, not LIKE: it reads the target index. "A" follows "@".
+  return indexer.getDb().exec(`SELECT 1 FROM edges WHERE target_id >= '@@' AND target_id < '@A'${ofFile} LIMIT 1`, filePath === undefined ? [] : [filePath]).length > 0;
+}
+
 // ---------------------------------------------------------------------------
 // CallGraphViewService
 // ---------------------------------------------------------------------------
@@ -146,6 +153,11 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   private workspaceIndexedRoot: string | null = null;
   /** Files created, changed or deleted on disk since the workspace pass; applied by the next show(). */
   private readonly changedFiles = new Map<string, EventType>();
+  /**
+   * Files show() or a flow extracted before the workspace pass, with the callers the index linked to them until then:
+   * the pass links those callers again.
+   */
+  private readonly linkAgain = new Map<string, Set<string>>();
   private cacheTask: { root: string; cache: Promise<IndexCache> } | null = null;
   /** De-duplication guard: promise for an in-flight workspace index pass. */
   private indexWorkspacePromise: Promise<void> | null = null;
@@ -290,7 +302,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     return this.trackOperation((async () => {
       await invalidation;
       const indexer = await this.ensureIndexer();
+      const changed = this.changedFiles.size > 0;
       await this.indexWorkspace(normRoot, indexer, this.ensureExtractor(normRoot), undefined, true);
+      // A re-extracted file keeps provisional targets until they are resolved; so does one a show() or a flow left halfway.
+      if (!this.disposed && (changed || hasProvisionalEdges(indexer))) indexer.resolveExternalEdges();
       return read(indexer);
     })());
   }
@@ -435,7 +450,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
 
       // A lost watcher event (#600) must not hide the active file's imports: index those missing or older than the disk.
       // The file's own folder: a file of another workspace folder gets its imports too (#823).
-      await this.indexImportTargets(edges, rootDir, indexer, extractor);
+      await this.linkImportTargets(filePath, edges, rootDir, indexer, extractor);
       if (this.disposed) return;
 
       // Step 3: Resolve cross-file edges so that symbols from the active file
@@ -495,6 +510,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     const fileMtime = Date.now();
     const { nodes, edges, decorators } = await extractor.extractFile(filePath, lang, fileMtime);
     if (this.disposed) return undefined;
+    // Before any pass this session, a restored index may hold the file as it was when VS Code closed.
+    if (this.workspaceIndexedRoot === null || this.declarationsMoved(indexer, filePath, nodes)) {
+      this.linkAgain.set(filePath, new Set([...this.linkAgain.get(filePath) ?? [], ...indexer.getCallerFiles(filePath)]));
+    }
     indexer.indexFile(nodes, edges, filePath, lang, fileMtime, decorators);
     return { nodes, edges, rootDir };
   }
@@ -536,7 +555,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
         return undefined;
       }
     }
-    await this.indexImportTargets(edges, rootDir, indexer, extractor);
+    await this.linkImportTargets(normalizePath(filePath), edges, rootDir, indexer, extractor);
     if (this.disposed || token.isCancellationRequested) return undefined;
     indexer.resolveExternalEdges();
     return { db: indexer.getDb(), extractor };
@@ -607,6 +626,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     this.workspaceIndexedRoot = null;
     this.indexWorkspacePromise = null;
     this.changedFiles.clear();
+    this.linkAgain.clear();
     this.indexerLoad = null;
     if (this.indexer) {
       this.indexer.dispose();
@@ -844,7 +864,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     // If we already completed a full workspace pass this session, skip the walk and apply only the
     // file events since then. The sql.js DB persists across show() calls until the panel is disposed.
     if (this.workspaceIndexedRoot === workspaceRoot) {
-      if (this.changedFiles.size === 0) {
+      if (this.changedFiles.size === 0 && this.linkAgain.size === 0) {
         // Nothing new: wait for an apply in flight, if any.
         await this.indexWorkspacePromise;
         return;
@@ -899,6 +919,15 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   private async applyChangedFiles(indexer: CallGraphIndexer, extractor: GraphExtractor, skipPath?: string): Promise<void> {
     const changed = [...this.changedFiles];
     this.changedFiles.clear();
+    // Files whose callers are linked again. Go and Java call within a package without an import: only the index knows
+    // those callers, read before their edges go.
+    const relink = new Map(this.linkAgain);
+    this.linkAgain.clear();
+    for (const [filePath, eventType] of changed) {
+      // A deleted file needs no caller pass: invalidateFile drops the edges to it.
+      if (eventType === "delete") relink.delete(filePath);
+      else relink.set(filePath, new Set([...relink.get(filePath) ?? [], ...indexer.getCallerFiles(filePath)]));
+    }
     const mtime = Date.now();
     // Decorator rows that read these files, collected before the events drop or replace them (#414).
     const dependents = indexer.getDecoratorDependentFiles(
@@ -919,23 +948,45 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
     // A dependent deleted in this batch would get a marker for a missing file: it is left out.
     const skip = new Set(changed.map(([filePath]) => filePath));
-    await this.reindexDecoratorDependents(dependents.filter((file) => !skip.has(file)), indexer, extractor);
-    // Importers resolved before the file existed or changed lost their edges to it: link them again. An importer
-    // shared by two files is extracted twice; each indexFile replaces the file atomically, so the last one wins.
-    // A deleted file needs no importer pass: invalidateFile already dropped the edges to it.
-    await Promise.all(jobs.map((job) => this.reindexImporters(job.filePath, indexer, extractor)));
+    await this.reindexFiles(dependents.filter((file) => !skip.has(file)), indexer, extractor);
+    // Importers resolved before the file existed or changed lost their edges to it: link them again, each once.
+    const linked = await Promise.all([...relink].map(async ([filePath, callers]) =>
+      [...callers, ...(await this.findImporters(filePath).catch(() => [])).map((file) => normalizePath(file))].filter((file) => file !== filePath)));
+    const deleted = new Set(changed.filter(([, eventType]) => eventType === "delete").map(([filePath]) => filePath));
+    await this.reindexFiles([...new Set(linked.flat())].filter((file) => !deleted.has(file)), indexer, extractor);
     // C# attribute identities depend on other files' declarations (R2-9); a skipped event runs no resolve.
     // Not resolveExternalEdges(): it deletes the stubs show() has not yet given import targets (indexImportTargets).
+    // show() and withFreshIndex() resolve after this pass.
     if (jobs.length > 0 || deletedSupported) indexer.resolveCsharpAttributeIdentities();
   }
 
-  /** Extract the workspace files the edges' `@@import:` stubs target when they are missing from the index or stale. */
+  /**
+   * {@link indexImportTargets}, then the file again when a query resolved its stubs before their targets were indexed:
+   * resolving deletes what it cannot link.
+   */
+  private async linkImportTargets(
+    filePath: string,
+    edges: readonly CallGraphEdge[],
+    rootDir: string,
+    indexer: CallGraphIndexer,
+    extractor: GraphExtractor,
+  ): Promise<void> {
+    const indexed = await this.indexImportTargets(edges, rootDir, indexer, extractor);
+    if (this.disposed || indexed === 0 || hasProvisionalEdges(indexer, filePath)) return;
+    const lang = indexer.getFileRecord(filePath)?.lang as SupportedLang | undefined;
+    if (lang) await this.extractAndIndexFile(filePath, lang);
+  }
+
+  /**
+   * Extract the workspace files the edges' `@@import:` stubs target when they are missing from the index or stale;
+   * returns how many.
+   */
   private async indexImportTargets(
     edges: readonly CallGraphEdge[],
     workspaceRoot: string,
     indexer: CallGraphIndexer,
     extractor: GraphExtractor,
-  ): Promise<void> {
+  ): Promise<number> {
     const targets = new Set<string>();
     for (const { targetId } of edges) {
       if (!targetId.startsWith("@@import:")) continue;
@@ -943,11 +994,12 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       // Same scope as the workspace pass: a file outside the root is never indexed.
       if (target.startsWith(`${workspaceRoot}/`)) targets.add(target);
     }
-    if (targets.size === 0) return;
+    if (targets.size === 0) return 0;
     const cutoffs = await getQueryFreshnessCutoffs(this.context.extensionPath);
     // Unsupported languages and missing files are skipped there.
     const { jobs } = await collectChangedFiles([...targets], (f) => indexer.getFileRecord(f), cutoffs, langFromPath, () => this.disposed);
     await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
+    return jobs.length;
   }
 
   /** Extract files in parallel batches and insert them into the DB serially. */
@@ -1082,7 +1134,21 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
 
     // Phase 2 — parallel extraction + serial DB insertion
     const progressState = { done: skipped, total };
-    await this.extractAndIndexBatches(jobs, indexer, extractor, progressState);
+    const present = new Set([...callgraphFiles, ...(skipPath ? [skipPath] : [])]);
+    const missing = indexer.getIndexedPaths().filter((f) => f.startsWith(`${workspaceRoot}/`) && !present.has(f));
+    if (skipped === 0) {
+      // Nothing to keep: every file is extracted, so no caller is left to link again.
+      this.linkAgain.clear();
+      for (const filePath of missing) indexer.invalidateFile(filePath);
+      await this.extractAndIndexBatches(jobs, indexer, extractor, progressState);
+    } else {
+      // What changed while VS Code was closed is applied as the file events it would have been. A newer event wins.
+      const events = new Map<string, EventType>(missing.map((filePath) => [filePath, "delete"]));
+      for (const { filePath } of jobs) events.set(filePath, indexer.getFileRecord(filePath) ? "change" : "create");
+      for (const [filePath, eventType] of events) if (!this.changedFiles.has(filePath)) this.changedFiles.set(filePath, eventType);
+      await this.applyChangedFiles(indexer, extractor, skipPath);
+      progressState.done = total;
+    }
     if (this.disposed) return;
 
     if (this.disposed) return;
@@ -1304,15 +1370,25 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     }
   }
 
+  /**
+   * Whether a new extraction adds, removes or moves a declaration of the file, or changes a return annotation:
+   * indexFile then drops the callers' edges to the old ids, and a method called on a returned value may differ (#623).
+   */
+  private declarationsMoved(indexer: CallGraphIndexer, filePath: string, nodes: ExtractionResult["nodes"]): boolean {
+    const before = this.nodeKeysOf(indexer, filePath);
+    return nodes.length !== before.size || nodes.some((node) => !before.has(`${node.id}\0${node.returns ?? ""}`));
+  }
+
   /** Each declaration of a file with its return annotation: what its importers' edges depend on. */
   private nodeKeysOf(indexer: CallGraphIndexer, filePath: string): Set<string> {
     const rows = indexer.getDb().exec("SELECT id, returns FROM nodes WHERE path = ?", [filePath])[0]?.values ?? [];
     return new Set(rows.map((row) => `${String(row[0])}\0${String(row[1])}`));
   }
 
-  private async reindexImporters(filePath: string, indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
+  /** Extracts again the importers of a file and `callers`, the files the index linked to it before it changed. */
+  private async reindexImporters(filePath: string, callers: readonly string[], indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
     const importers = await this.findImporters(filePath).catch(() => []);
-    for (const importer of new Set(importers.map((file) => normalizePath(file)))) {
+    for (const importer of new Set([...importers.map((file) => normalizePath(file)), ...callers])) {
       const lang = langFromPath(importer);
       if (!lang || importer === filePath) continue;
       const mtime = Date.now();
@@ -1323,8 +1399,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     }
   }
 
-  /** Files whose decorator identities read a changed file: extracted again so their rows follow it (#414). */
-  private async reindexDecoratorDependents(files: readonly string[], indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
+  /** Extracts again files that did not change, so that what they read from a changed file follows it. */
+  private async reindexFiles(files: readonly string[], indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
     const mtime = Date.now();
     const jobs = files.flatMap((filePath) => {
       const lang = langFromPath(filePath);
@@ -1372,19 +1448,18 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
 
     const extractor = this.ensureExtractor(workspaceRoot);
     const mtime = Date.now();
-    const before = this.nodeKeysOf(indexer, filePath);
     const { nodes, edges, decorators } = await extractor.extractFile(filePath, lang, mtime);
     if (this.disposed) return;
+    const moved = this.declarationsMoved(indexer, filePath, nodes);
+    const callers = indexer.getCallerFiles(filePath);
     indexer.indexFile(nodes, edges, filePath, lang, mtime, decorators);
-    await this.reindexDecoratorDependents(indexer.getDecoratorDependentFiles([filePath], []), indexer, extractor);
+    await this.reindexFiles(indexer.getDecoratorDependentFiles([filePath], []), indexer, extractor);
     if (this.disposed) return;
-    // A declaration added, removed or moved changes the file's node ids: indexFile dropped the importers'
-    // edges to the old ids, so the importers are extracted again to link to the new ones. A changed return
-    // annotation changes what a method called on a returned value reaches (#623).
+    // The importers are extracted again to link to the new declarations.
     // shortcut: a callee that keeps its annotation but imports the type from elsewhere leaves its importers'
     // edges stale until they are saved; compare the resolved type if that shows up.
-    if (nodes.length !== before.size || nodes.some((node) => !before.has(`${node.id}\0${node.returns ?? ""}`))) {
-      await this.reindexImporters(filePath, indexer, extractor);
+    if (moved) {
+      await this.reindexImporters(filePath, callers, indexer, extractor);
       if (this.disposed) return;
     }
 

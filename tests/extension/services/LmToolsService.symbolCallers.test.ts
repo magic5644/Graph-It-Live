@@ -2,6 +2,7 @@
  * `get_symbol_callers` on files that are not C# (#985): the symbol asked or why not. Real extractor, call graph index
  * and symbol graph on a throwaway workspace.
  */
+import { execFileSync } from 'node:child_process';
 import { chmod, copyFile, mkdtemp, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +30,8 @@ import { createTreeSitterHarness, writeFiles } from '../../analyzer/callgraph/tr
 import { lmState, registerLmTools } from './lmToolHarness';
 
 const owners = Array.from({ length: 25 }, (_, i) => `export class C${i} { many(): void {} }`).join('\n');
+
+const LONG = `long${'g'.repeat(400)}`;
 
 const FILES: Record<string, string> = {
   'a.ts': 'export class A { run(): void {} idle(): void {} }\nexport class B { run(): void {} }\n',
@@ -61,6 +64,11 @@ const FILES: Record<string, string> = {
   'B.java': 'public class B {\n    public void run() {}\n}\n',
   'Outer.java': 'public class Outer {\n    static class Inner {\n        void Outer() {}\n    }\n}\n',
   'X.java': 'public class X {\n    public X() {}\n    public X(int a) {}\n}\n',
+  'self.ts': 'export type Lone = { next?: Lone };\nexport interface Chain { next?: Chain }\nexport function again(n: number): void { if (n > 0) again(n - 1); }\nexport class Rec { loop(): void { this.loop(); } }\n',
+  'self.py': 'def again(n):\n    if n:\n        again(n - 1)\n',
+  'long.ts': `export function ${LONG}(): void {}\nexport class L { ${LONG}(): void {} }\nexport function useLong(): void { ${LONG}(); }\n`,
+  'over.ts': `${"export function over(a: string): void;\n".repeat(300)}export function over(a: unknown): void {}\nexport function useOver(): void { over('x'); }\n`,
+  'slow.ts': 'export class Slow { slow(): void {} }\nexport function useSlow(s: Slow): void { s.slow(); }\n',
   'Main.java': 'public class Main {\n    void useA(A a) {\n        a.run();\n    }\n    void useB(B b) {\n        b.run();\n    }\n    void make() {\n        new X();\n    }\n}\n',
 };
 const EXTRA_FILES = { 'unindexed.ts': 'export function late(): void {}\n', 'd.ts/keep.txt': '' };
@@ -158,8 +166,40 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect(names(solo)).toContain('useSolo');
     expect(solo).toMatchObject({ source: 'call-graph' });
     expect(solo.note).toContain('some callers may be missing');
+    expect(solo.note).toContain('A use as a value');
     expect(names(await ask('one.ts', 'only'))).toEqual(['useOnly']);
     expect((await ask('one.ts', 'lonely')).note).toContain('No caller of');
+  });
+
+  it.each(['Lone', 'Chain'])('does not list the type %s as a caller of itself', async (name) => {
+    for (const includeTypeOnly of [true, false]) {
+      const answer = await ask('self.ts', name, { includeTypeOnly });
+      expect(answer).toMatchObject({ callerCount: 0 });
+      expect(answer.note).not.toContain('includeTypeOnly');
+    }
+  });
+
+  it.each([
+    { file: 'self.ts', symbol: 'again', caller: 'again' },
+    { file: 'self.ts', symbol: 'Rec.loop', caller: 'loop' },
+    { file: 'self.py', symbol: 'again', caller: 'again' },
+  ])('lists the recursion of $symbol in $file', async ({ file, symbol, caller }) => {
+    for (const includeTypeOnly of [true, false]) expect(names(await ask(file, symbol, { includeTypeOnly }))).toEqual([caller]);
+  });
+
+  it('shortens a long name in the note and in the errors', async () => {
+    const answer = await ask('long.ts', LONG);
+    expect(names(answer)).toEqual(['useLong']);
+    for (const text of [answer.note!, await refused('long.ts', `${LONG}x`)]) {
+      expect(text).toContain('…');
+      expect(text).not.toContain(LONG);
+    }
+  });
+
+  it('answers a function with 300 overloads in a short note', async () => {
+    const answer = await ask('over.ts', 'over');
+    expect(names(answer)).toEqual(['useOver']);
+    expect(answer.note!.length).toBeLessThan(700);
   });
 
   it('gives the line of a local function, even the only one', async () => {
@@ -173,7 +213,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
 
   it('cannot determine the callers of two locals of one name, whose calls the index does not record', async () => {
     expect(await refused('locs.ts', 'twin')).toBe(
-      "Callers of 'twin' in locs.ts could not be determined. 'twin' is declared several times (lines 2, 6).",
+      "Callers of 'twin' in locs.ts could not be determined. Search the workspace text for the name. 'twin' is declared several times (lines 2, 6).",
     );
   });
 
@@ -239,7 +279,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     const dependents = vi.spyOn(spider, 'getSymbolDependents').mockRejectedValue(new Error(`boom ${harness.root}`));
     const graph = vi.spyOn(spider, 'getSymbolGraph').mockRejectedValue(new Error('boom'));
     try {
-      expect(await refused('a.ts', 'rum')).toBe("Callers of 'rum' in a.ts could not be determined.");
+      expect(await refused('a.ts', 'rum')).toBe("Callers of 'rum' in a.ts could not be determined. Search the workspace text for the name.");
     } finally {
       dependents.mockRestore();
       graph.mockRestore();
@@ -304,6 +344,15 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect(await refused(file, 'run')).toContain('must name a file');
   });
 
+  it.each([String.raw`C:\ws\a.ts`, String.raw`..\a.ts`, String.raw`\\server\share\a.ts`])('refuses the Windows path %s', async (file) => {
+    expect(await refused(file, 'run')).toMatch(/File not found|must remain inside an open workspace folder/);
+  });
+
+  it.skipIf(os.platform() === 'win32')('refuses a named pipe without waiting on it', async () => {
+    execFileSync('mkfifo', [path.join(harness.root, 'pipe.ts')]);
+    expect(await refused('pipe.ts', 'run')).toContain('must name a file');
+  });
+
   it('reports an absent file with the closest one', async () => {
     expect(await refused('ab.ts', 'run')).toContain('File not found: ab.ts. Did you mean: ');
     expect(await refused(path.join(harness.root, 'ab.ts'), 'run')).toContain('File not found: ab.ts.');
@@ -317,10 +366,10 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     }
   });
 
-  it('refuses a file the index does not hold, without asking the symbol graph', async () => {
+  it('refuses a file the index does not hold, without asking the symbol graph who uses the name', async () => {
     const dependents = vi.spyOn(spider, 'getSymbolDependents');
     try {
-      expect(await refused('unindexed.ts', 'late')).toBe('unindexed.ts is not in the call graph index, so its callers could not be determined.');
+      expect(await refused('unindexed.ts', 'late')).toBe('unindexed.ts is not in the call graph index, so its callers could not be determined. Ask graph-it-live_get_symbol_dependents, which does not read that index.');
       expect(dependents).not.toHaveBeenCalled();
     } finally {
       dependents.mockRestore();
@@ -447,7 +496,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     await harness.indexInto(indexer, { 'nest.py': 'class B:\n    def run(self):\n        pass\n\nclass A:\n    class B:\n        def run(self):\n            pass\n\ndef use_b(b: B):\n    b.run()\n' });
     // The index records no call here: an empty list would read as "nothing calls it".
     expect(await refused('nest.py', 'B.run')).toBe(
-      "Callers of 'B.run' in nest.py could not be determined. 'B' is declared several times (lines 1, 6).",
+      "Callers of 'B.run' in nest.py could not be determined. Search the workspace text for the name. 'B' is declared several times (lines 1, 6).",
     );
   });
 
@@ -517,6 +566,13 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       const answer = await withEdges([['CALLS', 12, 'runB', 'b.ts'], ['CALLS', 4, 'runC', 'c.ts']]);
       expect(answer).toMatchObject({ source: 'call-graph', callerCount: 2, runtimeCallerCount: 2, typeOnlyCallerCount: 0, callerFiles: ['b.ts', 'c.ts'] });
       expect(answer.callers!.map((c) => [c.callerSymbolId, c.line])).toEqual([['b.ts:runB', 13], ['c.ts:runC', 5]]);
+    });
+
+    it('reads a caller row that points outside the workspace as a name, never as a file', async () => {
+      const answer = await withEdges([['CALLS', 1, 'forged', '../../outside.ts']]);
+      expect(answer).toMatchObject({ callerCount: 1, callerFiles: ['[external:outside.ts]'] });
+      expect(JSON.stringify(answer)).not.toContain(harness.root);
+      expect(answer.callers![0].callerSymbolId).toBe('[external:outside.ts:forged]');
     });
 
     it.each([
@@ -619,6 +675,38 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       expect(names(first)).toEqual(['useA']);
       expect(names(second)).toEqual(['useB']);
     } finally {
+      callGraph = built;
+      await service.disposeAsync();
+    }
+  }, 60_000);
+
+  it('answers from the file as saved when another query refreshes the index while the symbol graph is read', async () => {
+    const built = callGraph;
+    const service = new CallGraphViewService({ subscriptions: [], extensionPath: harness.root } as never, async () => [], () => harness.root);
+    callGraph = service;
+    const read = spider.getSymbolGraph.bind(spider);
+    let started = () => {};
+    let release = () => {};
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const graph = vi.spyOn(spider, 'getSymbolGraph').mockImplementationOnce(async (file) => {
+      started();
+      await released;
+      return read(file);
+    });
+    try {
+      await service.indexWorkspaceIfNeeded(harness.root);
+      const delayed = ask('slow.ts', 'slow');
+      await reading;
+      await writeFiles(harness.root, { 'slow.ts': `// moved\n// down\n${FILES['slow.ts']}` });
+      service.markFileChanged(path.join(harness.root, 'slow.ts'), 'change');
+      const saved = await ask('slow.ts', 'Slow.slow');
+      expect(saved.callers).toMatchObject([{ callerSymbolId: 'slow.ts:useSlow', line: 4 }]);
+      release();
+      expect((await delayed).callers).toEqual(saved.callers);
+    } finally {
+      release();
+      graph.mockRestore();
       callGraph = built;
       await service.disposeAsync();
     }

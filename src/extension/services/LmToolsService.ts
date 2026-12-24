@@ -74,7 +74,8 @@ import {
   noCallerNote,
   ownersOf,
   PARTIAL_CALLERS_NOTE,
-  routeRequest,
+  routeWithSymbols,
+  symbolsOf,
   TYPE_KINDS,
   unroutedMemberNote,
   type MemberImpactAnswer,
@@ -269,7 +270,6 @@ interface LmCallerInfo {
   relation: 'CALLS' | 'REFERENCES' | 'USES';
 }
 
-/** Which edge of a caller wins: a call over a reference over a type-only use. */
 interface SymbolCallersAnswer {
   callers: LmCallerInfo[];
   source: 'call-graph' | 'symbol-dependents';
@@ -281,6 +281,8 @@ interface SymbolCallersQuery extends RouteRequest {
   db: ReturnType<CallGraphIndexer['getDb']>;
   label: string;
   includeTypeOnly: boolean;
+  /** What the symbol graph lists, read before the index: ids and edges are read with no wait between them. */
+  symbols: Awaited<ReturnType<typeof symbolsOf>>;
 }
 
 type IndexedNode = ReturnType<typeof indexedNodes>[number];
@@ -294,6 +296,15 @@ interface ChosenSymbol {
   /** Why an answer without a caller is refused instead of returned. */
   unsure?: string;
   remark?: string;
+}
+
+const VALUE_USES_NOTE = 'A use as a value (passed as an argument, stored in a variable) may be missing too.';
+
+const MAX_SHOWN_NAME_CHARS = 200;
+
+/** A name read from a source file or a request, safe to show and short enough to repeat. */
+function shownName(name: string): string {
+  return visibleText(name.length > MAX_SHOWN_NAME_CHARS ? `${name.slice(0, MAX_SHOWN_NAME_CHARS)}…` : name);
 }
 
 const TYPE_USES_NOTE = 'Only type uses were found: pass includeTypeOnly to list them.';
@@ -359,7 +370,7 @@ function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, root
   const reason = notIndexedReason(db, filePath);
   if (reason !== undefined) throw new Error(notIndexedMessage(label, reason));
   if (db.exec('SELECT 1 FROM file_index WHERE path = ?', [normalizePath(filePath)]).length === 0) {
-    throw new Error(`${label} is not in the call graph index, so its callers could not be determined.`);
+    throw new Error(`${label} is not in the call graph index, so its callers could not be determined. Ask graph-it-live_get_symbol_dependents, which does not read that index.`);
   }
 }
 
@@ -372,8 +383,7 @@ function membersNamed(nodes: IndexedNode[], name: string, lang: string): string[
     const owner = node.name === name && !TYPE_KINDS.has(node.type) ? owners.get(node)?.names[0] : undefined;
     // A Java member named like its type is a constructor: its uses are those of the type.
     if (owner === undefined || (lang === 'java' && owner.slice(owner.lastIndexOf('.') + 1) === name)) return [];
-    const qualified = visibleText([owner, name].join('.'));
-    return [`${qualified} (line ${node.startLine + 1})`];
+    return [`${shownName([owner, name].join('.'))} (line ${node.startLine + 1})`];
   });
 }
 
@@ -384,15 +394,15 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string, lang: string):
   const top = named.filter((node) => owners.get(node) && (TYPE_KINDS.has(node.type) || owners.get(node)?.names.length === 0));
   const chosen = top.length > 0 ? top : named.filter((node) => owners.get(node) === null);
   if (chosen.length === 0) return undefined;
-  const shownName = visibleText(symbolName);
+  const shown = shownName(symbolName);
   const remarks: string[] = [];
-  if (top.length === 0) remarks.push(`'${shownName}' is a local function (line ${listedLines(chosen)}).`);
-  const repeated = chosen.length > 1 ? `'${shownName}' is declared several times (lines ${listedLines(chosen)})` : undefined;
+  if (top.length === 0) remarks.push(`'${shown}' is a local function (line ${listedLines(chosen)}).`);
+  const repeated = chosen.length > 1 ? `'${shown}' is declared several times (lines ${listedLines(chosen)})` : undefined;
   if (repeated) remarks.push(`${repeated}; their callers are merged.`);
   const members = membersNamed(nodes, symbolName, lang);
   if (members.length > 0) remarks.push(`Members of the same name are not included: ${listLimited(members)}. Ask for one by its qualified name.`);
   return {
-    shownName,
+    shownName: shown,
     ids: chosen.map((node) => node.id),
     // The symbol graph lists no local: asked the name, it would answer for another binding.
     asked: top.length > 0 ? [symbolName] : [],
@@ -403,32 +413,33 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string, lang: string):
   };
 }
 
-async function chooseSymbol(query: SymbolCallersQuery, nodes: IndexedNode[]): Promise<ChosenSymbol | undefined> {
+function chooseSymbol(query: SymbolCallersQuery, nodes: IndexedNode[]): ChosenSymbol | undefined {
   const lang = fileExtToLang(query.filePath) ?? '';
-  const route = await routeRequest(query, lang, nodes, query.label);
+  const route = routeWithSymbols(query, lang, nodes, query.symbols, query.label);
   if (!route) return chooseDeclared(nodes, query.symbolName, lang);
   const qualified = `${route.owner}.${route.name}`;
   // Two classes of one name: the index can miss the calls of either.
   const ownerName = route.owner.slice(route.owner.lastIndexOf('.') + 1);
   const owners = nodes.filter((node) => TYPE_KINDS.has(node.type) && node.name === ownerName);
   return {
-    unsure: owners.length > 1 ? `'${visibleText(ownerName)}' is declared several times (lines ${listedLines(owners)}).` : undefined,
-    shownName: visibleText(qualified),
+    unsure: owners.length > 1 ? `'${shownName(ownerName)}' is declared several times (lines ${listedLines(owners)}).` : undefined,
+    shownName: shownName(qualified),
     ids: route.roots.map((root) => root.id),
     asked: asksBareName(query, lang, nodes, route) ? [qualified, route.name] : [qualified],
     several: false,
   };
 }
 
-/** Whether anything in the index points at the symbol, whatever the relation. */
+/** Whether anything in the index points at the symbol, whatever the relation, its own type uses aside. */
 function hasRelation(db: SymbolCallersQuery['db'], ids: string[]): boolean {
   const marks = ids.map(() => '?').join(',');
-  return db.exec(`SELECT 1 FROM edges WHERE target_id IN (${marks}) LIMIT 1`, ids).length > 0;
+  const sql = `SELECT 1 FROM edges WHERE target_id IN (${marks}) AND NOT (type_relation = 'USES' AND source_id IN (${marks})) LIMIT 1`;
+  return db.exec(sql, [...ids, ...ids]).length > 0;
 }
 
-function undeterminedMessage(shownName: string, label: string, suggestions: string[] = []): string {
-  const hint = suggestions.length > 0 ? ` Did you mean: ${suggestions.map((name) => visibleText(name)).join(', ')}?` : '';
-  return `Callers of '${shownName}' in ${label} could not be determined.${hint}`;
+function undeterminedMessage(shown: string, label: string, suggestions: string[] = []): string {
+  const next = suggestions.length > 0 ? `Did you mean: ${suggestions.map(shownName).join(', ')}?` : 'Search the workspace text for the name.';
+  return `Callers of '${shown}' in ${label} could not be determined. ${next}`;
 }
 
 async function dependentsOf(query: SymbolCallersQuery, names: string[]): Promise<SymbolDependency[]> {
@@ -436,18 +447,12 @@ async function dependentsOf(query: SymbolCallersQuery, names: string[]): Promise
     // One after the other: symbol analysis is not safe under parallel calls.
     const first = names.length > 0 ? await query.spider.getSymbolDependents(query.filePath, names[0]) : [];
     const second = names.length > 1 ? await query.spider.getSymbolDependents(query.filePath, names[1]) : [];
-    return [...first, ...second];
+    // A type that names itself is not its own caller.
+    const self = `${normalizePath(query.filePath)}:${query.symbolName}`;
+    return [...first, ...second].filter((dep) => !(dep.isTypeOnly && dep.sourceSymbolId === self));
   } catch {
     // The cause may hold an absolute path.
-    throw new Error(undeterminedMessage(visibleText(query.symbolName), query.label));
-  }
-}
-
-async function symbolsOfFile(query: SymbolCallersQuery): Promise<Array<{ name: string; line: number }>> {
-  try {
-    return (await query.spider.getSymbolGraph(query.filePath)).symbols;
-  } catch {
-    return [];
+    throw new Error(undeterminedMessage(shownName(query.symbolName), query.label));
   }
 }
 
@@ -466,13 +471,14 @@ function mergeCallers(indexed: LmCallerInfo[], others: LmCallerInfo[]): LmCaller
 }
 
 /** What the answer does not prove, then what was chosen. */
-function callersNote(shownName: string, found: number, typeUsesLeftOut: boolean, remark: string | undefined): string {
-  const notes = [found > 0 ? PARTIAL_CALLERS_NOTE : noCallerNote(shownName)];
+function callersNote(shown: string, found: number, typeUsesLeftOut: boolean, remark: string | undefined): string {
+  const notes = [found > 0 ? `${PARTIAL_CALLERS_NOTE} ${VALUE_USES_NOTE}` : noCallerNote(shown)];
   if (found === 0 && typeUsesLeftOut) notes.push(TYPE_USES_NOTE);
   if (remark) notes.push(remark);
   return notes.join(' ');
 }
 
+/** Which edge of a caller wins: a call over a reference over a type-only use. */
 const CALLER_RELATION_RANK: Record<LmCallerInfo['relation'], number> = { CALLS: 0, REFERENCES: 1, USES: 2 };
 
 function dependentRelation(dep: { isTypeOnly?: boolean; relation?: 'REFERENCES' }): LmCallerInfo['relation'] {
@@ -671,7 +677,7 @@ export class LmToolsService {
   }
 
   /** The context of a C# answer; a C# tool without an open workspace is an error, not an empty answer. */
-  private requireCsharpContext(spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>): CsharpToolContext {
+  private requireToolContext(spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>): CsharpToolContext {
     const rootDir = this.getWorkspaceRoot();
     if (!rootDir) throw new Error('No workspace open.');
     return this.csharpContext(spider, rootDir);
@@ -965,7 +971,7 @@ export class LmToolsService {
           try {
             const { callers, source, note }: SymbolCallersAnswer = rootDir !== undefined && CSHARP_FILE.test(filePath)
               ? { callers: await this.collectCsharpCallers(this.csharpContext(spider, rootDir), filePath, symbolName, includeTypeOnly), source: 'call-graph' }
-              : await this.collectSymbolCallers(this.requireCsharpContext(spider), filePath, symbolName, includeTypeOnly);
+              : await this.collectSymbolCallers(this.requireToolContext(spider), filePath, symbolName, includeTypeOnly);
             const typeOnlyCallerCount = callers.filter((c) => c.isTypeOnly).length;
             const referenceCallerCount = callers.filter((c) => c.relation === 'REFERENCES').length;
             return new vscode.LanguageModelToolResult([
@@ -1007,7 +1013,7 @@ export class LmToolsService {
    * The callers of exactly the symbol asked in a file that is not C#: a member, else a top-level declaration, else a
    * local function, read from the call graph (built on demand). Anything else is an error, never an empty list.
    */
-  private collectSymbolCallers(
+  private async collectSymbolCallers(
     context: CsharpToolContext,
     filePath: string,
     symbolName: string,
@@ -1016,22 +1022,20 @@ export class LmToolsService {
     const { rootDir, spider, callGraph } = context;
     const label = requireRegularFile(filePath, rootDir);
     if (!callGraph) throw new Error(CALL_GRAPH_NOT_BUILT);
+    const symbols = await symbolsOf({ filePath, symbolName, rootDir, spider });
     return callGraph.withFreshIndex(rootDir, async (indexer) => {
       const db = indexer.getDb();
       requireIndexedFile(db, filePath, rootDir, label);
-      const query: SymbolCallersQuery = { filePath, symbolName, rootDir, spider, db, label, includeTypeOnly };
+      const query: SymbolCallersQuery = { filePath, symbolName, rootDir, spider, db, label, includeTypeOnly, symbols };
       const nodes = indexedNodes(db, filePath);
-      const chosen = await chooseSymbol(query, nodes);
+      const chosen = chooseSymbol(query, nodes);
       return chosen ? this.indexedSymbolCallers(query, chosen) : this.unindexedSymbolCallers(query, nodes);
     });
   }
 
   private async indexedSymbolCallers(query: SymbolCallersQuery, chosen: ChosenSymbol): Promise<SymbolCallersAnswer> {
     const { db, includeTypeOnly, rootDir, label } = query;
-    // Declarations of one name reference each other as types: that is not a caller.
-    const self = `${normalizePath(query.filePath)}:${query.symbolName}`;
-    const all = this.callersOfSymbol(db, chosen.ids, true, rootDir)
-      .filter((caller) => !(chosen.several && caller.isTypeOnly && caller.callerSymbolId === self));
+    const all = this.callersOfSymbol(db, chosen.ids, true, rootDir, true);
     const indexed = all.filter((caller) => includeTypeOnly || !caller.isTypeOnly);
     // Asked where the call graph can miss a call: nothing points at the symbol, or the name is declared several times.
     const askSymbolGraph = chosen.several || !hasRelation(db, chosen.ids);
@@ -1050,9 +1054,8 @@ export class LmToolsService {
 
   /** A name the call graph has no row for (constant, `default`, re-export, arrow property): the symbol graph or an error. */
   private async unindexedSymbolCallers(query: SymbolCallersQuery, nodes: IndexedNode[]): Promise<SymbolCallersAnswer> {
-    const { symbolName, label, includeTypeOnly, rootDir } = query;
-    const shownName = visibleText(symbolName);
-    const symbols = await symbolsOfFile(query);
+    const { symbolName, label, includeTypeOnly, rootDir, symbols } = query;
+    const shown = shownName(symbolName);
     const exact = symbols.some((symbol) => symbol.name === symbolName);
     // A Map keeps one entry per name (get and set accessors).
     const qualified = [...new Map(symbols.filter((symbol) => symbol.name.endsWith(`.${symbolName}`)).map((symbol) => [symbol.name, symbol])).values()];
@@ -1068,18 +1071,18 @@ export class LmToolsService {
       ])].filter((name) => name !== symbolName);
       const suggestions = closestNames(names, symbolName);
       throw new Error(exact || qualified.length > 0
-        ? undeterminedMessage(shownName, label, suggestions)
-        : symbolNotFoundMessage(symbolName, `the call graph index of ${label}`, suggestions));
+        ? undeterminedMessage(shown, label, suggestions)
+        : symbolNotFoundMessage(shown, `the call graph index of ${label}`, suggestions.map(shownName)));
     }
     const homonyms = membersNamed(nodes, symbolName, fileExtToLang(query.filePath) ?? '');
     const remark = [
-      `'${shownName}' has no entry in the call graph index: the symbol graph answered.`,
+      `'${shown}' has no entry in the call graph index: the symbol graph answered.`,
       ...(homonyms.length > 0 ? [`These callers may include those of ${listLimited(homonyms)}.`] : []),
     ].join(' ');
     return {
       callers,
       source: 'symbol-dependents',
-      note: callersNote(shownName, callers.length, !includeTypeOnly && callers.length === 0, remark),
+      note: callersNote(shown, callers.length, !includeTypeOnly && callers.length === 0, remark),
     };
   }
 
@@ -1099,15 +1102,18 @@ export class LmToolsService {
     symbolIds: string[],
     includeTypeOnly: boolean,
     rootDir: string | undefined,
+    leaveOutOwnTypeUses = false,
   ): LmCallerInfo[] {
     const relations: LmCallerInfo['relation'][] = includeTypeOnly ? ['CALLS', 'REFERENCES', 'USES'] : ['CALLS', 'REFERENCES'];
     const edges = symbolIds.flatMap((id) => this.callGraphBfs(db, id, 'callers', 1, relations)) as Array<{
-      relation: LmCallerInfo['relation']; sourceLine: number; sourceName: string; sourceFile: string;
+      relation: LmCallerInfo['relation']; sourceId: string; sourceLine: number; sourceName: string; sourceFile: string;
     }>;
 
     // One entry per caller symbol: its first edge of the strongest relation (call, then reference, then type use).
     const byCaller = new Map<string, LmCallerInfo>();
     for (const edge of edges) {
+      // A type that names itself, or declarations of one name that name each other, are not callers; a recursion is.
+      if (leaveOutOwnTypeUses && edge.relation === 'USES' && symbolIds.includes(edge.sourceId)) continue;
       const callerSymbolId = `${edge.sourceFile}:${edge.sourceName}`;
       const existing = byCaller.get(callerSymbolId);
       if (existing && CALLER_RELATION_RANK[existing.relation] <= CALLER_RELATION_RANK[edge.relation]) continue;
@@ -1344,7 +1350,7 @@ export class LmToolsService {
           const rootDir = this.getWorkspaceRoot();
           try {
             if (rootDir) assertSelectorLanguage({ filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine }, rootDir);
-            if (CSHARP_FILE.test(filePath)) return await this.csharpImpactResult(this.requireCsharpContext(spider), options.input, filePath);
+            if (CSHARP_FILE.test(filePath)) return await this.csharpImpactResult(this.requireToolContext(spider), options.input, filePath);
             const member = await this.memberAnswer(spider, filePath, symbolName, includeTransitive ? maxDepth : 1);
             if (member?.kind === 'member') {
               const { target, items, paging, note } = member;
@@ -1491,7 +1497,7 @@ export class LmToolsService {
             const relativePath = rootDir ? toRelativePath(filePath, rootDir) : filePath;
 
             // C#: one bounded read gives the line count and the call flow; a failure is an error, never an empty flow.
-            const csharp = ext === '.cs' ? await csharpCallFlow(this.requireCsharpContext(spider), filePath) : undefined;
+            const csharp = ext === '.cs' ? await csharpCallFlow(this.requireToolContext(spider), filePath) : undefined;
             const lineCount = csharp?.lineCount ?? (await readBounded(filePath, relativePath)).split('\n').length;
 
             const [{ symbols, dependencies: symbolDeps }, deps] = await Promise.all([
@@ -1638,7 +1644,7 @@ export class LmToolsService {
           const targetFile = this.resolveWorkspacePath(options.input.targetFile);
           try {
             if (CSHARP_FILE.test(sourceFile)) {
-              const answer = await verifyCsharpUsage(spider, sourceFile, targetFile, this.requireCsharpContext(spider).rootDir);
+              const answer = await verifyCsharpUsage(spider, sourceFile, targetFile, this.requireToolContext(spider).rootDir);
               return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(answer))]);
             }
             const isUsed = await spider.verifyDependencyUsage(sourceFile, targetFile);
@@ -1761,7 +1767,7 @@ export class LmToolsService {
             const request = { filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine };
             if (rootDir) assertSelectorLanguage(request, rootDir);
             if (CSHARP_FILE.test(filePath)) {
-              const impact = await csharpImpact(this.requireCsharpContext(spider), request, 1);
+              const impact = await csharpImpact(this.requireToolContext(spider), request, 1);
               const users = impact.kind === 'type'
                 ? impact.dependents.map((dep) => this.buildImpactItem(dep, 1, rootDir))
                 : impact.items;
@@ -1835,7 +1841,7 @@ export class LmToolsService {
             if (rootDir) assertSelectorLanguage({ filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine }, rootDir);
             if (CSHARP_FILE.test(filePath)) {
               const traced = await csharpTrace(
-                this.requireCsharpContext(spider),
+                this.requireToolContext(spider),
                 { filePath, symbolName, symbolId: options.input.symbolId, startLine: options.input.startLine },
                 maxDepth,
               );
@@ -1902,7 +1908,7 @@ export class LmToolsService {
             const analyzer = new LspCallHierarchyAnalyzer();
             // C#: the symbol graph has no edge inside a file, the bounded single-file extraction does.
             const { graph, dropped } = CSHARP_FILE.test(filePath)
-              ? csharpLogicGraph(analyzer, filePath, lspData, await csharpCallFlow(this.requireCsharpContext(spider), filePath))
+              ? csharpLogicGraph(analyzer, filePath, lspData, await csharpCallFlow(this.requireToolContext(spider), filePath))
               : { graph: analyzer.buildIntraFileGraph(filePath, lspData), dropped: 0 };
             const analysisTimeMs = Date.now() - startTime;
             return new vscode.LanguageModelToolResult([

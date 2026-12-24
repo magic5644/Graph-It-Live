@@ -169,7 +169,7 @@ function sameOwnerName(qualified: string, roots: MemberNode[], fileLabel: string
 }
 
 /** The symbols of the symbol graph, none when it cannot read the file: the call graph nodes are then all that is known. */
-async function symbolsOf(request: RouteRequest): Promise<SymbolInfo[]> {
+export async function symbolsOf(request: RouteRequest): Promise<SymbolInfo[]> {
   try {
     return (await request.spider.getSymbolGraph(request.filePath)).symbols;
   } catch {
@@ -211,8 +211,15 @@ function assertOnlyOwner(request: RouteRequest, route: MemberRoute, symbols: Sym
 
 /** The member a request names, read from the extraction and, for a bare name, from what only the symbol graph knows. */
 export async function routeRequest(request: RouteRequest, lang: string, nodes: MemberNode[], fileLabel: string): Promise<MemberRoute | undefined> {
-  if (request.symbolName.includes(".") || !nodes.some((node) => node.name === request.symbolName)) return routeMember(nodes, request.symbolName, fileLabel);
-  const symbols = await symbolsOf(request);
+  const symbols = isBareNameOf(request.symbolName, nodes) ? await symbolsOf(request) : [];
+  return routeWithSymbols(request, lang, nodes, symbols, fileLabel);
+}
+
+const isBareNameOf = (symbolName: string, nodes: MemberNode[]): boolean => !symbolName.includes(".") && nodes.some((node) => node.name === symbolName);
+
+/** {@link routeRequest} with the symbols already read: a caller that also reads edges must not wait between the two. */
+export function routeWithSymbols(request: RouteRequest, lang: string, nodes: MemberNode[], symbols: SymbolInfo[], fileLabel: string): MemberRoute | undefined {
+  if (!isBareNameOf(request.symbolName, nodes)) return routeMember(nodes, request.symbolName, fileLabel);
   if (bindsTopLevel(request, lang, request.symbolName, symbols)) return undefined;
   const route = routeMember(nodes, request.symbolName, fileLabel);
   if (route) assertOnlyOwner(request, route, symbols, fileLabel);
