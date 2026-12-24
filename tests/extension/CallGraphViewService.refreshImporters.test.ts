@@ -70,10 +70,10 @@ describe("CallGraphViewService save refresh re-links importers when node ids mov
     expect(edges).toEqual(["src/Fancy.tsx#Fancy -REFERENCES@1-> src/ui/Card.tsx#Card"]);
   });
 
-  it("drops the importers' stale edges, without failing, when the importers cannot be listed", async () => {
+  it("links again the callers the index knew when the importers cannot be listed (#985)", async () => {
     const { edges } = await saveCard(`// moved\n${CARD}`, () => Promise.reject(new Error("no index")));
 
-    expect(edges).toEqual([]);
+    expect(edges).toEqual(["src/Fancy.tsx#Fancy -REFERENCES@1-> src/ui/Card.tsx#Card"]);
   });
 });
 

@@ -34,7 +34,7 @@ type Internals = {
   ensureIndexer(): Promise<unknown>;
   ensureExtractor(root: string): unknown;
   indexWorkspace(...args: unknown[]): Promise<void>;
-  indexImportTargets(...args: unknown[]): Promise<void>;
+  indexImportTargets(...args: unknown[]): Promise<number>;
 };
 
 const editorAt = (fsPath: string, languageId: string) => ({ document: { uri: { fsPath }, languageId }, selection: { active: { line: 0 } } });
@@ -54,12 +54,12 @@ function token(cancelled = false) {
 function serviceAt(root: string | undefined) {
   const service = new CallGraphViewService({ subscriptions: [] } as never, async () => [], () => root);
   const internals = service as unknown as Internals;
-  const indexer = { indexFile: vi.fn(), resolveExternalEdges: vi.fn(() => ({ resolved: 0 })), getDb: () => "db" };
+  const indexer = { indexFile: vi.fn(), getCallerFiles: () => [], resolveExternalEdges: vi.fn(() => ({ resolved: 0 })), getDb: () => "db" };
   const extractor = { extractFile: vi.fn(async () => ({ nodes: [{ id: "a#run", name: "run", startLine: 1, endLine: 4 }], edges: [{ sourceId: "x" }] })) };
   internals.ensureIndexer = async () => indexer;
   internals.ensureExtractor = vi.fn(() => extractor);
   internals.indexWorkspace = vi.fn(async () => {});
-  internals.indexImportTargets = vi.fn(async () => {});
+  internals.indexImportTargets = vi.fn(async () => 0);
   return { service, internals, indexer, extractor };
 }
 
@@ -182,7 +182,7 @@ describe("CallGraphViewService flow hooks (#795)", () => {
   it("returns nothing when cancelled while the imports were indexed", async () => {
     const { service, internals, indexer } = serviceAt("/repo");
     const cancel = token();
-    internals.indexImportTargets = vi.fn(async () => cancel.cancel());
+    internals.indexImportTargets = vi.fn(async () => { cancel.cancel(); return 0; });
     expect(await service.indexForFlow({ filePath: "/repo/a.ts", edges: [], rootDir: "/repo" }, { token: cancel as never })).toBeUndefined();
     expect(indexer.resolveExternalEdges).not.toHaveBeenCalled();
   });

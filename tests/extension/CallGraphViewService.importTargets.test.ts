@@ -30,7 +30,7 @@ type Internals = {
   indexer: CallGraphIndexer | null;
   workspaceIndexedRoot: string | null;
   ensureExtractor(root: string): GraphExtractor;
-  indexImportTargets(edges: Array<{ targetId: string }>, root: string, indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void>;
+  indexImportTargets(edges: Array<{ targetId: string }>, root: string, indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<number>;
 };
 
 const PAGE = "import { Card } from './Card';\nexport function Page() { return <Card />; }\n";

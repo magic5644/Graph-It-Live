@@ -42,6 +42,7 @@ function serviceWith(nodes: Array<{ id: string; name: string; startLine: number;
   const internals = service as unknown as Internals;
   internals.ensureIndexer = async () => ({
     indexFile: vi.fn(),
+    getCallerFiles: () => [],
     resolveExternalEdges: () => ({ resolved: 0 }),
     getDb: () => { throw failure; },
   });
