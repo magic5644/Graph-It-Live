@@ -228,6 +228,13 @@ function literalSet(node: Node): string | undefined {
   }
 }
 
+/** An `export *` may not re-export this name at all: report the module once, not per name. */
+function unresolvedReexport(name: string, specifier: string, wildcard: boolean | undefined): string {
+  return wildcard
+    ? `Re-exports from '${specifier}' could not be resolved; removals behind them are unverified.`
+    : `Re-export of '${name}' from '${specifier}' could not be resolved; its removal is unverified.`;
+}
+
 export class SignatureAnalyzer {
   private readonly project: Project;
   /** The two versions of the file whose functions are compared: where a parameter type's names are declared. */
@@ -909,10 +916,7 @@ export class SignatureAnalyzer {
     for (const [index, { specifier, importedName, wildcard }] of reexports.entries()) {
       const target = targets[index];
       if (!target) {
-        // An `export *` may not re-export this name at all: report the module once, not per name.
-        limitations.add(wildcard
-          ? `Re-exports from '${specifier}' could not be resolved; removals behind them are unverified.`
-          : `Re-export of '${name}' from '${specifier}' could not be resolved; its removal is unverified.`);
+        limitations.add(unresolvedReexport(name, specifier, wildcard));
         continue;
       }
       const key = normalizePath(target.filePath);
