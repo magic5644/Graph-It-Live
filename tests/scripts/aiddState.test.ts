@@ -1134,7 +1134,7 @@ describe('tickets worked on at the same time', () => {
     expect(load('p').artifacts.prBase).toBe(main.base);
     // Rebased once more while the merge waits: approved again, without a round.
     main.base = '1'.repeat(40);
-    expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('gate p GATE-6 approve --artifact prepush');
+    expect(errorOf(() => cli('gate', 'p', 'GATE-6', 'approve')).message).toContain('gate p GATE-6 approve [--artifact delta=<report>] --artifact prepush');
     expect(cli('gate', 'p', 'GATE-6', 'approve', '--artifact', 'prepush=green.json').next).toBe('merge');
     expect(load('p').done.filter((step: string) => step === 'GATE-6')).toHaveLength(1);
     expect(cli('status', 'p').totalRounds).toBe('0/3');

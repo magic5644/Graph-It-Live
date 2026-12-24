@@ -186,7 +186,7 @@ function verifyReviewedDelta(state, artifacts, repo) {
   if (changed.length === 0) return;
   const range = `${base.slice(0, 12)}..${head.slice(0, 12)}`;
   const file = artifacts.delta;
-  if (!file) throw new AiddError(`${changed.length} source file(s) changed since the review (${changed.slice(0, 3).join(', ')}): have sophie-code-reviewer read git diff ${range}, then "gate ${state.id} GATE-6 approve --artifact delta=<report>".`);
+  if (!file) throw new AiddError(`${changed.length} source file(s) changed since the review (${changed.slice(0, 3).join(', ')}): have sophie-code-reviewer read git diff ${range}, then "gate ${state.id} GATE-6 approve --artifact delta=<report>", with its other --artifact flags.`);
   verifyVerdict(file, 'review', repo.readText, head);
 }
 
@@ -348,7 +348,7 @@ function verifySkips(file, checks, step) {
 
 export function verifyPrepush(state, step, artifacts, readText, head, headTree) {
   const file = artifacts.prepush;
-  const record = isGate(step) ? `gate ${state.id} ${step} approve` : `done ${state.id} ${step}`;
+  const record = isGate(step) ? `gate ${state.id} ${step} approve [--artifact delta=<report>]` : `done ${state.id} ${step}`;
   if (!file) throw new AiddError(`"${step}" needs a green report for HEAD: the hand-back report when HEAD has not moved since (--artifact prepush=.claude/aidd-state/${state.id}/handback.json), else npm run aidd:prepush -- --report .claude/aidd-state/${state.id}/prepush.json; then "${record} --artifact prepush=<report>".`);
   let report;
   try {
