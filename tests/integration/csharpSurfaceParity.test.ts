@@ -120,7 +120,7 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("C# symbol tools parit
     await harness.indexInto(indexer, Object.fromEntries(Object.entries(SOURCES).map(([name, source]) => [`src/${name}`, source])));
     spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).withExtensionPath(process.cwd()).build();
     await spider.buildFullIndex();
-    await registerLmTools(harness.root, spider, () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer }));
+    await registerLmTools(harness.root, spider, () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer, withFreshIndex: async (_root: string, read: (held: typeof indexer) => unknown) => read(indexer) }));
     mcp = await indexWorkspace("cs-parity-", SOURCES);
     // Under Vitest the runtime's Spider looks for the parsers under src/: give the MCP tools one that finds them.
     mcpSpider = new SpiderBuilder().withRootDir(mcp.tmpDir).withReverseIndex(true).withExtensionPath(REPO_ROOT).build();

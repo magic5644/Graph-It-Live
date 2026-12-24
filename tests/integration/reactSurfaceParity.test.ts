@@ -132,7 +132,7 @@ describe.skipIf(!wasmBuilt || !fs.existsSync(DIST_ENTRY))("React corpus parity a
     const provider = {
       getSpiderForLmTools: () => spider,
       getWorkspaceRoot: () => harness.root,
-      getCallGraphViewServiceForLmTools: () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer }),
+      getCallGraphViewServiceForLmTools: () => ({ getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer, withFreshIndex: async (_root: string, read: (held: typeof indexer) => unknown) => read(indexer) }),
     } as unknown as GraphProvider;
     new LmToolsService({ provider, logger: { info() {}, warn() {}, error() {}, debug() {} } as never }).registerAll();
     // indexWorkspace writes its files under src/.
