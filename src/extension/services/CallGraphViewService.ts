@@ -679,7 +679,7 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   /** The published index, else the one load every caller joins (#985). */
   private ensureIndexer(): Promise<CallGraphIndexer> {
     if (this.indexer) return Promise.resolve(this.indexer);
-    if (this.indexerLoad) return this.indexerLoad;
+    if (this.indexerLoad !== null) return this.indexerLoad;
     const load: Promise<CallGraphIndexer> = this.loadIndexer().then(
       (indexer) => {
         // Dropped while loading: free it, and give the waiters the newer index.
