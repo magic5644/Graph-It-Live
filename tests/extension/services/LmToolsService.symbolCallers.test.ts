@@ -64,6 +64,8 @@ const FILES: Record<string, string> = {
   'B.java': 'public class B {\n    public void run() {}\n}\n',
   'Outer.java': 'public class Outer {\n    static class Inner {\n        void Outer() {}\n    }\n}\n',
   'X.java': 'public class X {\n    public X() {}\n    public X(int a) {}\n}\n',
+  'ring.ts': "import type { Ring as Next } from './ringBarrel';\nexport interface Ring { next?: Next }\n",
+  'ringBarrel.ts': "export type { Ring } from './ring';\n",
   'self.ts': 'export type Lone = { next?: Lone };\nexport interface Chain { next?: Chain }\nexport function again(n: number): void { if (n > 0) again(n - 1); }\nexport class Rec { loop(): void { this.loop(); } }\n',
   'self.py': 'def again(n):\n    if n:\n        again(n - 1)\n',
   'long.ts': `export function ${LONG}(): void {}\nexport class L { ${LONG}(): void {} }\nexport function useLong(): void { ${LONG}(); }\n`,
@@ -171,9 +173,10 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect((await ask('one.ts', 'lonely')).note).toContain('No caller of');
   });
 
-  it.each(['Lone', 'Chain'])('does not list the type %s as a caller of itself', async (name) => {
+  // Ring names itself through a barrel: only the symbol graph reports that use.
+  it.each([['self.ts', 'Lone'], ['self.ts', 'Chain'], ['ring.ts', 'Ring']])('in %s, does not list the type %s as a caller of itself', async (file, name) => {
     for (const includeTypeOnly of [true, false]) {
-      const answer = await ask('self.ts', name, { includeTypeOnly });
+      const answer = await ask(file, name, { includeTypeOnly });
       expect(answer).toMatchObject({ callerCount: 0 });
       expect(answer.note).not.toContain('includeTypeOnly');
     }

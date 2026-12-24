@@ -28,6 +28,7 @@ vi.mock("vscode", () => ({
 }));
 
 import type { CallGraphIndexer } from "@/analyzer/callgraph/CallGraphIndexer";
+import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { CallGraphViewService } from "@/extension/services/CallGraphViewService";
 import { normalizePath } from "@/shared/path";
@@ -83,7 +84,7 @@ const CASES: Case[] = [
   },
 ];
 
-describe.each(CASES)("a query after a save reads the edges of a cold index: $language (#985)", ({ callee, callers, created, comment, files }) => {
+describe.each(CASES)("a query after a save reads the edges of a cold index: $language (#985)", ({ language, callee, callers, created, comment, files }) => {
   let harness: Awaited<ReturnType<typeof createTreeSitterHarness>>;
   let spider: ReturnType<SpiderBuilder["build"]>;
   let service: CallGraphViewService;
@@ -197,5 +198,45 @@ describe.each(CASES)("a query after a save reads the edges of a cold index: $lan
     const removed = await reopened();
     expect(removed.refreshed).toEqual(before);
     expect(removed.fresh).toEqual(before);
+  }, 120_000);
+
+  it("VS Code closed: the called file deleted, then created again while the first query lists the files", async () => {
+    const before = await query();
+    await service.disposeAsync();
+    await fs.rm(file(callee));
+    service = newService();
+    const collect = SourceFileCollector.prototype.collectAllSourceFiles;
+    const listed = vi.spyOn(SourceFileCollector.prototype, "collectAllSourceFiles").mockImplementationOnce(async function (this: SourceFileCollector, root) {
+      const found = await collect.call(this, root);
+      await fs.writeFile(file(callee), files[callee]);
+      service.markFileChanged(file(callee), "create");
+      return found;
+    });
+    try {
+      expect(await query()).toEqual(before);
+      expect(listed).toHaveBeenCalledTimes(1);
+    } finally {
+      listed.mockRestore();
+    }
+  }, 120_000);
+
+  // Go and Java callers of one package have no import to follow: without the event, the file stays unknown.
+  it.runIf(["TypeScript", "Python"].includes(language))("the called file created without a file event, a query answered in the middle of Show Call Graph", async () => {
+    await fs.rm(file(callee));
+    await query();
+    await fs.writeFile(file(callee), files[callee]);
+    // The query resolves the stubs of the shown file before their target is indexed.
+    const steps = service as unknown as { indexImportTargets: (...args: unknown[]) => Promise<number> };
+    const index = steps.indexImportTargets.bind(service);
+    const indexed = vi.spyOn(steps, "indexImportTargets").mockImplementationOnce(async (...args) => {
+      await query();
+      return index(...args);
+    });
+    await show(callers[0]);
+    expect(indexed).toHaveBeenCalledTimes(1);
+    const ofCaller = ({ edges }: { edges: string[] }) => edges.filter((edge) => edge.startsWith(file(callers[0])));
+    const refreshed = ofCaller(await query());
+    expect(refreshed).toEqual(ofCaller(await cold()));
+    expect(refreshed.length).toBeGreaterThan(0);
   }, 120_000);
 });
