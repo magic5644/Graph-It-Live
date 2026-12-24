@@ -71,6 +71,7 @@ export class SpiderDependencyAnalyzer {
       if (spiderError.code === SpiderErrorCode.FILE_TOO_LARGE || spiderError.code === SpiderErrorCode.TIMEOUT) {
         // Strict only for a code the reader set (SpiderError or errno), never one fromError read in a message (#960 A13).
         const coded = error instanceof SpiderError || (error instanceof Error && (error as NodeJS.ErrnoException).code !== undefined);
+        this.reverseIndexManager.rememberSkipped(filePath);
         if (strict && coded) throw spiderError;
         log.warn(`Skipping ${filePath}: ${spiderError.toUserMessage()}`);
         return [];

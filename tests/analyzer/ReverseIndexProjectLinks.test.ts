@@ -119,6 +119,9 @@ describe("corrupt project section", () => {
     ["dropped targets that are no list", (data) => { data.droppedTargets = "x" as unknown as string[]; }],
     ["a dropped target outside the workspace", (data) => { data.droppedTargets = ["/elsewhere/x.ts"]; }],
     ["a dropped target that is no text", (data) => { data.droppedTargets = [7 as unknown as string]; }],
+    ["skipped files that are no list", (data) => { data.skippedFiles = {} as unknown as string[]; }],
+    ["a skipped file outside the workspace", (data) => { data.skippedFiles = ["/ws/../elsewhere/x.ts"]; }],
+    ["a skipped file that is no text", (data) => { data.skippedFiles = [null as unknown as string]; }],
     ["a file hash without a size", (data) => { data.fileHashes["/ws/a.ts"] = { mtime: 1 } as FileHash; }],
   ])("code edges with %s: null, rebuild", (_name, edit) => {
     const data = base();
@@ -148,9 +151,11 @@ describe("corrupt project section", () => {
     const index = new ReverseIndex(root);
     index.addDependencies("/ws/b.ts", [{ path: "/ws/a.ts", type: "import", line: 1, module: "./a" }], hash);
     index.addDependencies(badPath, [{ path: "/ws/a.ts", type: "import", line: 1, module: "./a" }], hash);
+    for (const file of ["/ws/big.ts", badPath]) index.addSkippedFile(file);
     const written = index.serialize();
     expect(written.reverseMap["/ws/a.ts"].map((e) => e.sourcePath)).toEqual(["/ws/b.ts"]);
     expect(Object.keys(written.fileHashes)).toEqual(["/ws/b.ts"]);
+    expect(written.skippedFiles).toEqual(["/ws/big.ts"]);
     expect(ReverseIndex.deserialize(written, root)).not.toBeNull();
   });
 

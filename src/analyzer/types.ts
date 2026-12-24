@@ -297,6 +297,8 @@ export interface SerializedReverseIndex {
   projectReverseMap?: Record<string, ReverseIndexEntry[]>;
   /** Targets dropped on load because a link takes them out of the workspace; once one is back, the index is rebuilt */
   droppedTargets?: string[];
+  /** Files the analysis skipped: their folders are known, although no file hash names them */
+  skippedFiles?: string[];
 }
 
 export interface SymbolInfo {

@@ -10,6 +10,7 @@ import * as path from 'node:path';
 function makeAnalyzer(
   parseImports: () => Promise<unknown>,
   isWithinWorkspace: (candidate: string) => boolean = () => true,
+  rememberSkipped: (filePath: string) => void = vi.fn(),
 ) {
   const languageService = {
     getAnalyzer: vi.fn(() => ({
@@ -27,6 +28,7 @@ function makeAnalyzer(
   const reverseIndexManager = {
     isEnabled: vi.fn().mockReturnValue(false),
     addDependencies: vi.fn(),
+    rememberSkipped,
   } as unknown as ConstructorParameters<typeof SpiderDependencyAnalyzer>[3];
 
   return new SpiderDependencyAnalyzer(languageService, resolver, cache as never, reverseIndexManager);
@@ -48,6 +50,15 @@ describe('SpiderDependencyAnalyzer', () => {
       );
       const result = await analyzer.analyze('/slow.graphql');
       expect(result).toEqual([]);
+    });
+
+    it('tells the reverse index about a skipped file, not about a parse error', async () => {
+      const rememberSkipped = vi.fn();
+      const failing = (code: SpiderErrorCode) => makeAnalyzer(() => Promise.reject(new SpiderError('failed', code)), undefined, rememberSkipped);
+      await failing(SpiderErrorCode.FILE_TOO_LARGE).analyze('/large.ts');
+      await failing(SpiderErrorCode.TIMEOUT).analyze('/slow.ts');
+      await failing(SpiderErrorCode.PARSE_ERROR).analyze('/bad.ts').catch(() => undefined);
+      expect(rememberSkipped.mock.calls).toEqual([['/large.ts'], ['/slow.ts']]);
     });
 
     describe('strict (#960)', () => {
