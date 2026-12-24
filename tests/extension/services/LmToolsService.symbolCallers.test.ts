@@ -2,10 +2,12 @@
  * `get_symbol_callers` on files that are not C# (#985): the symbol asked or why not. Real extractor, call graph index
  * and symbol graph on a throwaway workspace.
  */
-import { copyFile, symlink } from 'node:fs/promises';
+import { chmod, copyFile, mkdtemp, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const mocked = vi.hoisted(() => ({ workspace: undefined as unknown }));
 
 vi.mock('vscode', async () => {
   const mock = (await import('./lmToolHarness')).vscodeLmMock();
@@ -13,6 +15,7 @@ vi.mock('vscode', async () => {
     getConfiguration: () => ({ get: (_key: string, fallback?: unknown) => fallback }),
     onDidSaveTextDocument: () => ({ dispose() {} }),
   });
+  mocked.workspace = mock.workspace;
   return { ...mock, window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) } };
 });
 
@@ -166,11 +169,23 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect(bound.note).toContain("'run' is a local function (line 4)");
   });
 
-  it('gives the lines of two locals of one name, whose calls the index does not record', async () => {
-    const answer = await ask('locs.ts', 'twin');
-    expect(names(answer)).toEqual([]);
-    expect(answer.note).toContain('does not prove the change is safe');
-    expect(answer.note).toContain('declared several times (lines 2, 6)');
+  it('cannot determine the callers of two locals of one name, whose calls the index does not record', async () => {
+    expect(await refused('locs.ts', 'twin')).toBe(
+      "Callers of 'twin' in locs.ts could not be determined. 'twin' is declared several times (lines 2, 6).",
+    );
+  });
+
+  it('lists the caller found for one of two locals of one name', async () => {
+    const db = indexer.getDb();
+    const ids = (name: string) => db.exec('SELECT id FROM nodes WHERE name = ? AND path = ?', [name, normalizePath(path.join(harness.root, 'locs.ts'))])[0].values;
+    db.run("INSERT INTO edges (source_id, target_id, type_relation, source_line, indexed_at) VALUES (?, ?, 'CALLS', 2, 0)", [ids('first')[0][0], ids('twin')[0][0]]);
+    try {
+      const answer = await ask('locs.ts', 'twin');
+      expect(names(answer)).toEqual(['first']);
+      expect(answer.note).toContain('declared several times (lines 2, 6)');
+    } finally {
+      db.run('DELETE FROM edges WHERE target_id = ?', [ids('twin')[0][0]]);
+    }
   });
 
   it('answers the function beside a method of the same name, and names the method', async () => {
@@ -368,10 +383,45 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
 
   it('tells a nested owner from a top-level one of the same name', async () => {
     await harness.indexInto(indexer, { 'nest.py': 'class B:\n    def run(self):\n        pass\n\nclass A:\n    class B:\n        def run(self):\n            pass\n\ndef use_b(b: B):\n    b.run()\n' });
-    // The index records no call here: the answer is B's alone, empty and said not to prove anything.
-    const answer = await ask('nest.py', 'B.run');
-    expect(names(answer)).toEqual([]);
-    expect(answer.note).toContain('does not prove the change is safe');
+    // The index records no call here: an empty list would read as "nothing calls it".
+    expect(await refused('nest.py', 'B.run')).toBe(
+      "Callers of 'B.run' in nest.py could not be determined. 'B' is declared several times (lines 1, 6).",
+    );
+  });
+
+  it('lists the caller found for a method whose class name is declared twice', async () => {
+    await harness.indexInto(indexer, { 'twice.ts': 'export class M { run(): void {} }\nexport interface M { x: number }\nexport function useM(m: M): void { m.run(); }\n' });
+    expect(names(await ask('twice.ts', 'M.run'))).toEqual(['useM']);
+  });
+
+  it.skipIf(os.platform() === 'win32')('keeps the root out of the error on an unreadable file', async () => {
+    const file = path.join(harness.root, 'one.ts');
+    await chmod(file, 0o000);
+    try {
+      for (const format of ['json', 'toon']) {
+        const text = await invokeRaw({ filePath: file, symbolName: 'sole', response_format: format });
+        expect(text).toContain('one.ts');
+        expect(text).not.toContain(harness.root);
+      }
+    } finally {
+      await chmod(file, 0o644);
+    }
+  });
+
+  it('cannot determine the callers in a file of a second workspace folder', async () => {
+    const other = await mkdtemp(path.join(os.tmpdir(), 'gil-lm-second-'));
+    const folders = vi.spyOn(mocked.workspace as { workspaceFolders: unknown }, 'workspaceFolders', 'get')
+      .mockReturnValue([{ uri: { fsPath: harness.root } }, { uri: { fsPath: other } }] as never);
+    try {
+      await writeFiles(other, { 'second.ts': 'export class S { run(): void {} }\n' });
+      const error = await refused(path.join(other, 'second.ts'), 'S.run');
+      expect(error).toContain('could not be determined');
+      expect(error).not.toContain(other);
+      expect(error).not.toContain('../');
+    } finally {
+      folders.mockRestore();
+      await rm(other, { recursive: true, force: true });
+    }
   });
 
   describe('one entry per caller symbol', () => {
@@ -467,6 +517,24 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       expect(await fromDependents(dependents, includeTypeOnly)).toEqual(expected);
     });
   });
+
+  it('joins the index load in flight instead of answering that there is none', async () => {
+    const built = callGraph;
+    const service = new CallGraphViewService({ subscriptions: [], extensionPath: harness.root } as never, async () => [], () => harness.root);
+    callGraph = service;
+    try {
+      const loading = service.indexWorkspaceIfNeeded(harness.root);
+      expect(service.getCallGraphIndexerForLmTools()).toBeNull();
+      const tool = lmState.tools.get('graph-it-live_query_call_graph')!;
+      const input = { filePath: 'a.ts', symbolName: 'run', response_format: 'json' };
+      const text = (await tool.invoke({ input }, { isCancellationRequested: false })).content[0].value;
+      expect(JSON.parse(text)).not.toHaveProperty('error');
+      await loading;
+    } finally {
+      callGraph = built;
+      await service.disposeAsync();
+    }
+  }, 60_000);
 
   it('builds the index on demand on a cold start', async () => {
     const built = callGraph;

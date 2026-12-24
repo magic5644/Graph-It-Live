@@ -147,7 +147,7 @@ import * as vscode from 'vscode';
 /** A call graph service whose freshened index is the one it holds (ensureFreshForQuery, #867). */
 function liveIndex(indexer: unknown) {
   const getCallGraphIndexerForLmTools = vi.fn().mockReturnValue(indexer);
-  return { getCallGraphIndexerForLmTools, ensureFreshForQuery: vi.fn(async () => getCallGraphIndexerForLmTools()) };
+  return { getCallGraphIndexerForLmTools, isIndexLoading: () => false, ensureFreshForQuery: vi.fn(async () => getCallGraphIndexerForLmTools()) };
 }
 
 function createLogger(): VsCodeLogger {

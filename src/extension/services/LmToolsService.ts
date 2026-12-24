@@ -289,6 +289,8 @@ interface ChosenSymbol {
   ids: string[];
   asked: string[];
   several: boolean;
+  /** Why an answer without a caller is refused instead of returned. */
+  unsure?: string;
   remark?: string;
 }
 
@@ -340,7 +342,8 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol 
   const shownName = visibleText(symbolName);
   const remarks: string[] = [];
   if (top.length === 0) remarks.push(`'${shownName}' is a local function (line ${listedLines(chosen)}).`);
-  if (chosen.length > 1) remarks.push(`'${shownName}' is declared several times (lines ${listedLines(chosen)}); their callers are merged.`);
+  const repeated = chosen.length > 1 ? `'${shownName}' is declared several times (lines ${listedLines(chosen)})` : undefined;
+  if (repeated) remarks.push(`${repeated}; their callers are merged.`);
   const members = membersNamed(nodes, symbolName);
   if (members.length > 0) remarks.push(`Members of the same name are not included: ${listLimited(members)}. Ask for one by its qualified name.`);
   return {
@@ -349,6 +352,8 @@ function chooseDeclared(nodes: IndexedNode[], symbolName: string): ChosenSymbol 
     // The symbol graph lists no local: asked the name, it would answer for another binding.
     asked: top.length > 0 ? [symbolName] : [],
     several: top.length > 1,
+    // Calls of one name declared twice can be missing from the index: no caller found proves nothing.
+    unsure: repeated && `${repeated}.`,
     remark: remarks.join(' ') || undefined,
   };
 }
@@ -358,7 +363,11 @@ async function chooseSymbol(query: SymbolCallersQuery, nodes: IndexedNode[]): Pr
   const route = await routeRequest(query, lang, nodes, query.label);
   if (!route) return chooseDeclared(nodes, query.symbolName);
   const qualified = `${route.owner}.${route.name}`;
+  // Two classes of one name: the index can miss the calls of either.
+  const ownerName = route.owner.slice(route.owner.lastIndexOf('.') + 1);
+  const owners = nodes.filter((node) => TYPE_KINDS.has(node.type) && node.name === ownerName);
   return {
+    unsure: owners.length > 1 ? `'${visibleText(ownerName)}' is declared several times (lines ${listedLines(owners)}).` : undefined,
     shownName: visibleText(qualified),
     ids: route.roots.map((root) => root.id),
     asked: asksBareName(query, lang, nodes, route) ? [qualified, route.name] : [qualified],
@@ -945,7 +954,7 @@ export class LmToolsService {
   private freshCallGraphIndexer(): Promise<CallGraphIndexer | null> {
     const service = this.provider.getCallGraphViewServiceForLmTools();
     const root = this.getWorkspaceRoot();
-    if (!service?.getCallGraphIndexerForLmTools() || !root) return Promise.resolve(null);
+    if (!service || !root || !(service.getCallGraphIndexerForLmTools() ?? service.isIndexLoading())) return Promise.resolve(null);
     return service.ensureFreshForQuery(root);
   }
 
@@ -981,7 +990,9 @@ export class LmToolsService {
     const dependents = askSymbolGraph ? await dependentsOf(query, chosen.asked) : [];
     const callers = mergeCallers(indexed, this.collectCallersFromDependents(dependents, includeTypeOnly, rootDir));
     const typeUsesLeftOut = !includeTypeOnly && (all.some((caller) => caller.isTypeOnly) || dependents.some((dep) => dep.isTypeOnly));
-    if (chosen.several && callers.length === 0 && !typeUsesLeftOut) throw new Error(undeterminedMessage(chosen.shownName, label));
+    if (chosen.unsure && callers.length === 0 && !typeUsesLeftOut) {
+      throw new Error(`${undeterminedMessage(chosen.shownName, label)} ${chosen.unsure}`);
+    }
     return {
       callers,
       source: indexed.length === 0 && callers.length > 0 ? 'symbol-dependents' : 'call-graph',
