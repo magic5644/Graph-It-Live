@@ -17,7 +17,7 @@ import { ReviewGateAnalyzer } from '@/analyzer/ReviewGateAnalyzer';
 import { ReviewCache } from '@/analyzer/cache/ReviewCache';
 import { reportOutOfRootImports } from '@/analyzer/utils/workspaceBoundary';
 import { filesOutsideProjectsField } from '@/analyzer/utils/filesOutsideProjects';
-import { skippedFilesField } from '@/analyzer/utils/skippedFiles';
+import { skippedFilesField, visibleText } from '@/analyzer/utils/skippedFiles';
 import { unresolvedImportsField } from '@/analyzer/utils/unresolvedImports';
 import { assertUnusedExportsSupported, confidenceHint, filterByConfidence, scanDeadCode, scanUnreferencedFiles } from '@/analyzer/deadcode/DeadCodeScanner';
 import type { DeadCodeConfidence } from '@/analyzer/deadcode/deadCodeConfidence';
@@ -50,7 +50,6 @@ import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { closestNames, closestPathsHint, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { notIndexedMessage, notIndexedReason } from '@/analyzer/callgraph/CallGraphSymbolLookup';
 import { fileExtToLang } from '@/analyzer/callgraph/GraphExtractor';
-import { visibleText } from '@/analyzer/utils/skippedFiles';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
@@ -325,7 +324,9 @@ function membersNamed(nodes: IndexedNode[], name: string): string[] {
   const owners = ownersOf(nodes);
   return nodes.flatMap((node) => {
     const owner = node.name === name && !TYPE_KINDS.has(node.type) ? owners.get(node)?.names[0] : undefined;
-    return owner === undefined ? [] : [`${visibleText(`${owner}.${name}`)} (line ${node.startLine + 1})`];
+    if (owner === undefined) return [];
+    const qualified = visibleText([owner, name].join('.'));
+    return [`${qualified} (line ${node.startLine + 1})`];
   });
 }
 
