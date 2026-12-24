@@ -2,12 +2,15 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeAll, afterEach, describe, expect, it } from "vitest";
 import { BranchWatchAnalyzer } from "@/analyzer/BranchWatchAnalyzer";
 import { ReviewGateAnalyzer, type ReviewGateResult } from "@/analyzer/ReviewGateAnalyzer";
 import { Spider } from "@/analyzer/Spider";
 import { createSpiderDependentsProvider } from "@/mcp/tools/impact";
 import { REACT_CORPUS, REACT_REVIEW_BASE, REACT_REVIEW_FILE } from "./react/reactCorpus";
+import { initPythonSignatures } from "@/analyzer/languages/pythonSignatureParser";
+
+beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 type Files = Record<string, string | null>;
 

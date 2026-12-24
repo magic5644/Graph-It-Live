@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { SpiderError, SpiderErrorCode } from "../../src/analyzer/types";
 import { ArchitectureReviewError, treeAnalyzer } from "../../src/analyzer/architecture/architectureReview";
 import type { ArchitectureStructureDiff } from "../../src/shared/architecture-model";
@@ -10,6 +10,9 @@ import { addedFileCycles } from "../../src/analyzer/BranchWatchAnalyzer";
 import { createSpiderDependentsProvider } from "../../src/mcp/tools/impact";
 import { mapWithConcurrency } from "../../src/shared/concurrency";
 import { mayBuildType, ReviewGateAnalyzer, renderReviewMarkdown, riskForScore, type SymbolDependentsProvider } from "../../src/analyzer/ReviewGateAnalyzer";
+import { initPythonSignatures } from "@/analyzer/languages/pythonSignatureParser";
+
+beforeAll(() => initPythonSignatures(process.cwd()), 60_000);
 
 const temporaryDirectories: string[] = [];
 

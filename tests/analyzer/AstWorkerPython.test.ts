@@ -64,6 +64,13 @@ describe('AstWorkerHost - Python Support', () => {
     expect(Array.isArray(result.dependencies)).toBe(true);
   });
 
+  it('loads the Python grammar to read and compare signatures (#984)', async () => {
+    const source = (parameters: string) => `class S:\n    def init(${parameters}): pass\n`;
+    const results = await astWorkerHost.analyzeBreakingChanges('/pkg/shapes.py', source('self'), source('self, force'));
+    expect(results.map((result) => [result.symbolName, result.breakingChanges.map((change) => change.type)])).toEqual([['S.init', ['parameter-added-required']]]);
+    expect((await astWorkerHost.extractSignatures('/pkg/shapes.py', source('self, force'))).map((signature) => signature.name)).toEqual(['S.init']);
+  }, 60_000);
+
   it('should handle TypeScript files with ts-morph', async () => {
     const tsFixturesDir = path.resolve(__dirname, '../fixtures/sample-project');
     const mainFile = path.join(tsFixturesDir, 'src', 'main.ts');
