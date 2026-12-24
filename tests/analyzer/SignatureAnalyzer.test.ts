@@ -1534,10 +1534,17 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       expect(analyzer.compareMovedRemoval(file, old, 'S', moved('x = 1\n'))).toBeUndefined();
     });
 
-    it('says a target over the size limit was not read, without a change (row 56)', () => {
-      const result = analyzer.compareMovedRemoval(file, old, 'S', moved(`${old}#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`));
-      expect(result).toMatchObject({ symbolName: 'S', hasBreakingChanges: false, breakingChanges: [] });
-      expect(result?.nonBreakingChanges.join('\n')).toContain('was not read');
+    it.each([
+      ['named, over the size cap', 'from .impl import S\n', `#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`, 'longer than'],
+      ['star, over the size cap', 'from .impl import *\n', `#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}`, 'longer than'],
+      ['named, with too many marks', 'from .impl import S\n', `# a${'\u0301'.repeat(40)}`, 'combining marks'],
+      ['star, with too many marks', 'from .impl import *\n', `# a${'\u0301'.repeat(40)}`, 'combining marks'],
+    ])('keeps the removal behind a re-export that was not read: %s (row 56)', async (_case, after, unread, why) => {
+      const removals = analyzer.analyzeBreakingChanges(file, old, after);
+      const { results, limitations } = await analyzer.resolveReexportedRemovals(file, old, after, removals, async () => moved(`${old}${unread}\n`));
+      expect(results).toEqual(removals);
+      expect(results.flatMap((result) => result.breakingChanges.map((change) => change.type))).toEqual(['member-removed']);
+      expect(limitations).toEqual([expect.stringMatching(new RegExp(`could not be read, because .*${why}`))]);
     });
   });
 
