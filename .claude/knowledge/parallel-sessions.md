@@ -27,7 +27,7 @@ One ticket = one session = one checkout = one branch = one AIDD item. Several ti
 
 - `scripts/aidd-setup.mjs` prepares the worktree when the session starts: packages, build, shared agent memories.
 - Goal mode: say `goal on` or `goal off` at launch. If you say nothing, the session asks once. A background session would wait for that answer.
-- VS Code E2E tests cannot start from a deep folder such as a worktree: skip them with that reason, the CI of the pull request runs them.
+- VS Code E2E tests cannot start from a deep folder such as a worktree: pass `--skip e2e=runs-on-the-PR-CI` to `aidd:prepush`.
 - `git worktree remove` refuses a worktree with uncommitted files. Look at them; never add `--force` blindly.
 
 ## Cloud

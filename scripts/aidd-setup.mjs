@@ -5,7 +5,7 @@
 //   cloud:    puts Node.js 24 and the built graph-it CLI on the PATH of the session.
 // AIDD state stays in each checkout: one ticket, one worktree, one state.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { appendFileSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,11 +45,8 @@ function installPackages(root, main, tool) {
 function cloudPath(root, env) {
   const bin = path.join(root, '.claude', 'bin');
   mkdirSync(bin, { recursive: true });
-  const cli = path.join(root, 'dist', 'graph-it.js');
-  if (existsSync(cli) && !existsSync(path.join(bin, 'graph-it'))) {
-    chmodSync(cli, 0o755);
-    symlinkSync(cli, path.join(bin, 'graph-it'));
-  }
+  // A script, not a link: it exists before the build does, and needs no executable bit on the build output.
+  writeFileSync(path.join(bin, 'graph-it'), `#!/bin/sh\nexec node "${path.join(root, 'dist', 'graph-it.js')}" "$@"\n`, { mode: 0o755 });
   if (env.CLAUDE_ENV_FILE) appendFileSync(env.CLAUDE_ENV_FILE, `export PATH="${CLOUD_NODE}:${bin}:$PATH"\n`);
 }
 
@@ -75,17 +72,17 @@ export function setup(root = ROOT, { env = process.env, tool = runTool } = {}) {
   const cloud = isCloud(env);
   const main = cloud ? null : mainCheckout(root, tool);
   if (!cloud && !main) return [];
-  if (cloud) env.PATH = `${CLOUD_NODE}${path.delimiter}${env.PATH}`;
+  if (cloud) {
+    cloudPath(root, env); // first: a failed install must not leave the session without Node.js 24
+    env.PATH = `${CLOUD_NODE}${path.delimiter}${env.PATH}`;
+  }
   if (main) shareLocalFiles(root, main);
   const done = [installPackages(root, main, tool)];
   if (!existsSync(path.join(root, 'dist', 'graph-it.js'))) {
     tool('npm', ['run', 'build'], root);
     done.push('npm run build');
   }
-  if (cloud) {
-    cloudPath(root, env);
-    done.push(checkAccount(root, env, tool));
-  }
+  if (cloud) done.push(checkAccount(root, env, tool));
   return done.filter(Boolean);
 }
 

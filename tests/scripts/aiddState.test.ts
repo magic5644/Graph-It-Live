@@ -29,6 +29,10 @@ import {
   worktreeTree,
 } from '../../scripts/aidd-state.mjs';
 
+// The scripts read them, and so would the tests run by such a session.
+delete process.env.CLAUDE_CODE_REMOTE;
+delete process.env.AIDD_GOAL;
+
 const HANDOFF = [
   'CONTEXT: issue 42, Spider cache',
   'PHASE: implement',
@@ -990,6 +994,11 @@ describe('plan before code', () => {
     expect(errorOf(() => cli('done', 'p', 'implement', '--artifact', 'handback=handback.json')).message).toContain('outgrew its short plan');
     plan.added = [1];
     expect(cli('done', 'p', 'implement', '--artifact', 'handback=handback.json').next).toBe('checks');
+  });
+
+  it('refuses --by on a plan-review round: no git range shows the plan', () => {
+    at('bugfix', 'GATE-PLAN');
+    expect(errorOf(() => cli('round', 'p', 'plan-review', '--by', 'julien', '--blocks', 'julien=julien.md')).message).toContain('takes no --by');
   });
 
   it('refuses a short plan in a feature', () => {
