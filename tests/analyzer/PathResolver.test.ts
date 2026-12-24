@@ -33,6 +33,16 @@ describe("PathResolver - tsconfig path aliases", () => {
     expect(await resolve(`${alias.slice(0, -2)}/lib/x`)).toBe(target);
   });
 
+  it.each([false, true])("gives the path without `.` or `..` for an alias specifier that holds them (explicit config: %s)", async (explicit) => {
+    const config = write("tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["src/*"] } } }));
+    write("src/dir.ts", "export {};");
+    const index = normalizePath(write("src/dir/index.ts", "export {};"));
+    const resolver = new PathResolver(explicit ? config : undefined, true, root);
+    for (const specifier of ["@/lib/../lib/x", "@/./lib/x", "@/lib/./x.ts", "@/missing/../lib/x.js"]) expect(await resolve(specifier, resolver)).toBe(target);
+    if (explicit) expect(await resolve("@/dir/", resolver)).toBe(index);
+    expect(await resolve("@/../../x", resolver)).toBeNull();
+  });
+
   it("resolves a bare specifier from an explicit baseUrl, inherited too, and leaves packages and missing files alone (#728)", async () => {
     write("tsconfig.base.json", JSON.stringify({ compilerOptions: { baseUrl: "src" } }));
     write("tsconfig.json", JSON.stringify({ extends: "./tsconfig.base.json" }));

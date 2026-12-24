@@ -24,6 +24,16 @@ describe("pathSecurity", () => {
     expect(isPathWithinRoot("/project-other/file.ts", "/project")).toBe(false);
   });
 
+  it("contains every path of a filesystem or drive root, and takes a root with a trailing slash", () => {
+    const root = path.parse(process.cwd()).root;
+    for (const contains of [isPathWithinRoot, isPathWithinRootCanonical]) {
+      expect(contains(process.cwd(), root)).toBe(true);
+      expect(contains(root, root)).toBe(true);
+      expect(contains(path.join(process.cwd(), "src"), `${process.cwd()}/`)).toBe(true);
+      expect(contains(`${process.cwd()}-other/x.ts`, `${process.cwd()}/`)).toBe(false);
+    }
+  });
+
   it("rejects an existing symbolic link that escapes the workspace", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-root-"));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-outside-"));
