@@ -309,6 +309,23 @@ function shownName(name: string): string {
 
 const TYPE_USES_NOTE = 'Only type uses were found: pass includeTypeOnly to list them.';
 
+/** The closest files, or nothing in a folder that cannot be listed: the system error would show an absolute path. */
+function closestFilesHint(filePath: string, rootDir: string): string {
+  try {
+    return visibleText(closestPathsHint(filePath, rootDir));
+  } catch {
+    return '';
+  }
+}
+
+/** The message of an error of the callers tool; a system error (`sqljs.wasm` missing) would show an absolute path. */
+function callersErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return 'The callers could not be determined.';
+  const { syscall, code } = error as NodeJS.ErrnoException;
+  if (syscall === undefined) return error.message;
+  return `The call graph index could not be read (${code}). Reload the VS Code window; if it fails again, reinstall Graph-It-Live.`;
+}
+
 /** The label of a file to analyze; a missing path, a folder or a device is an error, never a symbol without callers. */
 function requireRegularFile(filePath: string, rootDir: string): string {
   const label = visibleText(toWorkspaceRelativePath(filePath, rootDir));
@@ -318,7 +335,7 @@ function requireRegularFile(filePath: string, rootDir: string): string {
   } catch {
     throw new Error(`${label} cannot be read.`);
   }
-  if (!stats) throw new Error(`File not found: ${label}.${visibleText(closestPathsHint(filePath, rootDir))}`);
+  if (!stats) throw new Error(`File not found: ${label}.${closestFilesHint(filePath, rootDir)}`);
   if (!stats.isFile()) throw new Error(`filePath must name a file: ${label || '.'} is not one.`);
   return label;
 }
@@ -991,7 +1008,7 @@ export class LmToolsService {
               ),
             ]);
           } catch (error) {
-            return this.errorResult(error instanceof Error ? error.message : String(error));
+            return this.errorResult(callersErrorMessage(error));
           }
         },
       },

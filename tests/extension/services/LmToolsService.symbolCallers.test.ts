@@ -71,7 +71,7 @@ const FILES: Record<string, string> = {
   'slow.ts': 'export class Slow { slow(): void {} }\nexport function useSlow(s: Slow): void { s.slow(); }\n',
   'Main.java': 'public class Main {\n    void useA(A a) {\n        a.run();\n    }\n    void useB(B b) {\n        b.run();\n    }\n    void make() {\n        new X();\n    }\n}\n',
 };
-const EXTRA_FILES = { 'unindexed.ts': 'export function late(): void {}\n', 'd.ts/keep.txt': '' };
+const EXTRA_FILES = { 'unindexed.ts': 'export function late(): void {}\n', 'd.ts/keep.txt': '', 'Cs.cs': 'class Cs { void Run() {} }\n' };
 
 type Answer = {
   error?: string;
@@ -516,6 +516,35 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       }
     } finally {
       await chmod(file, 0o644);
+    }
+  });
+
+  it.skipIf(os.platform() === 'win32')('keeps the root out of the error on an absent file in a folder that cannot be listed', async () => {
+    const folder = path.join(harness.root, 'closed');
+    await writeFiles(harness.root, { 'closed/in.ts': '' });
+    await chmod(folder, 0o300);
+    try {
+      expect(await refused('closed/im.ts', 'run')).toBe('File not found: closed/im.ts.');
+      const toon = await invokeRaw({ filePath: 'closed/im.ts', symbolName: 'run', response_format: 'toon' });
+      expect(toon).toContain('File not found: closed/im.ts.');
+      expect(toon).not.toContain(harness.root);
+    } finally {
+      await chmod(folder, 0o755);
+    }
+  });
+
+  it.each(['a.ts', 'Cs.cs'])('keeps the extension path out of the error on %s when the index engine is missing', async (file) => {
+    const built = callGraph;
+    const service = new CallGraphViewService({ subscriptions: [], extensionPath: path.join(harness.root, 'absent') } as never, async () => [], () => harness.root);
+    callGraph = service;
+    try {
+      expect(await refused(file, 'run')).toBe('The call graph index could not be read (ENOENT). Reload the VS Code window; if it fails again, reinstall Graph-It-Live.');
+      const toon = await invokeRaw({ filePath: file, symbolName: 'run', response_format: 'toon' });
+      expect(toon).toContain('could not be read (ENOENT)');
+      expect(toon).not.toContain(harness.root);
+    } finally {
+      callGraph = built;
+      await service.disposeAsync();
     }
   });
 
