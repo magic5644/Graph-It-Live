@@ -50,7 +50,7 @@ import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { closestNames, closestPathsHint, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { notIndexedMessage, notIndexedReason } from '@/analyzer/callgraph/CallGraphSymbolLookup';
 import { fileExtToLang } from '@/analyzer/callgraph/GraphExtractor';
-import { createIgnoreMatcher, shouldSkipDirectory } from '@/analyzer/SourceFileFilters';
+import { createIgnoreMatcher, isSupportedSourceFile, shouldSkipDirectory } from '@/analyzer/SourceFileFilters';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
@@ -337,6 +337,10 @@ function unwalkedMessage(filePath: string, rootDir: string, label: string): stri
     return `${label} is reached through a symbolic link, which the call graph index does not follow, ${undetermined} Ask for ${visibleText(target)}.`;
   }
   if (fileExtToLang(filePath) === null) return `${label} is not in a language the call graph index supports, ${undetermined}`;
+  // The walk reads the extension as written.
+  if (!isSupportedSourceFile(nodePath.basename(filePath))) {
+    return `${label} is left out of the call graph index (its extension is not in lower case), ${undetermined}`;
+  }
   const relative = nodePath.relative(rootDir, filePath);
   const folders = relative.split(nodePath.sep).slice(0, -1);
   if (folders.some((folder) => shouldSkipDirectory(folder, true)) || createIgnoreMatcher(rootDir)(relative, false)) {

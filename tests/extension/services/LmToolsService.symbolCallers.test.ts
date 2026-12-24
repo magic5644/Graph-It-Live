@@ -342,9 +342,14 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     }
   });
 
-  it.each(['node_modules/p/i.ts', '.hidden/h.ts', 'generated/g.ts'])('refuses %s, which the index leaves out, also once shown', async (file) => {
+  it.each([
+    ['node_modules/p/i.ts', 'ignored folder, .gitignore or .graphitignore'],
+    ['.hidden/h.ts', 'ignored folder, .gitignore or .graphitignore'],
+    ['generated/g.ts', 'ignored folder, .gitignore or .graphitignore'],
+    ['UPPER.TS', 'its extension is not in lower case'],
+  ])('refuses %s, which the index leaves out, also once shown', async (file, reason) => {
     await writeFiles(harness.root, { [file]: 'export function late() {}\n', '.gitignore': '/generated/\n' });
-    const why = `${file} is left out of the call graph index (ignored folder, .gitignore or .graphitignore), so its callers could not be determined.`;
+    const why = `${file} is left out of the call graph index (${reason}), so its callers could not be determined.`;
     expect(await refused(file, 'late')).toBe(why);
     shown(file);
     expect(await refused(file, 'late')).toBe(why);
