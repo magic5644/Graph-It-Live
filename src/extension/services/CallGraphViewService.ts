@@ -129,6 +129,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   private indexerLoad: Promise<CallGraphIndexer> | null = null;
   /** The persisted DB being deleted: a load must not restore it (#432). */
   private cacheDeletion: Promise<void> = Promise.resolve();
+  /** The last invalidation: a query started after it must not read the index it drops. */
+  private invalidation: Promise<void> = Promise.resolve();
   /** Long-lived GraphExtractor — caches compiled tree-sitter Query objects across files */
   private extractor: GraphExtractor | null = null;
   private readonly outputChannel: vscode.OutputChannel;
@@ -275,13 +277,21 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
    * file events since the last pass applied (dependents included). Throws while a full re-index runs.
    */
   public ensureFreshForQuery(workspaceRoot: string): Promise<CallGraphIndexer> {
+    return this.withFreshIndex(workspaceRoot, (indexer) => indexer);
+  }
+
+  /** {@link ensureFreshForQuery}, with the index kept open until `read` settles: an invalidation or a re-index waits for it. */
+  public withFreshIndex<T>(workspaceRoot: string, read: (indexer: CallGraphIndexer) => T | Promise<T>): Promise<T> {
     if (this.disposed) return Promise.reject(new Error(CALL_GRAPH_CLOSED));
     if (this.reindexing) return Promise.reject(new Error("call graph is re-indexing, retry"));
     const normRoot = normalizePath(workspaceRoot);
+    // Read now: an invalidation asked later waits for this query, so waiting for it would never end.
+    const { invalidation } = this;
     return this.trackOperation((async () => {
+      await invalidation;
       const indexer = await this.ensureIndexer();
       await this.indexWorkspace(normRoot, indexer, this.ensureExtractor(normRoot), undefined, true);
-      return indexer;
+      return read(indexer);
     })());
   }
   /** The panel's parser, for the LM flow diagram's lanes (export_architecture_diagram view flow). */
@@ -578,8 +588,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
    */
   invalidateIndex(): Promise<void> {
     if (this.disposed || this.reindexPromise !== null) return this.reindexPromise ?? Promise.resolve();
-    const operation = Promise.allSettled(this.activeOperations).then(() => this.dropIndex());
-    return this.trackOperation(operation);
+    const operation = this.trackOperation(Promise.allSettled(this.activeOperations).then(() => this.dropIndex()));
+    // A failed invalidation is reported to this caller only.
+    this.invalidation = operation.catch(() => {});
+    return operation;
   }
 
   private async doForceReindex(): Promise<void> {
@@ -745,7 +757,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
       ?? normalizePath(this.getWorkspaceRoot() ?? "");
     if (!workspaceRoot) return null;
     if (this.cacheTask?.root !== workspaceRoot) {
-      this.cacheTask = { root: workspaceRoot, cache: IndexCache.open(workspaceRoot) };
+      const cache = IndexCache.open(workspaceRoot);
+      this.cacheTask = { root: workspaceRoot, cache };
+      // Forget a failed open, so the next load retries.
+      cache.catch(() => { if (this.cacheTask?.cache === cache) this.cacheTask = null; });
       this.deleteLegacyDb(workspaceRoot);
     }
     return this.cacheTask.cache;

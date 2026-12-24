@@ -107,7 +107,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     await harness.indexInto(indexer, FILES);
     spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).withExtensionPath(harness.root).build();
     await spider.buildFullIndex();
-    callGraph = { getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer };
+    callGraph = { getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer, withFreshIndex: async (_root: string, read: (held: typeof indexer) => unknown) => read(indexer) };
     await registerLmTools(harness.root, spider, () => callGraph);
   }, 120_000);
 
@@ -255,6 +255,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     const plain = await ask('X.java', 'X');
     expect(plain).toMatchObject({ callerCount: 0 });
     expect(plain.note).toContain('includeTypeOnly');
+    expect(plain.note).not.toContain('qualified name');
     expect(names(await ask('X.java', 'X', { includeTypeOnly: true }))).toEqual(['make']);
   });
 
@@ -324,7 +325,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
 
   it.skipIf(os.platform() === 'win32')('never answers [] through a link to an indexed file', async () => {
     await symlink(path.join(harness.root, 'a.ts'), path.join(harness.root, 'link.ts'));
-    expect(await refused('link.ts', 'A.run')).toContain('could not be determined');
+    expect(await refused('link.ts', 'A.run')).toBe('link.ts is a symbolic link, which the call graph index does not follow, so its callers could not be determined. Ask for the file it points to.');
   });
 
   it('gives the reason a file is not indexed', async () => {
@@ -351,7 +352,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
 
   it.each([
     { state: 'not built', service: null, message: CALL_GRAPH_NOT_BUILT },
-    { state: 'being rebuilt', service: { ensureFreshForQuery: async () => { throw new Error('call graph is re-indexing, retry'); } }, message: 'call graph is re-indexing, retry' },
+    { state: 'being rebuilt', service: { withFreshIndex: async () => { throw new Error('call graph is re-indexing, retry'); } }, message: 'call graph is re-indexing, retry' },
   ])('says the index is $state instead of answering', async ({ service, message }) => {
     const built = callGraph;
     callGraph = service;
@@ -415,7 +416,7 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     try {
       await writeFiles(other, { 'second.ts': 'export class S { run(): void {} }\n' });
       const error = await refused(path.join(other, 'second.ts'), 'S.run');
-      expect(error).toContain('could not be determined');
+      expect(error).toBe('second.ts is outside the indexed workspace folder, so its callers could not be determined. Open it, run Show Call Graph, then ask again.');
       expect(error).not.toContain(other);
       expect(error).not.toContain('../');
     } finally {
@@ -530,6 +531,28 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       const text = (await tool.invoke({ input }, { isCancellationRequested: false })).content[0].value;
       expect(JSON.parse(text)).not.toHaveProperty('error');
       await loading;
+    } finally {
+      callGraph = built;
+      await service.disposeAsync();
+    }
+  }, 60_000);
+
+  it('answers a call made as the index is invalidated, and one the invalidation overtakes', async () => {
+    const built = callGraph;
+    const service = new CallGraphViewService({ subscriptions: [], extensionPath: harness.root } as never, async () => [], () => harness.root);
+    callGraph = service;
+    try {
+      await service.indexWorkspaceIfNeeded(harness.root);
+      const dropped = service.invalidateIndex();
+      expect(names(await ask('a.ts', 'A.run'))).toEqual(['useA']);
+      await dropped;
+
+      const overtaken = ask('a.ts', 'A.run');
+      const invalidated = service.invalidateIndex();
+      const later = ask('a.ts', 'B.run');
+      const [first, , second] = await Promise.all([overtaken, invalidated, later]);
+      expect(names(first)).toEqual(['useA']);
+      expect(names(second)).toEqual(['useB']);
     } finally {
       callGraph = built;
       await service.disposeAsync();
