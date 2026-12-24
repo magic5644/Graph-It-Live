@@ -603,6 +603,20 @@ describe('ReverseIndex', () => {
             expect(index.getUnresolvedImportersOf('/main.ts')).toEqual([]);
         });
 
+        it('brings the sources with an import out of the workspace only for the first file of a folder', async () => {
+            index.addDependencies(a, [], hash, ['@core'], ['./x']);
+            const [first, second, known] = ['lib/x.ts', 'lib/other.ts', 'src/new.ts'].map((file) => `/test/project/${file}`);
+            expect(index.getUnresolvedImportersOf(first)).toEqual([a]);
+            expect(index.getUnresolvedImportersOf(known)).toEqual([]);
+            index.addDependencies(first, [], hash);
+            expect(index.getUnresolvedImportersOf(first)).toEqual([a]);
+            expect(index.getUnresolvedImportersOf(second)).toEqual([]);
+            // The files asked about together are not indexed yet: the first one stands for its folder.
+            const folders = new Set<string>();
+            expect(index.getUnresolvedImportersOf('/test/project/new/a.ts', folders)).toEqual([a]);
+            expect(index.getUnresolvedImportersOf('/test/project/new/b.ts', folders)).toEqual([]);
+        });
+
         it('normalizes Windows paths and never returns the created file itself', () => {
             const winIndex = new ReverseIndex(String.raw`C:\repo`);
             winIndex.addDependencies(String.raw`C:\repo\src\a.ts`, [], hash, [], [String.raw`.\b`]);

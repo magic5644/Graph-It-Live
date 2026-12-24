@@ -447,18 +447,7 @@ export class ReverseIndex {
     }
 
     const staysInside = linkCheck(rootDir);
-    for (const target of data.droppedTargets ?? []) {
-      // No importer changed, and its specifier may not name the target (an alias, a project reference): only a rebuild finds them all.
-      if (staysInside(target) && existsSync(target)) {
-        log.info('A folder that was a link is back in the workspace; the cached index is rebuilt');
-        return null;
-      }
-      index.droppedTargets.add(target);
-    }
-    for (const [filePath, hash] of Object.entries(data.fileHashes)) {
-      if (staysInside(filePath)) index.fileHashes.set(filePath, hash);
-    }
-
+    index.restoreFiles(data, staysInside);
     restoreSpecifiers(data.outOfRootImports, index.outOfRootImports, rootDir, staysInside);
     restoreSpecifiers(data.unresolvedImports, index.unresolvedImports, rootDir, staysInside);
 
@@ -477,6 +466,20 @@ export class ReverseIndex {
     restoreMap(data.projectReverseMap ?? {}, index.project, staysInside, drops);
 
     return index;
+  }
+
+  /** Takes the file hashes and the dropped targets; a target that is back marks every file stale. */
+  private restoreFiles(data: SerializedReverseIndex, staysInside: (filePath: string) => boolean): void {
+    let targetIsBack = false;
+    for (const target of data.droppedTargets ?? []) {
+      if (staysInside(target) && existsSync(target)) targetIsBack = true;
+      else this.droppedTargets.add(target);
+    }
+    if (targetIsBack) log.info('A folder that was a link is back in the workspace; every file is analyzed again');
+    for (const [filePath, hash] of Object.entries(data.fileHashes)) {
+      // No importer changed, and its specifier may not name the target (an alias, a project reference): only analyzing every file finds them all.
+      if (staysInside(filePath)) this.fileHashes.set(filePath, targetIsBack ? STALE_HASH : hash);
+    }
   }
 
   /**
@@ -564,12 +567,13 @@ export class ReverseIndex {
       }
     };
     let added = 0;
+    const folders = this.outOfRootImports.size > 0 ? new Set([...this.fileHashes.keys()].map((file) => path.dirname(file))) : undefined;
     for (const filePath of filesOnDisk) {
       const normalized = normalizePath(filePath);
       if (!this.fileHashes.has(normalized) && !stale.has(normalized)) {
         append(normalized);
         added++;
-        for (const importer of this.getUnresolvedImportersOf(normalized)) append(importer);
+        for (const importer of this.getUnresolvedImportersOf(normalized, folders)) append(importer);
       }
     }
     return added;
@@ -627,8 +631,11 @@ export class ReverseIndex {
    * case-insensitive file systems.
    * shortcut: matches specifier segments against those names, so false positives cost one re-analysis;
    * a resolver-exact reverse lookup would need every analyzer to expose its candidate paths.
+   * The first file of a folder also brings every source with an import that left the workspace, whatever its name (an
+   * alias): the folder may have been a link out of it.
+   * @param indexedFolders Folders of the indexed files, for a caller that asks about many files.
    */
-  getUnresolvedImportersOf(filePath: string): string[] {
+  getUnresolvedImportersOf(filePath: string, indexedFolders?: Set<string>): string[] {
     const normalizedFilePath = normalizePath(filePath);
     const names = new Set(
       [path.basename(normalizedFilePath).split('.')[0], path.basename(path.dirname(normalizedFilePath))]
@@ -643,7 +650,18 @@ export class ReverseIndex {
         importers.push(sourcePath);
       }
     }
-    return importers;
+    if (this.outOfRootImports.size > 0 && !this.holdsFolder(normalizedFilePath, indexedFolders)) {
+      for (const sourcePath of this.outOfRootImports.keys()) if (sourcePath !== normalizedFilePath) importers.push(sourcePath);
+    }
+    return [...new Set(importers)];
+  }
+
+  /** Whether another file of the same folder is known already; adds the folder to indexedFolders. */
+  private holdsFolder(filePath: string, indexedFolders?: Set<string>): boolean {
+    const folder = path.dirname(filePath);
+    if (indexedFolders) return indexedFolders.has(folder) || !indexedFolders.add(folder);
+    for (const file of this.fileHashes.keys()) if (file !== filePath && path.dirname(file) === folder) return true;
+    return false;
   }
 }
 
