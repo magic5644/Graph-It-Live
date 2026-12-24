@@ -233,8 +233,8 @@ export function vitestFailure(stderr) {
 }
 
 /** The whole unit suite, on this machine: the CI does not block on macOS, so this run is what covers it. */
-export function checkTests(files, vitest = runVitest) {
-  if (!needsTests(files)) return { ok: true, detail: 'no code, test or configuration touched' };
+export function checkTests(files, vitest = runVitest, deleted = []) {
+  if (!needsTests([...files, ...deleted])) return { ok: true, detail: 'no code, test or configuration touched' };
   const { error, summary } = vitest([], touchedSources(files));
   return error ? { ok: false, detail: `unit suite failed: ${error}` } : { ok: true, detail: 'whole unit suite', summary };
 }
@@ -245,6 +245,7 @@ export const relatedTestsSuffice = (files) => files.every((file) => !needsTests(
 /** The skips a run honours: `tests` only when the related tests reach the whole change, deletions included. */
 export function effectiveSkips(skips, files, deleted) {
   if (!skips.tests || (relatedTestsSuffice(files) && !needsTests(deleted))) return skips;
+  console.log('--skip tests ignored: the related tests cannot reach the whole change, the whole suite runs.');
   return Object.fromEntries(Object.entries(skips).filter(([name]) => name !== 'tests'));
 }
 
@@ -544,15 +545,15 @@ export async function main(argv) {
   const head = git('rev-parse', 'HEAD');
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
-  const skips = effectiveSkips(asked, files, git('diff', '--name-only', '--diff-filter=D', git('merge-base', base, 'HEAD')).split('\n').filter(Boolean));
-  if (skips !== asked) console.log('--skip tests ignored: the related tests cannot reach the whole change, the whole suite runs.');
+  const deleted = git('diff', '--name-only', '--no-renames', '--diff-filter=D', git('merge-base', base, 'HEAD')).split('\n').filter(Boolean);
+  const skips = effectiveSkips(asked, files, deleted);
   let suite;
   const checks = {
     layers: () => checkLayers(),
     private: () => checkPrivate(files, base),
     review: () => checkReview(base),
     tests: () => {
-      suite = checkTests(files);
+      suite = checkTests(files, runVitest, deleted);
       return { ok: suite.ok, detail: suite.detail };
     },
     coverage: () => checkCoverage(files, suite),

@@ -395,6 +395,7 @@ describe('local unit suite', () => {
     const vitest = vi.fn(() => ({ summary: null }));
     expect(checkTests(['scripts/x.mjs'], vitest)).toMatchObject({ ok: true, detail: 'whole unit suite' });
     expect(vitest).toHaveBeenCalledWith([], []);
+    expect(checkTests(['docs/a.md'], vitest, ['src/b.ts']).detail).toBe('whole unit suite');
     expect(checkTests(['src/a.ts'], () => ({ error: 'FAIL tests/a.test.ts > b' }))).toEqual({ ok: false, detail: 'unit suite failed: FAIL tests/a.test.ts > b' });
   });
 
