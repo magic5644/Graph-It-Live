@@ -1135,22 +1135,17 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     // Phase 2 — parallel extraction + serial DB insertion
     const progressState = { done: skipped, total };
     const present = new Set([...callgraphFiles, ...(skipPath ? [skipPath] : [])]);
-    const missing = indexer.getIndexedPaths().filter((f) => f.startsWith(`${workspaceRoot}/`) && !present.has(f));
+    const missing = indexer.getIndexedPaths().filter((f) => f.startsWith(`${normalizePath(workspaceRoot)}/`) && !present.has(f));
     if (skipped === 0) {
       // Nothing to keep: every file is extracted, so no caller is left to link again.
       this.linkAgain.clear();
       for (const filePath of missing) indexer.invalidateFile(filePath);
       await this.extractAndIndexBatches(jobs, indexer, extractor, progressState);
     } else {
-      // What changed while VS Code was closed is applied as the file events it would have been. A newer event wins.
-      const events = new Map<string, EventType>(missing.map((filePath) => [filePath, "delete"]));
-      for (const { filePath } of jobs) events.set(filePath, indexer.getFileRecord(filePath) ? "change" : "create");
-      for (const [filePath, eventType] of events) if (!this.changedFiles.has(filePath)) this.changedFiles.set(filePath, eventType);
+      this.queueDiskChanges(missing, jobs.map((job) => job.filePath), indexer);
       await this.applyChangedFiles(indexer, extractor, skipPath);
       progressState.done = total;
     }
-    if (this.disposed) return;
-
     if (this.disposed) return;
     this.workspaceIndexedRoot = workspaceRoot;
     this.log(`[CallGraph] Workspace indexing complete: ${progressState.done}/${total} files processed`);
@@ -1166,6 +1161,15 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     if (cache) {
       try { cache.save({ callGraph: indexer.exportDb() }); }
       catch (err: unknown) { this.log(`[CallGraph] Failed to persist DB after indexing: ${errorMessage(err)}`); }
+    }
+  }
+
+  /** What changed while VS Code was closed is applied as the file events it would have been. A newer event wins. */
+  private queueDiskChanges(deleted: string[], extracted: string[], indexer: CallGraphIndexer): void {
+    const events = new Map<string, EventType>(deleted.map((filePath) => [filePath, "delete"]));
+    for (const filePath of extracted) events.set(filePath, indexer.getFileRecord(filePath) ? "change" : "create");
+    for (const [filePath, eventType] of events) {
+      if (!this.changedFiles.has(filePath)) this.changedFiles.set(filePath, eventType);
     }
   }
 
