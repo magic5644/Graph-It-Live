@@ -129,6 +129,8 @@ describe("corrupt project section", () => {
     ["in a sibling folder with the same prefix", "/ws-other/x.ts"],
     ["that leaves the workspace", "/ws/../elsewhere/x.ts"],
     ["that is relative", "x.ts"],
+    ["with a parent segment", "/ws/src/../x.ts"],
+    ["with a NUL", "/ws/x\0.ts"],
     ["over 4096 characters", `/ws/${"x".repeat(4097)}.ts`],
   ])("a path %s: null when loaded, never written", (_name, badPath) => {
     const good = entry({ type: "import", sourcePath: "/ws/b.ts" }) as ReverseIndexEntry;
@@ -149,29 +151,43 @@ describe("corrupt project section", () => {
     expect(ReverseIndex.deserialize(written, root)).not.toBeNull();
   });
 
-  it("a path that leaves the workspace through a link: null when loaded; one that stays inside loads", async () => {
+  it("drops a path that leaves the workspace through a link, and keeps the rest of the index", async () => {
     const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "reverse-links-")));
     try {
       const ws = path.join(dir, "ws");
+      const at = (file: string): string => normalizePath(path.join(ws, file));
       for (const folder of ["ws/src", "lib"]) {
         await fs.mkdir(path.join(dir, folder), { recursive: true });
         await fs.writeFile(path.join(dir, folder, "x.ts"), "");
       }
       await fs.symlink(path.join(dir, "lib"), path.join(ws, "out"), "junction");
       await fs.symlink(path.join(ws, "src"), path.join(ws, "in"), "junction");
-      const load = (file: string): ReverseIndex | null => {
-        const index = new ReverseIndex(ws);
-        index.addDependencies(normalizePath(path.join(ws, file)), [{ path: normalizePath(path.join(ws, "src/x.ts")), type: "import", line: 1, module: "./x" }], hash);
-        return ReverseIndex.deserialize(index.serialize(), ws);
-      };
-      expect(load("out/x.ts")).toBeNull();
-      for (const file of ["in/x.ts", "src/x.ts", "src/deleted.ts"]) expect(load(file)).not.toBeNull();
+      const dropped = ["out/x.ts"];
       if (process.platform !== "win32") { // a file link needs a privilege on Windows
         await fs.symlink(path.join(dir, "lib/x.ts"), path.join(ws, "link.ts"));
-        expect(load("link.ts")).toBeNull();
+        dropped.push("link.ts");
       }
+      const kept = ["in/x.ts", "src/deleted.ts", "src/x.ts/deleted.ts"].map(at);
+
+      const index = new ReverseIndex(ws);
+      for (const file of [...kept, ...dropped.map(at)]) {
+        index.addDependencies(file, [at("src/x.ts"), at("out/x.ts")].map((target) => ({ path: target, type: "import", line: 1, module: "./x" })), hash, ["lib"]);
+      }
+      const loaded = ReverseIndex.deserialize(index.serialize(), ws)?.serialize();
+      expect(loaded?.reverseMap[at("src/x.ts")].map((e) => e.sourcePath)).toEqual(kept);
+      expect(Object.keys(loaded?.reverseMap ?? {})).toEqual([at("src/x.ts")]);
+      expect(Object.keys(loaded?.fileHashes ?? {})).toEqual(kept);
+      expect(Object.keys(loaded?.outOfRootImports ?? {})).toEqual(kept);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a path that is not normalized: null when loaded", () => {
+    for (const badPath of ["/ws/..\\x.ts", "/ws/src\\x.ts", "/ws//x.ts"]) {
+      const bad = entry({ type: "import", sourcePath: badPath }) as ReverseIndexEntry;
+      expect(ReverseIndex.deserialize({ ...base(), reverseMap: { "/ws/a.ts": [bad] } }, root)).toBeNull();
+      expect(ReverseIndex.deserialize({ ...base(), fileHashes: { [badPath]: hash } }, root)).toBeNull();
     }
   });
 

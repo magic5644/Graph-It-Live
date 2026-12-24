@@ -441,13 +441,13 @@ export class ReverseIndex {
       return null;
     }
 
-    // Restore file hashes (paths are already normalized in serialized data)
+    const staysInside = linkCheck(rootDir);
     for (const [filePath, hash] of Object.entries(data.fileHashes)) {
-      index.fileHashes.set(normalizePath(filePath), hash);
+      if (staysInside(filePath)) index.fileHashes.set(filePath, hash);
     }
 
-    restoreSpecifiers(data.outOfRootImports, index.outOfRootImports, rootDir);
-    restoreSpecifiers(data.unresolvedImports, index.unresolvedImports, rootDir);
+    restoreSpecifiers(data.outOfRootImports, index.outOfRootImports, rootDir, staysInside);
+    restoreSpecifiers(data.unresolvedImports, index.unresolvedImports, rootDir, staysInside);
 
     // A project link in the code map would cross the storage split of #958 (a forged or foreign cache): rebuild.
     if (Object.values(data.reverseMap).some((entries) => Array.isArray(entries) && entries.some((entry: ReverseIndexEntry | null) => entry !== null && typeof entry === 'object' && isProjectLink(entry)))) {
@@ -459,14 +459,8 @@ export class ReverseIndex {
       return null;
     }
 
-    if (!linksStayInWorkspace(data, rootDir)) {
-      log.warn('Path leaving the workspace through a link; the cached index is rebuilt');
-      return null;
-    }
-
-    // Restore reverse map (paths are already normalized in serialized data)
-    restoreMap(data.reverseMap, index.code);
-    restoreMap(data.projectReverseMap ?? {}, index.project);
+    restoreMap(data.reverseMap, index.code, staysInside);
+    restoreMap(data.projectReverseMap ?? {}, index.project, staysInside);
 
     return index;
   }
@@ -659,35 +653,48 @@ function serializeMap(reverse: ReadonlyMap<string, ReadonlyMap<string, ReverseIn
   return out;
 }
 
-/** The readers open the restored paths (CWE-22): one outside the workspace is never written, so it makes a loaded index invalid. */
+/** A `.` or `..` segment, or a NUL: the file system can read such a path otherwise than its text says. */
+const UNSAFE_PATH = /\/\.{1,2}(?:\/|$)|\0/;
+
+/** The readers open the restored paths (CWE-22): one outside the workspace, or not normalized, is never written, so it makes a loaded index invalid. */
 function isWorkspacePath(filePath: string, rootDir: string): boolean {
-  return filePath.length <= MAX_ENTRY_MODULE && path.isAbsolute(filePath) && isPathWithinRoot(filePath, rootDir);
+  return filePath.length <= MAX_ENTRY_MODULE && filePath === normalizePath(filePath) && !UNSAFE_PATH.test(filePath)
+    && path.isAbsolute(filePath) && isPathWithinRoot(filePath, rootDir);
 }
 
-/** The resolver and the file scan refuse a link that leaves the workspace: no restored path goes through one (CWE-59). */
-function linksStayInWorkspace({ reverseMap, projectReverseMap = {}, fileHashes }: SerializedReverseIndex, rootDir: string): boolean {
-  const files = new Set(Object.keys(fileHashes));
-  for (const [targetPath, entries] of [...Object.entries(reverseMap), ...Object.entries(projectReverseMap)]) {
-    files.add(targetPath);
-    for (const { sourcePath } of entries) files.add(sourcePath);
+/**
+ * True for a path that no link takes out of the workspace (CWE-59). The file scan skips the others, but opening one
+ * records it, so a restored index drops them and keeps the rest.
+ */
+function linkCheck(rootDir: string): (filePath: string) => boolean {
+  const canonical = memoize((filePath) => isPathWithinRootCanonical(filePath, rootDir));
+  // A folder is resolved once, and a file only when it is a link itself: resolving every file costs ten times more.
+  return memoize((filePath) => canonical(path.dirname(filePath)) && (!isLink(filePath) || canonical(filePath)));
+}
+
+function memoize(test: (filePath: string) => boolean): (filePath: string) => boolean {
+  const known = new Map<string, boolean>();
+  return (filePath) => {
+    const result = known.get(filePath) ?? test(filePath);
+    known.set(filePath, result);
+    return result;
+  };
+}
+
+function isLink(filePath: string): boolean {
+  try {
+    return lstatSync(filePath).isSymbolicLink();
+  } catch {
+    return false; // deleted, or its folder is now a file: nothing to open
   }
-  // Folders are resolved once each, and a file only when it is a link itself: resolving every file costs ten times more.
-  const folders = new Set(Array.from(files, (file) => path.dirname(file)));
-  return [...folders].every((folder) => isPathWithinRootCanonical(folder, rootDir))
-    && [...files].every((file) => !lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || isPathWithinRootCanonical(file, rootDir));
 }
 
-function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps): void {
-  // Paths are already normalized in serialized data.
+function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps, staysInside: (filePath: string) => boolean): void {
   for (const [targetPath, entries] of Object.entries(data)) {
-    const normalizedTargetPath = normalizePath(targetPath);
-    const sourceMap = new Map<string, ReverseIndexEntry>();
-    for (const entry of entries) {
-      const normalizedSourcePath = normalizePath(entry.sourcePath);
-      sourceMap.set(normalizedSourcePath, { ...entry, sourcePath: normalizedSourcePath });
-      addForward(maps, normalizedSourcePath, normalizedTargetPath);
-    }
-    maps.reverse.set(normalizedTargetPath, sourceMap);
+    if (!staysInside(targetPath)) continue;
+    const kept = entries.filter((entry) => staysInside(entry.sourcePath));
+    maps.reverse.set(targetPath, new Map(kept.map((entry) => [entry.sourcePath, { ...entry }])));
+    for (const { sourcePath } of kept) addForward(maps, sourcePath, targetPath);
   }
 }
 
@@ -725,10 +732,10 @@ function validEntry(entry: unknown, rootDir: string): entry is ReverseIndexEntry
 }
 
 /** Restores a serialized source path -> specifiers map, dropping malformed entries. */
-function restoreSpecifiers(data: Record<string, string[]> | undefined, target: Map<string, string[]>, rootDir: string): void {
+function restoreSpecifiers(data: Record<string, string[]> | undefined, target: Map<string, string[]>, rootDir: string, staysInside: (filePath: string) => boolean): void {
   for (const [sourcePath, specifiers] of Object.entries(data ?? {})) {
-    if (Array.isArray(specifiers) && isWorkspacePath(sourcePath, rootDir)) {
-      target.set(normalizePath(sourcePath), specifiers.filter((s) => typeof s === 'string' && s.length <= MAX_ENTRY_MODULE));
+    if (Array.isArray(specifiers) && isWorkspacePath(sourcePath, rootDir) && staysInside(sourcePath)) {
+      target.set(sourcePath, specifiers.filter((s) => typeof s === 'string' && s.length <= MAX_ENTRY_MODULE));
     }
   }
 }
