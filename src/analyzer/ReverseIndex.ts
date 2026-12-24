@@ -107,6 +107,9 @@ export class ReverseIndex {
   /** Targets whose edges were dropped on load, a link taking them out of the workspace: kept, `clear()` included, until one is back. */
   private readonly droppedTargets: Set<string> = new Set();
 
+  /** Files the analysis skipped (too large, unreadable): without a hash they look new on every run, but their folder is known. */
+  private readonly skippedFiles: Set<string> = new Set();
+
   /**
    * Root directory of the workspace (used for validation on deserialize)
    */
@@ -197,6 +200,12 @@ export class ReverseIndex {
     this.fileHashes.delete(normalizedSourcePath);
     this.outOfRootImports.delete(normalizedSourcePath);
     this.unresolvedImports.delete(normalizedSourcePath);
+    this.skippedFiles.delete(normalizedSourcePath);
+  }
+
+  /** Remembers a file the analysis skipped, until it is analyzed or gone. */
+  addSkippedFile(filePath: string): void {
+    this.skippedFiles.add(normalizePath(filePath));
   }
 
   /**
@@ -357,6 +366,7 @@ export class ReverseIndex {
     this.fileHashes.clear();
     this.outOfRootImports.clear();
     this.unresolvedImports.clear();
+    this.skippedFiles.clear();
   }
 
   /**
@@ -411,6 +421,7 @@ export class ReverseIndex {
       unresolvedImports: Object.fromEntries(this.unresolvedImports),
       ...(Object.keys(projectMapObj).length > 0 ? { projectReverseMap: projectMapObj } : {}),
       ...(this.droppedTargets.size > 0 ? { droppedTargets: [...this.droppedTargets] } : {}),
+      ...(this.skippedFiles.size > 0 ? { skippedFiles: [...this.skippedFiles].filter((file) => isWorkspacePath(file, this.rootDir)) } : {}),
     };
   }
 
@@ -475,6 +486,7 @@ export class ReverseIndex {
       if (staysInside(target) && existsSync(target)) targetIsBack = true;
       else this.droppedTargets.add(target);
     }
+    for (const file of data.skippedFiles ?? []) if (staysInside(file)) this.skippedFiles.add(file);
     if (targetIsBack) log.info('A folder that was a link is back in the workspace; every file is analyzed again');
     for (const [filePath, hash] of Object.entries(data.fileHashes)) {
       // No importer changed, and its specifier may not name the target (an alias, a project reference): only analyzing every file finds them all.
@@ -567,7 +579,8 @@ export class ReverseIndex {
       }
     };
     let added = 0;
-    const folders = this.outOfRootImports.size > 0 ? new Set([...this.fileHashes.keys()].map((file) => path.dirname(file))) : undefined;
+    this.forgetSkippedFilesGoneFrom(filesOnDisk);
+    const folders = this.outOfRootImports.size > 0 ? new Set([...this.fileHashes.keys(), ...this.skippedFiles].map((file) => path.dirname(file))) : undefined;
     for (const filePath of filesOnDisk) {
       const normalized = normalizePath(filePath);
       if (!this.fileHashes.has(normalized) && !stale.has(normalized)) {
@@ -577,6 +590,12 @@ export class ReverseIndex {
       }
     }
     return added;
+  }
+
+  private forgetSkippedFilesGoneFrom(filesOnDisk: readonly string[]): void {
+    if (this.skippedFiles.size === 0) return;
+    const onDisk = new Set(filesOnDisk.map((file) => normalizePath(file)));
+    for (const file of this.skippedFiles) if (!onDisk.has(file)) this.skippedFiles.delete(file);
   }
 
   /**
@@ -660,7 +679,9 @@ export class ReverseIndex {
   private holdsFolder(filePath: string, indexedFolders?: Set<string>): boolean {
     const folder = path.dirname(filePath);
     if (indexedFolders) return indexedFolders.has(folder) || !indexedFolders.add(folder);
-    for (const file of this.fileHashes.keys()) if (file !== filePath && path.dirname(file) === folder) return true;
+    for (const files of [this.fileHashes.keys(), this.skippedFiles]) {
+      for (const file of files) if (file !== filePath && path.dirname(file) === folder) return true;
+    }
     return false;
   }
 }
@@ -765,8 +786,8 @@ function validProjectSection(section: unknown, rootDir: string): boolean {
 const DEPENDENCY_TYPES: ReadonlySet<unknown> = new Set<DependencyType>(['import', 'require', 'export', 'dynamic', 'side-effect', 'mod', 'project', 'contains']);
 
 /** The code edges and file hashes hold what `serialize` writes: their values reach answers as they are. */
-function validCodeSections({ reverseMap, fileHashes, droppedTargets = [] }: SerializedReverseIndex, rootDir: string): boolean {
-  return Array.isArray(droppedTargets) && droppedTargets.every((target: unknown) => typeof target === 'string' && isWorkspacePath(target, rootDir))
+function validCodeSections({ reverseMap, fileHashes, droppedTargets = [], skippedFiles = [] }: SerializedReverseIndex, rootDir: string): boolean {
+  return [droppedTargets, skippedFiles].every((paths: unknown) => Array.isArray(paths) && paths.every((filePath: unknown) => typeof filePath === 'string' && isWorkspacePath(filePath, rootDir)))
     && Object.entries(reverseMap).every(([targetPath, entries]: [string, unknown]) => isWorkspacePath(targetPath, rootDir)
       && Array.isArray(entries) && entries.every((entry) => validEntry(entry, rootDir)))
     && Object.entries(fileHashes).every(([filePath, hash]: [string, FileHash | null]) => isWorkspacePath(filePath, rootDir) && Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));

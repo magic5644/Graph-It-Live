@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { IndexCache, restoreOrBuildIndex } from "@/analyzer/cache/IndexCache";
+import { ReverseIndex } from "@/analyzer/ReverseIndex";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { normalizePath } from "@/shared/path";
 import { removeCopies, tempFolder, writeFiles } from "./csharpHarness";
@@ -105,6 +106,19 @@ describe("warm restore and import paths", { timeout: 120_000 }, () => {
     restore();
     expect((await run(root, target)).importers).toEqual([importer]);
     expect(await run(root, target)).toEqual({ fromCache: true, importers: [importer] });
+  });
+
+  it("analyzes only a skipped file again when it is alone in its folder", async () => {
+    const root = tempFolder();
+    const outside = tempFolder();
+    writeFiles(outside, library);
+    writeFiles(root, { ...fillers(3), ...main(normalizePath(path.relative(path.join(root, "src"), path.join(outside, "x")))), "odd/big.ts": `// ${"x".repeat(5 * 1024 * 1024)}\n` });
+    expect((await run(root, "src/f0.ts")).fromCache).toBe(false);
+    const written = (await IndexCache.open(root)).readReverseIndex({ excludeNodeModules: true, ignoreTypeImports: false });
+    const index = ReverseIndex.deserialize(JSON.parse(written ?? "{}"), root);
+    const onDisk = ["src/main.ts", "src/f0.ts", "src/f1.ts", "src/f2.ts", "odd/big.ts"].map((file) => path.join(root, file));
+    expect(index?.getOutOfRootImports().count).toBe(1);
+    expect((await index?.validateIndex(1, onDisk))?.staleFiles).toEqual([normalizePath(onDisk[4])]);
   });
 
   it.each<[string, Record<string, string>, string, [string, string]]>([

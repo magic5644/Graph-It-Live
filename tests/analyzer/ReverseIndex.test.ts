@@ -617,6 +617,25 @@ describe('ReverseIndex', () => {
             expect(index.getUnresolvedImportersOf('/test/project/new/b.ts', folders)).toEqual([]);
         });
 
+        it('knows the folder of a skipped file until the file is gone, analyzed or cleared', async () => {
+            const [big, sibling] = ['odd/big.ts', 'odd/new.ts'].map((file) => normalizePath(`/test/project/${file}`));
+            index.addDependencies(a, [], hash, ['@core'], []);
+            index.addSkippedFile(big);
+            const restored = ReverseIndex.deserialize(index.serialize(), '/test/project') as ReverseIndex;
+            expect(restored.getUnresolvedImportersOf(sibling)).toEqual([]);
+            expect((await restored.validateIndex(1, [a, big], [])).staleFiles).toEqual([big]);
+            // Gone from the disk, for instance behind a link: its folder is new again once back.
+            await restored.validateIndex(1, [a], []);
+            expect(restored.serialize().skippedFiles).toBeUndefined();
+            expect((await restored.validateIndex(1, [a, big], [])).staleFiles).toEqual([big, a]);
+
+            index.addDependencies(big, [], hash);
+            expect(index.serialize().skippedFiles).toBeUndefined();
+            index.addSkippedFile(big);
+            index.clear();
+            expect(index.serialize().skippedFiles).toBeUndefined();
+        });
+
         it('normalizes Windows paths and never returns the created file itself', () => {
             const winIndex = new ReverseIndex(String.raw`C:\repo`);
             winIndex.addDependencies(String.raw`C:\repo\src\a.ts`, [], hash, [], [String.raw`.\b`]);

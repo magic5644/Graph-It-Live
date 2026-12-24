@@ -85,6 +85,12 @@ export class ReverseIndexManager {
       return;
     }
     this.skipped.set(normalizePath(filePath), reason);
+    this.rememberSkipped(filePath);
+  }
+
+  /** Tells the reverse index alone, for a file answered with no dependency instead of an error (too large, timed out). */
+  rememberSkipped(filePath: string): void {
+    this.reverseIndex?.addSkippedFile(filePath);
   }
 
   /** A full build starts from no skipped file. */
