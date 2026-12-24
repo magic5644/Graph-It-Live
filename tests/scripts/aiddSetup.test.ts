@@ -25,7 +25,7 @@ function fakeTool({ gitDir = 'main/.git/worktrees/w', user = '' } = {}) {
     const line = [command, ...args].join(' ');
     calls.push(line);
     if (line.startsWith('git rev-parse')) return `${path.join(base, gitDir)}\n${path.join(base, 'main/.git')}\n`;
-    if (command === 'gh' && !user) throw new Error('not connected');
+    if (command === 'env' && !user) throw new Error('not connected');
     return user;
   };
   return { calls, tool };
@@ -74,6 +74,7 @@ describe('checkout setup', () => {
       write('w/dist/graph-it.js');
       const { calls, tool } = fakeTool({ user: '{"login":"octo","id":7}' });
       expect(setup(path.join(base, 'w'), { env: cloud(), tool })).toEqual(['npm ci', 'commits as octo']);
+      expect(calls).toContain('env GH_TOKEN=proxy-injected gh api user');
       expect(calls).toContain('git config user.email 7+octo@users.noreply.github.com');
       expect(existsSync(path.join(base, 'w/.claude/bin/graph-it'))).toBe(true);
       expect(readFileSync(path.join(base, 'env'), 'utf8')).toContain(path.join('.claude', 'bin'));
