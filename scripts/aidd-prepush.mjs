@@ -209,7 +209,7 @@ function checkReview(base) {
 const touchedSources = (files) => files.filter((file) => file.startsWith('src/') && CODE_FILE.test(file) && !file.endsWith('.d.ts'));
 
 /** A change only in text (docs, prompts, workflows) cannot break a unit test; .claude counts, a test reads it. */
-export const needsTests = (files) => files.some((file) => /^(?:src|tests|scripts|resources|\.claude)\//.test(file) || /^[^/]+\.(?:json|[cm]?[jt]s)$/.test(file));
+export const needsTests = (files) => files.some((file) => /^(?:src|tests|scripts|resources|\.claude|\.github\/actions)\//.test(file) || /^[^/]+\.(?:json|[cm]?[jt]s)$/.test(file));
 
 /** Vitest with the coverage of the touched sources: { error, summary }, one of them set (summary null without sources). */
 function runVitest(args, sources) {
@@ -242,10 +242,16 @@ export function checkTests(files, vitest = runVitest) {
 /** True when `vitest related` reaches every change: a source or a test file. Scripts, prompts, fixtures and configuration are read or spawned, not imported. */
 export const relatedTestsSuffice = (files) => files.every((file) => !needsTests([file]) || TEST_FILE.test(file) || touchedSources([file]).length > 0);
 
+/** The skips a run honours: `tests` only when the related tests reach the whole change, deletions included. */
+export function effectiveSkips(skips, files, deleted) {
+  if (!skips.tests || (relatedTestsSuffice(files) && !needsTests(deleted))) return skips;
+  return Object.fromEntries(Object.entries(skips).filter(([name]) => name !== 'tests'));
+}
+
 /** suite: the result of checkTests when it ran, so its coverage is not measured twice; without it, the related tests and the touched test files run. */
 export function checkCoverage(files, suite, vitest = runVitest) {
   const sources = touchedSources(files);
-  const related = [...sources, ...files.filter((file) => TEST_FILE.test(file) && !sources.includes(file))];
+  const related = [...sources, ...files.filter((file) => TEST_FILE.test(file) && !sources.includes(file) && !file.startsWith('tests/vscode-e2e/'))];
   if (related.length === 0 || (suite && sources.length === 0)) return { ok: true, detail: 'no touched source file' };
   const { error, summary } = suite?.summary ? suite : vitest(['related', ...related], sources);
   if (error) return { ok: false, detail: `related tests failed: ${error}` };
@@ -531,17 +537,15 @@ function removeSonarScratch() {
 }
 
 export async function main(argv) {
-  const { base, report, only, handback, skips } = parseOptions(argv);
+  const { base, report, only, handback, skips: asked } = parseOptions(argv);
   removeSonarScratch();
   if (!only && !handback && git('status', '--porcelain')) throw new Error('Uncommitted changes: commit first, the report is tied to HEAD (or --handback for a developer hand-back).');
   if (!existsSync(path.join(ROOT, 'dist/graph-it.js'))) throw new Error('dist/graph-it.js missing: run npm run build first.');
   const head = git('rev-parse', 'HEAD');
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
-  if (skips.tests && !relatedTestsSuffice(files)) {
-    console.log('--skip tests ignored: the change touches files the related tests cannot reach, the whole suite runs.');
-    delete skips.tests;
-  }
+  const skips = effectiveSkips(asked, files, git('diff', '--name-only', '--diff-filter=D', git('merge-base', base, 'HEAD')).split('\n').filter(Boolean));
+  if (skips !== asked) console.log('--skip tests ignored: the related tests cannot reach the whole change, the whole suite runs.');
   let suite;
   const checks = {
     layers: () => checkLayers(),

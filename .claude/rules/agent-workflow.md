@@ -39,7 +39,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 ## Blocking Bar
 
-- BLOCK only: a regression against `main`; a case of `cases.md`, the spec or the issue not met or not tested; a defect of MEDIUM risk or more that the change introduces; a changed branch without its test; a broken `AGENTS.md` rule or user contract.
+- BLOCK only: a regression against `main`; a case of `cases.md`, the spec or the issue not met or not tested; a defect of MEDIUM risk or more, or a demonstrated security bypass, that the change introduces; a changed branch without its test; a broken `AGENTS.md` rule or user contract.
 - Everything else is a NOTE, a defect `main` already has included. Notes start no round: the main conversation lists them at GATE-6 and the human decides (fix here, issue, or nothing; a security defect goes to a private advisory, never an issue).
 - After a BLOCK, fix the family, not the line: list the sibling inputs and callers of the same cause, add them to `cases.md`, and test each. For persisted data, one test compares the answer before save and after load.
 
