@@ -160,20 +160,56 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     expectNoSureZero(result, "Service.init");
   });
 
-  // Row 56: the class moved, and the file it moved to is not read.
+  const typesOf = (result: ReviewGateResult) => result.symbols.flatMap((symbol) => symbol.breakingChanges).map((change) => change.type);
   const MOVED = text("class Service:", "    def init(self, a): pass");
-  const OVER_CAP = `${MOVED}#${"x".repeat(MAX_PYTHON_SOURCE_CHARS)}\n`;
-  it.each<[string, Record<string, string>]>([
-    ["moved", { "old.py": "y = 1\n", "use.py": text("from new import Service", "Service().init(1)") }],
-    ["moved behind a re-export", { "old.py": "from new import Service\n" }],
-  ])("never reports a removal for a class %s into a file over the size cap", async (_case, head) => {
-    const result = await indexedReview(
-      { "old.py": text("class Service:", "    def init(self, a): pass"), "new.py": "x = 1\n", "use.py": text("from old import Service", "Service().init(1)") },
-      { ...head, "new.py": OVER_CAP },
-    );
-    expect(result.symbols.flatMap((symbol) => symbol.breakingChanges).map((change) => change.type)).not.toContain("member-removed");
+  const PAD = `#${"x".repeat(MAX_PYTHON_SOURCE_CHARS)}`;
+  const MARKS = `# a${"\u0301".repeat(40)}`;
+
+  // Rows 56 and 57: a file that was not read is no proof of a move, so the review must match the one without that file.
+  it.each<[string, Files, Record<string, string>, string]>([
+    ["a changed file may hold the class", { "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text(MOVED, PAD) }, "may have moved there"],
+    ["a changed file only names it in a comment", { "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) }, "may have moved there"],
+    ["a named re-export", { "new.py": text(MOVED, PAD) }, { "old.py": "from new import Service\n" }, "could not be read"],
+    ["an added star", { "new.py": text("x = 1", PAD) }, { "old.py": "from new import *\n" }, "could not be read"],
+    ["an added star with marks", { "new.py": text("x = 1", MARKS) }, { "old.py": "from new import *\n" }, "could not be read"],
+  ])("keeps a removal and its consumers when %s, unread", async (_case, base, head, said) => {
+    const files = { "old.py": MOVED, "use.py": text("from old import Service", "Service().init(1)") };
+    const plain = await indexedReview(files, { "old.py": "y = 1\n" });
+    const result = await indexedReview({ ...files, ...base }, head);
+    expect(typesOf(result)).toEqual(["member-removed"]);
+    expect(symbolNamed(result, "Service")?.consumers).toEqual(symbolNamed(plain, "Service")?.consumers);
+    expect(JSON.stringify(symbolNamed(result, "Service")?.consumers)).toContain("use.py");
+    expect(result.score).toBeGreaterThanOrEqual(plain.score);
     expect(result.isPartial).toBe(true);
-    expect(result.limitations.join("\n")).toContain("longer than");
+    expect(result.limitations.join("\n")).toContain(said);
+  });
+
+  it("keeps a removal nobody imports when an unread changed file names it (row 57)", async () => {
+    const result = await indexedReview({ "old.py": MOVED, "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) });
+    expect(typesOf(result)).toEqual(["member-removed"]);
+    expect(result.limitations.join("\n")).toContain("may have moved there");
+  });
+
+  it("parses each changed file a bounded number of times, whatever the number of removals (row 58)", async () => {
+    const parses = async (removals: number) => {
+      const names = Array.from({ length: removals }, (_, i) => `f${i}`);
+      const others = Array.from({ length: 20 }, (_, i) => `m${i}.py`);
+      const body = `# ${names.join(" ")}\n`;
+      const root = repo(
+        { "old.py": names.map((name) => `def ${name}(a): pass\n`).join(""), ...Object.fromEntries(others.map((file) => [file, "x = 1\n"])) },
+        { "old.py": "y = 1\n", ...Object.fromEntries(others.map((file, i) => [file, `${body}x = ${i + 2}\n${i % 2 ? `${MARKS}\n` : ""}`])) },
+      );
+      const parser = await WasmParserFactory.getInstance().getParser("python", process.cwd());
+      const parse = vi.spyOn(parser, "parse");
+      const read = vi.spyOn(SignatureAnalyzer.prototype, "pythonLimit");
+      const result = await review(root, provider(root));
+      expect(typesOf(result).filter((type) => type === "member-removed")).toHaveLength(removals);
+      const calls = [parse.mock.calls.length, read.mock.calls.length];
+      parse.mockRestore();
+      read.mockRestore();
+      return calls;
+    };
+    expect(await parses(20)).toEqual(await parses(2));
   });
 
   it.each<[string, Record<string, string>]>([
@@ -196,7 +232,7 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     const gate = new ReviewGateAnalyzer(root, index, new Map(), process.cwd());
     const first = await gate.analyze({ baseRef: "main" });
     expect(first.limitations.join("\n")).toContain(PYTHON_PARSE_TIME_LIMIT);
-    expect(first.symbols.flatMap((symbol) => symbol.breakingChanges).map((change) => change.type)).not.toContain("member-removed");
+    expect(typesOf(first)).toContain("member-removed");
     cut.mockRestore();
     const second = await gate.analyze({ baseRef: "main" });
     expect(second.limitations.join("\n")).not.toContain(PYTHON_PARSE_TIME_LIMIT);

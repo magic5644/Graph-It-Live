@@ -229,10 +229,11 @@ function literalSet(node: Node): string | undefined {
 }
 
 /** An `export *` may not re-export this name at all: report the module once, not per name. */
-function unresolvedReexport(name: string, specifier: string, wildcard: boolean | undefined): string {
+function unresolvedReexport(name: string, specifier: string, wildcard: boolean | undefined, limit?: string): string {
+  const why = limit === undefined ? 'could not be resolved' : `could not be read, because ${limit}`;
   return wildcard
-    ? `Re-exports from '${specifier}' could not be resolved; removals behind them are unverified.`
-    : `Re-export of '${name}' from '${specifier}' could not be resolved; its removal is unverified.`;
+    ? `Re-exports from '${specifier}' ${why}; removals behind them are unverified.`
+    : `Re-export of '${name}' from '${specifier}' ${why}; its removal is unverified.`;
 }
 
 export class SignatureAnalyzer {
@@ -909,8 +910,6 @@ export class SignatureAnalyzer {
     const reexports = isPythonFile(fromFile)
       ? pythonReexportsOf(content, name)
       : this.reexportsOf(this.getOrCreateSourceFile(fromFile, content), name);
-    // A Python target that was not read may declare the name: kept for when no other one does.
-    let unread: MovedDeclaration | undefined;
     // Load every candidate up front (bounded); the walk below stays in order, so results do not change.
     const targets = await mapWithConcurrency(reexports, 8, ({ specifier }) => loadModule(fromFile, specifier).catch(() => null));
     for (const [index, { specifier, importedName, wildcard }] of reexports.entries()) {
@@ -923,12 +922,17 @@ export class SignatureAnalyzer {
       if (visited.has(key)) continue;
       visited.add(key);
       if (this.declaresReachable(target, importedName, wildcard)) return { ...target, importedName };
-      if (isPythonFile(target.filePath) && this.pythonLimit(target.content) !== undefined) unread ??= { ...target, importedName };
+      const limit = isPythonFile(target.filePath) ? this.pythonLimit(target.content) : undefined;
+      if (limit !== undefined) {
+        // It may declare the name, or not: no reason to drop the removal.
+        limitations.add(unresolvedReexport(name, specifier, wildcard, limit));
+        continue;
+      }
       // eslint-disable-next-line no-await-in-loop -- depth-first walk: the shared visited set and the first match decide the result
       const moved = await this.findMovedDeclaration(target.filePath, target.content, importedName, loadModule, limitations, visited);
       if (moved) return moved;
     }
-    return unread;
+    return undefined;
   }
 
   /**
@@ -1373,10 +1377,6 @@ export class SignatureAnalyzer {
     const target = this.pythonModule(moved.content);
     const [exportedName] = symbolName.split('.', 1);
     const movedName = moved.importedName + symbolName.slice(exportedName.length);
-    if (target.limit) {
-      const { nonBreakingChanges } = notComparedResult(moved.filePath, `'${shownName(symbolName)}' may come from a module that was not read: ${target.limit}`);
-      return { symbolName, hasBreakingChanges: false, breakingChanges: [], nonBreakingChanges };
-    }
     if (!target.declarations.has(movedName)) return undefined;
     const results = this.comparePythonModules(
       filePath,

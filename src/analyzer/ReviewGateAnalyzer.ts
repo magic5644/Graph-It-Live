@@ -273,6 +273,8 @@ interface MoveIndex {
   sources: Map<string, ChangedSource>;
   /** Exported name → changed files that export it at the head ref but not at the base ref; parsed on the first removal. */
   targets: () => Map<string, Array<{ relativePath: string; absolutePath: string; content: string }>>;
+  /** Changed Python files past a reading limit, filled with `targets`: what they declare is not known. */
+  unread: Array<{ relativePath: string; content: string; limit: string }>;
   /** Memoized stale importers per old module and exported name; null when they could not be checked. */
   stale: Map<string, Promise<string[] | null>>;
   /** Memoized text search for the importers of a deleted module, per module. */
@@ -377,8 +379,9 @@ export class ReviewGateAnalyzer {
     const cycleFiles = fileCyclesPromise.then((analysis) => new Set(analysis.cycles.flatMap((cycle) => cycle.changedFiles.map((file) => normalizePath(file)))));
     const sources = await this.loadChangedSources(changedFiles, options.baseRef, headRef);
     let targets: ReturnType<MoveIndex["targets"]> | undefined;
+    const unread: MoveIndex["unread"] = [];
     const moves: MoveIndex = {
-      sources, targets: () => (targets ??= this.collectMoveTargets(sources)), stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
+      sources, targets: () => (targets ??= this.collectMoveTargets(sources, unread)), unread, stale: new Map(), grep: new Map(), contents: new Map(), cycleFiles,
       walks: new Map(), exhaustive: new Map(), code: new Map(), reads: new Map(), parens: new Map(), csharp: new CSharpReviewState(), csharpPrepared: new Map(),
       pythonReady: await this.initPython(changedFiles, limitations), pythonClasses: new Map(), pythonUses: new Map(),
     };
@@ -514,7 +517,7 @@ export class ReviewGateAnalyzer {
   }
 
   /** Names each changed file exports at the head ref but did not export at the base ref: where a removed symbol may have moved. */
-  private collectMoveTargets(sources: Map<string, ChangedSource>): ReturnType<MoveIndex["targets"]> {
+  private collectMoveTargets(sources: Map<string, ChangedSource>, unread: MoveIndex["unread"]): ReturnType<MoveIndex["targets"]> {
     const targets: ReturnType<MoveIndex["targets"]> = new Map();
     for (const { relativePath, absolutePath, oldContent, newContent } of sources.values()) {
       // C# identity is the full name: a type moved between files is reported by the removal's own limitation.
@@ -523,6 +526,8 @@ export class ReviewGateAnalyzer {
       try {
         const before = oldContent === null ? new Set<string>() : this.signatures.exportedDeclarationNames(absolutePath, oldContent);
         added = [...this.signatures.exportedDeclarationNames(absolutePath, newContent)].filter((name) => !before.has(name));
+        const limit = isPythonFile(relativePath) ? this.signatures.pythonLimit(newContent) : undefined;
+        if (limit !== undefined) unread.push({ relativePath, content: newContent, limit });
       } catch {
         continue; // An unparsable file is no move target; its own analysis reports the parse error.
       }
@@ -856,7 +861,10 @@ export class ReviewGateAnalyzer {
         });
         return moved ? [{ target, moved }] : [];
       });
-    if (matches.length === 0) return (await this.unreadMove(removal, scope)) ?? (scope.deleted ? removal : this.withRemovalImporters(removal, scope));
+    if (matches.length === 0) {
+      this.noteUnreadTargets(exportedName, scope);
+      return scope.deleted ? removal : this.withRemovalImporters(removal, scope);
+    }
     if (matches.length > 1) {
       addLimitation(scope.limitations, `${scope.relativePath}: '${exportedName}' is newly exported by ${matches.map((match) => match.target.relativePath).join(", ")}; its removal is kept because the move target is ambiguous.`);
       return removal;
@@ -868,24 +876,13 @@ export class ReviewGateAnalyzer {
     return movedComparison(removal, moved.breakingChanges, target.relativePath, importers);
   }
 
-  /**
-   * A changed Python file that names a removed symbol but could not be read may be where it moved: reported as a move,
-   * with a limitation, so importers of the old module stay listed. Undefined when there is no such file.
-   */
-  private async unreadMove(removal: ReviewComparison, scope: MoveScope): Promise<ReviewComparison | undefined> {
-    if (!isPythonFile(scope.relativePath)) return undefined;
-    const name = exportedNameOf(removal.symbolName);
-    for (const { relativePath, newContent } of scope.moves.sources.values()) {
-      if (relativePath === scope.relativePath || !isPythonFile(relativePath) || !newContent?.includes(name)) continue;
-      const limit = this.signatures.pythonLimit(newContent);
-      if (limit === undefined) continue;
-      // eslint-disable-next-line no-await-in-loop -- stops at the first unread file
-      const importers = await this.staleImporters(scope, name);
-      if (importers === null) return undefined;
-      addLimitation(scope.limitations, `${relativePath}: '${shown(name)}' may have moved there from ${scope.relativePath}, but the file was not read, because ${limit}`);
-      return movedComparison(removal, [], relativePath, importers);
+  /** A changed Python file that was not read may declare the removed name: said, but no proof of a move, so the removal stays. */
+  private noteUnreadTargets(name: string, scope: MoveScope): void {
+    if (!isPythonFile(scope.relativePath)) return;
+    for (const { relativePath, content, limit } of scope.moves.unread) {
+      if (relativePath === scope.relativePath || !content.includes(name)) continue;
+      addLimitation(scope.limitations, `${relativePath}: not read, because ${limit}; names reported as removed from ${scope.relativePath} may have moved there`);
     }
-    return undefined;
   }
 
   /**
