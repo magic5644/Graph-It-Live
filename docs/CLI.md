@@ -1924,6 +1924,7 @@ The command first ensures that the workspace index is available. It then lists c
 - Consumers of a method are the files that use or import its class (through `__init__.py` too) and name the method. They are matched by text, so the review is partial (`isPartial`, one limitation) unless no file imports the module. A caller that gets the instance from a factory, an alias or `getattr` may be missing.
 - When a parameter with a default is removed, only the callers whose arguments may reach it are listed: enough positional arguments, a keyword, `*args` or `**kwargs`.
 - A definition inside `if` or `try`, a name defined twice, a syntax error, a decorator or accessor change, and a changed private base class are not compared. Each gives a limitation starting with `Not compared:` after the file name.
+- Base classes are not searched: a method moved up to a base class, or an override removed while the class still inherits the method, is reported as removed (`member-removed`).
 - Not detected, and not reported: `setattr`, `Class.method = f`, metaclasses, custom decorators that change a signature, `method = lambda ...`, changes inside quoted annotations, a base class dropped from `class C(Base)`, a positional parameter made keyword-only, a removed class attribute, `type X = ...`, and members of a private base class.
 - If the Python grammar cannot be loaded, a limitation says `Python signature comparison unavailable`, and the other languages are still reviewed.
 
