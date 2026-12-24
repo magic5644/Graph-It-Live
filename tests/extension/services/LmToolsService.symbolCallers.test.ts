@@ -58,6 +58,7 @@ const FILES: Record<string, string> = {
   'g.go': 'package main\n\nconst Unused = 1\n\ntype A struct{}\n\nfunc (a A) Run() {}\n\ntype B struct{}\n\nfunc (b B) Run() {}\n\nfunc useA(a A) {\n\ta.Run()\n}\n\nfunc useB(b B) {\n\tb.Run()\n}\n',
   'A.java': 'public class A {\n    public void run() {}\n}\n',
   'B.java': 'public class B {\n    public void run() {}\n}\n',
+  'Outer.java': 'public class Outer {\n    static class Inner {\n        void Outer() {}\n    }\n}\n',
   'X.java': 'public class X {\n    public X() {}\n    public X(int a) {}\n}\n',
   'Main.java': 'public class Main {\n    void useA(A a) {\n        a.run();\n    }\n    void useB(B b) {\n        b.run();\n    }\n    void make() {\n        new X();\n    }\n}\n',
 };
@@ -256,6 +257,8 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect(plain).toMatchObject({ callerCount: 0 });
     expect(plain.note).toContain('includeTypeOnly');
     expect(plain.note).not.toContain('qualified name');
+    // A method named like the outer class is no constructor.
+    expect((await ask('Outer.java', 'Outer')).note).toContain('Outer.Inner.Outer (line 3)');
     expect(names(await ask('X.java', 'X', { includeTypeOnly: true }))).toEqual(['make']);
   });
 
@@ -325,7 +328,16 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
 
   it.skipIf(os.platform() === 'win32')('never answers [] through a link to an indexed file', async () => {
     await symlink(path.join(harness.root, 'a.ts'), path.join(harness.root, 'link.ts'));
-    expect(await refused('link.ts', 'A.run')).toBe('link.ts is a symbolic link, which the call graph index does not follow, so its callers could not be determined. Ask for the file it points to.');
+    const why = 'is reached through a symbolic link, which the call graph index does not follow, so its callers could not be determined.';
+    expect(await refused('link.ts', 'A.run')).toBe(`link.ts ${why} Ask for a.ts.`);
+    await writeFiles(harness.root, { 'real/r.ts': 'export function r() {}\n' });
+    await symlink(path.join(harness.root, 'real'), path.join(harness.root, 'linked'));
+    expect(await refused('linked/r.ts', 'r')).toBe(`linked/r.ts ${why} Ask for real/r.ts.`);
+  });
+
+  it('says a file is in no supported language', async () => {
+    await writeFiles(harness.root, { 'notes.txt': 'run\n' });
+    expect(await refused('notes.txt', 'run')).toBe('notes.txt is not in a language the call graph index supports, so its callers could not be determined.');
   });
 
   it('gives the reason a file is not indexed', async () => {
@@ -415,8 +427,12 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
       .mockReturnValue([{ uri: { fsPath: harness.root } }, { uri: { fsPath: other } }] as never);
     try {
       await writeFiles(other, { 'second.ts': 'export class S { run(): void {} }\n' });
-      const error = await refused(path.join(other, 'second.ts'), 'S.run');
-      expect(error).toBe('second.ts is outside the indexed workspace folder, so its callers could not be determined. Open it, run Show Call Graph, then ask again.');
+      const file = path.join(other, 'second.ts');
+      const error = await refused(file, 'S.run');
+      expect(error).toBe('second.ts is outside the indexed workspace folder, so its callers could not be determined. Open its folder alone in VS Code, then ask again.');
+      // Show Call Graph adds the file itself, without the files that call it.
+      indexer.getDb().run("INSERT INTO file_index (path, lang, last_modified, indexed_at) VALUES (?, 'typescript', 0, 0)", [normalizePath(file)]);
+      expect(await refused(file, 'S.run')).toBe(error);
       expect(error).not.toContain(other);
       expect(error).not.toContain('../');
     } finally {
