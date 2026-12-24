@@ -50,6 +50,7 @@ import type { Dependency, SymbolDependency } from '@/analyzer/types';
 import { closestNames, closestPathsHint, symbolNotFoundMessage } from '@/analyzer/utils/SymbolLookup';
 import { notIndexedMessage, notIndexedReason } from '@/analyzer/callgraph/CallGraphSymbolLookup';
 import { fileExtToLang } from '@/analyzer/callgraph/GraphExtractor';
+import { createIgnoreMatcher, shouldSkipDirectory } from '@/analyzer/SourceFileFilters';
 import { assertSelectorLanguage, CSHARP_FILE, csharpLogicGraph, verifyCsharpUsage } from '@/mcp/tools/csharpCallGraph';
 import { readCurrentFile } from '@/analyzer/utils/currentFile';
 import { INIT_FAILED, initCSharpSignatures } from '@/analyzer/languages/csharpSignatureParser';
@@ -324,28 +325,37 @@ function linkTarget(filePath: string, rootDir: string): string | undefined {
   }
 }
 
-/** Why the index holds no row for a file of the workspace folder, and what to do about it. */
-function notHeldMessage(filePath: string, rootDir: string, label: string): string {
+/** Why the workspace walk leaves a file out of the index, and what to ask instead. */
+function unwalkedMessage(filePath: string, rootDir: string, label: string): string | undefined {
   const undetermined = 'so its callers could not be determined.';
+  if (!isPathWithinRoot(filePath, rootDir)) {
+    const name = visibleText(nodePath.basename(filePath));
+    return `${name} is outside the indexed workspace folder, ${undetermined} Open its folder alone in VS Code, then ask again.`;
+  }
   const target = linkTarget(filePath, rootDir);
   if (target !== undefined) {
     return `${label} is reached through a symbolic link, which the call graph index does not follow, ${undetermined} Ask for ${visibleText(target)}.`;
   }
   if (fileExtToLang(filePath) === null) return `${label} is not in a language the call graph index supports, ${undetermined}`;
-  return `${label} is not in the call graph index, ${undetermined}`;
+  const relative = nodePath.relative(rootDir, filePath);
+  const folders = relative.split(nodePath.sep).slice(0, -1);
+  if (folders.some((folder) => shouldSkipDirectory(folder, true)) || createIgnoreMatcher(rootDir)(relative, false)) {
+    return `${label} is left out of the call graph index (ignored folder, .gitignore or .graphitignore), ${undetermined}`;
+  }
+  return undefined;
 }
 
-/** A file without a `file_index` row has no node either, like a barrel: only the row tells them apart. */
+/**
+ * A file without a `file_index` row has no node either, like a barrel: only the row tells them apart. A row is not
+ * enough: Show Call Graph adds one for a file the walk leaves out, without the files that call it.
+ */
 function requireIndexedFile(db: SymbolCallersQuery['db'], filePath: string, rootDir: string, label: string): void {
-  // Before the lookup: Show Call Graph indexes such a file, but not the files that call it.
-  if (!isPathWithinRoot(filePath, rootDir)) {
-    const name = visibleText(nodePath.basename(filePath));
-    throw new Error(`${name} is outside the indexed workspace folder, so its callers could not be determined. Open its folder alone in VS Code, then ask again.`);
-  }
+  const unwalked = unwalkedMessage(filePath, rootDir, label);
+  if (unwalked !== undefined) throw new Error(unwalked);
   const reason = notIndexedReason(db, filePath);
   if (reason !== undefined) throw new Error(notIndexedMessage(label, reason));
   if (db.exec('SELECT 1 FROM file_index WHERE path = ?', [normalizePath(filePath)]).length === 0) {
-    throw new Error(notHeldMessage(filePath, rootDir, label));
+    throw new Error(`${label} is not in the call graph index, so its callers could not be determined.`);
   }
 }
 
