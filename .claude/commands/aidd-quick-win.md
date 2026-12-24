@@ -18,4 +18,6 @@ State: tier `quick-win` in `scripts/aidd-state.mjs`; resume with `status <id>`; 
 3. `spec-review`: **julien-spec-devil**, contradictions only.
 4. `implement` to `merge`: `.claude/rules/aidd-delivery.md`. GATE-6 is light: the human approves without a demo.
 
-A change of 1-2 files: `skip <id> spec,spec-review --reason "1-2 files"`, the main conversation implements it and runs the hand-back itself. Every later step still applies.
+Untrusted input: **nathan-security-analyst** writes `cases.md` at `spec-review`, never skipped then.
+
+Other changes of 1-2 files: `skip <id> spec,spec-review --reason "1-2 files"`, the main conversation implements it and runs the hand-back itself. Every later step still applies.

@@ -239,12 +239,17 @@ export function checkTests(files, vitest = runVitest) {
   return error ? { ok: false, detail: `unit suite failed: ${error}` } : { ok: true, detail: 'whole unit suite', summary };
 }
 
-/** suite: the result of checkTests when it ran, so its coverage is not measured twice. */
+/** True when `vitest related` reaches every change: a source or a test file. Scripts, prompts, fixtures and configuration are read or spawned, not imported. */
+export const relatedTestsSuffice = (files) => files.every((file) => !needsTests([file]) || TEST_FILE.test(file) || touchedSources([file]).length > 0);
+
+/** suite: the result of checkTests when it ran, so its coverage is not measured twice; without it, the related tests and the touched test files run. */
 export function checkCoverage(files, suite, vitest = runVitest) {
   const sources = touchedSources(files);
-  if (sources.length === 0) return { ok: true, detail: 'no touched source file' };
-  const { error, summary } = suite?.summary ? suite : vitest(['related', ...sources], sources);
+  const related = [...sources, ...files.filter((file) => TEST_FILE.test(file) && !sources.includes(file))];
+  if (related.length === 0 || (suite && sources.length === 0)) return { ok: true, detail: 'no touched source file' };
+  const { error, summary } = suite?.summary ? suite : vitest(['related', ...related], sources);
   if (error) return { ok: false, detail: `related tests failed: ${error}` };
+  if (sources.length === 0) return { ok: true, detail: 'touched tests pass, no touched source file' };
   const failures = coverageFailures(summary, sources);
   return { ok: failures.length === 0, detail: failures.length ? failures.join('; ') : `${sources.length} file(s) at ${COVERAGE_MIN} % lines or more` };
 }
@@ -533,6 +538,10 @@ export async function main(argv) {
   const head = git('rev-parse', 'HEAD');
   const tree = worktreeTree(ROOT);
   const files = changedFiles(base);
+  if (skips.tests && !relatedTestsSuffice(files)) {
+    console.log('--skip tests ignored: the change touches files the related tests cannot reach, the whole suite runs.');
+    delete skips.tests;
+  }
   let suite;
   const checks = {
     layers: () => checkLayers(),

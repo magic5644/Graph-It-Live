@@ -52,6 +52,8 @@ describe('agent hook', () => {
 
   it('starts the step of the one open item the agent works on, for each agent of a parallel step', () => {
     state('start', '42', 'bugfix');
+    expect(call('nathan-security-analyst').code).toBe(0);
+    expect(state('status', '42').interrupted).toContain('diagnose (nathan-security-analyst)');
     state('done', '42', 'diagnose');
     state('done', '42', 'branch', '--artifact', 'branch=fix/42-cache');
     expect(call('lucas-analyzer-developer').code).toBe(0);

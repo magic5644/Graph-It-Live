@@ -13,9 +13,9 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 ## Orchestration
 
 - The main conversation runs the `/aidd-*` commands, invokes agents, holds human gates and arbitrates. Run it on `opus`. marc-orchestrator classifies and routes only; agents never spawn agents.
-- One item per session, and a new session or `/clear` between items: the main conversation cost three times what all the agents together did, most of it a long context resent at every call. The project compacts it at 200k tokens (`autoCompactWindow` in `.claude/settings.json`).
-- Send independent calls in one message, and chain a state command to the command that proves it.
-- Every agent sets `model` and `effort`: `opus` for architecture, security and root cause; `sonnet` for specs, implementation and reviews; `haiku` for checklists. The aliases follow new model versions, whose default effort may differ, so the effort is never left out. After a new version, compare its items with the previous ones (`aidd-state.mjs report --since <date>`: rounds, duration, agent calls) before changing a model or an effort.
+- One item per session, and a new session or `/clear` between items: the main conversation cost three times all the agents together, mostly context resent at every call. The project compacts it at 200k tokens (`autoCompactWindow` in `.claude/settings.json`).
+- Send independent calls in one message.
+- Every agent sets `model` and `effort`: `opus` for architecture, security and root cause; `sonnet` for specs, implementation and reviews; `haiku` for checklists. The aliases follow new model versions, whose default effort may differ: always set it. After a new version, compare its items with the previous ones (`aidd-state.mjs report --since <date>`: rounds, duration, agent calls) before changing a model or an effort.
 - Never override a model upward, except lucas-analyzer-developer on `opus` for an L story in `src/analyzer/` and for work that adds a guard, a cap or an algorithm or touches untrusted input. Downward only for a review or re-check (nathan-security-analyst on a diff: `sonnet`).
 
 ## Mode Boundary
@@ -33,22 +33,21 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 - A handoff contains exactly CONTEXT, PHASE, BLOCKERS, PRIOR OUTPUTS (at most two lines), ACTION (at most 800 characters); `handoff` refuses more. It cites artifacts by path and never pastes a previous agent's output.
 - Each correction round goes to a fresh agent with such a handoff. Never resume a finished agent with a new round: it reloads its whole history. Resume a running agent only for a short clarification.
-- Split an L story into one developer call per spec section: in past runs a quarter of the developer calls, those past 200 tool calls, made two thirds of the cost.
-- The orchestrator makes one- or two-file fixes itself.
+- Split an L story into one developer call per spec section: past runs spent two thirds of the cost in developer calls over 200 tool calls.
 - Hand-back checks, the one list (the spec's `## Hand-back checks` keeps those that apply; the first handoff cites it by path): tests with the code, black-box failure cases, A/B benchmark `scripts/bench-e2e.mjs` on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, a complexity probe per new loop over input (one key repeated many times, deep nesting; work count or time ratio ≤ ~2x when the input doubles), Sonar, duplication.
 - A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each corpus before handing back (the handoff states the expected file count; a different count means a stale copy) and gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks. This does not replace QA.
 
 ## Blocking Bar
 
 - BLOCK only: a regression against `main`; a case of `cases.md`, the spec or the issue not met or not tested; a defect of MEDIUM risk or more that the change introduces; a changed branch without its test; a broken `AGENTS.md` rule or user contract.
-- Everything else is a NOTE, a defect `main` already has included. Notes start no round: the main conversation lists them at GATE-6 and the human decides (fix here, issue, or nothing).
+- Everything else is a NOTE, a defect `main` already has included. Notes start no round: the main conversation lists them at GATE-6 and the human decides (fix here, issue, or nothing; a security defect goes to a private advisory, never an issue).
 - After a BLOCK, fix the family, not the line: list the sibling inputs and callers of the same cause, add them to `cases.md`, and test each. For persisted data, one test compares the answer before save and after load.
 
 ## Devil Escalation
 
 - Devil verdict is explicit `PASS` or `BLOCK`, with evidence and required correction. `BLOCK` goes back to the challenged agent; after two rounds the main conversation arbitrates or asks the human.
 - Never arbitrate away layer isolation violation, demonstrated security bypass, or touched-file coverage below 80%.
-- A heuristic-accuracy finding (a false positive or negative) on an item whose spec meets its `## Definition of Done` thresholds is not a round: open an issue, then `defer <id> --issue <n> --reason <text>`. Never deferred, whatever the thresholds: security, complexity, layers, coverage, regression against `main` (`defer` refuses them, exit 3).
+- A heuristic-accuracy finding (a false positive or negative) on an item whose spec meets its `## Definition of Done` thresholds is not a round, whatever its risk: open an issue, then `defer <id> --issue <n> --reason <text>`. Never deferred, whatever the thresholds: security, complexity, layers, coverage, regression against `main` (`defer` refuses them, exit 3).
 
 ## Loop Bounds
 

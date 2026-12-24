@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -406,6 +406,21 @@ describe('local unit suite', () => {
     expect(vitest).toHaveBeenCalledWith(['related', 'src/a.ts'], ['src/a.ts']);
     expect(checkCoverage(['src/a.ts'], undefined, () => ({ error: 'boom' })).detail).toBe('related tests failed: boom');
     expect(checkCoverage(['scripts/x.mjs'], undefined, vitest).ok).toBe(true);
+  });
+
+  it('runs the touched test files when the suite is skipped', () => {
+    const vitest = vi.fn(() => ({ summary: null }));
+    expect(checkCoverage(['tests/a.test.ts', 'tests/fixtures/a.ts'], undefined, vitest).ok).toBe(true);
+    expect(vitest).toHaveBeenCalledWith(['related', 'tests/a.test.ts'], []);
+    expect(checkCoverage(['tests/a.test.ts'], undefined, () => ({ error: 'boom' })).ok).toBe(false);
+    vitest.mockClear();
+    expect(checkCoverage(['tests/a.test.ts'], { summary: null }, vitest).ok).toBe(true);
+    expect(vitest).not.toHaveBeenCalled();
+  });
+
+  it('lets the suite be skipped only for sources, tests and texts', () => {
+    expect(relatedTestsSuffice(['src/a.ts', 'tests/a.test.ts', 'docs/a.md'])).toBe(true);
+    for (const file of ['scripts/x.mjs', '.claude/agents/a.md', 'tests/fixtures/a.ts', 'resources/q.scm', 'package.json', 'src/a.d.ts', 'src/a.css']) expect(relatedTestsSuffice(['src/a.ts', file]), file).toBe(false);
   });
 
   it('keeps the failed test names of a Vitest error, else its last lines', () => {
