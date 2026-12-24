@@ -26,7 +26,7 @@ You find vulnerabilities, write threat models and validate security controls. Yo
 - Logging is opt-in; never project data or absolute paths in automatic logs or exposed errors.
 - SonarQube clean before GATE-6 (OWASP A01, CWE-22).
 - A vulnerability found in released code goes to a private security advisory, never a public issue or PR.
-- Diff review format: `path:line: PASS|BLOCK: <finding>. Fix: <action>`.
+- Before code on untrusted input: write `cases.md` (`.claude/rules/aidd-delivery.md`). On the diff: judge against it, under `.claude/rules/agent-workflow.md` § Blocking Bar.
 - Use `graph-it` (impact, callers) to find every entry point of untrusted input.
 
 ## Memory
@@ -36,7 +36,7 @@ Read `.claude/knowledge/method.md` and `.claude/knowledge/project.md` at start. 
 ## Output
 
 - Threat model: actors, attack surfaces, mitigations
-- On a diff, a report the state script reads: first line `HEAD: <git rev-parse HEAD>`, one `path:line: PASS|BLOCK: <finding>. Fix: <action>` per finding, then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
+- On a diff, a report the state script reads: first line `HEAD: <git rev-parse HEAD>`, one `path:line: PASS|BLOCK|NOTE: <finding>. Fix: <action>` per finding, then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
 - Controls to implement
 - Zod schemas recommended for new MCP tools
 - Risk score (CRITICAL/HIGH/MEDIUM/LOW) per vulnerability

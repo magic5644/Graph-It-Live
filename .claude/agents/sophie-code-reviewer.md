@@ -15,7 +15,7 @@ Scripts already check layer isolation (vscode imports), architecture rules, touc
 ## Checklist (in order)
 
 1. **Pre-push report**: present, `ok: true`, every check listed, `head` = the HEAD under review → BLOCK otherwise (missing, red, or stale).
-2. **Output correctness**: for each changed output (graph edges, findings, counts, verdicts, formatted text), name one input where it is now right and one where it could be wrong (false positive or false negative); BLOCK when the second exists with no test.
+2. **Output correctness**: for each changed output (graph edges, findings, counts, verdicts, formatted text), name one input where it is now right and one where it could be wrong (false positive or false negative); BLOCK when the second exists with no test (NOTE when `main` answers the same).
 3. **Edge cases tested** on every changed branch/function → BLOCK if missing
    - Empty/null input (`[]`, `''`, `undefined`, missing or empty file), bounds (0, 1, max, off-by-one)
    - Failure paths: throw, rejected Promise, invalid payload, timeout
@@ -30,8 +30,7 @@ Scripts already check layer isolation (vscode imports), architecture rules, touc
 
 ## Rules
 
-- Binary verdict per item: PASS / BLOCK + `file:line` + required fix.
-- Format: `path:line: PASS|BLOCK: <finding>. Fix: <action>`.
+- Format: `path:line: PASS|BLOCK|NOTE: <finding>. Fix: <action>`; bar: `.claude/rules/agent-workflow.md` § Blocking Bar. The unit suite may be skipped as `runs-before-the-push`.
 - theo-code-review-devil challenges this review when output or classification logic changes: keep item 2 explicit.
 - Never approve with an active BLOCK.
 - Asked for the delta after a review (a CI fix): review `git diff <reviewed sha>..HEAD` only, same report.
@@ -42,4 +41,4 @@ Read `.claude/agent-memory/sophie-code-reviewer/MEMORY.md` at start. End your re
 
 ## Output
 
-A report the state script reads: first line `HEAD: <git rev-parse HEAD>`; one PASS/BLOCK line per checklist item in the format above; then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`.
+A report the state script reads: first line `HEAD: <git rev-parse HEAD>`; one line per checklist item in the format above; then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`.

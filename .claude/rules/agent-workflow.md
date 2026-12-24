@@ -27,7 +27,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 ## Output Contract
 
 - Agent outputs are compact structured data, not narrative. TOON for graphs above 50 nodes.
-- Reviews and QA use one item per line: `path:line: PASS|BLOCK: <finding>. Fix: <required action>`, under a first line `HEAD: <sha>` and above a last line `VERDICT: APPROVED|CHANGES_REQUIRED` (QA: `PASS|BLOCK`). The state script reads these lines.
+- Reviews and QA use one item per line: `path:line: PASS|BLOCK|NOTE: <finding>. Fix: <required action>`, under a first line `HEAD: <sha>` and above a last line `VERDICT: APPROVED|CHANGES_REQUIRED` (QA: `PASS|BLOCK`). The state script reads these lines.
 
 ## Rounds and Handoffs
 
@@ -37,6 +37,12 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 - The orchestrator makes one- or two-file fixes itself.
 - Hand-back checks, the one list (the spec's `## Hand-back checks` keeps those that apply; the first handoff cites it by path): tests with the code, black-box failure cases, A/B benchmark `scripts/bench-e2e.mjs` on every touched language corpus, visual outputs opened at ≥ 50 units, corrupt or truncated cache input, a complexity probe per new loop over input (one key repeated many times, deep nesting; work count or time ratio ≤ ~2x when the input doubles), Sonar, duplication.
 - A change to analyzer output for a language with a QA corpus: the developer runs the CLI on a fresh clone of each corpus before handing back (the handoff states the expected file count; a different count means a stale copy) and gives the counts of projects or units, `partial` facts and warnings. An unexplained rise blocks the move to checks. This does not replace QA.
+
+## Blocking Bar
+
+- BLOCK only: a regression against `main`; a case of `cases.md`, the spec or the issue not met or not tested; a defect of MEDIUM risk or more that the change introduces; a changed branch without its test; a broken `AGENTS.md` rule or user contract.
+- Everything else is a NOTE, a defect `main` already has included. Notes start no round: the main conversation lists them at GATE-6 and the human decides (fix here, issue, or nothing).
+- After a BLOCK, fix the family, not the line: list the sibling inputs and callers of the same cause, add them to `cases.md`, and test each. For persisted data, one test compares the answer before save and after load.
 
 ## Devil Escalation
 
@@ -55,7 +61,7 @@ Apply this file by explicit routing for AIDD orchestration tasks, even when no m
 
 ## On-demand Tiers
 
-They cost little next to a late round. Start them on a signal, not on a feeling:
+Start them on a signal:
 
 | Tier | Signal | When |
 |---|---|---|
@@ -92,5 +98,4 @@ Writing:
 - `npm run aidd:memory` checks this; the hook runs it after each memory edit and at session start. Over budget: merge and cut, never raise the limit. `npm run aidd:memory -- usage` lists the topic files nobody opened: read each, keep a fact that still holds in `MEMORY.md`, delete the file.
 - A trap seen twice leaves memory: a test, lint rule or script when it can be checked, otherwise a knowledge bullet, rewritten without private names, issue numbers or dates (`npm run aidd:prepush` refuses names of the local `.claude/private-denylist.txt`).
 - Write-capable agents load their memory through `memory: project`. Read-only agents read it and return a `MEMORY:` block, which the main conversation files at once: a context summary or a pause loses blocks held back.
-- marc-orchestrator keeps routing lessons only: gate decisions are in the item's state.
 - paul-spec-writer, julien-spec-devil and nathan-security-analyst read both knowledge files at start; a handoff to another agent cites the relevant section.

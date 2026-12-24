@@ -13,11 +13,10 @@ Apply this file by explicit routing for repository exploration, refactoring, or 
 
 ## Graph-It-Live
 
-- **Route JavaScript-family code by task** (`.js`, `.jsx`, `.cjs`, `.mjs`, `.ts`, `.tsx`, `.cts`, `.mts`), as in `AGENTS.md` Working Method: a known file or symbol gets a bounded direct read; editing an exported symbol, an unknown location, callers, impact, or architecture go through Graph-It-Live first, with targeted dependency, caller, file-logic, symbol, or trace queries.
+Routing, fallback and re-indexing: `AGENTS.md` § Working Method.
+
 - If Graph-It-Live MCP tools are unavailable or cannot answer the question, use `graph-it query`, `graph-it summary`, `graph-it trace`, `graph-it explain`, `graph-it path`, or `graph-it tool <name>` as appropriate.
-- After a Graph-It-Live pass, read only the files and line ranges it names: `rg` locates text but does not prove callers or impact. When Graph-It-Live fails, say so before falling back to direct reads.
 - Use `graph-it architecture --format toon` for a broad workspace snapshot and reuse it before targeted analysis.
-- `graph-it scan` is not needed before analysis or after source changes: every CLI command restores `.graph-it/cache/` and re-analyzes changed files, and the MCP server's file watcher invalidates edited files. Use `--reindex` (CLI) or `rebuild_index` (MCP) only when results look wrong.
 - Run `graph-it review-pr --base <base branch>` to review architecture changes for a specific branch before merging, using `--format toon` for a broad snapshot.
 - For broad feature/refactor/audit work, generate one workspace snapshot with `graph-it architecture --format toon`, reuse its nodes/edges/counts, then run targeted codemap/call-graph/file-logic queries. For oversized output, rerun with `--maxFiles <N>`.
 
@@ -35,9 +34,7 @@ Stop at first rung that solves requirement correctly:
 
 Understand full flow first. Trace callers and fix shared root cause once, not symptom per caller.
 
-- No unrequested abstractions, dependencies, or boilerplate.
-- Prefer deletion, boring solutions, and fewest files.
-- Smallest correct diff wins; preserve security, accessibility, validation, error handling, and explicit requirements.
+- No unrequested abstractions, dependencies, or boilerplate. Smallest correct diff; keep security, accessibility, validation, error handling, and explicit requirements.
 - When choosing equally small approaches, choose edge-case-correct one.
 - Mark deliberate simplifications with known ceilings using a `shortcut: <the limit>, <when to upgrade>` comment (older `ponytail:` comments mean the same).
 - Non-trivial logic needs smallest runnable check that fails when behavior breaks; trivial one-liners need no test.

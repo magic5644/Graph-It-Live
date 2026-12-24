@@ -459,15 +459,18 @@ describe('evidence of QA, reviews and skipped checks', () => {
     expect(run(['gate', 'f', 'GATE-6', 'approve'], readText, { ...repo, head: () => 'd'.repeat(40) }).gates['GATE-6'].decision).toBe('approve');
   });
 
-  it('accepts only a listed reason for the skipped e2e, and no other skipped check', () => {
+  it('accepts only a listed reason for the skipped e2e and unit suite, and no other skipped check', () => {
     const report = (checks: object) => temp('skip.json', JSON.stringify({ head: HEAD, ok: true, checks: { ...ALL_GREEN, ...checks } }));
     at('checks');
     expect(refusal('checks', `prepush=${report({ sonar: { ok: true, skipped: 'down' } })}`)).toContain('skips sonar');
     expect(refusal('checks', `prepush=${report({ e2e: { ok: true, skipped: 'later' } })}`)).toContain('skips e2e for "later"');
-    const promised = report({ e2e: { ok: true, skipped: 'runs-before-the-push' } });
+    expect(refusal('checks', `prepush=${report({ tests: { ok: true, skipped: 'slow' } })}`)).toContain('skips tests for "slow"');
+    const late = { ok: true, skipped: 'runs-before-the-push' };
+    const promised = report({ e2e: late, tests: late });
     cli('done', 'f', 'checks', '--artifact', `prepush=${promised}`);
     advanceTo('f', 'pr');
-    expect(refusal('pr', `prepush=${promised}`)).toContain('"pr" accepts');
+    expect(refusal('pr', `prepush=${promised}`)).toContain('skips tests: "pr" lets only e2e');
+    expect(refusal('pr', `prepush=${report({ e2e: late })}`)).toContain('"pr" accepts');
   });
 
   it('skips several optional steps in one command and stops at a mandatory one', () => {

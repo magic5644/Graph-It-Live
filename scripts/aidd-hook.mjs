@@ -23,7 +23,7 @@ export const STEP_AGENTS = {
   ux: ['clara', 'marine'], security: ['nathan'], 'security-review': ['adrien'], plan: ['paul'], 'plan-review': ['julien'],
   classify: ['marc'], spec: ['paul', 'antoine', 'marine', 'clara', 'ines'], 'spec-review': ['julien', 'nathan', 'marine', 'adrien', 'ines'],
   acceptance: DEVELOPERS, implement: DEVELOPERS, qa: ['hugo'], review: ['sophie', 'nathan', 'theo', 'adrien', 'ines'],
-  package: ['alex'], docs: ['leo'], ci: [...DEVELOPERS, 'sophie'], demo: ['eva', 'sophie'], 'GATE-6': ['sophie'], diagnose: ['diego'], investigate: ['diego'], audit: ['ines'],
+  package: ['alex'], docs: ['leo'], ci: [...DEVELOPERS, 'sophie'], demo: ['eva', 'sophie'], 'GATE-6': ['sophie'], diagnose: ['diego', 'nathan'], investigate: ['diego'], audit: ['ines'],
   analyze: ['ines'], baseline: ['ines'], measure: ['ines'], 'threat-model': ['nathan'], attack: ['adrien'], harden: ['nathan'],
   options: ['antoine'], challenge: ['marine'], write: ['antoine'],
 };
