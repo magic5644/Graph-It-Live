@@ -59,7 +59,6 @@ describe("warm restore and import paths", { timeout: 120_000 }, () => {
   ])("follows a folder that becomes a link out of the workspace, then a folder again: %s", async (_name, files, target, expected, linkedFromCache) => {
     const root = tempFolder();
     const outside = tempFolder();
-    const library = { "x.ts": "export const x = 1;\n", "Core.csproj": '<Project Sdk="Microsoft.NET.Sdk"></Project>\n' };
     writeFiles(outside, { ...library, "away/keep.txt": "" });
     writeFiles(root, { ...files, "lib/x.ts": library["x.ts"], "lib/Core.csproj": library["Core.csproj"] });
     const lib = path.join(root, "lib");
@@ -77,5 +76,55 @@ describe("warm restore and import paths", { timeout: 120_000 }, () => {
     fs.renameSync(away, lib);
     expect(await run(root, target)).toEqual({ fromCache: false, importers: expected });
     expect(await run(root, target)).toEqual({ fromCache: true, importers: expected });
+  });
+
+  const library = { "x.ts": "export const x = 1;\n", "Core.csproj": '<Project Sdk="Microsoft.NET.Sdk"></Project>\n' };
+  const reference = (folder: string) => `<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="..\\${folder}\\Core.csproj" /></ItemGroup></Project>\n`;
+  const alias = (name: string, folder: string) => `{ "compilerOptions": { "paths": { "${name}": ["./${folder}/x.ts"] } } }`;
+
+  /** Links `folder` of root out of the workspace; the returned function puts the real folder back. */
+  function linkOut(root: string, folder: string): () => void {
+    const outside = tempFolder();
+    writeFiles(outside, library);
+    fs.symlinkSync(outside, path.join(root, folder), "junction");
+    return () => {
+      fs.unlinkSync(path.join(root, folder));
+      writeFiles(root, Object.fromEntries(Object.entries(library).map(([name, text]) => [`${folder}/${name}`, text])));
+    };
+  }
+
+  it.each<[string, Record<string, string>, string, string]>([
+    ["a relative import", main("../lib/x"), "lib/x.ts", "src/main.ts"],
+    ["an alias that does not name its target", { ...main("@core"), "tsconfig.json": alias("@core", "lib") }, "lib/x.ts", "src/main.ts"],
+    ["a .NET project reference", { "app/App.csproj": reference("lib") }, "lib/Core.csproj", "app/App.csproj"],
+  ])("finds the importers of a folder that was a link when the index was built: %s", async (_name, files, target, importer) => {
+    const root = tempFolder();
+    writeFiles(root, { ...fillers(30), ...files });
+    const restore = linkOut(root, "lib");
+    expect(await run(root, target)).toEqual({ fromCache: false, importers: [] });
+    restore();
+    expect((await run(root, target)).importers).toEqual([importer]);
+    expect(await run(root, target)).toEqual({ fromCache: true, importers: [importer] });
+  });
+
+  it.each<[string, Record<string, string>, string, [string, string]]>([
+    ["aliases", { "src/a.ts": main("@a")["src/main.ts"], "src/b.ts": main("@b")["src/main.ts"], "tsconfig.json": '{ "compilerOptions": { "paths": { "@a": ["./liba/x.ts"], "@b": ["./libb/x.ts"] } } }' }, "x.ts", ["src/a.ts", "src/b.ts"]],
+    [".NET project references", { "a/A.csproj": reference("liba"), "b/B.csproj": reference("libb") }, "Core.csproj", ["a/A.csproj", "b/B.csproj"]],
+  ])("remembers the second of two linked folders put back one after the other: %s", async (_name, files, target, [first, second]) => {
+    const root = tempFolder();
+    writeFiles(root, { ...fillers(30), ...files });
+    for (const folder of ["liba", "libb"]) writeFiles(root, Object.fromEntries(Object.entries(library).map(([name, text]) => [`${folder}/${name}`, text])));
+    expect((await run(root, `libb/${target}`)).importers).toEqual([second]);
+    const restores = ["liba", "libb"].map((folder) => {
+      fs.rmSync(path.join(root, folder), { recursive: true });
+      return linkOut(root, folder);
+    });
+    expect((await run(root, `libb/${target}`)).importers).toEqual([]);
+    restores[0]();
+    expect((await run(root, `liba/${target}`)).importers).toEqual([first]);
+    expect((await run(root, `libb/${target}`)).importers).toEqual([]);
+    restores[1]();
+    expect((await run(root, `libb/${target}`)).importers).toEqual([second]);
+    expect(await run(root, `libb/${target}`)).toEqual({ fromCache: true, importers: [second] });
   });
 });

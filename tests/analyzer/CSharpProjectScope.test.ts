@@ -193,7 +193,8 @@ describe("C# project scope (#898)", { timeout: 60_000 }, () => {
 
       const restored = new CSharpParser(root, process.cwd());
       expect(restored.restoreDeclarations(saved as string)).toBe(true);
-      expect(relatives(root, await restored.affectedBy(path.join(root, "app/App.csproj")))).toEqual(EVERY_CS);
+      const projects = Object.keys(LAYOUT).filter((file) => file.endsWith("proj"));
+      expect(relatives(root, await restored.affectedBy(path.join(root, "app/App.csproj")))).toEqual([...EVERY_CS, ...projects].sort());
       expect(await restored.affectedBy(path.join(root, "app/App.csproj"))).toEqual([]);
     });
 

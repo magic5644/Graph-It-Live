@@ -273,11 +273,11 @@ export class CSharpProjects {
     const beforeLinks = this.links;
     const next = this.nextModel(file, event);
     if (next === null || before === next) return { changed: false, scope: new Set(), moved: new Set(), links: new Set() };
-    // Nothing was bound with an earlier model: only edges restored from a cache are in doubt, and the caller's flag covers them.
+    // Nothing was bound with an earlier model: only edges restored from a cache are in doubt. The caller's flag covers the
+    // `.cs` files; no earlier links to compare, so every project file is read again from the model just loaded.
     if (before === null) {
       this.install(next);
-      // shortcut: no earlier model to compare, so only the changed file is re-read (the Spider does it); upgrade if restored links prove stale.
-      return { changed: true, scope: new Set(), moved: new Set(), links: new Set() };
+      return { changed: true, scope: new Set(), moved: new Set(), links: new Set(this.links!.files().map((item) => this.absolute(item))) };
     }
     // shortcut: `files` is the list at call time; a file indexed while this runs keeps its old-model binding until its next change (narrow window), upgrade by re-queuing files indexed during a reload.
     const was = new Map(files.map((item) => [item, { owners: this.ownersOf(item).join(","), fingerprint: this.fingerprintOf(item), projects: this.projectFilesOf(item) }]));
