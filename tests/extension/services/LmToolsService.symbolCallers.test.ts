@@ -1,0 +1,482 @@
+/**
+ * `get_symbol_callers` on files that are not C# (#985): the symbol asked or why not. Real extractor, call graph index
+ * and symbol graph on a throwaway workspace.
+ */
+import { copyFile, symlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('vscode', async () => {
+  const mock = (await import('./lmToolHarness')).vscodeLmMock();
+  Object.assign(mock.workspace, {
+    getConfiguration: () => ({ get: (_key: string, fallback?: unknown) => fallback }),
+    onDidSaveTextDocument: () => ({ dispose() {} }),
+  });
+  return { ...mock, window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) } };
+});
+
+import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
+import { SpiderBuilder } from '@/analyzer/SpiderBuilder';
+import { CallGraphViewService } from '@/extension/services/CallGraphViewService';
+import { CALL_GRAPH_NOT_BUILT } from '@/extension/services/LmCsharpTools';
+import { normalizePath } from '@/shared/path';
+import { createTreeSitterHarness, writeFiles } from '../../analyzer/callgraph/treeSitterHarness';
+import { lmState, registerLmTools } from './lmToolHarness';
+
+const owners = Array.from({ length: 25 }, (_, i) => `export class C${i} { many(): void {} }`).join('\n');
+
+const FILES: Record<string, string> = {
+  'a.ts': 'export class A { run(): void {} idle(): void {} }\nexport class B { run(): void {} }\n',
+  'use.ts': "import { A, B } from './a';\nexport function useA(a: A): void { a.run(); }\nexport function useB(b: B): void { b.run(); }\n",
+  'quiet.ts': 'export class A {\n  run(): void {}\n}\nexport class B {\n  run(): void {}\n}\nexport function onlyA(a: A): void { a.run(); }\n',
+  'one.ts': 'export function solo(): void {}\nexport function lonely(): void {}\nexport function useSolo(): void { solo(); }\nexport class Only { only(): void {} }\nexport function useOnly(o: Only): void { o.only(); }\n',
+  'loc.ts': 'export function outer(): void {\n  function helper(): void {}\n  helper();\n}\n',
+  'locs.ts': 'export function first(): void {\n  function twin(): void {}\n  twin();\n}\nexport function second(): void {\n  function twin(): void {}\n  twin();\n}\n',
+  'bound.ts': 'const make = () => () => {};\nexport const run = make();\nexport function outer(): void {\n  function run(): void {}\n  run();\n}\n',
+  'mixed.ts': 'export function run(): void {}\nexport class Z { run(): void {} }\nexport function callRun(): void { run(); }\n',
+  'constmix.ts': 'export const run = 1;\nexport class Z { run(): void {} }\n',
+  'usemix.ts': "import { run } from './constmix';\nexport function readRun(): number { return run; }\n",
+  'shape.ts': 'export class Shape {}\nexport interface Shape { area(): number }\n',
+  'useshape.ts': "import { Shape } from './shape';\nexport function draw(s: Shape): void { new Shape(); }\n",
+  'ghost.ts': 'export class Ghost {}\nexport interface Ghost { x: number }\n',
+  'dup.js': 'function f() {}\nfunction f() {}\nfunction g() { f(); }\nmodule.exports = { g };\n',
+  'many.ts': `${owners}\n`,
+  'barrel.ts': "export { solo } from './one';\n",
+  'usebarrel.ts': "import { solo } from './barrel';\nexport function viaBarrel(): void { solo(); }\n",
+  'arrows.ts': 'export class P { go = () => 1; }\nexport class Q { go = () => 2; }\n',
+  'proto.ts': 'export class A { constructor() {} }\nexport class B { constructor() {} }\n',
+  'manyfn.ts': `export function many(): void {}\n${owners}\n`,
+  'dflt.ts': 'const value = 1;\nexport default value;\n',
+  'usedflt.ts': "import value from './dflt';\nexport function readDefault(): number { return value; }\n",
+  'm.py': 'TIMEOUT = 3\n\nclass A:\n    def run(self):\n        pass\n\nclass B:\n    def run(self):\n        pass\n\ndef use_a(a: A):\n    a.run()\n\ndef use_b(b: B):\n    b.run()\n',
+  'usem.py': 'from m import TIMEOUT\n\ndef wait():\n    return TIMEOUT\n',
+  'r.rs': 'pub struct A;\nimpl A {\n    pub fn run(&self) {}\n}\npub struct B;\nimpl B {\n    pub fn run(&self) {}\n}\nfn use_a(a: A) {\n    a.run();\n}\nfn use_b(b: B) {\n    b.run();\n}\n',
+  'g.go': 'package main\n\nconst Unused = 1\n\ntype A struct{}\n\nfunc (a A) Run() {}\n\ntype B struct{}\n\nfunc (b B) Run() {}\n\nfunc useA(a A) {\n\ta.Run()\n}\n\nfunc useB(b B) {\n\tb.Run()\n}\n',
+  'A.java': 'public class A {\n    public void run() {}\n}\n',
+  'B.java': 'public class B {\n    public void run() {}\n}\n',
+  'X.java': 'public class X {\n    public X() {}\n    public X(int a) {}\n}\n',
+  'Main.java': 'public class Main {\n    void useA(A a) {\n        a.run();\n    }\n    void useB(B b) {\n        b.run();\n    }\n    void make() {\n        new X();\n    }\n}\n',
+};
+const EXTRA_FILES = { 'unindexed.ts': 'export function late(): void {}\n', 'd.ts/keep.txt': '' };
+
+type Answer = {
+  error?: string;
+  note?: string;
+  source?: string;
+  callerCount?: number;
+  callers?: Array<{ callerSymbolId: string; line: number | null; relation: string; isTypeOnly: boolean }>;
+};
+
+describe('get_symbol_callers answers for the symbol asked (#985)', () => {
+  let harness: Awaited<ReturnType<typeof createTreeSitterHarness>>;
+  let indexer: CallGraphIndexer;
+  let spider: ReturnType<SpiderBuilder['build']>;
+  let callGraph: unknown;
+
+  async function invokeRaw(input: Record<string, unknown>): Promise<string> {
+    const tool = lmState.tools.get('graph-it-live_get_symbol_callers')!;
+    return (await tool.invoke({ input: { response_format: 'json', ...input } }, { isCancellationRequested: false })).content[0].value;
+  }
+  async function ask(file: string, symbolName: string, extra: Record<string, unknown> = {}): Promise<Answer> {
+    const text = await invokeRaw({ filePath: file, symbolName, ...extra });
+    return JSON.parse(text) as Answer;
+  }
+  async function refused(file: string, symbolName: string, extra: Record<string, unknown> = {}): Promise<string> {
+    const text = await invokeRaw({ filePath: file, symbolName, ...extra }).catch((error: Error) => JSON.stringify({ error: error.message }));
+    const { error } = JSON.parse(text) as Answer;
+    expect(error, `${file} ${symbolName}: ${text}`).toBeTypeOf('string');
+    expect(error).not.toContain(harness.root);
+    expect(error).not.toContain('\n');
+    return error!;
+  }
+  /** The caller names, sorted, without their file. */
+  const names = (answer: Answer): string[] => {
+    expect(answer.error).toBeUndefined();
+    return answer.callers!.map((caller) => caller.callerSymbolId.slice(caller.callerSymbolId.lastIndexOf(':') + 1).replace(/^.*\./, '')).sort();
+  };
+
+  beforeAll(async () => {
+    harness = await createTreeSitterHarness('gil-lm-callers-');
+    await copyFile('node_modules/sql.js/dist/sql-wasm.wasm', path.join(harness.root, 'dist/wasm/sqljs.wasm'));
+    await writeFiles(harness.root, { ...FILES, ...EXTRA_FILES, 'package.json': '{}' });
+    indexer = await harness.newIndexer();
+    await harness.indexInto(indexer, FILES);
+    spider = new SpiderBuilder().withRootDir(harness.root).withReverseIndex(true).withExtensionPath(harness.root).build();
+    await spider.buildFullIndex();
+    callGraph = { getCallGraphIndexerForLmTools: () => indexer, ensureFreshForQuery: async () => indexer };
+    await registerLmTools(harness.root, spider, () => callGraph);
+  }, 120_000);
+
+  afterAll(async () => {
+    indexer.dispose();
+    await spider.dispose();
+    await harness.dispose();
+  });
+
+  describe.each([
+    { language: 'TypeScript', file: 'a.ts', run: 'run', a: 'A.run', b: 'B.run', useA: 'useA', useB: 'useB' },
+    { language: 'Python', file: 'm.py', run: 'run', a: 'A.run', b: 'B.run', useA: 'use_a', useB: 'use_b' },
+    { language: 'Rust', file: 'r.rs', run: 'run', a: 'A.run', b: 'B.run', useA: 'use_a', useB: 'use_b' },
+    { language: 'Go', file: 'g.go', run: 'Run', a: 'A.Run', b: 'B.Run', useA: 'useA', useB: 'useB' },
+  ])('$language', ({ file, run, a, b, useA, useB }) => {
+    it('refuses a name two types declare and lists both', async () => {
+      const error = await refused(file, run);
+      expect(error).toContain(`${a} (line `);
+      expect(error).toContain(`${b} (line `);
+    });
+
+    it('gives each owner its own callers', async () => {
+      expect(names(await ask(file, a))).toEqual([useA]);
+      expect(names(await ask(file, b))).toEqual([useB]);
+    });
+
+    it('refuses an unknown name with the closest ones', async () => {
+      expect(await refused(file, `${a}x`)).toMatch(/not found in the call graph index of .*Did you mean: /);
+    });
+  });
+
+  it('Java: each class file gives the callers of its own method', async () => {
+    expect(names(await ask('A.java', 'A.run'))).toEqual(['useA']);
+    expect(names(await ask('B.java', 'run'))).toEqual(['useB']);
+  });
+
+  it('gives [] with a note, never another owner callers, to a method nothing calls', async () => {
+    expect(names(await ask('quiet.ts', 'A.run'))).toEqual(['onlyA']);
+    const quiet = await ask('quiet.ts', 'B.run');
+    expect(quiet).toMatchObject({ callerCount: 0 });
+    expect(quiet.note).toContain('does not prove the change is safe');
+  });
+
+  it('answers a name with no homonym, and says callers may be missing', async () => {
+    const solo = await ask('one.ts', 'solo');
+    expect(names(solo)).toContain('useSolo');
+    expect(solo).toMatchObject({ source: 'call-graph' });
+    expect(solo.note).toContain('some callers may be missing');
+    expect(names(await ask('one.ts', 'only'))).toEqual(['useOnly']);
+    expect((await ask('one.ts', 'lonely')).note).toContain('No caller of');
+  });
+
+  it('gives the line of a local function, even the only one', async () => {
+    const one = await ask('loc.ts', 'helper');
+    expect(names(one)).toEqual(['outer']);
+    expect(one.note).toContain("'helper' is a local function (line 2)");
+    const bound = await ask('bound.ts', 'run');
+    expect(names(bound)).toEqual(['outer']);
+    expect(bound.note).toContain("'run' is a local function (line 4)");
+  });
+
+  it('gives the lines of two locals of one name, whose calls the index does not record', async () => {
+    const answer = await ask('locs.ts', 'twin');
+    expect(names(answer)).toEqual([]);
+    expect(answer.note).toContain('does not prove the change is safe');
+    expect(answer.note).toContain('declared several times (lines 2, 6)');
+  });
+
+  it('answers the function beside a method of the same name, and names the method', async () => {
+    const answer = await ask('mixed.ts', 'run');
+    expect(names(answer)).toEqual(['callRun']);
+    expect(answer.note).toContain('Members of the same name are not included: Z.run (line 2)');
+  });
+
+  it('warns that the callers of a constant may include those of a method', async () => {
+    const answer = await ask('constmix.ts', 'run');
+    expect(names(answer)).toEqual(['readRun']);
+    expect(answer).toMatchObject({ source: 'symbol-dependents' });
+    expect(answer.note).toContain('may include those of Z.run (line 2)');
+  });
+
+  it('merges a class and an interface of one name, without duplicates', async () => {
+    const answer = await ask('shape.ts', 'Shape', { includeTypeOnly: true });
+    expect(names(answer)).toEqual(['draw']);
+    expect(answer.note).toContain('declared several times (lines 1, 2)');
+  });
+
+  it('cannot determine the callers of a name declared twice that nothing points at', async () => {
+    expect(await refused('ghost.ts', 'Ghost')).toContain('could not be determined');
+  });
+
+  it('answers a function declared twice from both sources', async () => {
+    const answer = await ask('dup.js', 'f');
+    expect(names(answer)).toEqual(['g']);
+    expect(answer.note).toContain('declared several times (lines 1, 2)');
+  });
+
+  it('names at most 20 owners of an ambiguous name', async () => {
+    const error = await refused('many.ts', 'many');
+    expect(error).toContain('matches members of 25 owners');
+    expect(error).toContain('and 5 more');
+  });
+
+  it('answers a function beside 25 methods of its name, listing 20', async () => {
+    const answer = await ask('manyfn.ts', 'many');
+    expect(answer).toMatchObject({ callerCount: 0 });
+    expect(answer.note).toContain('and 5 more');
+  });
+
+  it('reads the symbol graph for a TypeScript default export', async () => {
+    expect(await ask('dflt.ts', 'default')).toMatchObject({ source: 'symbol-dependents', callerCount: 1 });
+  });
+
+  it('says the callers could not be determined when the symbol graph fails, without its message', async () => {
+    const dependents = vi.spyOn(spider, 'getSymbolDependents').mockRejectedValue(new Error(`boom ${harness.root}`));
+    const graph = vi.spyOn(spider, 'getSymbolGraph').mockRejectedValue(new Error('boom'));
+    try {
+      expect(await refused('a.ts', 'rum')).toBe("Callers of 'rum' in a.ts could not be determined.");
+    } finally {
+      dependents.mockRestore();
+      graph.mockRestore();
+    }
+  });
+
+  it('reads the symbol graph for a name without an index row', async () => {
+    expect(await ask('barrel.ts', 'solo')).toMatchObject({ source: 'symbol-dependents', callerCount: 1 });
+    expect(await ask('m.py', 'TIMEOUT')).toMatchObject({ source: 'symbol-dependents' });
+    expect(await refused('arrows.ts', 'go')).toContain('P.go (line 1), Q.go (line 2)');
+    expect(await refused('g.go', 'Unused')).toContain('not found in the call graph index of g.go');
+  });
+
+  it('is not ambiguous on a Java type with two constructors', async () => {
+    const plain = await ask('X.java', 'X');
+    expect(plain).toMatchObject({ callerCount: 0 });
+    expect(plain.note).toContain('includeTypeOnly');
+    expect(names(await ask('X.java', 'X', { includeTypeOnly: true }))).toEqual(['make']);
+  });
+
+  it('refuses constructor when two classes declare it', async () => {
+    expect(await refused('proto.ts', 'constructor')).toContain('A.constructor (line 1), B.constructor (line 2)');
+  });
+
+  it.each([
+    '', '   ', '.', '..', '.run', 'A.', 'A..run', 'run.', "run' OR '1'='1", 'run"; DROP TABLE nodes;--', '%', 'r_n',
+    'A.run:1', '__proto__', 'toString', 'hasOwnProperty',
+  ])('does not find %j, and the next call still answers', async (symbolName) => {
+    expect(await refused('a.ts', symbolName)).toContain('not found in the call graph index of a.ts');
+    expect(names(await ask('a.ts', 'A.run'))).toEqual(['useA']);
+  });
+
+  it('suggests the qualified names for a mistyped member', async () => {
+    expect(await refused('a.ts', '.run')).toMatch(/Did you mean: .*A\.run.*B\.run/);
+  });
+
+  it('shows control characters of a name escaped', async () => {
+    const error = await refused('a.ts', 'ru\nIG\u001B\u202E\u200B');
+    expect(error).toContain(String.raw`ru\u{A}IG\u{1B}\u{202E}\u{200B}`);
+  });
+
+  it.each([
+    { input: { symbolName: undefined }, parameter: 'symbolName' },
+    { input: { symbolName: 42 }, parameter: 'symbolName' },
+    { input: { symbolName: ['run'] }, parameter: 'symbolName' },
+    { input: { filePath: 42 }, parameter: 'filePath' },
+    { input: { includeTypeOnly: 'yes' }, parameter: 'includeTypeOnly' },
+    { input: { startLine: 3 }, parameter: 'startLine' },
+    { input: { symbolName: 'z'.repeat(501) }, parameter: 'symbolName' },
+    { input: { symbolName: 'z\0z' }, parameter: 'symbolName' },
+  ])('refuses the parameters $input', async ({ input, parameter }) => {
+    const error = await refused('a.ts', 'run', input);
+    expect(error).toContain(parameter);
+    // Only the shared preview of a refused value is echoed.
+    expect(error.length).toBeLessThan(300);
+  });
+
+  it.each(['', '.', 'd.ts'])('refuses %j as it names no file', async (file) => {
+    expect(await refused(file, 'run')).toContain('must name a file');
+  });
+
+  it('reports an absent file with the closest one', async () => {
+    expect(await refused('ab.ts', 'run')).toContain('File not found: ab.ts. Did you mean: ');
+    expect(await refused(path.join(harness.root, 'ab.ts'), 'run')).toContain('File not found: ab.ts.');
+  });
+
+  it('keeps the root out of the toon and markdown errors', async () => {
+    for (const format of ['toon', 'markdown']) {
+      const text = await invokeRaw({ filePath: path.join(harness.root, 'a.ts'), symbolName: 'rum', response_format: format });
+      expect(text).toContain('not found');
+      expect(text).not.toContain(harness.root);
+    }
+  });
+
+  it('refuses a file the index does not hold, without asking the symbol graph', async () => {
+    const dependents = vi.spyOn(spider, 'getSymbolDependents');
+    try {
+      expect(await refused('unindexed.ts', 'late')).toBe('unindexed.ts is not in the call graph index, so its callers could not be determined.');
+      expect(dependents).not.toHaveBeenCalled();
+    } finally {
+      dependents.mockRestore();
+    }
+  });
+
+  it.skipIf(os.platform() === 'win32')('never answers [] through a link to an indexed file', async () => {
+    await symlink(path.join(harness.root, 'a.ts'), path.join(harness.root, 'link.ts'));
+    expect(await refused('link.ts', 'A.run')).toContain('could not be determined');
+  });
+
+  it('gives the reason a file is not indexed', async () => {
+    await writeFiles(harness.root, { 'bad.rs': 'fn run() {}\nfn run() {}\n' });
+    indexer.getDb().run("INSERT INTO file_index (path, lang, last_modified, indexed_at, index_error) VALUES (?, 'rust', 0, 0, 'limit exceeded')", [
+      normalizePath(path.join(harness.root, 'bad.rs')),
+    ]);
+    expect(await refused('bad.rs', 'run')).toBe('bad.rs is not indexed in the call graph (limit exceeded). Its symbols and calls are not available.');
+  });
+
+  it.each([
+    { row: 'method', name: 'idle', symbol: 'A.idle' },
+    { row: 'top-level function', name: 'lonely', symbol: 'lonely' },
+  ])('reports an invalid index row of a $row', async ({ name, symbol }) => {
+    const db = indexer.getDb();
+    const [[id, line]] = db.exec('SELECT id, start_line FROM nodes WHERE name = ?', [name])[0].values;
+    db.run('UPDATE nodes SET start_line = 1.5 WHERE id = ?', [id]);
+    try {
+      expect(await refused(symbol === 'lonely' ? 'one.ts' : 'a.ts', symbol)).toContain('run rebuild_index');
+    } finally {
+      db.run('UPDATE nodes SET start_line = ? WHERE id = ?', [line, id]);
+    }
+  });
+
+  it.each([
+    { state: 'not built', service: null, message: CALL_GRAPH_NOT_BUILT },
+    { state: 'being rebuilt', service: { ensureFreshForQuery: async () => { throw new Error('call graph is re-indexing, retry'); } }, message: 'call graph is re-indexing, retry' },
+  ])('says the index is $state instead of answering', async ({ service, message }) => {
+    const built = callGraph;
+    callGraph = service;
+    try {
+      expect(await refused('a.ts', 'run')).toBe(message);
+    } finally {
+      callGraph = built;
+    }
+  });
+
+  it('escapes the control characters of an absent file and of its closest one', async () => {
+    await writeFiles(harness.root, { 'n\u202Eme.ts': '' });
+    const absent = await refused('n\u202Eme\n.ts', 'run');
+    expect(absent).toContain(String.raw`File not found: n\u{202E}me\u{A}.ts. Did you mean: `);
+    expect(absent).toContain(String.raw`n\u{202E}me.ts`);
+    expect(await refused('n\u202Eme.ts', 'run')).toContain(String.raw`n\u{202E}me.ts is not in the call graph index`);
+  });
+
+  it.skipIf(os.platform() === 'win32')('refuses a path outside the workspace, direct or through a link', async () => {
+    await symlink(os.tmpdir(), path.join(harness.root, 'out'));
+    for (const file of ['../elsewhere.ts', 'out/elsewhere.ts']) {
+      expect(await refused(file, 'run')).toBe('File path must remain inside an open workspace folder.');
+    }
+  });
+
+  it('suggests nothing for a 500 character name', async () => {
+    expect(await refused('a.ts', 'z'.repeat(500))).not.toContain('Did you mean');
+  });
+
+  it('tells a nested owner from a top-level one of the same name', async () => {
+    await harness.indexInto(indexer, { 'nest.py': 'class B:\n    def run(self):\n        pass\n\nclass A:\n    class B:\n        def run(self):\n            pass\n\ndef use_b(b: B):\n    b.run()\n' });
+    // The index records no call here: the answer is B's alone, empty and said not to prove anything.
+    const answer = await ask('nest.py', 'B.run');
+    expect(names(answer)).toEqual([]);
+    expect(answer.note).toContain('does not prove the change is safe');
+  });
+
+  describe('one entry per caller symbol', () => {
+    const at = (file: string) => normalizePath(path.join(harness.root, file));
+    /** Adds caller edges on `lonely`, which nothing calls, and removes them afterwards. */
+    async function withEdges(rows: Array<[relation: string, line: number, name: string, file: string]>): Promise<Answer> {
+      const db = indexer.getDb();
+      const target = db.exec("SELECT id FROM nodes WHERE name = 'lonely'")[0].values[0][0] as string;
+      for (const [relation, line, name, file] of rows) {
+        db.run("INSERT OR IGNORE INTO file_index (path, lang, last_modified, indexed_at) VALUES (?, 'typescript', -1, 0)", [at(file)]);
+        db.run(
+          "INSERT OR IGNORE INTO nodes (id, name, type, lang, path, folder, start_line, end_line, start_col, indexed_at) VALUES (?, ?, 'function', 'typescript', ?, '', 0, 0, 0, 0)",
+          [`fake:${name}`, name, at(file)],
+        );
+        db.run('INSERT INTO edges (source_id, target_id, type_relation, source_line, indexed_at) VALUES (?, ?, ?, ?, 0)', [`fake:${name}`, target, relation, line]);
+      }
+      try {
+        return await ask('one.ts', 'lonely', { includeTypeOnly: true });
+      } finally {
+        db.run("DELETE FROM edges WHERE source_id LIKE 'fake:%'");
+        db.run("DELETE FROM nodes WHERE id LIKE 'fake:%'");
+        db.run('DELETE FROM file_index WHERE last_modified = -1');
+      }
+    }
+
+    it('keeps the first call of a caller, 1-based', async () => {
+      const answer = await withEdges([['CALLS', 12, 'runB', 'b.ts'], ['CALLS', 4, 'runC', 'c.ts']]);
+      expect(answer).toMatchObject({ source: 'call-graph', callerCount: 2, runtimeCallerCount: 2, typeOnlyCallerCount: 0, callerFiles: ['b.ts', 'c.ts'] });
+      expect(answer.callers!.map((c) => [c.callerSymbolId, c.line])).toEqual([['b.ts:runB', 13], ['c.ts:runC', 5]]);
+    });
+
+    it.each([
+      { title: 'a call over a reference', rows: [['REFERENCES', 3], ['CALLS', 8]], expected: ['CALLS', 9, false] },
+      { title: 'a reference over a type use', rows: [['USES', 1], ['REFERENCES', 5]], expected: ['REFERENCES', 6, false] },
+      { title: 'a type use alone, as type-only', rows: [['USES', 3]], expected: ['USES', 4, true] },
+    ] as const)('keeps $title', async ({ rows, expected }) => {
+      const answer = await withEdges(rows.map(([relation, line]) => [relation, line, 'Page', 'Page.tsx']));
+      expect(answer.callers!.map((c) => [c.relation, c.line, c.isTypeOnly])).toEqual([expected]);
+    });
+
+    const dependent = (sourceSymbolId: string, isTypeOnly?: boolean, relation?: 'REFERENCES') => ({
+      sourceSymbolId, targetSymbolId: 'one.ts:lonely', targetFilePath: 'one.ts', isTypeOnly, relation,
+    });
+    async function fromDependents(dependents: ReturnType<typeof dependent>[], includeTypeOnly = false) {
+      const spy = vi.spyOn(spider, 'getSymbolDependents').mockResolvedValue(dependents as never);
+      try {
+        const answer = await ask('one.ts', 'lonely', { includeTypeOnly });
+        // Ids outside the workspace are raw on POSIX and `[external:<basename>]` on Windows: compare `basename:symbol`.
+        return answer.callers!.map((c) => [
+          c.callerSymbolId.replaceAll(/(?:^\[external:)|(?:\]$)/g, '').split(/[\\/]/).pop(),
+          c.relation,
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it.each([
+      {
+        title: 'keeps one entry per caller and labels references and type uses',
+        dependents: [dependent('/ws/Page.tsx:Page', false, 'REFERENCES'), dependent('/ws/b.ts:runB'), dependent('/ws/b.ts:runB'), dependent('/ws/types.ts:Shape', true)],
+        includeTypeOnly: true,
+        expected: [['Page.tsx:Page', 'REFERENCES'], ['b.ts:runB', 'CALLS'], ['types.ts:Shape', 'USES']],
+      },
+      {
+        title: 'drops the (file) caller of a file that also has a symbol caller, whatever the order',
+        dependents: [dependent('/ws/b.ts:(file)'), dependent('/ws/b.ts:runB'), dependent('/ws/c.ts:(file)')],
+        includeTypeOnly: false,
+        expected: [['b.ts:runB', 'CALLS'], ['c.ts:(file)', 'CALLS']],
+      },
+      {
+        title: 'keeps one (file) entry per Windows file and drops it beside a symbol, with mixed separators',
+        dependents: [
+          dependent(String.raw`C:\ws\a.ts:(file)`), dependent(String.raw`C:\ws\a.ts:(file)`), dependent(String.raw`C:\ws\b.ts:runB`),
+          dependent(String.raw`C:\ws\b.ts:(file)`), dependent('C:/ws/c.ts:(file)'), dependent(String.raw`C:\ws\c.ts:runC`),
+        ],
+        includeTypeOnly: false,
+        expected: [['a.ts:(file)', 'CALLS'], ['b.ts:runB', 'CALLS'], ['c.ts:runC', 'CALLS']],
+      },
+      {
+        title: 'skips a type-only caller unless includeTypeOnly is set',
+        dependents: [dependent('/ws/types.ts:(file)', true)],
+        includeTypeOnly: false,
+        expected: [],
+      },
+      {
+        title: 'keeps a type-only (file) caller with includeTypeOnly',
+        dependents: [dependent('/ws/types.ts:(file)', true)],
+        includeTypeOnly: true,
+        expected: [['types.ts:(file)', 'USES']],
+      },
+    ])('from the symbol graph: $title', async ({ dependents, includeTypeOnly, expected }) => {
+      expect(await fromDependents(dependents, includeTypeOnly)).toEqual(expected);
+    });
+  });
+
+  it('builds the index on demand on a cold start', async () => {
+    const built = callGraph;
+    const service = new CallGraphViewService({ subscriptions: [], extensionPath: harness.root } as never, async () => [], () => harness.root);
+    callGraph = service;
+    try {
+      expect(names(await ask('a.ts', 'A.run'))).toEqual(['useA']);
+    } finally {
+      callGraph = built;
+      service.dispose();
+    }
+  }, 60_000);
+});

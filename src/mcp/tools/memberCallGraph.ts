@@ -50,7 +50,7 @@ export const noCallerNote = (name: string): string =>
 export const undeterminedNote = (name: string, reason: string): string =>
   `Callers of '${name}' could not be determined (${reason}), so this does not prove the change is safe.`;
 
-const TYPE_KINDS = new Set(["class", "interface", "type"]);
+export const TYPE_KINDS = new Set(["class", "interface", "type"]);
 /** Languages whose methods the symbol graph names `Class.method`; Python and Rust ones are bare, Go and Java have none. */
 const QUALIFIED_METHOD_LANGS = new Set<string>(["typescript", "javascript"]);
 const MAX_LISTED_OWNERS = 20;
@@ -148,10 +148,10 @@ function ownerDeclarations(nodes: MemberNode[], owners: Map<MemberNode, Owner | 
   return nodes.filter((node) => TYPE_KINDS.has(node.type) && node.name === typeName).length;
 }
 
-const listLimited = (items: string[]): string =>
+export const listLimited = (items: string[]): string =>
   items.slice(0, MAX_LISTED_OWNERS).join(", ") + (items.length > MAX_LISTED_OWNERS ? `, and ${items.length - MAX_LISTED_OWNERS} more` : "");
 
-function ambiguousOwners(symbolName: string, candidates: Array<{ name: string; line: number }>, fileLabel: string): SpiderError {
+export function ambiguousOwners(symbolName: string, candidates: Array<{ name: string; line: number }>, fileLabel: string): SpiderError {
   const listed = listLimited(candidates.map(({ name, line }) => `${shownText(name)} (line ${line})`));
   return new SpiderError(
     `Symbol '${shownText(symbolName)}' matches members of ${candidates.length} owners in ${fileLabel}: ${listed}. Pass one of these qualified names as symbolName.`,
@@ -169,7 +169,7 @@ function sameOwnerName(qualified: string, roots: MemberNode[], fileLabel: string
 }
 
 /** The symbols of the symbol graph, none when it cannot read the file: the call graph nodes are then all that is known. */
-async function symbolsOf(request: MemberImpactRequest): Promise<SymbolInfo[]> {
+async function symbolsOf(request: RouteRequest): Promise<SymbolInfo[]> {
   try {
     return (await request.spider.getSymbolGraph(request.filePath)).symbols;
   } catch {
@@ -182,7 +182,7 @@ async function symbolsOf(request: MemberImpactRequest): Promise<SymbolInfo[]> {
  * those of the variable, never of a method `get`. The symbol graph names a TS/JS method `Class.method`, so a bare name
  * is a top-level one; it names a Python method like a function and lists no variable, so the source is read.
  */
-function bindsTopLevel(request: MemberImpactRequest, lang: string, name: string, symbols: SymbolInfo[]): boolean {
+function bindsTopLevel(request: RouteRequest, lang: string, name: string, symbols: SymbolInfo[]): boolean {
   if (lang === "python") {
     try {
       return pythonDeclarations(readCurrentFile(request.filePath, request.rootDir)).names.has(name);
@@ -198,7 +198,7 @@ function bindsTopLevel(request: MemberImpactRequest, lang: string, name: string,
  * A bare name that another type of the file declares without a call graph node (arrow property, abstract member) is
  * ambiguous too: only the symbol graph knows that member.
  */
-function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, symbols: SymbolInfo[], fileLabel: string): void {
+function assertOnlyOwner(request: RouteRequest, route: MemberRoute, symbols: SymbolInfo[], fileLabel: string): void {
   const others = new Map<string, number>();
   for (const symbol of symbols) {
     const [owner, name] = splitName(symbol.name);
@@ -210,7 +210,7 @@ function assertOnlyOwner(request: MemberImpactRequest, route: MemberRoute, symbo
 }
 
 /** The member a request names, read from the extraction and, for a bare name, from what only the symbol graph knows. */
-async function routeRequest(request: MemberImpactRequest, lang: string, nodes: MemberNode[], fileLabel: string): Promise<MemberRoute | undefined> {
+export async function routeRequest(request: RouteRequest, lang: string, nodes: MemberNode[], fileLabel: string): Promise<MemberRoute | undefined> {
   if (request.symbolName.includes(".") || !nodes.some((node) => node.name === request.symbolName)) return routeMember(nodes, request.symbolName, fileLabel);
   const symbols = await symbolsOf(request);
   if (bindsTopLevel(request, lang, request.symbolName, symbols)) return undefined;
@@ -219,8 +219,14 @@ async function routeRequest(request: MemberImpactRequest, lang: string, nodes: M
   return route;
 }
 
+/** Whether the symbol graph may be asked the bare name: only where it can mean this member alone. */
+export const asksBareName = (request: RouteRequest, lang: string, nodes: MemberNode[], route: MemberRoute): boolean =>
+  !QUALIFIED_METHOD_LANGS.has(lang)
+  && nodes.filter((node) => node.name === route.name).length === route.roots.length
+  && !bindsTopLevel(request, lang, route.name, []);
+
 /** The nodes of a file as stored. The database is read from disk: SQLite keeps text in an INTEGER column, so each value is checked. */
-function indexedNodes(db: Database, filePath: string): MemberNode[] {
+export function indexedNodes(db: Database, filePath: string): MemberNode[] {
   const rows = db.exec("SELECT id, name, type, start_line, start_col, end_line, owner FROM nodes WHERE path = ?", [normalizePath(filePath)]);
   return (rows[0]?.values ?? []).map(([id, name, type, startLine, startCol, endLine, owner]) => {
     if (![id, name, type, owner].every((value) => typeof value === "string") || ![startLine, startCol, endLine].every(Number.isSafeInteger)) {
@@ -229,6 +235,9 @@ function indexedNodes(db: Database, filePath: string): MemberNode[] {
     return { id, name, type, startLine, startCol, endLine, owner } as MemberNode;
   });
 }
+
+/** What choosing a member reads of a request. */
+export type RouteRequest = Pick<MemberImpactRequest, "filePath" | "symbolName" | "rootDir" | "spider">;
 
 export interface MemberImpactRequest {
   filePath: string;
@@ -395,9 +404,7 @@ export async function memberImpact(request: MemberImpactRequest): Promise<Member
   const excluded = new Set(roots.map((root) => shownId(root.id)));
   const { callers, paging: walked } = callGraphCallers(db, request, roots, excluded);
   const paged = new Set(callers.keys());
-  const askBareName = !QUALIFIED_METHOD_LANGS.has(lang)
-    && nodes.filter((node) => node.name === route.name).length === route.roots.length
-    && !bindsTopLevel(request, lang, route.name, []);
+  const askBareName = asksBareName(request, lang, nodes, route);
   const added = await addSymbolGraphCallers(db, request, route, askBareName, callers, excluded);
   const followCut = followAdded(db, request, added, callers, excluded);
   // Capped apart: the next page reads the call graph only, so it would never return a caller cut from the others.
