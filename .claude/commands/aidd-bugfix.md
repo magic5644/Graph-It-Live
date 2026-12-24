@@ -16,6 +16,7 @@ State: tier `bugfix` in `scripts/aidd-state.mjs`; resume with `status <id>`; exi
    - Reproduce: exact steps, error message, `file:line`.
    - Find every caller of the faulty function (`graph-it path-in`, `graph-it trace`) and fix the root cause once, in shared code.
    - Compare the surfaces that answer the same question (CLI, MCP, VS Code; impact and call graph): a wrong answer on one is often wrong on its twin.
+   - Untrusted input: **nathan-security-analyst** writes `cases.md`.
    - Name the layer. Systemic: `/aidd-feature` (the one tier change).
 2. `branch` to `merge`: `.claude/rules/aidd-delivery.md`, with these additions:
    - The test that reproduces the bug ships with the fix, and fails without it.

@@ -104,7 +104,7 @@ export function runningAgents(state) {
   return Array.isArray(state.running) ? state.running : [state.running];
 }
 
-// Review lines are "path:line: PASS|BLOCK: <finding>. Fix: <action>" (.claude/rules/agent-workflow.md).
+// Review lines are "path:line: PASS|BLOCK|NOTE: <finding>. Fix: <action>" (.claude/rules/agent-workflow.md); a NOTE never blocks.
 const REVIEW_LINE = /^(\S+:\d+): (PASS|BLOCK):/;
 const reviewLines = (text) => text.split('\n').flatMap((line) => {
   const match = REVIEW_LINE.exec(line.trim());
@@ -198,18 +198,21 @@ export const PREPUSH_CHECKS = ['layers', 'private', 'review', 'tests', 'coverage
 // `complexity` is optional in a loaded report: one written before #938 never had it (a present one failing still lands in `failed`).
 export const REQUIRED_CHECKS = PREPUSH_CHECKS.filter((name) => name !== 'complexity');
 
-// Only the Linux E2E run may be skipped, for one of these reasons; "runs-before-the-push" is a promise that "pr" collects.
-export const E2E_SKIPS = {
-  checks: ['no-file-event-code', 'runs-on-the-PR-CI', 'runs-before-the-push'],
-  pr: ['no-file-event-code', 'runs-on-the-PR-CI'],
+// The checks a step may skip, with the accepted reasons. "runs-before-the-push" is a promise that "pr" collects: the whole
+// unit suite then runs once, after the reviews; `coverage` still runs the tests related to the touched sources.
+export const SKIPS = {
+  checks: { e2e: ['no-file-event-code', 'runs-on-the-PR-CI', 'runs-before-the-push'], tests: ['runs-before-the-push'] },
+  pr: { e2e: ['no-file-event-code', 'runs-on-the-PR-CI'] },
 };
 
 function verifySkips(file, checks, step) {
   const skipped = Object.entries(checks).filter(([, check]) => check.skipped);
-  const other = skipped.filter(([name]) => name !== 'e2e').map(([name]) => name);
-  if (other.length > 0) throw new AiddError(`Report ${file} skips ${other.join(', ')}: only e2e may be skipped.`);
-  const reason = checks.e2e?.skipped;
-  if (reason && !E2E_SKIPS[step].includes(reason)) throw new AiddError(`Report ${file} skips e2e for "${reason}": "${step}" accepts ${E2E_SKIPS[step].join(', ')}.`);
+  const allowed = SKIPS[step];
+  const other = skipped.filter(([name]) => !Object.hasOwn(allowed, name)).map(([name]) => name);
+  if (other.length > 0) throw new AiddError(`Report ${file} skips ${other.join(', ')}: "${step}" lets only ${Object.keys(allowed).join(', ')} be skipped.`);
+  for (const [name, { skipped: reason }] of skipped) {
+    if (!allowed[name].includes(reason)) throw new AiddError(`Report ${file} skips ${name} for "${reason}": "${step}" accepts ${allowed[name].join(', ')}.`);
+  }
 }
 
 export function verifyPrepush(state, step, artifacts, readText, head, headTree) {

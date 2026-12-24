@@ -33,5 +33,5 @@ Read `.claude/agent-memory/theo-code-review-devil/MEMORY.md` at start. End your 
 
 - Sophie items to revise (PASS→BLOCK or BLOCK→PASS, with reason)
 - Sophie items confirmed (brief)
-- A report the state script reads: first line `HEAD: <git rev-parse HEAD>`, one `path:line: PASS|BLOCK: <finding>. Fix: <action>` per finding, then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
+- A report the state script reads: first line `HEAD: <git rev-parse HEAD>`, one `path:line: PASS|BLOCK|NOTE: <finding>. Fix: <action>` per finding (`.claude/rules/agent-workflow.md` § Blocking Bar), then a line `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUIRED`
 - Watch points for future work
