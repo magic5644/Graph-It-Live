@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
@@ -11,7 +12,7 @@ import {
 } from './types';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { getLogger } from '../shared/logger';
-import { isPathWithinRoot } from '../shared/pathSecurity';
+import { isPathWithinRoot, isPathWithinRootCanonical } from '../shared/pathSecurity';
 import { byLineThenPath } from './utils/resolveFileImports';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
@@ -458,6 +459,11 @@ export class ReverseIndex {
       return null;
     }
 
+    if (!linksStayInWorkspace(data, rootDir)) {
+      log.warn('Path leaving the workspace through a link; the cached index is rebuilt');
+      return null;
+    }
+
     // Restore reverse map (paths are already normalized in serialized data)
     restoreMap(data.reverseMap, index.code);
     restoreMap(data.projectReverseMap ?? {}, index.project);
@@ -656,6 +662,19 @@ function serializeMap(reverse: ReadonlyMap<string, ReadonlyMap<string, ReverseIn
 /** The readers open the restored paths (CWE-22): one outside the workspace is never written, so it makes a loaded index invalid. */
 function isWorkspacePath(filePath: string, rootDir: string): boolean {
   return filePath.length <= MAX_ENTRY_MODULE && path.isAbsolute(filePath) && isPathWithinRoot(filePath, rootDir);
+}
+
+/** The resolver and the file scan refuse a link that leaves the workspace: no restored path goes through one (CWE-59). */
+function linksStayInWorkspace({ reverseMap, projectReverseMap = {}, fileHashes }: SerializedReverseIndex, rootDir: string): boolean {
+  const files = new Set(Object.keys(fileHashes));
+  for (const [targetPath, entries] of [...Object.entries(reverseMap), ...Object.entries(projectReverseMap)]) {
+    files.add(targetPath);
+    for (const { sourcePath } of entries) files.add(sourcePath);
+  }
+  // Folders are resolved once each, and a file only when it is a link itself: resolving every file costs ten times more.
+  const folders = new Set(Array.from(files, (file) => path.dirname(file)));
+  return [...folders].every((folder) => isPathWithinRootCanonical(folder, rootDir))
+    && [...files].every((file) => !lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() || isPathWithinRootCanonical(file, rootDir));
 }
 
 function restoreMap(data: Record<string, ReverseIndexEntry[]>, maps: EdgeMaps): void {
