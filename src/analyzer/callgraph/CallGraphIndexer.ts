@@ -1242,6 +1242,7 @@ export class CallGraphIndexer {
 
     let loadedDb: Database | null = null;
     try {
+      if (!hasSmallSchemaTree(data)) return false; // not written here → caller should rebuild
       loadedDb = new this.SQL.Database(new Uint8Array(data));
       // The schema first: a foreign object named like one of ours must not be queried.
       if (!matchesSchemaReference(loadedDb, this.SQL)) {
@@ -1332,6 +1333,33 @@ function wrongTypeQueryOf(db: Database): string {
     checks.set(String(table), [...(checks.get(String(table)) ?? []), `typeof("${column}") IN (${refused})`]);
   }
   return [...checks].map(([table, conditions]) => `SELECT 1 FROM "${table}" WHERE ${conditions.join(" OR ")}`).join(" UNION ALL ") + " LIMIT 1";
+}
+
+/** Far above the objects of our schema. */
+const MAX_SCHEMA_ROWS = 1000;
+
+/**
+ * SQLite reads the whole schema table before its first query, `quick_check` included, and follows a page as often
+ * as the tree names it. Ours holds a few rows, so its tree (page 1) is a leaf, or one level above leaves.
+ */
+function hasSmallSchemaTree(data: Buffer): boolean {
+  const LEAF = 13;
+  const INTERIOR = 5;
+  const HEADER = 100; // the file header, before the page header of page 1
+  const storedSize = data.readUInt16BE(16);
+  const pageSize = storedSize === 1 ? 65536 : storedSize;
+  const cells = data.readUInt16BE(HEADER + 3);
+  if (cells > MAX_SCHEMA_ROWS) return false;
+  if (data[HEADER] !== INTERIOR) return data[HEADER] === LEAF;
+  let rows = 0;
+  for (let i = 0; i <= cells; i++) {
+    // The last child is in the page header, the others in the cells its pointer array names.
+    const child = data.readUInt32BE(i === cells ? HEADER + 8 : data.readUInt16BE(HEADER + 12 + 2 * i));
+    const page = (child - 1) * pageSize;
+    if (data[page] !== LEAF) return false;
+    rows += data.readUInt16BE(page + 3);
+  }
+  return rows <= MAX_SCHEMA_ROWS;
 }
 
 /** Why the content of a database with the right schema cannot be trusted, or null. */

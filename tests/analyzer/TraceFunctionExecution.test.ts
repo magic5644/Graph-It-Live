@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
+import fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
@@ -189,5 +190,35 @@ describe('Spider - Trace reads each module graph once (#575)', () => {
       expect(degraded.callChain.length).toBeLessThan(expected.callChain.length);
       expect(await spider.traceFunctionExecution(layer1, 'layer1Entry', 10)).toEqual(expected);
     } finally { read.mockRestore(); }
+  });
+});
+
+describe('Spider - trace of an absolute import', () => {
+  it.each([
+    ['does not follow it outside the workspace', 'lib', false],
+    ['does not follow it through a link that leaves the workspace', 'ws/link', false],
+    ['follows it inside the workspace', 'ws/own', true],
+  ])('%s', async (_name, folder, followed) => {
+    // Not under the system temp folder: a path with a `tmp` segment is ignored anyway.
+    const base = await fs.mkdtemp(path.join(__dirname, '../fixtures/trace-absolute-'));
+    try {
+      const lib = 'export function target(): number { return inner(); }\nfunction inner(): number { return 1; }\n';
+      for (const dir of ['lib', 'ws/own']) {
+        await fs.mkdir(path.join(base, dir), { recursive: true });
+        await fs.writeFile(path.join(base, dir, 'x.ts'), lib);
+      }
+      await fs.symlink(path.join(base, 'lib'), path.join(base, 'ws/link'), 'junction');
+      const specifier = normalizePath(path.join(base, folder, 'x.ts'));
+      const entry = path.join(base, 'ws/a.ts');
+      await fs.writeFile(entry, `import { target } from "${specifier}";\nexport function run(): number { return target(); }\n`);
+
+      const spider = new SpiderBuilder().withRootDir(path.join(base, 'ws')).build();
+      const { callChain } = await spider.traceFunctionExecution(entry, 'run');
+      expect(callChain[0].resolvedFilePath !== null).toBe(followed);
+      expect(callChain.some((call) => call.calledSymbolId.endsWith(':inner'))).toBe(followed);
+      await spider.dispose();
+    } finally {
+      await fs.rm(base, { recursive: true, force: true });
+    }
   });
 });
