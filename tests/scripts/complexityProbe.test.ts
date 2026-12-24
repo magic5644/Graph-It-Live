@@ -529,7 +529,8 @@ describe('cpu preload', () => {
     writeFileSync(script, [
       "const { Worker, isMainThread } = require('node:worker_threads');",
       "if (isMainThread) { for (let i = 0; i < 2; i++) new Worker(__filename); }",
-      "else { const end = Date.now() + 300; while (Date.now() < end); }",
+      // CPU time, not wall time: on a busy machine 300 ms of wall time give less than the 250 ms expected below.
+      "else { const start = process.cpuUsage(); while (process.cpuUsage(start).user < 300_000); }",
     ].join('\n'));
     await new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, ['-r', counter, '-r', CPU_PRELOAD, script], { env: { ...process.env, GRAPH_IT_PROBE_CPU_OUT: out, WRITES_LOG: log }, stdio: 'ignore' });
