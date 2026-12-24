@@ -34,6 +34,8 @@ One ticket = one session = one checkout = one branch = one AIDD item. Several ti
 
 Once per Claude account: connect the GitHub account of this project (`AIDD_GITHUB_ACCOUNT` in `.claude/settings.json`) at claude.ai/code, and install the Claude GitHub App on the repository. The connection is shared by every cloud session of the account.
 
+If the same Claude account also serves projects of another GitHub account, switch before launching: `gh auth switch --user <account>`, then `/web-setup` in Claude Code, and check that it prints `Connected as <account>`. The switch applies to every cloud session, so finish the sessions of one GitHub account before moving to the other.
+
 | Action | How |
 |---|---|
 | Launch | `claude --cloud "/aidd-bugfix <ticket>"`, or claude.ai/code |
