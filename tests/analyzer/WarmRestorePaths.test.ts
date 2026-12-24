@@ -18,7 +18,8 @@ describe("warm restore and import paths", { timeout: 120_000 }, () => {
         reverseIndexOptions: { excludeNodeModules: true, ignoreTypeImports: false },
         buildFullIndex: () => spider.buildFullIndex(),
       });
-      const importers = await spider.findReferencingFiles(path.join(root, target));
+      const file = path.join(root, target);
+      const importers = [...(await spider.findReferencingFiles(file)), ...spider.findProjectLinksTo(file).links];
       return { fromCache: outcome.fromCache, importers: importers.map((dep) => normalizePath(path.relative(root, dep.path))).sort() };
     } finally {
       await spider.dispose();
@@ -44,22 +45,37 @@ describe("warm restore and import paths", { timeout: 120_000 }, () => {
     expect(await run(root, "src/b.ts")).toEqual({ fromCache: true, importers });
   });
 
-  it("follows a folder that becomes a link out of the workspace, then a folder again", async () => {
+  const fillers = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`src/f${index}.ts`, "export {};\n"]));
+  const main = (specifier: string) => ({ "src/main.ts": `import { x } from "${specifier}";\nexport const y = x;\n` });
+
+  const importers = Array.from({ length: 10 }, (_, index) => `src/m${index}.ts`);
+
+  // The 20 % stale limit: with many importers, the run that sees the link rebuilds the index instead of updating it.
+  it.each<[string, Record<string, string>, string, string[], boolean]>([
+    ["a relative import", { ...fillers(12), ...main("../lib/x") }, "lib/x.ts", ["src/main.ts"], true],
+    ["an alias that does not name its target", { ...fillers(12), ...main("@core"), "tsconfig.json": '{ "compilerOptions": { "paths": { "@core": ["./lib/x.ts"] } } }' }, "lib/x.ts", ["src/main.ts"], true],
+    ["the same alias with many importers", { ...fillers(12), ...Object.fromEntries(importers.map((file) => [file, main("@core")["src/main.ts"]])), "tsconfig.json": '{ "compilerOptions": { "paths": { "@core": ["./lib/x.ts"] } } }' }, "lib/x.ts", importers, false],
+    ["a .NET project reference", { ...fillers(12), "app/App.csproj": '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="..\\lib\\Core.csproj" /></ItemGroup></Project>\n' }, "lib/Core.csproj", ["app/App.csproj"], true],
+  ])("follows a folder that becomes a link out of the workspace, then a folder again: %s", async (_name, files, target, expected, linkedFromCache) => {
     const root = tempFolder();
     const outside = tempFolder();
-    const library = { "x.ts": "export const x = 1;\n" };
-    const filler = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`src/f${index}.ts`, "export {};\n"]));
-    writeFiles(outside, library);
-    writeFiles(root, { ...filler, "lib/x.ts": library["x.ts"], "src/main.ts": 'import { x } from "../lib/x";\nexport const y = x;\n' });
-    expect(await run(root, "lib/x.ts")).toEqual({ fromCache: false, importers: ["src/main.ts"] });
+    const library = { "x.ts": "export const x = 1;\n", "Core.csproj": '<Project Sdk="Microsoft.NET.Sdk"></Project>\n' };
+    writeFiles(outside, { ...library, "away/keep.txt": "" });
+    writeFiles(root, { ...files, "lib/x.ts": library["x.ts"], "lib/Core.csproj": library["Core.csproj"] });
+    const lib = path.join(root, "lib");
+    const away = path.join(outside, "away", "lib");
+    expect(await run(root, target)).toEqual({ fromCache: false, importers: expected });
 
-    fs.renameSync(path.join(root, "lib"), path.join(root, "..", `${path.basename(root)}-lib`));
-    fs.symlinkSync(outside, path.join(root, "lib"), "junction");
+    fs.renameSync(lib, away);
+    fs.symlinkSync(outside, lib, "junction");
     writeFiles(root, { "src/f0.ts": "export const edited = 1;\n" }); // any edit writes the index again, without the edge
-    expect(await run(root, "lib/x.ts")).toEqual({ fromCache: true, importers: [] });
+    expect(await run(root, target)).toEqual({ fromCache: linkedFromCache, importers: [] });
+    writeFiles(root, { "src/f0.ts": "export const edited = 22;\n" });
+    expect((await run(root, target)).importers).toEqual([]);
 
-    fs.unlinkSync(path.join(root, "lib"));
-    fs.renameSync(path.join(root, "..", `${path.basename(root)}-lib`), path.join(root, "lib"));
-    expect(await run(root, "lib/x.ts")).toEqual({ fromCache: true, importers: ["src/main.ts"] });
+    fs.unlinkSync(lib);
+    fs.renameSync(away, lib);
+    expect(await run(root, target)).toEqual({ fromCache: false, importers: expected });
+    expect(await run(root, target)).toEqual({ fromCache: true, importers: expected });
   });
 });
