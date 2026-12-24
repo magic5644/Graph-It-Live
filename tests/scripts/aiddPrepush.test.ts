@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, effectiveSkips, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -384,7 +384,7 @@ describe('local unit suite', () => {
   const summary = (pct: number) => ({ [path.resolve('src/a.ts')]: { lines: { pct } } });
 
   it('runs for code, tests, scripts, prompts and root configuration, not for docs or workflows', () => {
-    for (const file of ['src/a.ts', 'tests/a.test.ts', 'scripts/x.mjs', 'resources/q.scm', '.claude/agents/a.md', 'package.json', 'esbuild.js']) expect(needsTests([file]), file).toBe(true);
+    for (const file of ['src/a.ts', 'tests/a.test.ts', 'scripts/x.mjs', 'resources/q.scm', '.claude/agents/a.md', 'package.json', 'esbuild.js', '.github/actions/a/riskGate.cjs']) expect(needsTests([file]), file).toBe(true);
     expect(needsTests(['README.md', 'docs/a.md', '.github/workflows/build.yml'])).toBe(false);
     const vitest = vi.fn();
     expect(checkTests(['README.md'], vitest).ok).toBe(true);
@@ -421,6 +421,21 @@ describe('local unit suite', () => {
   it('lets the suite be skipped only for sources, tests and texts', () => {
     expect(relatedTestsSuffice(['src/a.ts', 'tests/a.test.ts', 'docs/a.md'])).toBe(true);
     for (const file of ['scripts/x.mjs', '.claude/agents/a.md', 'tests/fixtures/a.ts', 'resources/q.scm', 'package.json', 'src/a.d.ts', 'src/a.css']) expect(relatedTestsSuffice(['src/a.ts', file]), file).toBe(false);
+  });
+
+  it('ignores the skip of the suite when the related tests miss a part of the change', () => {
+    const skips = { tests: 'runs-before-the-push', e2e: 'runs-on-the-PR-CI' };
+    expect(effectiveSkips(skips, ['src/a.ts', 'tests/a.test.ts'], ['docs/a.md'])).toBe(skips);
+    expect(effectiveSkips(skips, ['src/a.ts', 'scripts/x.mjs'], [])).toEqual({ e2e: 'runs-on-the-PR-CI' });
+    expect(effectiveSkips(skips, ['src/a.ts'], ['src/b.ts'])).toEqual({ e2e: 'runs-on-the-PR-CI' });
+    const e2eOnly = { e2e: 'runs-on-the-PR-CI' };
+    expect(effectiveSkips(e2eOnly, ['scripts/x.mjs'], [])).toBe(e2eOnly);
+  });
+
+  it('does not report a VS Code E2E suite as run by Vitest', () => {
+    const vitest = vi.fn();
+    expect(checkCoverage(['tests/vscode-e2e/suite/a.test.ts'], undefined, vitest).detail).toBe('no touched source file');
+    expect(vitest).not.toHaveBeenCalled();
   });
 
   it('keeps the failed test names of a Vitest error, else its last lines', () => {
