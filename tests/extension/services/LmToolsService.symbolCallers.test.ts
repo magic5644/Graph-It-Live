@@ -20,6 +20,7 @@ vi.mock('vscode', async () => {
 });
 
 import type { CallGraphIndexer } from '@/analyzer/callgraph/CallGraphIndexer';
+import { SourceFileCollector } from '@/analyzer/SourceFileCollector';
 import { SpiderBuilder } from '@/analyzer/SpiderBuilder';
 import { CallGraphViewService } from '@/extension/services/CallGraphViewService';
 import { CALL_GRAPH_NOT_BUILT } from '@/extension/services/LmCsharpTools';
@@ -353,6 +354,34 @@ describe('get_symbol_callers answers for the symbol asked (#985)', () => {
     expect(await refused(file, 'late')).toBe(why);
     shown(file);
     expect(await refused(file, 'late')).toBe(why);
+  });
+
+  it('refuses exactly the files the workspace walk leaves out', async () => {
+    const files = [
+      'walk/plain.ts', 'walk/.dot.ts', 'walk/mod.py', 'walk/LOUD.TS', 'walk/Mixed.Py', 'walk/node_modules/p/i.ts', 'walk/.hidden/h.ts',
+      'walk/drop.gen.ts', 'walk/keep.gen.ts', 'walk/cut/c.ts', 'walk/cut/kept/k.ts', 'walk/closed/kept.ts', 'walk/private/p.ts', 'walk/nested/n.ts',
+    ];
+    await writeFiles(harness.root, {
+      ...Object.fromEntries(files.map((file) => [file, ''])),
+      'walk/nested/.gitignore': '*.ts\n',
+      '.gitignore': '*.gen.ts\n!keep.gen.ts\n/walk/cut/*\n!/walk/cut/kept/\n/walk/closed/\n!/walk/closed/kept.ts\n',
+      '.graphitignore': '/walk/private/\n',
+    });
+    if (os.platform() !== 'win32') {
+      await symlink(path.join(harness.root, 'walk/plain.ts'), path.join(harness.root, 'walk/link.ts'));
+      await symlink(path.join(harness.root, 'walk/cut/kept'), path.join(harness.root, 'walk/linked'));
+      files.push('walk/link.ts', 'walk/linked/k.ts');
+    }
+    const walked = new Set((await new SourceFileCollector({ excludeNodeModules: true }).collectAllSourceFiles(harness.root)).map(normalizePath));
+    const accepted: string[] = [];
+    for (const file of files) {
+      shown(file);
+      // With a row, a file the check accepts goes on to the symbol lookup.
+      if ((await refused(file, 'late')).includes('not found in the call graph index of')) accepted.push(file);
+    }
+    expect(accepted).toEqual(files.filter((file) => walked.has(normalizePath(path.join(harness.root, file)))));
+    expect(accepted).toEqual(expect.arrayContaining(['walk/plain.ts', 'walk/.dot.ts', 'walk/keep.gen.ts', 'walk/cut/kept/k.ts']));
+    expect(accepted).not.toContain('walk/LOUD.TS');
   });
 
   it('says a file is in no supported language', async () => {
