@@ -208,6 +208,16 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     },
   );
 
+  // Row 61: Python refuses these files, the grammar does not.
+  it.each<[string, string]>([
+    ["after a statement", "x = 1\n    def f(a): pass\n"], ["on the first line", "    def f(a): pass\n"],
+    ["at a level nothing opened", "if x:\n        y = 1\n    def f(a): pass\n"], ["under its decorator", "@d\n    def f(a): pass\n"],
+  ])("reports a function that a wrong indentation takes away, %s", async (_case, head) => {
+    const result = await indexedReview({ "lib.py": LIB, ...USES }, { "lib.py": head });
+    expect(typesOf(result)).toEqual(["member-removed"]);
+    expect([result.risk, result.score, result.isPartial]).toEqual(["critical", 80, true]);
+  });
+
   // Row 60: names of an old version that was not read are not known to be new.
   it.each<[string, string]>([["marks", `def f(z, y): pass\n${MARKS}\n`], ["marks and a name the text scan misses", `def \\\n  f(z, y): pass\n${MARKS}\n`], ["a syntax error", "def f(z, y): pass\ndef (:\n"], ["an unread header", '@d(t"{q}")\ndef f(z, y): pass\n']])("does not take a function for moved into a file whose old version had %s", async (_case, old) => {
     const other = "def f(z, y): pass\n";

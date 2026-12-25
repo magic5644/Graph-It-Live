@@ -222,6 +222,51 @@ describe('readPythonModule: what is not certain', () => {
     expect(module.unread).not.toBe('');
   });
 
+  // Row 61: every file here is refused by Python with an IndentationError or a TabError.
+  it.each([
+    ['a function', 'x = 1\n    def f(a): pass\n'],
+    ['a class', 'import os\n  class f: pass\n'],
+    ['a function in an if block', 'if x:\n    y = 1\n      def f(a): pass\n'],
+    ['a decorated function', 'x = 1\n    @d\n    def f(a): pass\n'],
+    ['a function under its decorator', '@d\n    def f(a): pass\n'],
+    ['an assignment', 'x = 1\n\tf = 2\n'],
+    ['a function after a comment that ends with a backslash', 'x = 1 # c \\\n    def f(a): pass\n'],
+    ['a function after a byte order mark', '\uFEFF    def f(a): pass\n'],
+    ['a first line, with CRLF', '    def f(a): pass\r\nx = 1\r\n'],
+  ])('does not take %s at a wrong indentation for a definition', (_label, source) => {
+    const module = readPythonModule(source);
+    expect(module.declarations.has('f') || module.skipped.has('f')).toBe(false);
+    expect(module.unread).toContain('f');
+  });
+
+  it.each([
+    ['deeper than the class', 'class C:\n    x = 1\n      def m(self): pass\n'],
+    ['at a level nothing opened', 'class C:\n        x = 1\n    def m(self): pass\n'],
+  ])('does not take a method %s for a member', (_label, source) => {
+    const module = readPythonModule(source);
+    expect(module.declarations.has('C.m')).toBe(false);
+    expect(module.unread).toContain('def m');
+  });
+
+  // Python compiles every file here.
+  it.each([
+    ['an indented comment', 'x = 1\n    # c\ndef f(a): pass\n', ['x', 'f']],
+    ['a comment first in a class', 'class C:\n  # c\n    x = 1\n    def m(self): pass\n', ['C', 'C.x', 'C.m']],
+    ['a statement after a semicolon', 'x = 1;     f = 2\n', ['x', 'f']],
+    ['a statement after a continuation', 'x = 1; \\\n    f = 2\n', ['x', 'f']],
+    ['a statement after a continuation, with CRLF', 'x = 1; \\\r\n    f = 2\r\n', ['x', 'f']],
+    ['a statement after the end of a long string', 'x = """\n  a\n   """; f = 2\n', ['x', 'f']],
+    ['a form feed', '\fdef f(a): pass\n  \fx = 1\n', ['f', 'x']],
+    ['a byte order mark', '\uFEFFdef f(a): pass\n', ['f']],
+    ['CRLF', 'import os\r\ndef f(a): pass\r\n', ['f']],
+    ['tabs', 'class C:\n\tx = 1\n\tdef m(self): pass\n', ['C', 'C.x', 'C.m']],
+    ['a class on one line', 'class C: a = 1; b = 2\nx = 1\n', ['C', 'C.a', 'C.b', 'x']],
+    ['blocks of different depths', 'if x:\n  import a\nelse:\n        import b\ndef f(a): pass\n', ['f']],
+  ])('reads all of a file with %s', (_label, source, expected) => {
+    expect(readPythonModule(source).unread).toBe('');
+    expect(names(source).sort((a, b) => a.localeCompare(b))).toEqual([...expected].sort((a, b) => a.localeCompare(b)));
+  });
+
   it('refuses a file above the size limit, without parsing it (row 5)', () => {
     expect(readPythonModule(' '.repeat(MAX_PYTHON_SOURCE_CHARS + 1)).limit).toBe(PYTHON_SOURCE_LIMIT);
   });
