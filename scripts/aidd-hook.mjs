@@ -101,12 +101,13 @@ export function mergeTarget(line) {
 
 // Another ticket may have been merged since GATE-6.
 function checkUpToDate(item, repo) {
+  const ref = `refs/heads/${item.artifacts.branch}`; // not HEAD: the session may run from another checkout
   try {
-    const behind = repo.behindMain();
+    const behind = repo.behindMain(ref);
     if (behind.length > 0) return behindMessage(item.id, behind);
-    return rebasedSincePrepush(item, repo) ? `${item.id}: rebased on main since GATE-6. Run the prepush again, then "${STATE} gate ${item.id} GATE-6 approve --artifact prepush=<report>".` : null;
+    return rebasedSincePrepush(item, repo, ref) ? `${item.id}: rebased on main since GATE-6. Run the prepush again, then "${STATE} gate ${item.id} GATE-6 approve --artifact prepush=<report>".` : null;
   } catch (error) {
-    return `Cannot compare the branch with main (${error.message.split('\n')[0]}): retry when online.`;
+    return `Cannot compare the branch with main (${error.message.split('\n')[0]}): retry when online, with the branch ${item.artifacts.branch} in this repository.`;
   }
 }
 
@@ -122,9 +123,19 @@ export function checkMerge(input, { repoName, lookup, repo = gitRepo }) {
   }
   if (view.repo && view.repo !== repoName) return null; // reached through "cd"
   const { branch, files } = view;
-  const item = openStates().find((state) => state.artifacts?.branch === branch);
-  if (item?.gates?.['GATE-6']?.decision === 'approve') return checkUpToDate(item, repo);
-  if (item) return `${item.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${item.id} GATE-6 approve".`;
+  let items;
+  try {
+    // The item lives in the ticket's own worktree, while this script may be the one of the main checkout.
+    items = [...openStates().map((state) => ({ state })), ...repo.otherItems()].filter(({ state }) => !state.closed && state.artifacts?.branch === branch);
+  } catch (error) {
+    return `Cannot read the AIDD items of every checkout: ${error.message}`;
+  }
+  const item = items.find(({ state }) => state.gates?.['GATE-6']?.decision !== 'approve') ?? items[0];
+  if (item) {
+    const { state, checkout } = item;
+    const reason = state.gates?.['GATE-6']?.decision === 'approve' ? checkUpToDate(state, repo) : `${state.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${state.id} GATE-6 approve".`;
+    return reason && checkout ? `${reason} Run it in ${checkout}, where this item is recorded.` : reason;
+  }
   const source = files.filter((file) => file.startsWith('src/')).length;
   // No code without an approved plan, whatever the size: only an item proves it.
   if (source === 0) return null;

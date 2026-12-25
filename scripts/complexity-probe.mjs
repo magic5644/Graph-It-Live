@@ -408,12 +408,22 @@ export async function runProbe(options) {
         for (let i = 0; i < CPU_SAMPLES; i++) runs.push(await run(template, s, at)); // NOSONAR: sequential on purpose, one child at a time
         return fastest(runs);
       };
-      const base = await sample(Math.max(1, Math.floor(size / 2))); // NOSONAR: sequential on purpose
-      const atN = await sample(size); // NOSONAR
-      const at2N = await sample(2 * size); // NOSONAR
-      const nets = pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, atN.counts));
-      const cpu = { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - atN.cpuMs) };
-      results.push({ language: template.language, shape: s.name, n: size, ...verdict(nets, { maxRatio, cpu }) });
+      const sampleAll = async () => [
+        await sample(Math.max(1, Math.floor(size / 2))), // NOSONAR: sequential on purpose
+        await sample(size),
+        await sample(2 * size),
+      ];
+      const judge = ([base, atN, at2N]) => verdict(
+        pairNets(netWork(atN.counts, base.counts), netWork(at2N.counts, atN.counts)),
+        { maxRatio, cpu: { netN: Math.max(0, atN.cpuMs - base.cpuMs), net2N: Math.max(0, at2N.cpuMs - atN.cpuMs) } });
+      const first = await sampleAll(); // NOSONAR: sequential on purpose
+      let result = judge(first);
+      // CPU time alone also grows when the machine is busy: measure once more, keep the fastest run of each size. Real extra work stays.
+      if (result.cause === 'cpu') {
+        const again = await sampleAll(); // NOSONAR: sequential on purpose
+        result = judge(first.map((runs, i) => fastest([runs, again[i]])));
+      }
+      results.push({ language: template.language, shape: s.name, n: size, ...result });
       log(formatLine(results.at(-1)));
     }
   } finally {

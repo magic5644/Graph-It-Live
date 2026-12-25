@@ -159,6 +159,26 @@ function readReport(file, readText) {
   }
 }
 
+/** The commit a review or QA report covers: "HEAD: <sha>", or the end of "DIFF: <base>..<head>" for a re-review. */
+function reviewedCommit(file, readText, repo) {
+  const sha = /^(?:HEAD: |DIFF: [0-9a-f]{7,40}\.\.)([0-9a-f]{7,40})\s*$/.exec(readReport(file, readText).split('\n')[0])?.[1];
+  if (!sha) throw new AiddError(`Report ${file} must start with "HEAD: <sha>" or "DIFF: <base>..<sha>": the commit it reviewed.`);
+  try {
+    return repo.commit(sha);
+  } catch {
+    throw new AiddError(`Report ${file} names the commit ${sha}, which this checkout does not have.`);
+  }
+}
+
+/** The commit a re-review starts from. The fix may be committed before the round is recorded: the reports say what was reviewed, not HEAD. */
+function reviewedBase(step, reports, readText, repo) {
+  if (reports.length === 0) return null;
+  if (step !== 'qa' && step !== 'review') return repo.head(); // the reports of the other steps name no commit
+  return reports
+    .map((file) => reviewedCommit(file, readText, repo))
+    .reduce((oldest, sha) => (repo.commitsSince(sha) > repo.commitsSince(oldest) ? sha : oldest));
+}
+
 /** A QA or review report: "HEAD: <sha>" first, no BLOCK line, "VERDICT: PASS|APPROVED" on a line of its own. */
 export function verifyVerdict(file, step, readText, head, label = 'HEAD') {
   const text = readReport(file, readText);
@@ -268,7 +288,7 @@ function verifyUpToDate(state, artifacts, repo) {
 }
 
 /** The branch sits on another main than the one its last prepush ran on. */
-export const rebasedSincePrepush = (state, repo) => Boolean(state.artifacts.prBase) && state.artifacts.prBase !== repo.mergeBase();
+export const rebasedSincePrepush = (state, repo, ref) => Boolean(state.artifacts.prBase) && state.artifacts.prBase !== repo.mergeBase(ref);
 
 export const behindMessage = (id, behind) => `main has ${behind.length} changed file(s) this branch does not have (${behind.slice(0, 3).join(', ')}): git rebase origin/main, prepush, push, wait for the CI, then "gate ${id} GATE-6 approve --artifact prepush=<report>".`;
 
@@ -546,7 +566,7 @@ function budgetLeft(state, step) {
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
 // by: the agents that blocked, blocks: the "path:line" of each one's BLOCK lines; only they re-review,
-// on git diff base..HEAD (base = the HEAD they reviewed).
+// on git diff base..HEAD (base = the oldest commit they reviewed).
 export function round(state, step, reason = '', by = [], base = null, blocks = {}) {
   if (state.closed) throw new AiddError(`${state.id} is closed.`);
   const bad = by.filter((name) => !AGENT_NAME.test(name));
@@ -916,14 +936,15 @@ export const gitRepo = {
   headTree: () => git('rev-parse', 'HEAD^{tree}'),
   // A rebase alone brings the source of other tickets, already reviewed: only a different change of this branch counts.
   sourceChanged: (sha) => (branchPatch(sha) === branchPatch('HEAD') ? [] : git('diff', '--name-only', `${sha}..HEAD`, '--', 'src').split('\n').filter(Boolean)),
-  mergeBase: () => git('merge-base', 'origin/main', 'HEAD'),
+  mergeBase: (ref = 'HEAD') => git('merge-base', 'origin/main', ref),
+  commit: (sha) => git('rev-parse', '--verify', '--quiet', `${sha}^{commit}`),
   otherItems: () => itemsOfCheckouts(git('worktree', 'list', '--porcelain')),
   // Files changed since main, uncommitted, renamed-from and deleted ones included.
   changedFiles: () => git('diff', '--name-only', '--no-renames', git('merge-base', 'origin/main', 'HEAD'), worktreeTree()).split('\n').filter(Boolean),
-  /** Files merged on main that HEAD does not have; documentation alone breaks no ticket. */
-  behindMain: () => {
+  /** Files merged on main that ref does not have; documentation alone breaks no ticket. */
+  behindMain: (ref = 'HEAD') => {
     git('fetch', '--quiet', 'origin', 'main');
-    return git('diff', '--name-only', 'HEAD...origin/main', '--', '.', ':(exclude)*.md').split('\n').filter(Boolean);
+    return git('diff', '--name-only', `${ref}...origin/main`, '--', '.', ':(exclude)*.md').split('\n').filter(Boolean);
   },
   commitsSince: (sha) => Number(git('rev-list', '--count', `${sha}..HEAD`)),
   tree: () => worktreeTree(),
@@ -961,13 +982,15 @@ export function run(argv, readText = (file) => readFileSync(file, 'utf8'), repo 
       const by = option(rest, '--by');
       if (rest.includes('--by') && !by) throw new AiddError('--by needs agent names: --by sophie,nathan.');
       const agents = by ? by.split(',').map((name) => name.trim()).filter(Boolean) : [];
+      const reports = [];
       const blocks = Object.fromEntries(rest.flatMap((arg, i) => {
         if (rest[i - 1] !== '--blocks') return [];
         const [name, file] = arg.split('=');
         if (!name || !file) throw new AiddError(`--blocks needs <agent>=<review file>, not "${arg}".`);
+        if (agents.includes(name)) reports.push(file);
         return [[name, reviewLines(readText(file)).filter((line) => line.verdict === 'BLOCK').map((line) => line.key)]];
       }));
-      round(state, rest[0], option(rest, '--reason'), agents, agents.length > 0 ? repo.head() : null, blocks);
+      round(state, rest[0], option(rest, '--reason'), agents, reviewedBase(rest[0], reports, readText, repo), blocks);
     },
     share: () => share(state, rest[0], option(rest, '--reason'), repo),
     retier: () => retier(state, rest[0]),

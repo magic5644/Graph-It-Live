@@ -608,12 +608,23 @@ describe('runProbe', () => {
     expect(report.shapes[0]).toMatchObject({ status: 'pass', cpuNetN: 600, cpuNet2N: 600, cpuRatio: 1 });
   });
 
+  it('measures again a shape only the CPU time fails, and passes it when the load is gone', async () => {
+    useTemplate();
+    let call = 0;
+    // Every 2N run of the first pass is slow (busy machine); the second pass is linear.
+    const cpu = [0, 0, 0, 600, 600, 600, 9000, 9000, 9000, 0, 0, 0, 600, 600, 600, 1200, 1200, 1200];
+    const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
+    expect(call).toBe(2 * 3 * CPU_SAMPLES);
+    expect(report.shapes[0]).toMatchObject({ status: 'pass', cpuRatio: 1 });
+  });
+
   it('linear V8 counts with a quadratic cpuMs fail with cause cpu', async () => {
     useTemplate();
     let call = 0;
     // Three runs per size; one slow run per size (load) never decides: the fastest of the three does.
     const cpu = [50, 0, 9000, 600, 9000, 700, 2400, 2500, 9000];
-    const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++] }) }));
+    const report = await runProbe(options({ measure: async (req: { text: string }) => ({ counts: { 'a.js': req.text.length * 1000 }, cpuMs: cpu[call++ % cpu.length] }) }));
+    expect(call).toBe(2 * 3 * CPU_SAMPLES); // measured again, still quadratic
     expect(report.ok).toBe(false);
     // base N/2 = 0, N = 600, 2N = 2400: netN 600, net2N 1800, ratio 3
     expect(report.shapes[0]).toMatchObject({ status: 'fail', cause: 'cpu', cpuNetN: 600, cpuNet2N: 1800, cpuRatio: 3 });
