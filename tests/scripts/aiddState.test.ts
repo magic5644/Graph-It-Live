@@ -54,9 +54,9 @@ const SHORT = '# Short plan\n**Goal:** x\n**Cause or need:** y\n**Files:** `src/
 const plan = { text: PLAN, hash: 'd'.repeat(40), added: [] as number[] };
 const main = { base: 'e'.repeat(40), behind: [] as string[] };
 const others = { items: [] as { checkout: string; state: Record<string, unknown> }[], changed: [] as string[] };
-const repo = { head: () => HEAD, sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings, mergeBase: () => main.base, behindMain: () => main.behind, otherItems: () => others.items, changedFiles: () => others.changed, hashFile: (file: string) => (file.endsWith('plan.md') ? plan.hash : file.startsWith('src/gone') ? null : 'c'.repeat(40)), added: () => plan.added };
+const repo = { head: () => HEAD, commit: (sha: string) => sha.padEnd(40, sha[0]), sourceChanged: () => source.changed, commitsSince: (sha: string) => (sha === HEAD ? 4 : -1), tree: () => TREE, headTree: () => TREE, sonarFindings: () => sonar.findings, mergeBase: () => main.base, behindMain: () => main.behind, otherItems: () => others.items, changedFiles: () => others.changed, hashFile: (file: string) => (file.endsWith('plan.md') ? plan.hash : file.startsWith('src/gone') ? null : 'c'.repeat(40)), added: () => plan.added };
 const HANDBACK = JSON.stringify({ head: HEAD, tree: TREE, ok: true, checks: ALL_GREEN });
-const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK, 'block.md': 'src/a.ts:1: BLOCK: x. Fix: y', 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'sophie.md': `HEAD: ${HEAD}\nsrc/a.ts:3: PASS: read\nVERDICT: APPROVED` };
+const reports: Record<string, string> = { 'green.json': GREEN, 'handback.json': HANDBACK, 'block.md': `HEAD: ${HEAD}\nsrc/a.ts:1: BLOCK: x. Fix: y`, 'qa.md': `HEAD: ${HEAD}\nVERDICT: PASS`, 'sophie.md': `HEAD: ${HEAD}\nsrc/a.ts:3: PASS: read\nVERDICT: APPROVED` };
 const EVIDENCE: Record<string, string> = { branch: 'branch=feat/x', checks: 'prepush=green.json', pr: 'prepush=green.json', qa: 'qa=qa.md', review: 'review-sophie=sophie.md', 'plan-review': 'plan-review=julien.md' };
 const readText = (file: string) => (file.endsWith('plan.md') ? plan.text : file === 'julien.md' ? `PLAN: ${plan.hash}\nplan.md:3: NOTE: x\nVERDICT: PASS` : (reports[file] ?? HANDOFF));
 const cli = (...args: string[]) => run(args, readText, repo);
@@ -255,9 +255,9 @@ describe('delta re-review (round --by)', () => {
   const BASE = HEAD;
   const NOW = 'c'.repeat(40);
   const files: Record<string, string> = {
-    'sophie.txt': 'src/a.ts:10: BLOCK: wrong edge. Fix: x\nsrc/b.ts:3: PASS: ok',
-    'nathan.txt': 'src/mcp/t.ts:7: BLOCK: no bound. Fix: y',
-    'pass.txt': 'src/a.ts:1: PASS: ok',
+    'sophie.txt': `HEAD: ${BASE.slice(0, 12)}\nsrc/a.ts:10: BLOCK: wrong edge. Fix: x\nsrc/b.ts:3: PASS: ok`,
+    'nathan.txt': `HEAD: ${BASE}\nsrc/mcp/t.ts:7: BLOCK: no bound. Fix: y`,
+    'pass.txt': `HEAD: ${BASE}\nsrc/a.ts:1: PASS: ok`,
     'sophie-ok.txt': `DIFF: ${BASE.slice(0, 12)}..${NOW.slice(0, 7)}\nsrc/a.ts:10: PASS: fixed`,
     'nathan-ok.txt': `DIFF: ${BASE}..${NOW}\nsrc/mcp/t.ts:7: PASS: bounded`,
     'stale.txt': `DIFF: ${BASE.slice(0, 12)}..${BASE.slice(0, 12)}\nsrc/a.ts:10: PASS: fixed`,
@@ -285,6 +285,26 @@ describe('delta re-review (round --by)', () => {
     expect(load('f').rerun.blocks).toEqual({ sophie: ['src/a.ts:10'], nathan: ['src/mcp/t.ts:7'] });
     expect(briefLine('round', result)).toContain(`review rerun: sophie, nathan on git diff ${BASE.slice(0, 12)}..HEAD`);
     expect(load('f').history.find((entry: { event: string }) => entry.event === 'round')).toMatchObject({ by: ['sophie', 'nathan'] });
+  });
+
+  it('starts the re-review at the commit the reports name, even when the fix is already committed', () => {
+    const OLD = 'b'.repeat(40);
+    const block = (header: string) => `${header}\nsrc/a.ts:10: BLOCK: x. Fix: y`;
+    const roundWith = (headers: Record<string, string>) => {
+      const id = 'late';
+      rmSync(path.join(process.env.AIDD_STATE_DIR ?? '', `${id}.json`), { force: true });
+      cli('start', id, 'feature');
+      advanceTo(id, 'review');
+      const names = Object.keys(headers);
+      const late = { ...repo, head: () => NOW, commitsSince: (sha: string) => ({ [NOW]: 0, [BASE]: 1, [OLD]: 2 })[sha] ?? -1, commit: (sha: string) => { if (sha.startsWith('f')) throw new Error('unknown'); return repo.commit(sha); } };
+      return run(['round', id, 'review', '--by', names.join(','), ...names.flatMap((name) => ['--blocks', `${name}=${name}`])], (file) => (headers[file] ? block(headers[file]) : readText(file)), late).rerun.reviewBase;
+    };
+    expect(roundWith({ sophie: `HEAD: ${BASE.slice(0, 7)}` })).toBe(BASE);
+    expect(roundWith({ sophie: `DIFF: ${OLD}..${BASE.slice(0, 12)}` })).toBe(BASE); // a re-review that blocks again
+    expect(roundWith({ sophie: `HEAD: ${BASE}`, nathan: `HEAD: ${OLD}` })).toBe(OLD); // the oldest covers both
+    expect(errorOf(() => roundWith({ sophie: 'no header' })).message).toContain('must start with "HEAD: <sha>"');
+    expect(errorOf(() => roundWith({ sophie: 'HEAD: fffffff' })).message).toContain('which this checkout does not have');
+    expect(cli('status', 'late').totalRounds).toBe('0/3');
   });
 
   it('completes review once every blocker answers each BLOCK with PASS on the delta, then clears the rerun', () => {
@@ -509,7 +529,7 @@ describe('report', () => {
     cli('start', 'a', 'feature');
     advanceTo('a', 'review');
     cli('begin', 'a', 'review', 'sophie-code-reviewer');
-    run(['round', 'a', 'review', '--by', 'sophie', '--blocks', 'sophie=sophie.txt'], (file) => (file === 'sophie.txt' ? 'src/a.ts:1: BLOCK: x. Fix: y' : readText(file)), repo);
+    run(['round', 'a', 'review', '--by', 'sophie', '--blocks', 'sophie=sophie.txt'], (file) => (file === 'sophie.txt' ? reports['block.md'] : readText(file)), repo);
     cli('round', 'a', 'qa');
     cli('override', 'a', '--reason', 'close to done');
     cli('defer', 'a', '--issue', '7', '--reason', 'recall 0.9');

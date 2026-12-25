@@ -186,7 +186,27 @@ describe('merge hook', () => {
     const merge = (behindMain: () => string[]) => main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', ...SOURCE), repo: { ...repo, behindMain } });
     expect(merge(() => ['src/x.ts'])).toMatchObject({ code: 2, err: expect.stringContaining('gate 42 GATE-6 approve --artifact prepush') });
     expect(main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', ...SOURCE), repo: { ...repo, mergeBase: () => TREE } })).toMatchObject({ code: 2, err: expect.stringContaining('rebased on main since GATE-6') });
-    expect(merge(() => { throw new Error('offline'); })).toMatchObject({ code: 2, err: expect.stringContaining('offline') });
+    expect(merge(() => { throw new Error('offline'); })).toMatchObject({ code: 2, err: expect.stringContaining('(offline): retry when online, with the branch fix/42-cache') });
+  });
+
+  it("finds the item in the ticket's own worktree and compares its branch, not the HEAD of this checkout", () => {
+    state('start', '42', 'bugfix');
+    toGate6('42');
+    const file = path.join(dir, 'state', '42.json');
+    const inWorktree = () => JSON.parse(readFileSync(file, 'utf8'));
+    const pending = inWorktree();
+    state('gate', '42', 'GATE-6', 'approve');
+    const approved = inWorktree();
+    rmSync(file); // this checkout records nothing
+    const refs: unknown[] = [];
+    const merge = (...states: unknown[]) => main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', 'src/a.ts'), repo: { ...repo, otherItems: () => states.map((item) => ({ checkout: '/w', state: item })), behindMain: (ref?: string) => { refs.push(ref); return []; }, mergeBase: (ref?: string) => { refs.push(ref); return HEAD; } } });
+    expect(merge(approved)).toEqual({ code: 0 });
+    expect(refs).toEqual(['refs/heads/fix/42-cache', 'refs/heads/fix/42-cache']);
+    expect(merge(pending).err).toMatch(/GATE-6 is not approved.*Run it in \/w, where/); // the command fails in any other checkout
+    expect(merge(approved, pending).err).toContain('GATE-6 is not approved'); // a stale copy does not approve
+    expect(merge({ ...approved, closed: true }).err).toContain('No AIDD item records');
+    const unreadable = main('merge', bash('gh pr merge 7'), { ...pr('fix/42-cache', 'src/a.ts'), repo: { ...repo, otherItems: () => { throw new Error('Cannot read the ticket x'); } } });
+    expect(unreadable).toMatchObject({ code: 2, err: expect.stringContaining('Cannot read the ticket x') });
   });
 
   it('blocks when the pull request cannot be read, and lets a call without a command through', () => {
