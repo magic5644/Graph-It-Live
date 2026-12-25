@@ -151,17 +151,19 @@ describe("files read again from the index stay in the open folders", () => {
   const places: Array<[string, string, boolean]> = [
     ["outside every folder", "../other/caller.ts", false],
     ["behind a link of the folder that leads outside", "link/caller.ts", false],
+    ["without its leading slash", "../other/caller.ts", false],
     ["in a second open folder", "../second/caller.ts", true],
   ];
   const cases = Object.keys(routes).flatMap((route) =>
     Object.keys(rows).flatMap((row) => places.map(([place, file, kept]) => ({ route, row, place, file, kept }))));
 
-  it.each(cases)("$route, a $row row $place: extracted $kept", async ({ route, row, file, kept }) => {
+  it.each(cases)("$route, a $row row $place: extracted $kept", async ({ route, row, place, file, kept }) => {
     await writeFiles(root, { "callee.ts": CALLEE, "caller.ts": CALLER, "../other/caller.ts": CALLER, "../second/caller.ts": CALLER });
     await fs.symlink(path.join(root, "../other"), path.join(root, "link"), "junction");
     open.folders = [root, path.join(root, "../second")];
     service = newService(async () => []);
-    await service.withFreshIndex(root, (indexer) => rows[row](indexer, inApp(file)));
+    const listed = place === "without its leading slash" ? inApp(file).replace(/^(?:[a-z]:)?\//i, "") : inApp(file);
+    await service.withFreshIndex(root, (indexer) => rows[row](indexer, listed));
     const extract = vi.spyOn(GraphExtractor.prototype, "extractFile");
 
     await routes[route]();
@@ -169,6 +171,6 @@ describe("files read again from the index stay in the open folders", () => {
     const extracted = extract.mock.calls.map(([name]) => normalizePath(name));
     expect(extracted).toContain(inApp("caller.ts"));
     // A restart lists the files of the first folder only: a link inside it is not one of them, its rows go.
-    expect(extracted.includes(inApp(file))).toBe(kept);
+    expect(extracted.some((name) => name === inApp(file) || name === listed)).toBe(kept);
   }, 60_000);
 });
