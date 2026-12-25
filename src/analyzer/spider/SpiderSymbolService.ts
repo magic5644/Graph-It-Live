@@ -136,6 +136,32 @@ const DEPENDENTS_CONCURRENCY = 8;
 /** Per-file re-exports read once; shared by every target of a scan. */
 type ReExportMemo = Map<string, Promise<ModuleReExports>>;
 
+/** Names a file takes from the changed files; `all` when any name of it may be one. */
+type TakenNames = 'all' | Set<string>;
+/** `star` for `export *`; no `imported` for a namespace (`export * as ns`), which takes any name. */
+type OnwardExport = 'star' | { imported?: string; exported: string };
+interface ImporterWalk {
+  taken: Map<string, TakenNames>;
+  found: Set<string>;
+  reExportMemo: ReExportMemo;
+  resolvedMemo: Map<string, Promise<Map<string, OnwardExport[]>>>;
+}
+/** Files looked at in parallel by a grouped importer search. */
+const IMPORTER_SEARCHES = 8;
+
+/** Adds `names` to what `filePath` takes; whether that is more than before. */
+function addTaken(taken: Map<string, TakenNames>, filePath: string, names: TakenNames): boolean {
+  const known = taken.get(filePath);
+  if (known === 'all') return false;
+  if (names === 'all') {
+    taken.set(filePath, 'all');
+    return true;
+  }
+  const merged = new Set([...known ?? [], ...names]);
+  taken.set(filePath, merged);
+  return merged.size > (known?.size ?? 0);
+}
+
 /**
  * Single responsibility: symbol-level analysis/features built on top of file analysis
  * (drill-down, unused exports, dependents, execution tracing).
@@ -739,9 +765,9 @@ export class SpiderSymbolService {
     if (!resolved.some((from) => !!from && normalizePath(from) === target)) return referencing;
 
     const symbols = await this.listedSymbols(target);
-    const chains = await Promise.all(
-      symbols.filter((s) => s.isExported).map((s) => this.collectReexportAliases(target, s.name, reExportMemo, true))
-    );
+    // `export { default as D }` names the default export so, whatever the target calls it (a component has no name).
+    const exported = new Set([...symbols.filter((s) => s.isExported).map((s) => s.name), 'default']);
+    const chains = await Promise.all([...exported].map((name) => this.collectReexportAliases(target, name, reExportMemo, true)));
     const namespaces = await this.collectNamespaceAliases(modules, target, reExportMemo);
     const namesByBarrel = new Map<string, Set<string>>();
     for (const alias of [...chains.flat(), ...namespaces]) {
@@ -762,6 +788,84 @@ export class SpiderSymbolService {
       result.push(consumer);
     }
     return result;
+  }
+
+  /**
+   * The files to link again when `files` changed: every file {@link findReferencingFilesThroughBarrels} finds for one of
+   * them. Several files are searched together, so a barrel in front of them all and its consumers are read once, not once
+   * per file. `export *` of a changed file then stands for any name: more files may come back, none is missed.
+   * A file whose importers cannot be listed adds none and does not hide those of the others.
+   */
+  async findImportersOfFiles(files: readonly string[]): Promise<string[]> {
+    const changed = [...new Set(files.map((file) => normalizePath(file)))];
+    if (changed.length === 1) {
+      const refs = await this.findReferencingFilesThroughBarrels(changed[0]).catch((): ReferencingFile[] => []);
+      return refs.map((ref) => normalizePath(ref.path));
+    }
+    const found = new Set<string>();
+    const taken = new Map<string, TakenNames>(changed.map((file) => [file, 'all']));
+    await this.climbImporters(changed, { taken, found, reExportMemo: new Map(), resolvedMemo: new Map() });
+    return [...found];
+  }
+
+  /** One level up from `frontier`; a file goes on to the next one each time it takes names it did not have. */
+  private async climbImporters(frontier: readonly string[], walk: ImporterWalk): Promise<void> {
+    const levels = await mapWithConcurrency(frontier, IMPORTER_SEARCHES, (file) => this.importersTaking(file, walk));
+    const next = new Set<string>();
+    for (const { path: importer, names } of levels.flat()) {
+      walk.found.add(importer);
+      if (addTaken(walk.taken, importer, names)) next.add(importer);
+    }
+    if (next.size > 0) await this.climbImporters([...next], walk);
+  }
+
+  /** The files that take one of the names of `filePath`, each with the names it exports them under. */
+  private async importersTaking(filePath: string, walk: ImporterWalk): Promise<Array<{ path: string; names: TakenNames }>> {
+    const names = walk.taken.get(filePath) ?? new Set<string>();
+    const refs = await this.findReferencingFiles(filePath).catch((): Dependency[] => []);
+    const importers = [...new Set(refs.map((ref) => normalizePath(ref.path)))];
+    const taking = await mapWithConcurrency(importers, IMPORTER_SEARCHES, async (importer) => {
+      const onward = await this.exportedOnward(importer, filePath, names, walk);
+      const takes = names === 'all' || onward === 'all' || onward.size > 0
+        || await this.importsNameFrom(importer, filePath, names, walk.reExportMemo);
+      return takes ? [{ path: importer, names: onward }] : [];
+    });
+    return taking.flat();
+  }
+
+  /** The names `barrelPath` exports for `names` of `from`, its namespace included. */
+  private async exportedOnward(barrelPath: string, from: string, names: TakenNames, walk: ImporterWalk): Promise<TakenNames> {
+    let resolved = walk.resolvedMemo.get(barrelPath);
+    if (!resolved) {
+      resolved = this.reExportsBySource(barrelPath, walk.reExportMemo);
+      walk.resolvedMemo.set(barrelPath, resolved);
+    }
+    const exports = (await resolved).get(from) ?? [];
+    const starred = exports.includes('star');
+    if (names === 'all') return starred ? 'all' : new Set(exports.flatMap((exported) => exported === 'star' ? [] : [exported.exported]));
+    const byStar = starred
+      ? await Promise.all([...names].map(async (name) => await this.starTakes({ filePath: from, name }, walk.reExportMemo) ? [name] : []))
+      : [];
+    const byName = exports.flatMap((exported) =>
+      exported !== 'star' && (exported.imported === undefined || names.has(exported.imported)) ? [exported.exported] : []);
+    return new Set([...byStar.flat(), ...byName]);
+  }
+
+  /** What a module re-exports, by the file it comes from: a barrel of N modules is looked up N times. */
+  private async reExportsBySource(barrelPath: string, reExportMemo: ReExportMemo): Promise<Map<string, OnwardExport[]>> {
+    const { reExports, namespaces } = await this.moduleReExports(barrelPath, reExportMemo);
+    const declared: Array<{ specifier: string; exports: OnwardExport[]; namespace: boolean }> = [
+      ...reExports.map(({ specifier, names }) => ({ specifier, exports: names === 'all' ? ['star' as const] : [...names], namespace: false })),
+      ...namespaces.map(({ specifier, alias }) => ({ specifier, exports: [{ exported: alias }], namespace: true })),
+    ];
+    const sources = await mapWithConcurrency(declared, IMPORTER_SEARCHES, ({ specifier }) => this.resolveModuleSpecifier(barrelPath, specifier));
+    const bySource = new Map<string, OnwardExport[]>();
+    declared.forEach(({ specifier, exports, namespace }, i) => {
+      const source = sources[i] ? normalizePath(sources[i]) : undefined;
+      if (!source || (namespace && !namesModule(specifier, source))) return;
+      bySource.set(source, [...bySource.get(source) ?? [], ...exports]);
+    });
+    return bySource;
   }
 
   /** Referencers of `barrel` that bind one of `names` from it, or re-export one of them onwards (a barrel of the chain). */

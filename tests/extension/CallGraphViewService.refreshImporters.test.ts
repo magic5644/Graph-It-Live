@@ -37,7 +37,7 @@ describe("CallGraphViewService save refresh re-links importers when node ids mov
   afterAll(() => harness.dispose());
 
   /** Index FILES, save `card` as Card.tsx and refresh it; returns the Fancy edges and the importer lookups. */
-  async function saveCard(card: string, findImporters: (file: string) => Promise<string[]>) {
+  async function saveCard(card: string, findImporters: (files: readonly string[]) => Promise<string[]>) {
     const indexer = await harness.newIndexer();
     await harness.indexInto(indexer, FILES);
     const lookup = vi.fn(findImporters);

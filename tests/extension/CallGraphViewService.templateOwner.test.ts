@@ -22,7 +22,7 @@ type Internals = {
   activeOperations?: Set<Promise<unknown>>;
 };
 
-function service(findImporters: (file: string) => Promise<string[]>, shown: string[]) {
+function service(findImporters: (files: readonly string[]) => Promise<string[]>, shown: string[]) {
   const instance = new CallGraphViewService({ subscriptions: [], extensionPath: "/ext" } as never, findImporters);
   const internals = instance as unknown as Internals;
   internals.currentNeighbourhoodPaths = new Set(shown);
@@ -33,8 +33,8 @@ function service(findImporters: (file: string) => Promise<string[]>, shown: stri
 describe("CallGraphViewService external template save", () => {
   it("refreshes the shown .vue importing the saved template, normalized, and nothing else", async () => {
     const { internals, schedule } = service(async () => ["C:\\w\\src\\Card.vue", "/w/src/page.ts", "/w/src/Hidden.vue"], ["c:/w/src/Card.vue"]);
-    internals.refreshTemplateOwner("/w/src/card.html", "/w");
-    await vi.waitFor(() => expect(schedule).toHaveBeenCalledWith("c:/w/src/Card.vue", "vue", "/w"));
+    internals.refreshTemplateOwner("c:/w/src/card.html", "c:/w");
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledWith("c:/w/src/Card.vue", "vue", "c:/w"));
     expect(schedule).toHaveBeenCalledTimes(1);
   });
 
@@ -66,10 +66,13 @@ describe("CallGraphViewService external template save", () => {
       failing.internals.refreshTemplateOwner(template, dir);
       await vi.waitFor(() => expect(failing.schedule).toHaveBeenCalledWith(host, "vue", dir));
 
+      const elsewhere = service(async () => [host], [host]);
+      elsewhere.internals.refreshTemplateOwner(template, path.join(dir, "parts"));
       const none = service(async () => [], [other, inline]);
       none.internals.refreshTemplateOwner(template, dir);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(none.schedule).not.toHaveBeenCalled();
+      expect(elsewhere.schedule).not.toHaveBeenCalled(); // outside the folder of the save listener
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

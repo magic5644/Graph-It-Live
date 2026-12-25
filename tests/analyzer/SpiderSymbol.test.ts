@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'path';
 import { Spider } from '../../src/analyzer/Spider';
 import { SpiderBuilder } from '../../src/analyzer/SpiderBuilder';
+import { SpiderReferenceLookup } from '../../src/analyzer/spider/SpiderReferenceLookup';
 import { SpiderSymbolService } from '../../src/analyzer/spider/SpiderSymbolService';
 import { SymbolDependencyHelper } from '../../src/analyzer/SymbolDependencyHelper';
 import { normalizePath } from '../../src/analyzer/types';
@@ -21,6 +22,9 @@ function useTempProject(prefix: string, files: Record<string, string>) {
       (await project.spider.findReferencingFilesThroughBarrels(project.file(name)))
         .map((ref) => path.basename(ref.path) + (ref.via ? ` < ${path.basename(ref.via)}` : ''))
         .sort(),
+    /** Basenames of the files to link again when `names` changed together. */
+    importersOf: async (...names: string[]) =>
+      (await project.spider.findImportersOfFiles(names.map((name) => project.file(name)))).map((file) => path.basename(file)).sort(),
   };
   beforeAll(async () => {
     project.rootDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -36,6 +40,19 @@ function useTempProject(prefix: string, files: Record<string, string>) {
     await fs.rm(project.rootDir, { recursive: true, force: true });
   });
   return project;
+}
+
+/** Each file of `project` searched with `other`: no importer found for it alone is missing (`export *` may add some). */
+function itFindsInABatchWhatItFindsAlone(project: ReturnType<typeof useTempProject>, other: string) {
+  it('finds for a file searched with another every importer found for it alone (#985)', async () => {
+    const files = (await fs.readdir(project.file('.'), { recursive: true })).filter((name) => /\.(ts|py|rs)$/.test(name) && name !== other);
+    const missing = await Promise.all(files.map(async (name) => {
+      const together = await project.importersOf(name, other);
+      return (await project.importersOf(name)).filter((file) => !together.includes(file)).map((file) => `${name}: ${file}`);
+    }));
+    expect(files.length).toBeGreaterThan(25);
+    expect(missing.flat()).toEqual([]);
+  }, 60_000);
 }
 
 describe('Spider - Symbol Analysis', () => {
@@ -162,7 +179,7 @@ describe('Spider - Symbol dependents behind re-export barrels', () => {
 });
 
 describe('Spider - Referencing files behind re-export barrels (#521)', () => {
-  const { referencesOf } = useTempProject('gitl-refs-barrel-', {
+  const project = useTempProject('gitl-refs-barrel-', {
     'one.ts': 'export const one = 1;\nexport type One = number;\n',
     'other.ts': 'export const one = 9;\nexport const two = 2;\n',
     'otherBarrel.ts': 'export { one, two } from "./other";\n',
@@ -192,6 +209,8 @@ describe('Spider - Referencing files behind re-export barrels (#521)', () => {
     'usePlain.ts': 'import { plain } from "./plain";\nconsole.log(plain);\n',
     'lonely.ts': 'export const lonely = 1;\n',
   });
+  const { referencesOf } = project;
+  itFindsInABatchWhatItFindsAlone(project, 'plain.ts');
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -259,6 +278,75 @@ describe('Spider - Referencing files behind a barrel, unreadable consumer (#521)
   });
 });
 
+describe('Spider - Default export named by a barrel (#985)', () => {
+  const { referencesOf } = useTempProject('gitl-refs-default-', {
+    'd.ts': 'export default function run(): void {}\n',
+    'anonymous.ts': 'export default () => 1;\n',
+    'Card.vue': '<template><p /></template>\n<script setup lang="ts">\nconst a = 1;\n</script>\n',
+    'direct.ts': 'export { default as D } from "./d";\nexport { default as A } from "./anonymous";\nexport { default as Card } from "./Card.vue";\n',
+    'local.ts': 'import run from "./d";\nexport { run as D };\n',
+    'viaDirect.ts': 'import { D } from "./direct";\nD();\n',
+    'viaLocal.ts': 'import { D } from "./local";\nD();\n',
+    'viaAnonymous.ts': 'import { A } from "./direct";\nA();\n',
+    'viaCard.ts': 'import { Card } from "./direct";\nconsole.log(Card);\n',
+  });
+
+  it.each([
+    ['a named function', 'd.ts', ['direct.ts', 'local.ts', 'viaDirect.ts < direct.ts', 'viaLocal.ts < local.ts']],
+    ['a value without a name', 'anonymous.ts', ['direct.ts', 'viaAnonymous.ts < direct.ts']],
+    ['a component without a script export', 'Card.vue', ['direct.ts', 'viaCard.ts < direct.ts']],
+  ])('follows `export { default as D }` of %s', async (_case, name, expected) => {
+    expect(await referencesOf(name)).toEqual(expected);
+  });
+});
+
+describe('Spider - Importers of files changed together (#985)', () => {
+  const modules = (count: number) => Object.fromEntries([
+    ...Array.from({ length: count }, (_, i) => [`m${i}.ts`, `export function f${i}(): void {}\n`]),
+    ...Array.from({ length: count }, (_, i) => [`use${i}.ts`, `import { f${i} } from "./index";\nf${i}();\n`]),
+    ['index.ts', Array.from({ length: count }, (_, i) => `export { f${i} } from "./m${i}";\n`).join('')],
+  ]) as Record<string, string>;
+  const small = useTempProject('gitl-importers-small-', modules(10));
+  const large = useTempProject('gitl-importers-large-', modules(20));
+  const python = useTempProject('gitl-importers-py-', {
+    'a.py': 'def added():\n    pass\n',
+    'other.py': 'def other():\n    pass\n',
+    'b.py': 'import a\nfrom typing import List\n',
+    'c.py': 'from b import List\n',
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([['10', small, 10], ['20', large, 20]])('lists the importers of each file once for %s modules behind one barrel', async (_case, project, count) => {
+    const searched = vi.spyOn(SpiderReferenceLookup.prototype, 'findReferencingFiles');
+    const names = Array.from({ length: count }, (_, i) => `m${i}.ts`);
+    expect(await project.importersOf(...names)).toEqual(['index.ts', ...names.map((name) => name.replace('m', 'use'))].sort());
+    expect(searched).toHaveBeenCalledTimes(count + 1); // the modules, then their barrel
+  });
+
+  it('gives one file the same importers alone and in a batch', async () => {
+    const alone = await small.importersOf('m3.ts');
+    expect(alone).toEqual(['index.ts', 'use3.ts']);
+    expect(await small.importersOf('m3.ts', 'use0.ts')).toEqual(alone);
+    expect(await small.importersOf('m3.ts', 'm3.ts')).toEqual(alone);
+    expect(await small.importersOf()).toEqual([]);
+  });
+
+  it('stops at an importer that passes no changed name on', async () => {
+    expect(await python.importersOf('a.py', 'other.py')).toEqual(['b.py']);
+  });
+
+  it('keeps the importers of the other files when one cannot be searched', async () => {
+    const search = SpiderReferenceLookup.prototype.findReferencingFiles;
+    vi.spyOn(SpiderReferenceLookup.prototype, 'findReferencingFiles').mockImplementation(function (this: SpiderReferenceLookup, file: string) {
+      return path.basename(file) === 'm1.ts' ? Promise.reject(new Error('gone')) : search.call(this, file);
+    });
+    expect(await small.importersOf('m1.ts', 'm2.ts')).toEqual(['index.ts', 'use2.ts']);
+    expect(await small.importersOf('m1.ts')).toEqual([]);
+  });
+});
+
 describe('Spider - Referencing files behind Python and Rust re-exports (#521)', () => {
   const project = useTempProject('gitl-refs-pyrs-', {
     'py/pkg/impl.py': 'def one():\n    return 1\n\ndef lonely():\n    return 0\n',
@@ -299,6 +387,7 @@ describe('Spider - Referencing files behind Python and Rust re-exports (#521)', 
     'rs/src/other_barrel.rs': 'pub use crate::inner::other::one;\n',
     'rs/src/via_other.rs': 'use crate::other_barrel::one;\nfn k() { one(); }\n',
   });
+  itFindsInABatchWhatItFindsAlone(project, 'py/doc_only.py');
 
   it.each([
     [

@@ -1117,6 +1117,11 @@ export class Spider {
     return this.symbolService.findReferencingFilesThroughBarrels(targetPath);
   }
 
+  /** Paths of the files to link again when `files` changed: one search for them all, barrels included. */
+  findImportersOfFiles(files: readonly string[]): Promise<string[]> {
+    return this.symbolService.findImportersOfFiles(files);
+  }
+
   async findReferencingFilesWithFallback(targetPath: string): Promise<Dependency[]> {
     return this.referenceLookup.findReferencingFilesWithFallback(targetPath);
   }

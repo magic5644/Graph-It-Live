@@ -77,10 +77,8 @@ export function activate(context: vscode.ExtensionContext) {
     }) : undefined;
 
     // Call Graph panel — T019: register showCallGraph command
-    const callGraphViewService = new CallGraphViewService(context, async (filePath) => {
-        const spider = provider.getSpiderForLmTools();
-        return spider ? (await spider.findReferencingFilesThroughBarrels(filePath)).map((ref) => ref.path) : [];
-    }, () => provider.getWorkspaceRoot());
+    const callGraphViewService = new CallGraphViewService(context, async (files) =>
+        await provider.getSpiderForLmTools()?.findImportersOfFiles(files) ?? [], () => provider.getWorkspaceRoot());
     provider.setCallGraphViewService(callGraphViewService);
     // Owned here, not by the provider's container: the Flow tab works without a folder (no Spider).
     const flowDiagramService = new FlowDiagramService({
