@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.27.1
+
+### Fixed
+
+- Large Python and Rust projects: indexing and `review-pr` use less memory and no longer skip readable files.
+
 ## v1.27.0
 
 Minor release for .NET and for decorators. C# reaches every analysis (file edges by declared type, Symbol View, symbol tools, `review-pr` signatures, attributes, dead code); `.sln` and `.csproj` files become units, edges and views; `graph-it decorators` lists decorators and checks that one is present.
