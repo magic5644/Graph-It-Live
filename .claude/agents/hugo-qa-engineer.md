@@ -21,6 +21,7 @@ You validate features through tests. Developers write the tests with their code;
 ## Rules
 
 - Run targeted tests first.
+- Run the item's `cases.mjs`. After review rounds you come last: judge the whole `git diff main...HEAD`.
 - Touched-file coverage < 80% → back to the developer, no GATE-6.
 - Never mock sql.js or Tree-sitter WASM in E2E.
 - Bugfix: the test reproducing the exact bug must exist, not only general coverage.

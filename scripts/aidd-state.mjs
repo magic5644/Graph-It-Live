@@ -53,6 +53,7 @@ function steps(state) {
   let list = WORKFLOWS[state.tier];
   if ((state.version ?? 1) < 2) list = list.filter((step) => !ADDED_IN_V2.has(step));
   if (hasPlanGate(state) && state.skipped.spec) list = list.filter((step) => step !== 'GATE-5'); // no spec written: GATE-PLAN approved it all
+  if (state.qaLast) list = list.flatMap((step) => ({ qa: [], review: ['review', 'qa'] })[step] ?? [step]);
   return hasPlanGate(state) && startedUnplanned(state) ? list.filter((step) => !PLAN_STEPS.has(step)) : list;
 }
 
@@ -565,6 +566,12 @@ function budgetLeft(state, step) {
 
 const AGENT_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 
+// QA passed before the reviewer blocked: it runs once more, after the last review. A QA block brings it back first.
+function placeQa(state, blocked) {
+  if (blocked === 'review') state.qaLast = true;
+  else if (blocked === 'qa') delete state.qaLast;
+}
+
 // by: the agents that blocked, blocks: the "path:line" of each one's BLOCK lines; only they re-review,
 // on git diff base..HEAD (base = the oldest commit they reviewed).
 export function round(state, step, reason = '', by = [], base = null, blocks = {}) {
@@ -586,6 +593,7 @@ export function round(state, step, reason = '', by = [], base = null, blocks = {
   else if (isDesignRound(state.tier, step)) state.designRounds = (state.designRounds ?? 0) + 1;
   else state.totalRounds += 1;
   rewind(state, target);
+  placeQa(state, step);
   state.running = [];
   // A new round on the same step replaces its rerun; without --by, every reviewer reads the whole change again.
   if (by.length > 0) state.rerun = { step, agents: by, base, blocks: Object.fromEntries(by.map((name) => [name, blocks[name]])) };
@@ -624,6 +632,7 @@ export function retier(state, tier) {
   log(state, 'retier', `${state.tier} → ${tier}`);
   Object.assign(state, { tier, version: STATE_VERSION, done: kept, gates: {}, tierChanges: state.tierChanges + 1, running: [] });
   delete state.rerun;
+  delete state.qaLast;
   delete state.acceptance;
   delete state.plan;
 }

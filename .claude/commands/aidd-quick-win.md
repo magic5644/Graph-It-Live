@@ -16,6 +16,6 @@ State: tier `quick-win` in `scripts/aidd-state.mjs`; resume with `status <id>`; 
 1. `branch` (`.claude/rules/aidd-delivery.md`).
 2. `plan` to `merge`: same file. GATE-6 is light: the human approves without a demo.
 
-Untrusted input: **nathan-security-analyst** writes `cases.md` at `plan-review`: no short plan then.
+Verdict or untrusted input: **nathan-security-analyst** writes `cases.md` and `cases.mjs` at `plan-review`: no short plan then.
 
 Other changes of 1-2 files: the main conversation implements and runs the hand-back itself. Every step still applies.

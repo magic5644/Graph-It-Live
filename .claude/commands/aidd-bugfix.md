@@ -15,7 +15,7 @@ State: tier `bugfix` in `scripts/aidd-state.mjs`; resume with `status <id>`; exi
    - Not reproduced yet: `/aidd-bug-hunt` first, unless the bug already came from it; then ask the human.
    - Every caller of the faulty function (`graph-it path-in`, `graph-it trace`): one fix, in shared code.
    - Compare the surfaces that answer the same question (CLI, MCP, VS Code; impact and call graph).
-   - Untrusted input: **nathan-security-analyst** writes `cases.md`.
+   - Verdict or untrusted input: **nathan-security-analyst** writes `cases.md` and `cases.mjs`.
    - Name the layer. Systemic: `/aidd-feature` (the one tier change).
 2. `branch` to `merge`: `.claude/rules/aidd-delivery.md`, with these additions:
    - The test that reproduces the bug ships with the fix, and fails without it.
