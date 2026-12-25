@@ -51,12 +51,16 @@ export interface PythonModule {
   accessors: Map<string, Set<string>>;
   /** Code that could not be read, '' when all of it was. */
   unread: string;
+  /** Whether `skipped` holds a function whose header or decorators could not be read. */
+  hasUnreadHeader?: boolean;
   /** Names that a class of the module inherits from. */
   inherited: Set<string>;
   /** The names of the three maps by their first segment. */
   byTop: Map<string, string[]>;
   /** Why nothing was read: the file is past a limit. */
   limit?: string;
+  /** What a text scan of the same file finds, once a comparison needed it: see `scannedPythonModule`. */
+  scanned?: PythonModule;
 }
 
 /** `skipped` text of an assignment: its value is never compared. */
@@ -174,7 +178,7 @@ function copyName(from: PythonModule, to: PythonModule, name: string, as: string
   if (accessors) to.accessors.set(as, accessors);
 }
 
-function emptyModule(limit?: string): PythonModule {
+export function emptyModule(limit?: string): PythonModule {
   return { declarations: new Map(), skipped: new Map(), accessors: new Map(), unread: "", inherited: new Set(), byTop: new Map(), limit };
 }
 
@@ -226,7 +230,6 @@ class ModuleReader {
   private readonly module = emptyModule();
   private readonly unread: string[] = [];
   private readonly pending: Statements[] = [];
-  private headerUnreadable = false;
 
   constructor(private readonly code: string) {}
 
@@ -238,7 +241,7 @@ class ModuleReader {
     for (let statements = this.pending.pop(); statements; statements = this.pending.pop()) {
       for (const node of statements.nodes) this.readStatement(node, statements);
     }
-    if (root.hasError && this.unread.length === 0 && !this.headerUnreadable) this.unread.push(this.code);
+    if (root.hasError && this.unread.length === 0 && !this.module.hasUnreadHeader) this.unread.push(this.code);
     this.flatten(scope);
     for (const [name, headers] of this.skipped) this.module.skipped.set(name, headers.join(SEPARATOR));
     this.module.unread = this.unread.join(SEPARATOR);
@@ -327,7 +330,7 @@ class ModuleReader {
     }
     const parameters = node.childForFieldName("parameters");
     if (unreadable || !parameters || hasHeaderError(node, body)) {
-      this.headerUnreadable = true;
+      this.module.hasUnreadHeader = true;
       this.skip(qualified, header);
       return;
     }

@@ -20,6 +20,7 @@ import { parseSfc, scriptKindOf } from './sfc/sfcBlocks';
 import { closestNames, symbolNotFoundMessage } from './utils/SymbolLookup';
 import { pythonImportBindings, pythonReExports, pythonStarExports } from './utils/pyRsImports';
 import { ASSIGNED, isPublicPythonName, nfkc, PYTHON_PARSE_TIME_LIMIT, pythonModuleView, readPythonModule, type PythonDeclaration, type PythonModule } from './languages/pythonSignatureParser';
+import { isReadInPart, isSettledByParser, mayMissChange, scannedPythonModule } from './utils/pythonReview';
 import { visibleText } from './utils/skippedFiles';
 import { startLineOf } from './utils/lineNumbers';
 import { compareCSharpModules } from './utils/csharpApiDiff';
@@ -714,18 +715,24 @@ export class SignatureAnalyzer {
     this.forgetCutPythonModules();
     const before = this.pythonModule(oldContent);
     const after = this.pythonModule(newContent);
-    const results = this.comparePythonModules(filePath, before, after);
-    if (!symbolName || before.limit || after.limit) return results;
+    const parsed = this.comparePythonModules(filePath, before, after);
+    const reported = new Set(parsed.map((result) => result.symbolName));
+    const scanned = mayMissChange(before, after)
+      ? this.compareScannedPython(oldContent, newContent).filter((result) => !reported.has(result.symbolName))
+      : [];
+    const results = [...scanned, ...parsed];
+    if (!symbolName) return results;
 
     const matches = (name: string) => name === symbolName || name.startsWith(`${symbolName}.`) || name.endsWith(`.${symbolName}`);
     const finish = (list: SignatureComparisonResult[]) => withFileNotes(results, list, filePath);
-    const oldNames = comparablePythonNames(before);
+    const oldNames = [...new Set([...comparablePythonNames(before), ...scanned.map((result) => result.symbolName)])];
     const matched = oldNames.filter(matches);
     if (matched.length > 0) {
       // A removed class is reported once, under its own name.
       const enclosing = new Set(matched.flatMap(enclosingNames));
       return finish(results.filter((result) => matches(result.symbolName) || enclosing.has(result.symbolName)));
     }
+    if (before.limit || after.limit) return finish([]);
     if (before.unread || after.unread) {
       return finish([notComparedResult(filePath, `'${shownName(symbolName)}' was not found in the code that could be read, and part of the file has a syntax error`)]);
     }
@@ -1284,7 +1291,7 @@ export class SignatureAnalyzer {
    * so a declared symbol with nothing comparable (an enum, a constant) is not reported as unknown.
    */
   private declaredNames(filePath: string, side: 'old' | 'new', content: string): string[] {
-    if (isPythonFile(filePath)) return comparablePythonNames(this.pythonModule(content));
+    if (isPythonFile(filePath)) return [...comparablePythonNames(this.pythonModule(content)), ...this.missedPythonNames(content)];
     if (isCSharpFile(filePath)) return csharpDeclaredNames(this.csharpApi(filePath, side, content));
     const sideFilePath = `${filePath}.${side}`;
     const names = [
@@ -1311,6 +1318,17 @@ export class SignatureAnalyzer {
 
   private vuePropsName(filePath: string): string {
     return `${path.basename(filePath, path.extname(filePath))}.props`;
+  }
+
+  /** Top-level names the parser may have missed, from the text scan; none when it read the whole file. */
+  private missedPythonNames(content: string): string[] {
+    return isReadInPart(this.pythonModule(content)) ? [...this.scannedPython(content).declarations.keys()] : [];
+  }
+
+  /** `exportedDeclarationNames`, and the names a Python file read in part may export too: to say that a name is absent. */
+  public possiblyExportedNames(filePath: string, content: string): Set<string> {
+    const names = this.exportedDeclarationNames(filePath, content);
+    return isPythonFile(filePath) ? new Set([...names, ...this.missedPythonNames(content)]) : names;
   }
 
   /** Why `content` was not read as a Python module; undefined when it was. */
@@ -1356,6 +1374,26 @@ export class SignatureAnalyzer {
     return results;
   }
 
+  /**
+   * What the text scan says of the public top-level names that the parser did not settle. An unread line must not hide a
+   * removal, so this only adds to `comparePythonModules`, whose note stays.
+   */
+  private compareScannedPython(oldContent: string, newContent: string): SignatureComparisonResult[] {
+    const [before, after] = [this.pythonModule(oldContent), this.pythonModule(newContent)];
+    const [old, now] = [this.scannedPython(oldContent), this.scannedPython(newContent)];
+    return [...old.declarations.keys()].filter(isPublicPythonName).flatMap((name) => {
+      const { result } = this.comparePythonName(name, old, now);
+      const isChanged = result !== undefined && (result.hasBreakingChanges || result.nonBreakingChanges.length > 0);
+      return isChanged && !isSettledByParser(name, before, after, !now.declarations.has(name)) ? [result] : [];
+    });
+  }
+
+  private scannedPython(content: string): PythonModule {
+    const module = this.pythonModule(content);
+    module.scanned ??= scannedPythonModule(content);
+    return module.scanned;
+  }
+
   private comparePythonName(name: string, before: PythonModule, after: PythonModule): { result?: SignatureComparisonResult; isUnsure?: boolean } {
     const old = before.declarations.get(name);
     const now = after.declarations.get(name);
@@ -1374,13 +1412,15 @@ export class SignatureAnalyzer {
 
   /** Undefined when the module `moved` does not declare the symbol for sure. A class is compared with its members, in one result. */
   private comparePythonMove(filePath: string, oldContent: string, symbolName: string, moved: MovedDeclaration): SignatureComparisonResult | undefined {
-    const target = this.pythonModule(moved.content);
+    // A removal that only the text scan saw is compared by it on both sides, or its new parameters would go unseen.
+    const read = (content: string) => (this.pythonModule(oldContent).declarations.has(symbolName) ? this.pythonModule(content) : this.scannedPython(content));
+    const target = read(moved.content);
     const [exportedName] = symbolName.split('.', 1);
     const movedName = moved.importedName + symbolName.slice(exportedName.length);
     if (!target.declarations.has(movedName)) return undefined;
     const results = this.comparePythonModules(
       filePath,
-      pythonModuleView(this.pythonModule(oldContent), symbolName, symbolName),
+      pythonModuleView(read(oldContent), symbolName, symbolName),
       pythonModuleView(target, movedName, symbolName),
     );
     // Without `breaksCallsWithArgs`: it counts the arguments of one function, and the calls found are those of the class.

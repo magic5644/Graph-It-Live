@@ -1410,8 +1410,8 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
     ['3: nesting over the limit', `${Array.from({ length: 120 }, (_, i) => `${' '.repeat(i)}class C${i}:`).join('\n')}\n${' '.repeat(120)}${OLD}\n`, `${Array.from({ length: 120 }, (_, i) => `${' '.repeat(i)}class C${i}:`).join('\n')}\n${' '.repeat(120)}${NEW}\n`, [expect.stringMatching(/^NOTE /)]],
     ['4: a qualified name over the limit', `class ${'S'.repeat(600)}:\n    ${OLD}\n`, `class ${'S'.repeat(600)}:\n    ${NEW}\n`, [expect.stringMatching(/^NOTE /)]],
     ['18: an unclosed bracket in the class body', inClass(`x = (\n${OLD}`), inClass(`x = (\n${NEW}`), [UNREAD]],
-    ['22: a string never closed, new version', inClass(OLD), `x = """\n${inClass(OLD)}`, [UNREAD]],
-    ['22: a string never closed, old version', `x = """\n${inClass(OLD)}`, inClass(OLD), [UNREAD]],
+    ['22: a string never closed, new version', inClass(OLD), `x = """\n${inClass(OLD)}`, ['S: member-removed', UNREAD]],
+    ['22: a string never closed, old version', `x = """\n${inClass(OLD)}`, inClass(OLD), ['x: member-removed', UNREAD]],
     ['26: the receiver dropped', inClass(OLD), inClass('def init(): pass'), ["NOTE 'S.init'"]],
     ['29: a header unreadable on one side', inClass(OLD), inClass('def init(self, 1 +): pass'), [expect.stringMatching(/^NOTE /)]],
     ['29: a header unreadable on both sides', inClass('def init(self, 1 +): pass'), inClass('def init(self, 2 +): pass'), [expect.stringMatching(/^NOTE /)]],
@@ -1426,6 +1426,62 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
   ])('row %s: is one note', (_row, before, after, expected) => {
     expect(summary(before, after)).toEqual(expected);
     expect(summary(before, before)).toEqual([]);
+  });
+
+  describe('row 59: a side that was not read', () => {
+    const MARKS = `# a${'\u0301'.repeat(40)}\n`;
+    const CAP = `#${'x'.repeat(MAX_PYTHON_SOURCE_CHARS)}\n`;
+    const BROKEN = 'def (:\n';
+    const F = 'def f(a): pass\n';
+    const G = 'def f(a, b): pass\n';
+    const KEEP = 'def keep(): pass\n';
+    const NOTE = expect.stringMatching(/^NOTE /);
+
+    it.each([['marks', MARKS], ['the size cap', CAP], ['a syntax error', BROKEN], ['syntax the grammar lacks', 'a = 1\nb = t"{a}"\n']])('keeps what changed at the top level: %s', (_case, unread) => {
+      expect(summary(F + KEEP, KEEP + unread)).toEqual(['f: member-removed', NOTE]);
+      expect(summary(F + KEEP, G + KEEP + unread)).toEqual(['f: parameter-added-required', NOTE]);
+      expect(summary(F + KEEP + unread, KEEP)).toEqual(expect.arrayContaining(['f: member-removed', NOTE]));
+      expect(summary(F + KEEP, F + KEEP + unread)).toEqual([NOTE]);
+      expect(summary(`def _f(a): pass\n${KEEP}`, KEEP + unread)).toEqual([NOTE]);
+    });
+
+    it.each([
+      ['a definition moved into `if`', F, `if X:\n    ${F}`],
+      ['an unchanged overload', `@overload\n${F}${G}`, `@overload\n${F}${G}`],
+    ])('leaves to the parser what it read: %s', (_case, before, after) => {
+      expect(summary(before, after + BROKEN)).toEqual([NOTE]);
+    });
+
+    it.each([
+      ['parameters', 'def f(a, x=t"{y}"): pass\n', 'def f(a, b, x=t"{y}"): pass\n'],
+      ['a decorator', `@d(t"{y}")\n${F}`, `@d(t"{y}")\n${G}`],
+    ])('reads by text a header the parser could not: %s', (_case, before, after) => {
+      expect(summary(before + KEEP, after + KEEP)).toEqual(['f: parameter-added-required', NOTE]);
+      expect(summary(before + KEEP, KEEP)).toEqual(expect.arrayContaining(['f: member-removed']));
+      // Once each: the parser reports `g`, the text scan sees it too.
+      expect(summary(`${before}def g(): pass\n`, before)).toEqual(['g: member-removed']);
+    });
+
+    it('does not follow a star import for a function still declared in the part that was not read', async () => {
+      const after = `${MARKS}from .other import *\n${G}`;
+      const changes = analyzer.analyzeBreakingChanges(file, F, after);
+      const { results } = await analyzer.resolveReexportedRemovals(file, F, after, changes, async () => ({ filePath: path.join('/repo', 'pkg', 'other.py'), content: F }));
+      expect(results).toEqual(changes);
+      expect(results[0].breakingChanges.map((change) => change.type)).toEqual(['parameter-added-required']);
+    });
+
+    it('reports only the symbol asked for, with the note', () => {
+      const ask = (symbol: string) => analyzer.analyzeBreakingChanges(file, `${F}def g(): pass\n${KEEP}`, KEEP + MARKS, symbol);
+      const note = expect.stringMatching(/^Not compared: .*combining marks/);
+      expect(ask('f')).toMatchObject([{ symbolName: 'f', breakingChanges: [{ type: 'member-removed' }], nonBreakingChanges: [note] }]);
+      expect(ask('keep')).toMatchObject([{ breakingChanges: [], nonBreakingChanges: [note] }]);
+    });
+
+    it('compares a function moved out of a file that was not read', () => {
+      const target = { filePath: path.join('/repo', 'pkg', 'impl.py'), importedName: 'f' };
+      expect(analyzer.compareMovedRemoval(file, F + MARKS, 'f', { ...target, content: G })?.breakingChanges.map((change) => change.type)).toEqual(['parameter-added-required']);
+      expect(analyzer.compareMovedRemoval(file, F + MARKS, 'f', { ...target, content: F })?.breakingChanges).toEqual([]);
+    });
   });
 
   it('row 33: a method lost to a second class of the same name is never silent', () => {
@@ -1528,6 +1584,14 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       const after = 'from .impl import init\nclass S: pass\n';
       const { results } = await analyzer.resolveReexportedRemovals(file, old, after, analyzer.analyzeBreakingChanges(file, old, after), async () => moved('def init(self, a, force=None): pass\n'));
       expect(results.map((result) => result.breakingChanges.map((change) => change.type))).toEqual([['member-removed']]);
+    });
+
+    it('is followed past a re-export that was not read to one that was', async () => {
+      const after = 'from .big import *\nfrom .impl import *\n';
+      const unread = { filePath: path.join('/repo', 'pkg', 'big.py'), content: `# a${'\u0301'.repeat(40)}\n` };
+      const { results } = await analyzer.resolveReexportedRemovals(file, old, after, analyzer.analyzeBreakingChanges(file, old, after),
+        async (_from, specifier) => (specifier.endsWith('big') ? unread : moved(changed)));
+      expect(results.map((result) => result.breakingChanges.map((change) => change.type))).toEqual([['parameter-removed']]);
     });
 
     it('has no comparison when the target lacks the class', () => {

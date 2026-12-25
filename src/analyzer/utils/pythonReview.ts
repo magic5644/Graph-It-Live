@@ -1,9 +1,40 @@
 import type { Node } from "web-tree-sitter";
-import { nfkc, PYTHON_PARSE_TIME_LIMIT, withPythonTree } from "../languages/pythonSignatureParser";
+import { emptyModule, isPublicPythonName, nfkc, PYTHON_PARSE_TIME_LIMIT, withPythonTree, type PythonModule } from "../languages/pythonSignatureParser";
 import { NOTE_PREFIX } from "./csharpSignatures";
+import { pythonDeclarations } from "./pythonSignatures";
 
 /** Limitation prefix of a review whose Python files were not compared; such a result must never be cached: it describes the run. */
 export const PYTHON_INIT_LIMITATION = "Python signature comparison unavailable";
+
+/** The top-level names of a file as the text scan reads them: for a file the parser refused, or read in part. */
+export function scannedPythonModule(content: string): PythonModule {
+  const module = emptyModule();
+  const { functions, names } = pythonDeclarations(content);
+  // As in Python, the last definition of a name is the one importers get.
+  const signatures = new Map(functions.map((fn) => [fn.name, { ...fn, isExported: isPublicPythonName(fn.name) }]));
+  for (const [name, { kind, line }] of names) {
+    module.declarations.set(name, { kind, line, decorators: "", ...(kind === "function" ? { signature: signatures.get(name) } : {}) });
+    module.byTop.set(name, [name]);
+  }
+  return module;
+}
+
+/** Whether the parser may have missed a definition of the file. */
+export function isReadInPart(module: PythonModule): boolean {
+  return module.limit !== undefined || module.unread !== "" || module.hasUnreadHeader === true;
+}
+
+/** Whether the parser may have missed a change: unread code that is the same on both sides did not change. */
+export function mayMissChange(before: PythonModule, after: PythonModule): boolean {
+  return [before, after].some((module) => module.limit !== undefined || module.hasUnreadHeader) || before.unread !== after.unread;
+}
+
+/** Whether the parser settles what became of `name`, so that the text scan has nothing to add. */
+export function isSettledByParser(name: string, before: PythonModule, after: PythonModule, isRemoval: boolean): boolean {
+  if (isRemoval) return after.declarations.has(name) || after.skipped.has(name);
+  if (before.declarations.has(name) && after.declarations.has(name)) return true;
+  return before.skipped.has(name) && before.skipped.get(name) === after.skipped.get(name);
+}
 
 interface NotedResult { breakingChanges: unknown[]; nonBreakingChanges: string[] }
 

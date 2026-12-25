@@ -167,8 +167,8 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
 
   // Rows 56 and 57: a file that was not read is no proof of a move, so the review must match the one without that file.
   it.each<[string, Files, Record<string, string>, string]>([
-    ["a changed file may hold the class", { "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text(MOVED, PAD) }, "may have moved there"],
-    ["a changed file only names it in a comment", { "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) }, "may have moved there"],
+    ["a changed file may hold the class", { "new.py": "# new\n" }, { "old.py": "y = 1\n", "new.py": text(MOVED, PAD) }, "may have moved there"],
+    ["a changed file only names it in a comment", { "new.py": "# new\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) }, "may have moved there"],
     ["a named re-export", { "new.py": text(MOVED, PAD) }, { "old.py": "from new import Service\n" }, "could not be read"],
     ["an added star", { "new.py": text("x = 1", PAD) }, { "old.py": "from new import *\n" }, "could not be read"],
     ["an added star with marks", { "new.py": text("x = 1", MARKS) }, { "old.py": "from new import *\n" }, "could not be read"],
@@ -185,9 +185,39 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
   });
 
   it("keeps a removal nobody imports when an unread changed file names it (row 57)", async () => {
-    const result = await indexedReview({ "old.py": MOVED, "new.py": "x = 1\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) });
+    const result = await indexedReview({ "old.py": MOVED, "new.py": "# new\n" }, { "old.py": "y = 1\n", "new.py": text("# Service", MARKS) });
     expect(typesOf(result)).toEqual(["member-removed"]);
     expect(result.limitations.join("\n")).toContain("may have moved there");
+  });
+
+  const LIB = "def f(a): pass\n";
+  const USES = { "use.py": text("from lib import f", "f(1)"), "use2.py": text("from lib import f", "print(f(2))") };
+  // Row 59: a line added to the changed file itself must not lower the answer.
+  it.each<[string, string]>([["marks", MARKS], ["the size cap", PAD], ["a syntax error", "def (:"], ["syntax the grammar lacks", 'b = t"{f}"']])(
+    "scores a removal and a new parameter as without %s",
+    async (_case, unread) => {
+      for (const head of ["def g(): pass\n", "def f(a, b): pass\n"]) {
+        // eslint-disable-next-line no-await-in-loop -- two reviews of one temporary index each
+        const [plain, result] = await Promise.all([head, `${head}${unread}\n`].map((content) => indexedReview({ "lib.py": LIB, ...USES }, { "lib.py": content })));
+        expect(typesOf(result)).toEqual(typesOf(plain));
+        expect([result.risk, result.score]).toEqual([plain.risk, plain.score]);
+        expect([plain.isPartial, result.isPartial]).toEqual([false, true]);
+      }
+      const same = await indexedReview({ "lib.py": LIB, ...USES }, { "lib.py": `${LIB}${unread}\n` });
+      expect([same.symbols, same.score, same.isPartial]).toEqual([[], 0, true]);
+    },
+  );
+
+  // Row 60: names of an old version that was not read are not known to be new.
+  it.each<[string, string]>([["marks", `def f(z, y): pass\n${MARKS}\n`], ["marks and a name the text scan misses", `def \\\n  f(z, y): pass\n${MARKS}\n`], ["a syntax error", "def f(z, y): pass\ndef (:\n"], ["an unread header", '@d(t"{q}")\ndef f(z, y): pass\n']])("does not take a function for moved into a file whose old version had %s", async (_case, old) => {
+    const other = "def f(z, y): pass\n";
+    const result = await indexedReview({ "lib.py": LIB, "gen.py": old, ...USES }, { "lib.py": "def g(): pass\n", "gen.py": other });
+    expect(typesOf(result)).toEqual(["member-removed"]);
+  });
+
+  it("does not take a new parameter for a move when its file was not read and another file gains the name", async () => {
+    const result = await indexedReview({ "lib.py": LIB, "gen.py": "# new\n" }, { "lib.py": `def f(a, b): pass\n${MARKS}\n`, "gen.py": LIB });
+    expect(typesOf(result)).toEqual(["parameter-added-required"]);
   });
 
   it("parses each changed file a bounded number of times, whatever the number of removals (row 58)", async () => {
@@ -215,6 +245,7 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
   it.each<[string, Record<string, string>]>([
     ["moved", { "old.py": "y = 1\n" }],
     ["moved behind a re-export", { "old.py": "from new import Service\n" }],
+    ["removed in the same edit", { "old.py": "# cut here\n" }],
   ])("does not keep the answer for a class %s into a file cut by the time limit", async (_case, left) => {
     const root = repo(
       { "old.py": text("class Service:", "    def init(self, a): pass"), "new.py": "x = 1\n" },
