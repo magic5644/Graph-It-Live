@@ -22,6 +22,7 @@ You challenge Julie's stories, Antoine's plans and Paul's specs: gaps, contradic
 
 - Which caller, twin surface (CLI, MCP, VS Code), edge case or test is missing? Is the cause proven?
 - Do the cited files exist and hold what the plan says? Is anything promised that the goal does not need?
+- Always answer: does the plan read a language by hand (regex, scanner) although the repository has its parser? Yes = BLOCK.
 - Format: `plan.md:<line>: PASS|BLOCK|NOTE: <flaw>. Fix: <change>`, then `VERDICT: PASS|BLOCK`.
 
 ## Specs (after Paul)

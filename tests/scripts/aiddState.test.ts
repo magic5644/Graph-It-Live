@@ -337,16 +337,29 @@ describe('delta re-review (round --by)', () => {
     expect(message('rereview-sophie=sophie-ok.txt', 'rereview-nathan=nathan-ok.txt')).toContain('commit the fix before the re-review');
   });
 
+  it('runs QA once, after the last review, when a reviewer blocked; first again when QA itself blocked', () => {
+    blockReview();
+    expect(rcli('status', 'f').done).not.toContain('qa');
+    expect(doneWith('rereview-sophie=sophie-ok.txt', 'rereview-nathan=nathan-ok.txt').next).toBe('qa');
+    rcli('undo', 'f', 'review');
+    expect(rcli('status', 'f').next).toBe('review');
+    rcli('round', 'f', 'qa', '--reason', 'missing case');
+    advanceTo('f', 'qa');
+    expect(rcli('status', 'f').done).not.toContain('review');
+  });
+
   it('a tier change drops the pending re-review', () => {
     blockReview();
     rcli('retier', 'f', 'quick-win');
     expect(rcli('status', 'f').rerun).toBeNull();
+    advanceTo('f', 'qa');
+    expect(rcli('status', 'f').done).not.toContain('review'); // QA is first again
   });
 
   it('a review round names who blocked; a round on another step keeps the rerun', () => {
     blockReview();
-    rcli('undo', 'f', 'qa');
-    expect(rcli('round', 'f', 'qa').rerun.agents).toEqual(['sophie', 'nathan']);
+    rcli('undo', 'f', 'checks');
+    expect(rcli('round', 'f', 'checks').rerun.agents).toEqual(['sophie', 'nathan']);
     advanceTo('f', 'review');
     expect(errorOf(() => rcli('round', 'f', 'review')).message).toContain('names who blocked');
   });

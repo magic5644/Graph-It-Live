@@ -16,7 +16,6 @@ Apply this file by explicit routing for repository exploration, refactoring, or 
 Routing, fallback and re-indexing: `AGENTS.md` § Working Method.
 
 - If Graph-It-Live MCP tools are unavailable or cannot answer the question, use `graph-it query`, `graph-it summary`, `graph-it trace`, `graph-it explain`, `graph-it path`, or `graph-it tool <name>` as appropriate.
-- Use `graph-it architecture --format toon` for a broad workspace snapshot and reuse it before targeted analysis.
 - Run `graph-it review-pr --base <base branch>` to review architecture changes for a specific branch before merging, using `--format toon` for a broad snapshot.
 - For broad feature/refactor/audit work, generate one workspace snapshot with `graph-it architecture --format toon`, reuse its nodes/edges/counts, then run targeted codemap/call-graph/file-logic queries. For oversized output, rerun with `--maxFiles <N>`.
 
@@ -31,8 +30,6 @@ Stop at first rung that solves requirement correctly:
 5. Prefer already-installed dependency.
 6. Collapse to one clear line when possible.
 7. Only then write minimum new code.
-
-Understand full flow first. Trace callers and fix shared root cause once, not symptom per caller.
 
 - No unrequested abstractions, dependencies, or boilerplate. Smallest correct diff; keep security, accessibility, validation, error handling, and explicit requirements.
 - When choosing equally small approaches, choose edge-case-correct one.
