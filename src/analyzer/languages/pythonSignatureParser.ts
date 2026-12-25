@@ -270,7 +270,7 @@ class ModuleReader {
   /** The margin of a block: the indentation of its first statement that starts a line. */
   private marginOf(statements: Node[]): number | undefined {
     for (const node of statements) {
-      const indentation = this.indentationOf(node);
+      const indentation = node.type === "comment" ? undefined : this.indentationOf(node);
       if (indentation !== undefined) return indentation;
     }
     return undefined;

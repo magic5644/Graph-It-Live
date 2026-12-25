@@ -248,6 +248,12 @@ describe('readPythonModule: what is not certain', () => {
     expect(module.unread).toContain('def m');
   });
 
+  it('says that a class was read in part when a line that holds only a backslash makes the grammar lose its method', () => {
+    const module = readPythonModule('class C:\n    \\\n  x = 1\n    def m(self): pass\n');
+    expect(module.unread).toContain('def m');
+    expect([...module.declarations.keys()]).toEqual(['C', 'C.x']);
+  });
+
   // Python compiles every file here.
   it.each([
     ['an indented comment', 'x = 1\n    # c\ndef f(a): pass\n', ['x', 'f']],
@@ -260,6 +266,8 @@ describe('readPythonModule: what is not certain', () => {
     ['a byte order mark', '\uFEFFdef f(a): pass\n', ['f']],
     ['CRLF', 'import os\r\ndef f(a): pass\r\n', ['f']],
     ['tabs', 'class C:\n\tx = 1\n\tdef m(self): pass\n', ['C', 'C.x', 'C.m']],
+    ['a comment at the margin before the first case', 'def f(a): pass\nmatch f:\n# c\n    case 1:\n        pass\n    case _:\n        pass\n', ['f']],
+    ['a deeper comment before the first case', 'def f(a): pass\nmatch f:\n        # c\n    case 1:\n        pass\n', ['f']],
     ['a class on one line', 'class C: a = 1; b = 2\nx = 1\n', ['C', 'C.a', 'C.b', 'x']],
     ['blocks of different depths', 'if x:\n  import a\nelse:\n        import b\ndef f(a): pass\n', ['f']],
   ])('reads all of a file with %s', (_label, source, expected) => {
