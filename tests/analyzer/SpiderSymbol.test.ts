@@ -314,6 +314,13 @@ describe('Spider - Importers of files changed together (#985)', () => {
     'b.py': 'import a\nfrom typing import List\n',
     'c.py': 'from b import List\n',
   });
+  const diamond = useTempProject('gitl-importers-diamond-', {
+    'a.ts': 'export function f(): void {}\n',
+    'b.ts': 'export function g(): void {}\n',
+    'm.ts': 'export { g } from "./b";\n',
+    'x.ts': 'export { f } from "./a";\nexport { g } from "./m";\n',
+    'use.ts': 'import { g } from "./x";\ng();\n',
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -331,6 +338,10 @@ describe('Spider - Importers of files changed together (#985)', () => {
     expect(await small.importersOf('m3.ts', 'use0.ts')).toEqual(alone);
     expect(await small.importersOf('m3.ts', 'm3.ts')).toEqual(alone);
     expect(await small.importersOf()).toEqual([]);
+  });
+
+  it('searches a barrel again when it passes on a name found later', async () => {
+    expect(await diamond.importersOf('a.ts', 'b.ts')).toEqual(['m.ts', 'use.ts', 'x.ts']);
   });
 
   it('stops at an importer that passes no changed name on', async () => {

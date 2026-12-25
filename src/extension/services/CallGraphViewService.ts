@@ -1352,16 +1352,19 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
    * `<template src>` resolves to it. The index misses a `.vue` whose create event was lost or is late (#600).
    */
   private async templateOwner(templatePath: string, workspaceRoot: string): Promise<string | undefined> {
-    const shown = [...this.currentNeighbourhoodPaths].filter((file) => /\.vue$/i.test(file) && this.isInOpenFolder(file, workspaceRoot));
+    const shown = [...this.currentNeighbourhoodPaths].flatMap((file) => {
+      const readPath = /\.vue$/i.test(file) && this.openFolderPath(file, workspaceRoot);
+      return readPath ? [{ file, readPath }] : [];
+    });
     const importers = await this.findImporters([templatePath]).catch((): string[] => []);
-    const indexed = importers.map((file) => normalizePath(file)).find((file) => shown.includes(file));
+    const indexed = importers.map((file) => normalizePath(file)).find((file) => shown.some((vue) => vue.file === file));
     if (indexed) return indexed;
     const target = normalizePath(templatePath);
-    const sources = await Promise.all(shown.map((file) => fs.promises.readFile(file, "utf8").catch(() => "")));
-    return shown.find((file, index) => {
+    const sources = await Promise.all(shown.map(({ readPath }) => fs.promises.readFile(readPath, "utf8").catch(() => "")));
+    return shown.find(({ readPath }, index) => {
       const src = TEMPLATE_SRC.exec(sources[index])?.[1];
-      return src !== undefined && normalizePath(path.resolve(path.dirname(file), src)) === target;
-    });
+      return src !== undefined && normalizePath(path.resolve(path.dirname(readPath), src)) === target;
+    })?.file;
   }
 
   private scheduleRefresh(filePath: string, languageId: string, workspaceRoot: string): void {
@@ -1405,9 +1408,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     extractor: GraphExtractor,
   ): Promise<void> {
     const importers = await this.findImporters([filePath]).catch(() => []);
-    for (const importer of new Set([...importers.map((file) => normalizePath(file)), ...callers])) {
+    const listed = [...importers.map((file) => normalizePath(file)), ...callers];
+    for (const importer of new Set(listed.flatMap((file) => this.openFolderPath(file, workspaceRoot) ?? []))) {
       const lang = langFromPath(importer);
-      if (!lang || importer === filePath || !this.isInOpenFolder(importer, workspaceRoot)) continue;
+      if (!lang || importer === filePath) continue;
       const mtime = Date.now();
       // eslint-disable-next-line no-await-in-loop -- importers are indexed one by one into the same database
       const extracted = await extractor.extractFile(importer, lang, mtime).catch((err: unknown) => extractionFailure(err)); // NOSONAR S9382 sequential DB writes
@@ -1416,22 +1420,24 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     }
   }
 
-  /** Whether a path the index lists is in `workspaceRoot` or another open folder, links resolved. */
-  private isInOpenFolder(filePath: string, workspaceRoot: string): boolean {
+  /** The full path of a file the index lists, when it is in `workspaceRoot` or another open folder, links resolved. Read this path. */
+  private openFolderPath(filePath: string, workspaceRoot: string): string | undefined {
     const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+    const resolved = path.resolve(filePath);
     try {
-      return [workspaceRoot, ...folders].some((folder) => isPathWithinRootCanonical(filePath, folder));
+      return [workspaceRoot, ...folders].some((folder) => isPathWithinRootCanonical(resolved, folder)) ? normalizePath(resolved) : undefined;
     } catch {
-      return false; // removed or unreadable meanwhile: left out, the others go on
+      return undefined; // removed or unreadable meanwhile: left out, the others go on
     }
   }
 
   /** Extracts again files that did not change, so that what they read from a changed file follows it. */
   private async reindexFiles(files: readonly string[], workspaceRoot: string, indexer: CallGraphIndexer, extractor: GraphExtractor): Promise<void> {
     const mtime = Date.now();
-    const jobs = files.flatMap((filePath) => {
-      const lang = langFromPath(filePath);
-      return lang && this.isInOpenFolder(filePath, workspaceRoot) ? [{ filePath, lang, mtime }] : [];
+    const jobs = files.flatMap((file) => {
+      const lang = langFromPath(file);
+      const filePath = lang && this.openFolderPath(file, workspaceRoot);
+      return filePath ? [{ filePath, lang, mtime }] : [];
     });
     if (jobs.length > 0) await this.extractAndIndexBatches(jobs, indexer, extractor, { done: 0, total: jobs.length });
   }
