@@ -765,8 +765,9 @@ export class SpiderSymbolService {
     if (!resolved.some((from) => !!from && normalizePath(from) === target)) return referencing;
 
     const symbols = await this.listedSymbols(target);
-    // `export { default as D }` names the default export so, whatever the target calls it (a component has no name).
-    const exported = new Set([...symbols.filter((s) => s.isExported).map((s) => s.name), 'default']);
+    // A component has no name for its default export: follow `default` as soon as a referencer passes it on.
+    const passesDefault = modules.some((m) => m.reExports.some(({ names }) => names !== 'all' && [...names].some((n) => n.imported === 'default')));
+    const exported = new Set([...symbols.filter((s) => s.isExported).map((s) => s.name), ...(passesDefault ? ['default'] : [])]);
     const chains = await Promise.all([...exported].map((name) => this.collectReexportAliases(target, name, reExportMemo, true)));
     const namespaces = await this.collectNamespaceAliases(modules, target, reExportMemo);
     const namesByBarrel = new Map<string, Set<string>>();
