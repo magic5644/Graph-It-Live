@@ -32,8 +32,7 @@ export function mayMissChange(before: PythonModule, after: PythonModule): boolea
 /** Whether the parser settles what became of `name`, so that the text scan has nothing to add. */
 export function isSettledByParser(name: string, before: PythonModule, after: PythonModule, isRemoval: boolean): boolean {
   if (isRemoval) return after.declarations.has(name) || after.skipped.has(name);
-  if (before.declarations.has(name) && after.declarations.has(name)) return true;
-  return before.skipped.has(name) && before.skipped.get(name) === after.skipped.get(name);
+  return before.declarations.has(name) && after.declarations.has(name);
 }
 
 interface NotedResult { breakingChanges: unknown[]; nonBreakingChanges: string[] }

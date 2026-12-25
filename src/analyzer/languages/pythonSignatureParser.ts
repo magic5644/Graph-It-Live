@@ -217,6 +217,8 @@ interface Statements {
   covered: boolean;
   /** Set for the statements of a module or a block, which Python wants at one indentation: 0, or that of the first one. */
   margin?: number;
+  /** The error the grammar put between a class header and its body. */
+  before?: Node;
 }
 
 interface Definition {
@@ -224,6 +226,11 @@ interface Definition {
   decorators: Node[];
   decoratorText: string;
   unreadable: boolean;
+}
+
+/** The grammar drops a decorator, as an error, when a comment at a lower indentation separates it from its definition. */
+function endsWithDecorator(node: Node | undefined): boolean {
+  return node?.type === "ERROR" && node.namedChildren.findLast((child) => child.type !== "comment")?.type === "decorator";
 }
 
 /** One pass over the statements of a module and its classes, with an explicit stack: function bodies are never entered. */
@@ -243,19 +250,24 @@ class ModuleReader {
     const covered = root.type === "ERROR";
     if (covered) this.unread.push(this.code);
     this.pending.push({ nodes: root.namedChildren, scope, conditional: false, covered, margin: 0 });
-    for (let statements = this.pending.pop(); statements; statements = this.pending.pop()) {
-      for (const node of statements.nodes) {
-        // The grammar accepts a wrong indentation, Python does not: what such a statement defines is not certain.
-        if (this.isMisplaced(node, statements)) this.markUnread(node, statements);
-        else this.readStatement(node, statements);
-      }
-    }
+    for (let statements = this.pending.pop(); statements; statements = this.pending.pop()) this.readStatements(statements);
     if (root.hasError && this.unread.length === 0 && !this.module.hasUnreadHeader) this.unread.push(this.code);
     this.flatten(scope);
     for (const [name, headers] of this.skipped) this.module.skipped.set(name, headers.join(SEPARATOR));
     this.module.unread = this.unread.join(SEPARATOR);
     this.indexByTop();
     return this.module;
+  }
+
+  private readStatements(statements: Statements): void {
+    let previous = statements.before;
+    for (const node of statements.nodes) {
+      // The grammar accepts a wrong indentation, Python does not: what such a statement defines is not certain.
+      if (this.isMisplaced(node, statements)) this.markUnread(node, statements);
+      // Without its decorator, the parameters of a method cannot be compared: `@staticmethod` keeps the first one.
+      else this.readStatement(node, statements.scope.depth > 0 && endsWithDecorator(previous) ? { ...statements, conditional: true } : statements);
+      if (node.type !== "comment") previous = node;
+    }
   }
 
   private isMisplaced(node: Node, { margin }: Statements): boolean {
@@ -363,7 +375,7 @@ class ModuleReader {
     else at.scope.entries.set(name, { kind: "class", line: lineOf(node), decorators: decoratorText, bases, members });
     if (!body) return;
     const nodes = body.namedChildren;
-    this.pending.push({ nodes, scope: members, conditional: at.conditional, covered: at.covered || headerError, margin: this.marginOf(nodes) });
+    this.pending.push({ nodes, scope: members, conditional: at.conditional, covered: at.covered || headerError, margin: this.marginOf(nodes), before: node.namedChildren.findLast((child) => child.type === "ERROR") });
   }
 
   private readFunction({ node, decorators, decoratorText, unreadable }: Definition, at: Statements): void {
@@ -381,6 +393,8 @@ class ModuleReader {
     const parameters = node.childForFieldName("parameters");
     if (unreadable || !parameters || hasHeaderError(node, body)) {
       this.module.hasUnreadHeader = true;
+      // It replaces the earlier definition of the name, which is then not the one callers get.
+      if (!at.conditional) at.scope.entries.delete(name);
       this.skip(qualified, header);
       return;
     }

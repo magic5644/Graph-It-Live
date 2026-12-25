@@ -1496,6 +1496,84 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       expect(ask('keep')).toMatchObject([{ breakingChanges: [], nonBreakingChanges: [note] }]);
     });
 
+    it('finds the symbol asked for when only the old version was not read', () => {
+      expect(analyzer.analyzeBreakingChanges(file, F + KEEP + MARKS, KEEP, 'f'))
+        .toMatchObject([{ symbolName: 'f', breakingChanges: [{ type: 'member-removed' }], nonBreakingChanges: [expect.stringContaining('combining marks')] }]);
+    });
+
+    it.each(['missing', 'new'])('gives only the note for %s, that the old version of a file over a limit does not have', (symbol) => {
+      const [only, ...others] = analyzer.analyzeBreakingChanges(file, KEEP, `${KEEP}def new(a): pass\n${MARKS}`, symbol);
+      expect(others).toEqual([]);
+      expect(only).toMatchObject({ breakingChanges: [], nonBreakingChanges: [expect.stringMatching(/^Not compared: .*combining marks/)] });
+    });
+
+    it.each([
+      ['a stub', 'def f(a): pass\n', 't"x"', 't"x"'],
+      ['a class', 'class f: pass\n', 't"x"', 't"x"'],
+      ['a stub, once the header is unreadable', 'def f(a): pass\n', '1', 't"x"'],
+    ])('compares by text a header the parser could not read, not the definition it replaces: %s', (_case, first, before, after) => {
+      const results = analyzer.analyzeBreakingChanges(file, `${first}def f(a, x=${before}): pass\n`, `${first}def f(a, b, x=${after}): pass\n`);
+      expect(results.flatMap((result) => result.breakingChanges.map((change) => change.type))).toContain('parameter-added-required');
+      expect(JSON.stringify(results)).toContain("Not compared: 'f'");
+    });
+
+    it.each([
+      ['an earlier definition changed, the unreadable header that replaces it did not', 'def f(a): pass\ndef f(a, x=t"x"): pass\n', 'def f(a, b): pass\ndef f(a, x=t"x"): pass\n'],
+      ['an unreadable header changed, the definition that replaces it did not', 'def f(a, x=t"x"): pass\ndef f(a): pass\n', 'def f(a, b, x=t"x"): pass\ndef f(a): pass\n'],
+    ])('reports no change of a function when only a replaced definition changed: %s', (_case, old, now) => {
+      expect(analyzer.analyzeBreakingChanges(file, old, now).flatMap((result) => result.breakingChanges)).toEqual([]);
+    });
+
+    it('reports nothing on a function that a variable replaces in both versions', () => {
+      const [old, now] = ['def f(): pass\nf = 1\n', 'def f(a, x=t"x"): pass\nf = 1\n'];
+      expect(analyzer.analyzeBreakingChanges(file, old, now).flatMap((result) => result.breakingChanges)).toEqual([]);
+    });
+
+    it.each([
+      ['alone', 'def f(a, x=t"x"): pass\n', ''],
+      ['after an earlier definition', 'def f(a, c=1): pass\ndef f(a, x=t"x"): pass\n', ''],
+      ['before another function', 'def f(a, x=t"x"): pass\n', 'def k(): pass\n'],
+    ])('reports a definition added after an unchanged unreadable header: %s', (_case, head, tail) => {
+      const breaking = analyzer.analyzeBreakingChanges(file, head + tail, `${head}def f(): pass\n${tail}`).flatMap((result) => result.breakingChanges);
+      expect(breaking).toContainEqual(expect.objectContaining({ type: 'parameter-removed' }));
+    });
+
+    // The grammar drops the decorator there, and `a` would be taken for `self`.
+    it.each([
+      ['first in the class', '', '@staticmethod\n# c\n'],
+      ['after another member', '    x = 1\n', '@staticmethod\n  # c\n'],
+      ['between two decorators', '', '@staticmethod\n# c\n    @keep\n'],
+    ])('does not compare a method cut off from its decorator by a comment: %s', (_case, start, cut) => {
+      const source = (decorators: string) => `class K:\n${start}    ${decorators}    def m(a, b): pass\n    def n(self): pass\n`;
+      const whole = source(cut.replace(/ *# c\n/, ''));
+      for (const [old, now] of [[whole, source(cut)], [source(cut), whole]]) {
+        const results = analyzer.analyzeBreakingChanges(file, old, now);
+        expect(results.flatMap((result) => result.breakingChanges)).toEqual([]);
+        expect(JSON.stringify(results)).toContain("Not compared: 'K.m'");
+      }
+      expect(analyzer.analyzeBreakingChanges(file, source(cut), source(cut))).toEqual([]);
+    });
+
+    it.each([
+      ['a stray bracket above its decorator', ')\n  @a\n'],
+      ['a class whose body is lost above it', 'class C:\n)\n  @a\n'],
+    ])('compares a module function with %s', (_case, broken) => {
+      const results = analyzer.analyzeBreakingChanges(file, `${broken}def f(a): pass\n`, `${broken}def f(a, b): pass\n`);
+      expect(results.flatMap((result) => result.breakingChanges.map((change) => change.type))).toEqual(['parameter-added-required']);
+    });
+
+    it('keeps a function when a definition in a block, with a header the parser could not read, has its name', () => {
+      const source = (parameters: string) => `def f(${parameters}): pass\nif x:\n    def f(a, x=t"x"): pass\n`;
+      const results = analyzer.analyzeBreakingChanges(file, source('a'), source('a, b'));
+      expect(results.flatMap((result) => result.breakingChanges.map((change) => change.type))).toEqual(['parameter-added-required']);
+    });
+
+    it('still compares the methods around the one cut off from its decorator', () => {
+      const source = (parameters: string) => `class K:\n    @staticmethod\n# c\n    def m(a, b): pass\n    def n(${parameters}): pass\n`;
+      expect(analyzer.analyzeBreakingChanges(file, source('self'), source('self, z')))
+        .toContainEqual(expect.objectContaining({ breakingChanges: [expect.objectContaining({ type: 'parameter-added-required' })] }));
+    });
+
     it('compares a function moved out of a file that was not read', () => {
       const target = { filePath: path.join('/repo', 'pkg', 'impl.py'), importedName: 'f' };
       expect(analyzer.compareMovedRemoval(file, F + MARKS, 'f', { ...target, content: G })?.breakingChanges.map((change) => change.type)).toEqual(['parameter-added-required']);
