@@ -524,10 +524,12 @@ export class ReviewGateAnalyzer {
       if (newContent === null || isCSharpFile(relativePath)) continue;
       let added: string[];
       try {
-        const before = oldContent === null ? new Set<string>() : this.signatures.exportedDeclarationNames(absolutePath, oldContent);
-        added = [...this.signatures.exportedDeclarationNames(absolutePath, newContent)].filter((name) => !before.has(name));
         const limit = isPythonFile(relativePath) ? this.signatures.pythonLimit(newContent) : undefined;
         if (limit !== undefined) unread.push({ relativePath, content: newContent, limit });
+        // The names of an old version that was not read are not known to be new.
+        if (oldContent !== null && isPythonFile(relativePath) && this.signatures.pythonLimit(oldContent) !== undefined) continue;
+        const before = oldContent === null ? new Set<string>() : this.signatures.possiblyExportedNames(absolutePath, oldContent);
+        added = [...this.signatures.exportedDeclarationNames(absolutePath, newContent)].filter((name) => !before.has(name));
       } catch {
         continue; // An unparsable file is no move target; its own analysis reports the parse error.
       }
@@ -834,7 +836,7 @@ export class ReviewGateAnalyzer {
       // A removal still reported as such — not resolved through a re-export — may have moved to another changed file.
       const removals = new Set(comparisons.filter((comparison) => comparison.breakingChanges.length === 1));
       // Parsed only when a removal needs it: most edits remove nothing.
-      const headExports = removals.size > 0 ? this.signatures.exportedDeclarationNames(absolutePath, newContent) : new Set<string>();
+      const headExports = removals.size > 0 ? this.signatures.possiblyExportedNames(absolutePath, newContent) : new Set<string>();
       const results = python ? takeNotes(reexports.results, relativePath, limitations) : reexports.results;
       const resolved = await Promise.all(results.map((result) =>
         removals.has(result) && !headExports.has(exportedNameOf(result.symbolName)) ? this.resolveMove(result, scope) : Promise.resolve(result)));
