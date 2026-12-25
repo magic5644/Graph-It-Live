@@ -215,6 +215,11 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     expect(typesOf(result)).toEqual(["member-removed"]);
   });
 
+  it("sees a move to a function whose header the parser could not read", async () => {
+    const result = await indexedReview({ "lib.py": LIB, "gen.py": "# new\n" }, { "lib.py": "# new\n", "gen.py": `@d(t"{q}")\n${LIB}` });
+    expect(typesOf(result)).toEqual(["symbol-moved"]);
+  });
+
   it("does not take a new parameter for a move when its file was not read and another file gains the name", async () => {
     const result = await indexedReview({ "lib.py": LIB, "gen.py": "# new\n" }, { "lib.py": `def f(a, b): pass\n${MARKS}\n`, "gen.py": LIB });
     expect(typesOf(result)).toEqual(["parameter-added-required"]);
