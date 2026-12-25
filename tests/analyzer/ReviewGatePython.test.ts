@@ -242,13 +242,14 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     expect(await parses(20)).toEqual(await parses(2));
   });
 
-  it.each<[string, Record<string, string>]>([
+  it.each<[string, Record<string, string>, string?]>([
     ["moved", { "old.py": "y = 1\n" }],
     ["moved behind a re-export", { "old.py": "from new import Service\n" }],
     ["removed in the same edit", { "old.py": "# cut here\n" }],
-  ])("does not keep the answer for a class %s into a file cut by the time limit", async (_case, left) => {
+    ["removed beside a function that gains a parameter", { "old.py": "# cut here\ndef run(a, b): pass\n" }, "parameter-added-required"],
+  ])("does not keep the answer for a class %s into a file cut by the time limit", async (_case, left, alsoReported = "member-removed") => {
     const root = repo(
-      { "old.py": text("class Service:", "    def init(self, a): pass"), "new.py": "x = 1\n" },
+      { "old.py": text("class Service:", "    def init(self, a): pass", "def run(a): pass"), "new.py": "x = 1\n" },
       { ...left, "new.py": `${MOVED}# cut here\n` },
     );
     const parser = await WasmParserFactory.getInstance().getParser("python", process.cwd());
@@ -263,7 +264,7 @@ describe("a Python file the review cannot read (#984)", { timeout: 120_000 }, ()
     const gate = new ReviewGateAnalyzer(root, index, new Map(), process.cwd());
     const first = await gate.analyze({ baseRef: "main" });
     expect(first.limitations.join("\n")).toContain(PYTHON_PARSE_TIME_LIMIT);
-    expect(typesOf(first)).toContain("member-removed");
+    expect(typesOf(first)).toEqual(expect.arrayContaining(["member-removed", alsoReported]));
     cut.mockRestore();
     const second = await gate.analyze({ baseRef: "main" });
     expect(second.limitations.join("\n")).not.toContain(PYTHON_PARSE_TIME_LIMIT);

@@ -928,12 +928,17 @@ export class SignatureAnalyzer {
       const key = normalizePath(target.filePath);
       if (visited.has(key)) continue;
       visited.add(key);
-      if (this.declaresReachable(target, importedName, wildcard)) return { ...target, importedName };
       const limit = isPythonFile(target.filePath) ? this.pythonLimit(target.content) : undefined;
       if (limit !== undefined) {
         // It may declare the name, or not: no reason to drop the removal.
         limitations.add(unresolvedReexport(name, specifier, wildcard, limit));
         continue;
+      }
+      if (this.declaresReachable(target, importedName, wildcard)) {
+        if (isPythonFile(target.filePath) && !this.pythonModule(target.content).declarations.has(importedName)) {
+          limitations.add(unresolvedReexport(name, specifier, wildcard, 'its definition has syntax the parser does not know, and was compared by text'));
+        }
+        return { ...target, importedName };
       }
       // eslint-disable-next-line no-await-in-loop -- depth-first walk: the shared visited set and the first match decide the result
       const moved = await this.findMovedDeclaration(target.filePath, target.content, importedName, loadModule, limitations, visited);
@@ -982,7 +987,7 @@ export class SignatureAnalyzer {
   }
 
   private declaresTopLevel(module: ReexportedModule, name: string): boolean {
-    if (isPythonFile(module.filePath)) return this.pythonModule(module.content).declarations.has(name);
+    if (isPythonFile(module.filePath)) return this.pythonModule(module.content).declarations.has(name) || this.missedPythonNames(module.content).includes(name);
     const sourceFile = this.getOrCreateSourceFile(module.filePath, module.content);
     return [
       ...sourceFile.getFunctions(),
@@ -1412,11 +1417,12 @@ export class SignatureAnalyzer {
 
   /** Undefined when the module `moved` does not declare the symbol for sure. A class is compared with its members, in one result. */
   private comparePythonMove(filePath: string, oldContent: string, symbolName: string, moved: MovedDeclaration): SignatureComparisonResult | undefined {
-    // A removal that only the text scan saw is compared by it on both sides, or its new parameters would go unseen.
-    const read = (content: string) => (this.pythonModule(oldContent).declarations.has(symbolName) ? this.pythonModule(content) : this.scannedPython(content));
-    const target = read(moved.content);
     const [exportedName] = symbolName.split('.', 1);
     const movedName = moved.importedName + symbolName.slice(exportedName.length);
+    // A definition that only the text scan saw is compared by it on both sides, or its new parameters would go unseen.
+    const isParsed = this.pythonModule(oldContent).declarations.has(symbolName) && this.pythonModule(moved.content).declarations.has(movedName);
+    const read = (content: string) => (isParsed ? this.pythonModule(content) : this.scannedPython(content));
+    const target = read(moved.content);
     if (!target.declarations.has(movedName)) return undefined;
     const results = this.comparePythonModules(
       filePath,
