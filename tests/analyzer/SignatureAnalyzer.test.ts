@@ -1538,6 +1538,26 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       expect(breaking).toContainEqual(expect.objectContaining({ type: 'parameter-removed' }));
     });
 
+    const T_HEADER = 'def f(a, x=t"x"): pass\n';
+    const GETTER = 'class K:\n    @property\n    def p(self) -> int: pass\n    @p.setter\n    def p(self, v=t"x"): pass\n';
+    it.each([
+      ['a generic function added after it', 'f', `def f(a, b): pass\n${T_HEADER}`, `def f(a, b): pass\n${T_HEADER}def f[T](): pass\n`],
+      ['a header split after `def` added after it', 'f', `def f(a, b): pass\n${T_HEADER}`, `def f(a, b): pass\n${T_HEADER}def \\\nf(): pass\n`],
+      ['a decorated generic function added after it', 'f', T_HEADER, `${T_HEADER}@d\ndef f[T](a, *, k): pass\n`],
+      ['a function that replaces the variable after it', 'f', `${T_HEADER}f = 2\n`, `${T_HEADER}f = 2\ndef f(): pass\n`],
+      ['a method added after it', 'K.m', 'class K:\n    def m(self, a, x=t"x"): pass\n', 'class K:\n    def m(self, a, x=t"x"): pass\n    def m(self): pass\n'],
+      ['the return type of the getter before it', 'K.p', GETTER, GETTER.replace('int', 'str')],
+      ['the getter before it is no longer a property', 'K.p', GETTER, GETTER.replace('    @property\n', '')],
+    ])('says that a name with an unreadable header is not compared when its definitions changed: %s', (_case, name, old, now) => {
+      expect(JSON.stringify(analyzer.analyzeBreakingChanges(file, old, now))).toContain(`Not compared: '${name}'`);
+      // Another name changed: nothing to say about this one.
+      for (const source of [old, now]) expect(analyzer.analyzeBreakingChanges(file, source, `${source}z = 1\n`)).toEqual([]);
+    });
+
+    it('says nothing when a readable function replaces a variable', () => {
+      expect(analyzer.analyzeBreakingChanges(file, 'f = 2\n', 'f = 2\ndef f(): pass\n')).toEqual([]);
+    });
+
     // The grammar drops the decorator there, and `a` would be taken for `self`.
     it.each([
       ['first in the class', '', '@staticmethod\n# c\n'],
