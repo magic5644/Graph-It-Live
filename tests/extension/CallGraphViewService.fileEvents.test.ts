@@ -41,9 +41,10 @@ describe("CallGraphViewService applies file events after its workspace pass (#59
     const indexer = await harness.newIndexer();
     await harness.indexInto(indexer, { "src/Page.tsx": PAGE });
     const page = path.join(harness.root, "src/Page.tsx");
-    const importers = async (file: string) => {
-      if (file.endsWith("Broken.tsx")) throw new Error("no reverse index");
-      return [card(), normalizePath(path.join(harness.root, "src/Tile.tsx"))].includes(normalizePath(file)) ? [page] : [];
+    const imported = [card(), normalizePath(path.join(harness.root, "src/Tile.tsx"))];
+    const importers = async (files: readonly string[]) => {
+      if (files.some((file) => file.endsWith("Broken.tsx"))) throw new Error("no reverse index");
+      return files.some((file) => imported.includes(normalizePath(file))) ? [page] : [];
     };
     const service = new CallGraphViewService({ subscriptions: [], extensionPath: harness.root } as never, importers);
     const internals = service as unknown as Internals;

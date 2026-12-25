@@ -91,7 +91,7 @@ describe.each(CASES)("a query after a save reads the edges of a cold index: $lan
   const file = (name: string) => normalizePath(path.join(harness.root, name));
   const newService = () => new CallGraphViewService(
     { subscriptions: [], extensionPath: harness.root } as never,
-    async (f) => (await spider.findReferencingFilesThroughBarrels(f)).map((reference) => reference.path),
+    (changed) => spider.findImportersOfFiles(changed),
     () => harness.root,
   );
   const describeEdges = (indexer: CallGraphIndexer) => {
