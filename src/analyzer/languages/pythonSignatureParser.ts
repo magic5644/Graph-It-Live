@@ -215,6 +215,8 @@ interface Statements {
   conditional: boolean;
   /** The text is already in `unread`, through a statement around it. */
   covered: boolean;
+  /** Set for the statements of a module or a block, which Python wants at one indentation: 0, or that of the first one. */
+  margin?: number;
 }
 
 interface Definition {
@@ -231,15 +233,22 @@ class ModuleReader {
   private readonly unread: string[] = [];
   private readonly pending: Statements[] = [];
 
+  private root?: Node;
+
   constructor(private readonly code: string) {}
 
   read(root: Node): PythonModule {
     const scope: Scope = { prefix: "", depth: 0, entries: new Map() };
+    this.root = root;
     const covered = root.type === "ERROR";
     if (covered) this.unread.push(this.code);
-    this.pending.push({ nodes: root.namedChildren, scope, conditional: false, covered });
+    this.pending.push({ nodes: root.namedChildren, scope, conditional: false, covered, margin: 0 });
     for (let statements = this.pending.pop(); statements; statements = this.pending.pop()) {
-      for (const node of statements.nodes) this.readStatement(node, statements);
+      for (const node of statements.nodes) {
+        // The grammar accepts a wrong indentation, Python does not: what such a statement defines is not certain.
+        if (this.isMisplaced(node, statements)) this.markUnread(node, statements);
+        else this.readStatement(node, statements);
+      }
     }
     if (root.hasError && this.unread.length === 0 && !this.module.hasUnreadHeader) this.unread.push(this.code);
     this.flatten(scope);
@@ -247,6 +256,42 @@ class ModuleReader {
     this.module.unread = this.unread.join(SEPARATOR);
     this.indexByTop();
     return this.module;
+  }
+
+  private isMisplaced(node: Node, { margin }: Statements): boolean {
+    if (margin === undefined) return false;
+    const parts = node.type === "decorated_definition" ? node.namedChildren : [node];
+    return parts.some((part) => {
+      const indentation = part.type === "comment" ? undefined : this.indentationOf(part);
+      return indentation !== undefined && indentation !== margin;
+    });
+  }
+
+  /** The margin of a block: the indentation of its first statement that starts a line. */
+  private marginOf(statements: Node[]): number | undefined {
+    for (const node of statements) {
+      const indentation = this.indentationOf(node);
+      if (indentation !== undefined) return indentation;
+    }
+    return undefined;
+  }
+
+  /** The indentation of a node, with tabs of 8; undefined when the node does not start a line. */
+  private indentationOf(node: Node): number | undefined {
+    let start = node.startIndex;
+    while (start > 0 && " \t\f\uFEFF".includes(this.code[start - 1])) start--;
+    if (start > 0 && (this.code[start - 1] !== "\n" || this.isContinued(start - 1))) return undefined;
+    // A form feed or a byte order mark starts the count again.
+    const indentation = this.code.slice(start, node.startIndex).split(/[\f\uFEFF]/).at(-1) ?? "";
+    let width = 0;
+    for (const char of indentation) width = char === "\t" ? (Math.floor(width / 8) + 1) * 8 : width + 1;
+    return width;
+  }
+
+  /** Whether a backslash joins the line that ends at `newline` to the next one; at the end of a comment it does not. */
+  private isContinued(newline: number): boolean {
+    const last = this.code[newline - 1] === "\r" ? newline - 2 : newline - 1;
+    return this.code[last] === "\\" && this.root?.descendantForIndex(last)?.type !== "comment";
   }
 
   private readStatement(node: Node, at: Statements): void {
@@ -262,7 +307,10 @@ class ModuleReader {
       const covered = at.covered || node.hasError;
       if (node.hasError) this.markUnread(node, at);
       if (node.type === "expression_statement") this.readAssignments(node, at);
-      else if (CONDITIONAL.has(node.type)) this.pending.push({ ...at, nodes: this.branches(node), conditional: true, covered });
+      else if (CONDITIONAL.has(node.type)) {
+        const nodes = this.branches(node);
+        this.pending.push({ ...at, nodes, conditional: true, covered, margin: node.type === "block" ? this.marginOf(nodes) : undefined });
+      }
     }
   }
 
@@ -313,7 +361,9 @@ class ModuleReader {
     const members: Scope = { prefix: qualified, depth, entries: new Map() };
     if (at.conditional) this.skip(qualified, `${decoratorText}\n${this.headerText(node, body)}`);
     else at.scope.entries.set(name, { kind: "class", line: lineOf(node), decorators: decoratorText, bases, members });
-    if (body) this.pending.push({ nodes: body.namedChildren, scope: members, conditional: at.conditional, covered: at.covered || headerError });
+    if (!body) return;
+    const nodes = body.namedChildren;
+    this.pending.push({ nodes, scope: members, conditional: at.conditional, covered: at.covered || headerError, margin: this.marginOf(nodes) });
   }
 
   private readFunction({ node, decorators, decoratorText, unreadable }: Definition, at: Statements): void {
