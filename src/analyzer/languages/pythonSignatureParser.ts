@@ -394,7 +394,10 @@ class ModuleReader {
     if (unreadable || !parameters || hasHeaderError(node, body)) {
       this.module.hasUnreadHeader = true;
       // It replaces the earlier definition of the name, which is then not the one callers get.
-      if (!at.conditional) at.scope.entries.delete(name);
+      if (!at.conditional) {
+        this.skipReplaced(at.scope.entries.get(name), qualified);
+        at.scope.entries.delete(name);
+      }
       this.skip(qualified, header);
       return;
     }
@@ -408,7 +411,7 @@ class ModuleReader {
       this.module.accessors.set(qualified, (this.module.accessors.get(qualified) ?? new Set()).add(header));
       return;
     }
-    if (previous?.header !== undefined) this.skip(qualified, previous.header);
+    this.skipReplaced(previous, qualified);
     at.scope.entries.set(name, { ...this.functionEntry(node, parameters, qualified, decorators, at.scope.depth > 0), decorators: decoratorText, header });
   }
 
@@ -472,6 +475,11 @@ class ModuleReader {
     const previous = scope.entries.get(name);
     if (conditional || (previous && previous.kind !== "variable")) this.skip(qualified, ASSIGNED);
     else if (!previous) scope.entries.set(name, { kind: "variable", line: lineOf(node), decorators: "" });
+  }
+
+  /** A change in a definition that a later one replaces is still a change: an accessor only adds to it. */
+  private skipReplaced(replaced: Entry | undefined, qualified: string): void {
+    if (replaced?.header !== undefined) this.skip(qualified, replaced.header);
   }
 
   private skip(qualified: string, header: string): void {

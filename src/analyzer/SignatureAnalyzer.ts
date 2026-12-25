@@ -189,7 +189,7 @@ function isOtherwiseChanged(name: string, before: PythonModule, after: PythonMod
   const oldHeaders = before.skipped.get(name);
   const newHeaders = after.skipped.get(name);
   if (oldHeaders !== newHeaders && !(isVariable && isOnlyAssigned(oldHeaders) && isOnlyAssigned(newHeaders))) return true;
-  if (old.kind !== now.kind && old.kind !== 'variable') return true;
+  if (old.kind !== now.kind && (old.kind !== 'variable' || oldHeaders !== undefined)) return true;
   if (old.decorators !== now.decorators || old.receiver !== now.receiver) return true;
   const accessors = after.accessors.get(name);
   return [...(before.accessors.get(name) ?? [])].some((header) => !accessors?.has(header));
@@ -198,7 +198,7 @@ function isOtherwiseChanged(name: string, before: PythonModule, after: PythonMod
 /** What the "Not compared" line of a file says: the names left unsure, and code with a syntax error. */
 function pythonNotes(unsure: string[], isUnreadChanged: boolean): string[] {
   const notes: string[] = [];
-  if (unsure.length > 0) notes.push(`${listed(unsure)} (defined conditionally or more than once, inherited, or changed in more than its parameters)`);
+  if (unsure.length > 0) notes.push(`${listed(unsure)} (defined conditionally or more than once, cut off from its decorator by a comment, inherited, or changed in more than its parameters)`);
   if (isUnreadChanged) notes.push('code that could not be read (syntax error) and that is not the same in the two versions');
   return notes;
 }
@@ -1406,7 +1406,10 @@ export class SignatureAnalyzer {
   private comparePythonName(name: string, before: PythonModule, after: PythonModule): { result?: SignatureComparisonResult; isUnsure?: boolean } {
     const old = before.declarations.get(name);
     const now = after.declarations.get(name);
-    if (!old) return { isUnsure: before.skipped.get(name) !== after.skipped.get(name) && !isClassAttribute(name, before) };
+    if (!old) {
+      const isChanged = now !== undefined || before.skipped.get(name) !== after.skipped.get(name);
+      return { isUnsure: isChanged && before.skipped.has(name) && !isClassAttribute(name, before) };
+    }
     if (now) {
       const result = old.signature && now.signature && this.comparePythonFunctions(old.signature, now.signature);
       return { result, isUnsure: isOtherwiseChanged(name, before, after) };
