@@ -131,17 +131,21 @@ export class PythonParser implements ILanguageAnalyzer {
       const seen: SeenImports = new Map();
       const fromImports: FromImport[] = [];
 
-      this.traverseTree(tree.rootNode, content, false, (node, typeOnly) => {
-        // Handle: import module [as alias]
-        if (node.type === "import_statement") {
-          this.extractImportStatement(node, dependencies, seen, content, typeOnly);
-        }
-        // Handle: from module import name [as alias]
-        else if (node.type === "import_from_statement") {
-          const fromImport = this.extractImportFromStatement(node, dependencies, seen, content, typeOnly);
-          if (fromImport) fromImports.push(fromImport);
-        }
-      });
+      try {
+        this.traverseTree(tree.rootNode, content, false, (node, typeOnly) => {
+          // Handle: import module [as alias]
+          if (node.type === "import_statement") {
+            this.extractImportStatement(node, dependencies, seen, content, typeOnly);
+          }
+          // Handle: from module import name [as alias]
+          else if (node.type === "import_from_statement") {
+            const fromImport = this.extractImportFromStatement(node, dependencies, seen, content, typeOnly);
+            if (fromImport) fromImports.push(fromImport);
+          }
+        });
+      } finally {
+        tree.delete();
+      }
 
       await this.addImportedSubmodules(actualPath, fromImports, dependencies, seen);
       return dependencies;
