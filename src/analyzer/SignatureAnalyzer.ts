@@ -913,10 +913,7 @@ export class SignatureAnalyzer {
     limitations: Set<string>,
     visited: Set<string>,
   ): Promise<MovedDeclaration | undefined> {
-    if (isCSharpFile(fromFile)) throw csharpNoReexports();
-    const reexports = isPythonFile(fromFile)
-      ? pythonReexportsOf(content, name)
-      : this.reexportsOf(this.getOrCreateSourceFile(fromFile, content), name);
+    const reexports = this.reexportsIn(fromFile, content, name);
     // Load every candidate up front (bounded); the walk below stays in order, so results do not change.
     const targets = await mapWithConcurrency(reexports, 8, ({ specifier }) => loadModule(fromFile, specifier).catch(() => null));
     for (const [index, { specifier, importedName, wildcard }] of reexports.entries()) {
@@ -928,23 +925,20 @@ export class SignatureAnalyzer {
       const key = normalizePath(target.filePath);
       if (visited.has(key)) continue;
       visited.add(key);
-      const limit = isPythonFile(target.filePath) ? this.pythonLimit(target.content) : undefined;
-      if (limit !== undefined) {
-        // It may declare the name, or not: no reason to drop the removal.
-        limitations.add(unresolvedReexport(name, specifier, wildcard, limit));
-        continue;
-      }
-      if (this.declaresReachable(target, importedName, wildcard)) {
-        if (isPythonFile(target.filePath) && !this.pythonModule(target.content).declarations.has(importedName)) {
-          limitations.add(unresolvedReexport(name, specifier, wildcard, 'its definition has syntax the parser does not know, and was compared by text'));
-        }
-        return { ...target, importedName };
-      }
+      const { isDeclared, unread } = this.lookUpDeclaration(target, importedName, wildcard);
+      if (unread !== undefined) limitations.add(unresolvedReexport(name, specifier, wildcard, unread));
+      if (isDeclared) return { ...target, importedName };
+      if (unread !== undefined) continue;
       // eslint-disable-next-line no-await-in-loop -- depth-first walk: the shared visited set and the first match decide the result
       const moved = await this.findMovedDeclaration(target.filePath, target.content, importedName, loadModule, limitations, visited);
       if (moved) return moved;
     }
     return undefined;
+  }
+
+  private reexportsIn(filePath: string, content: string, name: string): Array<{ specifier: string; importedName: string; wildcard?: boolean }> {
+    if (isCSharpFile(filePath)) throw csharpNoReexports();
+    return isPythonFile(filePath) ? pythonReexportsOf(content, name) : this.reexportsOf(this.getOrCreateSourceFile(filePath, content), name);
   }
 
   /**
@@ -979,6 +973,16 @@ export class SignatureAnalyzer {
       if (imported) return { specifier: declaration.getModuleSpecifierValue(), importedName: imported.getName() };
     }
     return undefined;
+  }
+
+  /** Whether a re-export target declares `name`, and why the parser did not read that declaration, if so. */
+  private lookUpDeclaration(module: ReexportedModule, name: string, wildcard: boolean | undefined): { isDeclared: boolean; unread?: string } {
+    const limit = isPythonFile(module.filePath) ? this.pythonLimit(module.content) : undefined;
+    // Past a limit it may declare the name, or not: no reason to drop the removal.
+    if (limit !== undefined) return { isDeclared: false, unread: limit };
+    if (!this.declaresReachable(module, name, wildcard)) return { isDeclared: false };
+    if (!isPythonFile(module.filePath) || this.pythonModule(module.content).declarations.has(name)) return { isDeclared: true };
+    return { isDeclared: true, unread: 'its definition has syntax the parser does not know, and was compared by text' };
   }
 
   /** Whether `module` declares `name` where the re-export reaches it: a Python star import skips names left out of `__all__`. */

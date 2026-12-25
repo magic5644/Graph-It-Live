@@ -516,6 +516,11 @@ export class ReviewGateAnalyzer {
     return new Map(loaded.map((source) => [source.relativePath, source]));
   }
 
+  /** Why a version of a changed file was not read; only a Python file has such a limit. */
+  private pythonLimit(relativePath: string, content: string | null): string | undefined {
+    return content !== null && isPythonFile(relativePath) ? this.signatures.pythonLimit(content) : undefined;
+  }
+
   /** Names each changed file exports at the head ref but did not export at the base ref: where a removed symbol may have moved. */
   private collectMoveTargets(sources: Map<string, ChangedSource>, unread: MoveIndex["unread"]): ReturnType<MoveIndex["targets"]> {
     const targets: ReturnType<MoveIndex["targets"]> = new Map();
@@ -524,13 +529,12 @@ export class ReviewGateAnalyzer {
       if (newContent === null || isCSharpFile(relativePath)) continue;
       let added: string[];
       try {
-        const limit = isPythonFile(relativePath) ? this.signatures.pythonLimit(newContent) : undefined;
+        const limit = this.pythonLimit(relativePath, newContent);
         if (limit !== undefined) unread.push({ relativePath, content: newContent, limit });
-        // The names of an old version that was not read are not known to be new.
-        if (oldContent !== null && isPythonFile(relativePath) && this.signatures.pythonLimit(oldContent) !== undefined) continue;
+        // The names of a version that was not read are not known to be new.
+        if (limit !== undefined || this.pythonLimit(relativePath, oldContent) !== undefined) continue;
         const before = oldContent === null ? new Set<string>() : this.signatures.possiblyExportedNames(absolutePath, oldContent);
-        const now = limit === undefined ? this.signatures.possiblyExportedNames(absolutePath, newContent) : [];
-        added = [...now].filter((name) => !before.has(name));
+        added = [...this.signatures.possiblyExportedNames(absolutePath, newContent)].filter((name) => !before.has(name));
       } catch {
         continue; // An unparsable file is no move target; its own analysis reports the parse error.
       }
