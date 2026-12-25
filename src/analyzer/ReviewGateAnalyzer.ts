@@ -529,7 +529,8 @@ export class ReviewGateAnalyzer {
         // The names of an old version that was not read are not known to be new.
         if (oldContent !== null && isPythonFile(relativePath) && this.signatures.pythonLimit(oldContent) !== undefined) continue;
         const before = oldContent === null ? new Set<string>() : this.signatures.possiblyExportedNames(absolutePath, oldContent);
-        added = [...this.signatures.exportedDeclarationNames(absolutePath, newContent)].filter((name) => !before.has(name));
+        const now = limit === undefined ? this.signatures.possiblyExportedNames(absolutePath, newContent) : [];
+        added = [...now].filter((name) => !before.has(name));
       } catch {
         continue; // An unparsable file is no move target; its own analysis reports the parse error.
       }
