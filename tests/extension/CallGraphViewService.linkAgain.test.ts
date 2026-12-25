@@ -1,4 +1,5 @@
 /** Which files are extracted again when files change together, by a file event, a restart of VS Code or a save (#985). */
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -172,5 +173,25 @@ describe("files read again from the index stay in the open folders", () => {
     expect(extracted).toContain(inApp("caller.ts"));
     // A restart lists the files of the first folder only: a link inside it is not one of them, its rows go.
     expect(extracted.some((name) => name === inApp(file) || name === listed)).toBe(kept);
+  }, 60_000);
+
+  it("leaves out a file whose location cannot be read, and goes on with the others", async () => {
+    await writeFiles(root, { "callee.ts": CALLEE, "caller.ts": CALLER, "../second/caller.ts": CALLER });
+    open.folders = [root, path.join(root, "../second")];
+    service = newService(async () => []);
+    await service.withFreshIndex(root, (indexer) => rows.caller(indexer, inApp("../second/caller.ts")));
+    const locate = realpathSync.native;
+    const located = vi.spyOn(realpathSync, "native").mockImplementation(((file: string) => {
+      if (normalizePath(file) === inApp("../second/caller.ts")) throw new Error("EACCES");
+      return locate(file);
+    }) as typeof realpathSync.native);
+    const extract = vi.spyOn(GraphExtractor.prototype, "extractFile");
+
+    await routes["a file event"]();
+    located.mockRestore();
+
+    const extracted = extract.mock.calls.map(([name]) => normalizePath(name));
+    expect(extracted).toContain(inApp("caller.ts"));
+    expect(extracted).not.toContain(inApp("../second/caller.ts"));
   }, 60_000);
 });
