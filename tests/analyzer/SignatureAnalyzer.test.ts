@@ -1470,6 +1470,25 @@ describe('SignatureAnalyzer - Python methods (#984)', () => {
       expect(results[0].breakingChanges.map((change) => change.type)).toEqual(['parameter-added-required']);
     });
 
+    it.each([
+      ['a new parameter', 'def f(a, b, x=t"{y}"): pass\n', ['parameter-added-required']],
+      ['no change', '@d(t"{y}")\ndef f(a): pass\n', []],
+    ])('compares by text a moved function whose header the parser could not read, not a namesake behind it: %s', async (_case, moved, expected) => {
+      const modules: Record<string, string> = { '.mid': `from .other import *\n${moved}`, '.other': 'def f(a, z): pass\n' };
+      const after = 'from .mid import *\n';
+      const { results, limitations } = await analyzer.resolveReexportedRemovals(file, F, after, analyzer.analyzeBreakingChanges(file, F, after),
+        async (_from, specifier) => ({ filePath: path.join('/repo', 'pkg', `${specifier.slice(1)}.py`), content: modules[specifier] }));
+      expect(results.flatMap((result) => result.breakingChanges.map((change) => change.type))).toEqual(expected);
+      expect(limitations).toEqual([expect.stringContaining('compared by text')]);
+    });
+
+    it('says that a symbol asked for may be in the part that was not read, instead of calling it unknown', () => {
+      const [only, ...others] = analyzer.analyzeBreakingChanges(file, `${KEEP}def (:\n`, `${KEEP}def (:\n`, 'missing');
+      expect(others).toEqual([]);
+      expect(only.hasBreakingChanges).toBe(false);
+      expect(JSON.stringify(only)).toContain("'missing' was not found in the code that could be read");
+    });
+
     it('reports only the symbol asked for, with the note', () => {
       const ask = (symbol: string) => analyzer.analyzeBreakingChanges(file, `${F}def g(): pass\n${KEEP}`, KEEP + MARKS, symbol);
       const note = expect.stringMatching(/^Not compared: .*combining marks/);
