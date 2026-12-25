@@ -117,33 +117,37 @@ export class RustParser implements ILanguageAnalyzer {
       const expressionPaths: Node[] = [];
       const pathModules = new Map<string, string>();
 
-      this.traverseTree(tree.rootNode, (node) => {
-        // Handle: use path::to::module;
-        if (node.type === "use_declaration") {
-          this.extractUseDeclaration(node, dependencies, seen, content);
-        }
-        // Handle: mod module_name;
-        else if (node.type === "mod_item") {
-          this.extractModItem(node, dependencies, seen, content, filePath, pathModules);
-        }
-        // Handle: extern crate crate_name;
-        else if (node.type === "extern_crate_declaration") {
-          this.extractExternCrate(node, dependencies, seen, content);
-        }
-        // Handle: m::f() without a `use`
-        else if (isExpressionPath(node)) {
-          expressionPaths.push(node);
-        }
-      });
+      try {
+        this.traverseTree(tree.rootNode, (node) => {
+          // Handle: use path::to::module;
+          if (node.type === "use_declaration") {
+            this.extractUseDeclaration(node, dependencies, seen, content);
+          }
+          // Handle: mod module_name;
+          else if (node.type === "mod_item") {
+            this.extractModItem(node, dependencies, seen, content, filePath, pathModules);
+          }
+          // Handle: extern crate crate_name;
+          else if (node.type === "extern_crate_declaration") {
+            this.extractExternCrate(node, dependencies, seen, content);
+          }
+          // Handle: m::f() without a `use`
+          else if (isExpressionPath(node)) {
+            expressionPaths.push(node);
+          }
+        });
 
-      // `crate::`/`self::`/`super::` paths are local; another path is local only through a glob import
-      // (`use super::*;` then `inner::f()`), so it is looked up under each glob's module.
-      const globs = expressionPaths.some((node) => !LOCAL_PATH.test(node.text)) ? rustGlobPrefixes(content) : [];
-      for (const node of expressionPaths) {
-        const scopes = LOCAL_PATH.test(node.text)
-          ? [fromFileModule(node.text, inlineModuleDepth(node)) ?? ""]
-          : globs.map((glob) => `${glob}::${node.text}`);
-        for (const scope of scopes) this.addDependency(scope, node, dependencies, seen);
+        // `crate::`/`self::`/`super::` paths are local; another path is local only through a glob import
+        // (`use super::*;` then `inner::f()`), so it is looked up under each glob's module.
+        const globs = expressionPaths.some((node) => !LOCAL_PATH.test(node.text)) ? rustGlobPrefixes(content) : [];
+        for (const node of expressionPaths) {
+          const scopes = LOCAL_PATH.test(node.text)
+            ? [fromFileModule(node.text, inlineModuleDepth(node)) ?? ""]
+            : globs.map((glob) => `${glob}::${node.text}`);
+          for (const scope of scopes) this.addDependency(scope, node, dependencies, seen);
+        }
+      } finally {
+        tree.delete();
       }
 
       // `use imp::f` names the file `#[path = "..."] mod imp;` loads, not `imp.rs`.

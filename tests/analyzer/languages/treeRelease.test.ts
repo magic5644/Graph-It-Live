@@ -10,6 +10,8 @@ import { JavaParser } from "@/analyzer/languages/JavaParser";
 import { NameUseSymbolAnalyzer } from "@/analyzer/languages/NameUseSymbolAnalyzer";
 import { PythonParser } from "@/analyzer/languages/PythonParser";
 import { PythonSymbolAnalyzer } from "@/analyzer/languages/PythonSymbolAnalyzer";
+import { RustParser } from "@/analyzer/languages/RustParser";
+import { RustSymbolAnalyzer } from "@/analyzer/languages/RustSymbolAnalyzer";
 import type { SupportedLang } from "@/shared/callgraph-types";
 
 const EXTENSION_PATH = process.cwd();
@@ -27,7 +29,7 @@ interface LanguageRow {
   code: string;
   nested: string;
   /** Absent for TypeScript and JavaScript: their import and symbol readers never call tree-sitter. */
-  Importer?: typeof PythonParser | typeof GoParser | typeof JavaParser | typeof CSharpParser;
+  Importer?: typeof PythonParser | typeof GoParser | typeof JavaParser | typeof CSharpParser | typeof RustParser;
   symbols?: (rootDir: string) => SymbolReader;
   /** The import reader freed by this fix: it must also reject a nested file and a missing tree. */
   fixed?: { language: string };
@@ -35,6 +37,7 @@ interface LanguageRow {
 
 const ROWS: LanguageRow[] = [
   { lang: "python", file: "a.py", code: "import os\nfrom . import b\ndef f():\n    return os.getcwd()\n", nested: `x = ${NESTED}\n`, Importer: PythonParser, symbols: (root) => new PythonSymbolAnalyzer(root, EXTENSION_PATH), fixed: { language: "Python" } },
+  { lang: "rust", file: "a.rs", code: "use crate::b;\nfn f() { b::g(); }\n", nested: `const X: i32 = ${NESTED};\n`, Importer: RustParser, symbols: (root) => new RustSymbolAnalyzer(root, EXTENSION_PATH), fixed: { language: "Rust" } },
   { lang: "go", file: "a.go", code: 'package a\nimport "fmt"\nfunc F() { fmt.Println() }\n', nested: `package a\nvar x = ${NESTED}\n`, Importer: GoParser, symbols: (root) => new NameUseSymbolAnalyzer("go", EXTENSION_PATH, root) },
   { lang: "java", file: "A.java", code: "import b.C;\nclass A { void f() { new C(); } }\n", nested: `class A { int x = ${NESTED}; }\n`, Importer: JavaParser, symbols: (root) => new NameUseSymbolAnalyzer("java", EXTENSION_PATH, root) },
   { lang: "csharp", file: "A.cs", code: "namespace N;\npublic class A { public B X; }\n", nested: `class A { int x = ${NESTED}; }\n`, Importer: CSharpParser, symbols: (root) => new NameUseSymbolAnalyzer("csharp", EXTENSION_PATH, root) },
