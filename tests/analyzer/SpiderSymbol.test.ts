@@ -320,6 +320,13 @@ describe('Spider - Importers of files changed together (#985)', () => {
     'hub.ts': 'export * from "./a";\nexport * from "./b";\n',
     'useB.ts': 'import { b } from "./hub";\nb();\n',
   });
+  const defaults = useTempProject('gitl-importers-defaults-', {
+    'd.ts': 'export default function run(): void {}\n',
+    'other.ts': 'export function other(): void {}\n',
+    'first.ts': 'export { default } from "./d";\n',
+    'index.ts': 'export { default as D } from "./first";\n',
+    'use.ts': 'import { D } from "./index";\nD();\n',
+  });
   const diamond = useTempProject('gitl-importers-diamond-', {
     'a.ts': 'export function f(): void {}\n',
     'b.ts': 'export function g(): void {}\n',
@@ -349,6 +356,12 @@ describe('Spider - Importers of files changed together (#985)', () => {
   it('keeps the exact search for one file: no importer of another name of its barrel', async () => {
     expect(await star.importersOf('a.ts')).toEqual(['hub.ts']);
     expect(await star.importersOf('b.ts')).toEqual(['hub.ts', 'useB.ts']);
+  });
+
+  it('follows a default export through two barrels, alone and in a batch', async () => {
+    const importers = ['first.ts', 'index.ts', 'use.ts'];
+    expect(await defaults.importersOf('d.ts')).toEqual(importers);
+    expect(await defaults.importersOf('d.ts', 'other.ts')).toEqual(importers);
   });
 
   it('searches a barrel again when it passes on a name found later', async () => {
