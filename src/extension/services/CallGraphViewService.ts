@@ -1423,9 +1423,9 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   /** The full path of a file the index lists, when it is in `workspaceRoot` or another open folder, links resolved. Read this path. */
   private openFolderPath(filePath: string, workspaceRoot: string): string | undefined {
     const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-    const resolved = path.resolve(filePath);
+    const resolved = normalizePath(path.resolve(normalizePath(filePath)));
     try {
-      return [workspaceRoot, ...folders].some((folder) => isPathWithinRootCanonical(resolved, folder)) ? normalizePath(resolved) : undefined;
+      return [workspaceRoot, ...folders].some((folder) => isPathWithinRootCanonical(resolved, folder)) ? resolved : undefined;
     } catch {
       return undefined; // removed or unreadable meanwhile: left out, the others go on
     }

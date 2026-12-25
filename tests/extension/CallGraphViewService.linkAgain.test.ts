@@ -149,30 +149,34 @@ describe("files read again from the index stay in the open folders", () => {
       await internals.refreshFile(inApp("callee.ts"), "typescript", root);
     },
   };
-  const places: Array<[string, string, boolean]> = [
+  /** Where a listed file is, whether it is read, and how the index spells it when not by its full path. */
+  const places: Array<[string, string, boolean, (() => string)?]> = [
     ["outside every folder", "../other/caller.ts", false],
     ["behind a link of the folder that leads outside", "link/caller.ts", false],
-    ["without its leading slash", "../other/caller.ts", false],
+    ["without its leading slash", "../other/caller.ts", false, () => inApp("../other/caller.ts").replace(/^(?:[a-z]:)?\//i, "")],
+    ["spelled with a backslash", "../other/caller.ts", false, () => String.raw`${inApp("../second")}/..\other/caller.ts`],
     ["in a second open folder", "../second/caller.ts", true],
   ];
   const cases = Object.keys(routes).flatMap((route) =>
-    Object.keys(rows).flatMap((row) => places.map(([place, file, kept]) => ({ route, row, place, file, kept }))));
+    Object.keys(rows).flatMap((row) => places.map(([place, file, kept, spell]) => ({ route, row, place, file, kept, spell }))));
 
-  it.each(cases)("$route, a $row row $place: extracted $kept", async ({ route, row, place, file, kept }) => {
+  it.each(cases)("$route, a $row row $place: extracted $kept", async ({ route, row, file, kept, spell }) => {
     await writeFiles(root, { "callee.ts": CALLEE, "caller.ts": CALLER, "../other/caller.ts": CALLER, "../second/caller.ts": CALLER });
     await fs.symlink(path.join(root, "../other"), path.join(root, "link"), "junction");
     open.folders = [root, path.join(root, "../second")];
     service = newService(async () => []);
-    const listed = place === "without its leading slash" ? inApp(file).replace(/^(?:[a-z]:)?\//i, "") : inApp(file);
+    const listed = spell?.() ?? inApp(file);
     await service.withFreshIndex(root, (indexer) => rows[row](indexer, listed));
     const extract = vi.spyOn(GraphExtractor.prototype, "extractFile");
 
     await routes[route]();
 
-    const extracted = extract.mock.calls.map(([name]) => normalizePath(name));
+    // One spelling per file: a `..` left in the path read must not hide it from the checks below.
+    const full = (name: string) => normalizePath(path.resolve(normalizePath(name)));
+    const extracted = extract.mock.calls.map(([name]) => full(name));
     expect(extracted).toContain(inApp("caller.ts"));
     // A restart lists the files of the first folder only: a link inside it is not one of them, its rows go.
-    expect(extracted.some((name) => name === inApp(file) || name === listed)).toBe(kept);
+    expect(extracted.some((name) => name === inApp(file) || name === full(listed))).toBe(kept);
   }, 60_000);
 
   it("leaves out a file whose location cannot be read, and goes on with the others", async () => {
