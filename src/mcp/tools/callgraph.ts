@@ -271,11 +271,9 @@ async function addReferencingJobs(
   if (!spider) return;
 
   // Through barrels too: an importer of `./ui` links to `ui/Card.tsx`'s nodes, whose ids move with the file (#575).
-  const referencingPerJob = await mapWithConcurrency(jobs, 8, (job) => spider.findReferencingFilesThroughBarrels(job.filePath));
-  for (const referencingFiles of referencingPerJob) {
-    for (const referencing of referencingFiles) {
-      addIndexableJob(selected, normalizePath(referencing.path), onDisk);
-    }
+  // One search for all the changed files: one per file re-read the shared barrel each time (#997).
+  for (const importer of await spider.findImportersOfFiles(jobs.map((job) => job.filePath))) {
+    addIndexableJob(selected, importer, onDisk);
   }
 }
 
