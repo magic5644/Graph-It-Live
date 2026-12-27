@@ -350,6 +350,15 @@ describe('MCP file watcher', () => {
     expect(reanalyze).not.toHaveBeenCalled();
   }, testTimeout);
 
+  it('analyses again a declaration file outside .nuxt, which a full index reads', async () => {
+    const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeFile');
+    const declaration = normalizePath(path.join(root, 'src/components.d.ts'));
+    await fs.writeFile(declaration, "export { useX } from './x';");
+    await vi.waitFor(() => {
+      expect(reanalyze).toHaveBeenCalledWith(declaration);
+    }, { timeout: eventTimeout });
+  }, testTimeout);
+
   it('skips excluded and gitignored subdirectories when reconciling a new directory', async () => {
     const batch = path.join(root, 'src/batch');
     await fs.mkdir(path.join(batch, 'deep'), { recursive: true });
