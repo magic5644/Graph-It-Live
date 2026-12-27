@@ -293,6 +293,15 @@ function reanalyzeDependents(filePath: string, kind: "create" | "change" | "dele
 }
 
 /**
+ * Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
+ * Except in `.nuxt`: a full index leaves that folder out, so its generated declarations are no importer.
+ */
+function refreshFile(spider: NonNullable<typeof workerState.spider>, filePath: string): void {
+  if (path.basename(path.dirname(filePath)) === ".nuxt") spider.invalidateFile(filePath);
+  else void spider.reanalyzeFile(filePath);
+}
+
+/**
  * Actually perform the file invalidation after debounce
  */
 function performFileInvalidation(
@@ -330,10 +339,7 @@ function performFileInvalidation(
   switch (event) {
     case "change":
     case "add":
-      // Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
-      // Except the generated auto-import declarations: a full index leaves `.nuxt` out, so they are no importer.
-      if (isAutoImportDeclaration(filePath)) workerState.spider.invalidateFile(filePath);
-      else void workerState.spider.reanalyzeFile(filePath);
+      refreshFile(workerState.spider, filePath);
 
       // Also invalidate symbol reverse index to prevent stale cache
       if (workerState.symbolReverseIndex) {
