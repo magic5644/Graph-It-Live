@@ -336,6 +336,7 @@ describe('MCP file watcher', () => {
 
   it('watches the auto-import declarations of a new .nuxt folder, and nothing else in it', async () => {
     const stale = vi.spyOn(workerState, 'markCallGraphStale');
+    const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeFile');
     await fs.mkdir(path.join(root, '.nuxt/types'), { recursive: true });
     await fs.writeFile(path.join(root, '.nuxt/nuxt.d.ts'), 'export {};');
     await fs.writeFile(path.join(root, '.nuxt/types/imports.d.ts'), 'export {};');
@@ -345,6 +346,8 @@ describe('MCP file watcher', () => {
       expect(stale).toHaveBeenCalledWith([declaration]);
     }, { timeout: eventTimeout });
     expect(postMessage.mock.calls.every(([message]) => message.filePath === declaration)).toBe(true);
+    // Left out of a full index, it must not become an importer of the composables it lists.
+    expect(reanalyze).not.toHaveBeenCalled();
   }, testTimeout);
 
   it('skips excluded and gitignored subdirectories when reconciling a new directory', async () => {

@@ -331,7 +331,9 @@ function performFileInvalidation(
     case "change":
     case "add":
       // Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
-      void workerState.spider.reanalyzeFile(filePath);
+      // Except the generated auto-import declarations: a full index leaves `.nuxt` out, so they are no importer.
+      if (isAutoImportDeclaration(filePath)) workerState.spider.invalidateFile(filePath);
+      else void workerState.spider.reanalyzeFile(filePath);
 
       // Also invalidate symbol reverse index to prevent stale cache
       if (workerState.symbolReverseIndex) {
