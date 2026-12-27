@@ -7,7 +7,7 @@ import {
     isProjectFamilyFile,
 } from "../../shared/constants";
 import { inDotnetSkippedDirectory } from "../../analyzer/utils/workspaceBoundary";
-import { createIgnoreMatcher, type IgnoreMatcher } from "../../analyzer/SourceFileFilters";
+import { createExclusionMatcher, createIgnoreMatcher, type IgnoreMatcher } from "../../analyzer/SourceFileFilters";
 import { isAutoImportDeclaration } from "../../analyzer/callgraph/autoImports";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
@@ -294,10 +294,12 @@ function reanalyzeDependents(filePath: string, kind: "create" | "change" | "dele
 
 /**
  * Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
- * Except in `.nuxt`: a full index leaves that folder out, so its generated declarations are no importer.
+ * Except a file the full index leaves out (`.nuxt`, `.storybook`, a git-ignored `components.d.ts`): the watcher
+ * sees more files than the index holds, and none of those is an importer.
  */
 function refreshFile(spider: NonNullable<typeof workerState.spider>, filePath: string): void {
-  if (path.basename(path.dirname(filePath)) === ".nuxt") spider.invalidateFile(filePath);
+  const rootDir = workerState.config?.rootDir;
+  if (rootDir && createExclusionMatcher(rootDir)(filePath)) spider.invalidateFile(filePath);
   else void spider.reanalyzeFile(filePath);
 }
 

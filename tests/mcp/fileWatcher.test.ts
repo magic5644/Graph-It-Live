@@ -350,13 +350,19 @@ describe('MCP file watcher', () => {
     expect(reanalyze).not.toHaveBeenCalled();
   }, testTimeout);
 
-  it('analyses again a declaration file outside .nuxt, which a full index reads', async () => {
+  it('analyses again only the files a full index reads', async () => {
     const reanalyze = vi.spyOn(workerState.spider!, 'reanalyzeFile');
-    const declaration = normalizePath(path.join(root, 'src/components.d.ts'));
-    await fs.writeFile(declaration, "export { useX } from './x';");
+    const invalidate = vi.spyOn(workerState.spider!, 'invalidateFile');
+    const read = normalizePath(path.join(root, 'src/components.d.ts'));
+    const hidden = normalizePath(path.join(root, '.storybook/preview.ts'));
+    await fs.mkdir(path.join(root, '.storybook'));
+    await fs.writeFile(hidden, "export { useX } from '../src/x';");
+    await fs.writeFile(read, "export { useX } from './x';");
     await vi.waitFor(() => {
-      expect(reanalyze).toHaveBeenCalledWith(declaration);
+      expect(reanalyze).toHaveBeenCalledWith(read);
+      expect(invalidate).toHaveBeenCalledWith(hidden);
     }, { timeout: eventTimeout });
+    expect(reanalyze).not.toHaveBeenCalledWith(hidden);
   }, testTimeout);
 
   it('skips excluded and gitignored subdirectories when reconciling a new directory', async () => {

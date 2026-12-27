@@ -162,4 +162,45 @@ describe.skipIf(!distExists)("MCP server through a sequence of edits (#986, E2E)
     }, WAIT);
     await importersBecome([first]);
   }, TIMEOUT_MS);
+
+  it("answers like a rebuilt index once every kind of watched file was edited", async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-mcp-edits-")));
+    write("package.json", '{ "name": "edits", "dependencies": { "nuxt": "3" } }\n');
+    write(".gitignore", "/components.d.ts\ngen/\n");
+    write("lib/useA.ts", "export function useA() { return 1; }\n");
+    for (let i = 0; i < UNRELATED_FILES; i++) write(`pad/f${i}.ts`, `export const v${i} = 0;\n`);
+    const importer = (file: string, comment = "") =>
+      write(file, `export { useA } from "${path.posix.relative(path.posix.dirname(file), "lib/useA")}";\n${comment}`.replace('"lib', '"./lib'));
+    // The watcher sees the first three, which a full index leaves out.
+    const watchedOnly = [".nuxt/imports.d.ts", ".storybook/preview.ts", "components.d.ts"];
+    const unseen = ["gen/g.ts", "tests/fixtures/f.ts", "out-x/o.ts"];
+    const indexed = ["auto-imports.d.ts", "src/u.ts"];
+    const kinds = [...watchedOnly, ...unseen, ...indexed];
+    for (const file of kinds) importer(file);
+    session = await startMcpSession(DIST_ENTRY, root, root);
+
+    const importers = async (): Promise<string[]> => {
+      const { referencingFiles } = await call("find_referencing_files", { targetPath: "lib/useA.ts" });
+      return referencingFiles.map((file: { path: string }) => file.path).sort((a: string, b: string) => a.localeCompare(b));
+    };
+    const importersBecome = (expected: string[], wait = WAIT) => vi.waitFor(async () => expect(await importers()).toEqual(expected), wait);
+    await importersBecome(indexed);
+
+    // Written again until seen: the server answers before its watcher is ready.
+    await vi.waitFor(async () => {
+      importer("src/v1.ts", `// ${Date.now()}\n`);
+      await importersBecome([...indexed, "src/v1.ts"], { timeout: 5_000, interval: 200 });
+    }, { timeout: 60_000, interval: 200 });
+    for (const file of kinds) importer(file, "// again\n");
+    // Each file created after the edits, once seen, shows that the edits before it were handled.
+    importer("src/v2.ts");
+    await vi.waitFor(async () => expect(await importers()).toContain("src/v2.ts"), WAIT);
+    importer("src/v3.ts");
+    await vi.waitFor(async () => expect(await importers()).toContain("src/v3.ts"), WAIT);
+
+    const expected = [...indexed, "src/v1.ts", "src/v2.ts", "src/v3.ts"];
+    await importersBecome(expected);
+    await call("rebuild_index", {});
+    await importersBecome(expected);
+  }, TIMEOUT_MS);
 });
