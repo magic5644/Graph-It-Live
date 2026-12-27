@@ -330,10 +330,8 @@ function performFileInvalidation(
   switch (event) {
     case "change":
     case "add":
-      // Invalidate and optionally re-analyze
-      // Using invalidateFile instead of reanalyzeFile for performance
-      // The file will be re-analyzed on next query
-      workerState.spider.invalidateFile(filePath);
+      // Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
+      void workerState.spider.reanalyzeFile(filePath);
 
       // Also invalidate symbol reverse index to prevent stale cache
       if (workerState.symbolReverseIndex) {

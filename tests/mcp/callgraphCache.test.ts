@@ -98,14 +98,8 @@ describe.runIf(HAS_WASM)("call graph cache", () => {
     await indexOnce();
     // Stand in for the warm Spider reverse index: f1.ts imports f0.ts.
     const importer = path.join(tmpDir, "src/f1.ts");
-    workerState.spider = {
-      findReferencingFilesThroughBarrels: (target: string) =>
-        Promise.resolve(
-          target.endsWith("f0.ts")
-            ? [{ path: importer, type: "import", line: 1, module: "./f0" }]
-            : [],
-        ),
-    } as unknown as typeof workerState.spider;
+    const findImportersOfFiles = async (files: readonly string[]) => (files.some((file) => file.endsWith("f0.ts")) ? [normalizePath(importer)] : []);
+    workerState.spider = { findImportersOfFiles } as unknown as typeof workerState.spider;
 
     const extractFile = vi.spyOn(GraphExtractor.prototype, "extractFile");
     try {
@@ -114,11 +108,23 @@ describe.runIf(HAS_WASM)("call graph cache", () => {
 
       const extracted = extractFile.mock.calls.map(([filePath]) => filePath);
       expect(extracted).toHaveLength(2);
-      // selectStaleJobs normalizes every path it takes from the reverse index.
       expect(extracted).toContain(normalizePath(importer));
     } finally {
       extractFile.mockRestore();
     }
+  });
+
+  it("searches the importers of all the changed files once (#997)", async () => {
+    await indexOnce();
+    const findImportersOfFiles = vi.fn(async (_files: readonly string[]) => []);
+    workerState.spider = { findImportersOfFiles } as unknown as typeof workerState.spider;
+    const changed = ["src/f0.ts", "src/f2.ts"];
+    for (const file of changed) write(file, "export const edited = true;\n");
+
+    await indexOnce();
+
+    expect(findImportersOfFiles).toHaveBeenCalledTimes(1);
+    expect(findImportersOfFiles.mock.calls[0][0]).toEqual(changed.map((file) => normalizePath(path.join(tmpDir, file))));
   });
 
   it("drops a file deleted between runs", async () => {
