@@ -126,8 +126,11 @@ describe.skipIf(!distExists)("MCP server through a sequence of edits (#986, E2E)
     await callersBecome(["a", "b"]);
 
     // The caller is edited twice, then the target.
-    write(...caller("first", ["a", "b", "c"]));
-    await callersBecome(["a", "b", "c"]);
+    // Written again until seen: the server answers before its watcher is ready.
+    await vi.waitFor(async () => {
+      write(...caller("first", ["a", "b", "c"]));
+      await vi.waitFor(async () => expect(names(await graph())).toEqual(["a", "b", "c"]), { timeout: 5_000, interval: 200 });
+    }, { timeout: 60_000, interval: 200 });
     await importersBecome([first]);
     write(...caller("first", ["a", "b", "c", "d"]));
     await callersBecome(["a", "b", "c", "d"]);
@@ -146,5 +149,17 @@ describe.skipIf(!distExists)("MCP server through a sequence of edits (#986, E2E)
     await callersBecome(["a", "b"]);
     await importersBecome([first]);
     expect(await editTarget()).toEqual(["a", "b"]);
+
+    // The target symbol is renamed, then its caller follows.
+    const renamed = `${symbolName}2`;
+    const rename = (text: string) => text.replaceAll(new RegExp(String.raw`\b${symbolName}\b`, "g"), renamed);
+    write(target, rename(source));
+    const [file, content] = caller("first", ["a", "b"]);
+    write(file, rename(content));
+    await vi.waitFor(async () => {
+      const data = await call("query_call_graph", { filePath: target, symbolName: renamed, direction: "callers", depth: 1 });
+      expect(names(data)).toEqual(["a", "b"]);
+    }, WAIT);
+    await importersBecome([first]);
   }, TIMEOUT_MS);
 });
