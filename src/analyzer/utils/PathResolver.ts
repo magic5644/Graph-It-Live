@@ -301,8 +301,9 @@ export class PathResolver {
     await this.ensureTsConfigLoaded();
     // A bundler query (`./icon.svg?raw`) names the file before it.
     const modulePath = specifier.split("?", 1)[0];
+    const isPythonPackage = this.isPythonFile(currentFilePath) && /^\.+$/.test(modulePath);
     const target =
-      (this.isRelativePath(modulePath) ? path.resolve(path.dirname(currentFilePath), modulePath) : null) ??
+      (this.isRelativePath(modulePath) && !isPythonPackage ? path.resolve(path.dirname(currentFilePath), modulePath) : null) ??
       (this.isPythonFile(currentFilePath) && this.isPythonRelativeImport(modulePath)
         ? this.pythonRelativeTarget(currentFilePath, modulePath)
         : null) ??
@@ -673,7 +674,7 @@ export class PathResolver {
   }
 
   private isRelativePath(modulePath: string): boolean {
-    return modulePath.startsWith("./") || modulePath.startsWith("../");
+    return /^\.\.?(\/|$)/.test(modulePath);
   }
 
   private async resolveRustModule(
