@@ -999,7 +999,7 @@ export class ReviewGateAnalyzer {
    */
   private async searchImporters(scope: MoveScope): Promise<string[] | string> {
     const atHead = scope.headRef === "HEAD";
-    const args = ["grep", "-l", "-z", "-F", "--full-name", ...(atHead ? ["--untracked"] : []), "-e", moduleNameOf(scope.absolutePath), ...(atHead ? [] : [scope.headRef]), "--"];
+    const args = ["grep", "-l", "-z", "-F", "--no-full-name", ...(atHead ? ["--untracked"] : []), "-e", moduleNameOf(scope.absolutePath), ...(atHead ? [] : [scope.headRef]), "--"];
     try {
       const { stdout } = await this.runGit(args, CSHARP_GREP_MAX_BUFFER);
       const prefix = atHead ? "" : `${scope.headRef}:`;
@@ -1560,10 +1560,11 @@ export class ReviewGateAnalyzer {
     }
   }
 
+  /** Changed paths relative to the workspace, which may be a subfolder of the repository; changes outside it are left out. */
   private async getChangedFiles(baseRef: string, headRef: string, maxFiles: number): Promise<string[]> {
     const comparison = headRef === "HEAD" ? baseRef : `${baseRef}...${headRef}`;
     // Every changed path, before the maxFiles cut: 1 MiB failed near 10,000 files with long paths.
-    const { stdout } = await this.runGit(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "--no-renames", "--diff-filter=ACMDT", comparison, "--"], CHANGED_FILE_LIST_MAX_BYTES);
+    const { stdout } = await this.runGit(["diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only", "-z", "--no-renames", "--diff-filter=ACMDT", comparison, "--"], CHANGED_FILE_LIST_MAX_BYTES);
     return stdout.split("\0")
       .filter(Boolean)
       .slice(0, maxFiles)
@@ -1591,7 +1592,7 @@ export class ReviewGateAnalyzer {
   private async gitShow(ref: string, relativePath: string): Promise<string | null> {
     let stdout: string;
     try {
-      ({ stdout } = await this.runGit(["show", `${ref}:${relativePath}`], MAX_TEXT_FILE_BYTES));
+      ({ stdout } = await this.runGit(["show", `${ref}:./${relativePath}`], MAX_TEXT_FILE_BYTES));
     } catch (error) {
       // Output past maxBuffer means the file exists: reading it as absent made a large file look added or deleted.
       if ((error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new SpiderError("File exceeds the 2 MiB size limit.", SpiderErrorCode.FILE_TOO_LARGE, { cause: error as Error });

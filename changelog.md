@@ -6,6 +6,7 @@
 
 - Large Python and Rust projects: indexing and `review-pr` use less memory and no longer skip readable files.
 - MCP server: the callers and importers of a file stay complete after one of its callers was edited; before, `query_call_graph`, `find_referencing_files` and `get_impact_analysis` could answer 0 until `rebuild_index` (#986).
+- `review-pr` in a workspace that is a subfolder of the Git repository now finds the consumers of a changed symbol, and leaves out changes outside that folder; before, a breaking removal was rated low (#1010).
 - MCP server: `query_call_graph` no longer slows down sharply after many files behind one barrel changed (#997).
 
 ## v1.27.0

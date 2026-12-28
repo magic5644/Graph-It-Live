@@ -47,7 +47,7 @@ export function searchTerms(name: string): string[] {
 /** `git grep` argv: one `-e` per name, `-I -F -w`, only `.cs`; at "HEAD" the working tree and untracked files. */
 export function grepArgs(names: readonly string[], headRef: string): string[] {
   const atHead = headRef === "HEAD";
-  return ["grep", "-l", "-z", "-I", "-F", "-w", "--full-name", ...(atHead ? ["--untracked"] : []),
+  return ["grep", "-l", "-z", "-I", "-F", "-w", "--no-full-name", ...(atHead ? ["--untracked"] : []),
     ...names.flatMap((name) => ["-e", name]), ...(atHead ? [] : [headRef]), "--", "*.cs"];
 }
 

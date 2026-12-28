@@ -303,7 +303,7 @@ describe("review of C# files (#920)", { timeout: TIMEOUT }, () => {
       const searches = grep.mock.calls.filter(([args]) => args[0] === "grep" && args.includes("-F"));
       expect(searches).toHaveLength(1);
       const [args] = searches[0];
-      expect(args).toEqual(expect.arrayContaining(["-I", "-F", "-w", "--full-name", "--untracked", "-e", "User", "-e", "Role", "--", "*.cs"]));
+      expect(args).toEqual(expect.arrayContaining(["-I", "-F", "-w", "--no-full-name", "--untracked", "-e", "User", "-e", "Role", "--", "*.cs"]));
     });
 
     it("keeps the removal and says the consumers could not be listed when git grep fails, with a fixed reason", async () => {
