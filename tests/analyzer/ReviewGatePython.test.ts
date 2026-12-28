@@ -33,6 +33,9 @@ async function indexedReview(base: Files, head: Record<string, string | null>): 
 const service = (method: string) => text("class Service:", `    ${method}`, "        return 1");
 const unverified = (result: ReviewGateResult, name: string) => symbolNamed(result, name)?.consumers.unverified;
 
+const unfound = (file: string) =>
+  `${file}: no user was found for at least one removed or changed Python symbol, but a use through a package \`__init__.py\` or a module attribute (\`package.module.name\`) may be missed; check by hand`;
+
 /** A breaking change must never read as a sure "nobody is affected". */
 function expectNoSureZero(result: ReviewGateResult, name: string): void {
   const symbol = symbolNamed(result, name)!;
@@ -307,7 +310,7 @@ describe("Python notes and failures in the review (#984)", { timeout: 120_000 },
     expect((await gate.analyze({ baseRef: "main" })).limitations).toContain(`a.py: ${cut}`);
     const second = await gate.analyze({ baseRef: "main" });
     expect(symbolNamed(second, "f")?.breakingChanges).toHaveLength(1);
-    expect(second.limitations).toEqual([]);
+    expect(second.limitations).toEqual([unfound("a.py")]);
   });
 
   it("stays partial when the importers cannot be listed or read", async () => {
@@ -345,5 +348,41 @@ describe("Python notes and failures in the review (#984)", { timeout: 120_000 },
     expect(result.symbols.length).toBeGreaterThan(0);
     expect(consumerScans).toBeLessThanOrEqual(importers.length * 3);
     expect(symbolNamed(result, "Service.m1")?.consumers.unverified).toHaveLength(importers.length);
+  });
+});
+
+describe("review of a Python symbol with no user found (#1002)", { timeout: 120_000 }, () => {
+  const def = (...signatures: string[]) => text(...signatures.flatMap((signature) => [`def ${signature}:`, "    return 1"]));
+  const LIB = { "pkg/__init__.py": "from .lib import f, g\n", "pkg/lib.py": def("f(a)", "g()") };
+  const ATTRIBUTE = { "pkg/__init__.py": "from . import lib\n", "pkg/lib.py": def("f(a)", "g()"), "use.py": text("import pkg", "pkg.lib.f(1)") };
+  const REMOVED = { "pkg/lib.py": def("g()") };
+
+  it.each<[string, Files, Record<string, string>, number]>([
+    ["a use through __init__.py", { ...LIB, "use.py": text("from pkg import f", "f(1)") }, { ...REMOVED, "pkg/__init__.py": "from .lib import g\n" }, 15],
+    ["a use as pkg.lib.f", ATTRIBUTE, REMOVED, 15],
+    ["a rename", ATTRIBUTE, { "pkg/lib.py": def("h(a)", "g()") }, 15],
+    ["a required parameter added", ATTRIBUTE, { "pkg/lib.py": def("f(a, b)", "g()") }, 25],
+    ["two removed symbols, once", ATTRIBUTE, { "pkg/lib.py": "x = 1\n" }, 15],
+  ])("says to check by hand for %s", async (_case, base, head, score) => {
+    const result = await indexedReview(base, head);
+    expect(symbolNamed(result, "f")).toMatchObject({ score, consumers: { unverified: [] } });
+    expect(result).toMatchObject({ isPartial: true, limitations: [unfound("pkg/lib.py")] });
+  });
+
+  it("says it once for a deleted module", async () => {
+    const result = await indexedReview({ "lib.py": def("f()", "g()") }, { "lib.py": null });
+    expect(result.limitations.filter((line) => line === unfound("lib.py"))).toHaveLength(1);
+  });
+
+  const USE = text("from lib import f", "f(1)");
+  it.each<[string, Files, Record<string, string>]>([
+    ["a user is found", { "lib.py": def("f(a)"), "use.py": USE }, { "lib.py": def("g()") }],
+    ["a user is found and its call stays valid", { "lib.py": def("f(a, b=1)"), "use.py": USE }, { "lib.py": def("f(a)") }],
+    ["a removed test function", { "tests/test_lib.py": def("test_f()", "test_g()") }, { "tests/test_lib.py": def("test_g()") }],
+    ["a TypeScript file", { "lib.ts": "export function f(): void {}\n" }, { "lib.ts": "export function g(): void {}\n" }],
+  ])("says nothing when %s", async (_case, base, head) => {
+    const result = await indexedReview(base, head);
+    expect(result.symbols.flatMap((symbol) => symbol.breakingChanges)).not.toEqual([]);
+    expect(result.limitations.join("\n")).not.toContain("no user was found");
   });
 });

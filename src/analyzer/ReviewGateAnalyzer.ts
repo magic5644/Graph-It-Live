@@ -48,6 +48,7 @@ const ARCHITECTURE_ERROR_SCORE = 50;
 const MAX_COVERAGE_LOOKUP_FILES = 200;
 const REACT_PROPS_LIMITATION = "React props-contract compatibility is not checked (contrat de props non analysé); JSX consumers must be reviewed manually.";
 const VUE_PROPS_LIMITATION = "Vue props/emits compatibility is not checked (contrat de props/emits non analysé); template consumers must be reviewed manually.";
+const PYTHON_UNFOUND_USER_LIMITATION = "no user was found for at least one removed or changed Python symbol, but a use through a package `__init__.py` or a module attribute (`package.module.name`) may be missed; check by hand";
 const SIGNATURE_ANALYSIS_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".py", ".cs"]);
 
 /** Whether the review compares signatures of `file`: the one list review-pr and Branch Watch share. */
@@ -1122,7 +1123,13 @@ export class ReviewGateAnalyzer {
       ? await this.getVuePropsImpact(absolutePath)
       : await this.getTypeImpactOrPartial(declaringPath, comparison.symbolName, effectiveMaxDepth, fileEvidence, ref);
     const callers = directCallersOnly(contractImpact, errorBreakingChanges);
-    if (isPythonFile(absolutePath)) return withStale(await this.keepPythonCallsThatBreak(callers, comparison.symbolName, errorBreakingChanges, fileEvidence, ref));
+    if (isPythonFile(absolutePath)) {
+      const file = this.toWorkspaceRelative(absolutePath);
+      // Before narrowing: afterwards, zero also means every call stays valid. A test has no user by nature (#1002).
+      const unfound = errorBreakingChanges.length > 0 && callers.count === 0 && !callers.partial && stale.length === 0;
+      if (unfound && this.dependents && !this.isTestFilePath(file)) addLimitation(fileEvidence.limitations, `${file}: ${PYTHON_UNFOUND_USER_LIMITATION}`);
+      return withStale(await this.keepPythonCallsThatBreak(callers, comparison.symbolName, errorBreakingChanges, fileEvidence, ref));
+    }
     const calls = await this.keepCallsThatBreak(callers, comparison.symbolName, errorBreakingChanges, ref);
     // A parent passes Vue props as template attributes (kebab-case, no type name): not matched by text.
     const impact = this.isVuePropsSymbol(comparison.symbolName)

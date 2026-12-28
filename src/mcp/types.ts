@@ -1687,7 +1687,7 @@ export interface FindUnusedSymbolsResult {
   minConfidence: DeadCodeConfidence;
   /** Every unused export found, listed or not, per confidence */
   byConfidence: Record<DeadCodeConfidence, number>;
-  /** How to list the items below minConfidence, when there are some */
+  /** How to list the items below minConfidence, and the Python warning when a listed file is Python */
   hint?: string;
   /** Total number of exported symbols in the file */
   totalExportedSymbols: number;
@@ -2016,7 +2016,7 @@ export interface ScanDeadCodeResult {
   minConfidence: DeadCodeConfidence;
   /** Every unused export found, listed or not, per confidence */
   byConfidence: Record<DeadCodeConfidence, number>;
-  /** How to list the items below minConfidence, when there are some */
+  /** How to list the items below minConfidence, and the Python warning when a listed file is Python */
   hint?: string;
   /** Per-file entries (only files with dead code are included) */
   entries: DeadCodeFileEntry[];

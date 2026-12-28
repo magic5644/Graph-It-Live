@@ -1550,6 +1550,19 @@ describe('LmToolsService', () => {
       });
     });
 
+    it.each([
+      ['high', 'Python: a use through a module attribute (`package.module.name`) may be missed; check by hand before you remove a listed symbol.'],
+      ['low', '1 low-confidence item(s) not listed: pass minConfidence low to list them.'],
+    ])('find_unused_symbols warns about Python module attributes only for a listed %s item (#1002)', async (confidence, hint) => {
+      const spider = {
+        findUnusedSymbols: vi.fn().mockResolvedValue([{ name: 'f', kind: 'function', line: 1, confidence }]),
+        getExportedSymbols: vi.fn().mockResolvedValue(symbols),
+      };
+      new LmToolsService({ provider: createProvider({ spider }), logger }).registerAll();
+
+      expect(await invokeTool('graph-it-live_find_unused_symbols', { filePath: '/workspace/src/a.py' })).toMatchObject({ hint });
+    });
+
     it('find_unused_symbols lists lower levels on request and rejects an unknown level', async () => {
       const spider = {
         findUnusedSymbols: vi.fn().mockResolvedValue([{ name: 'entry', kind: 'function', line: 9, confidence: 'low' }]),

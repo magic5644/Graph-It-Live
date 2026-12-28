@@ -36,7 +36,7 @@ export interface DeadCodeScanResult {
   minConfidence: DeadCodeConfidence;
   /** Every unused export found, listed or not, per confidence */
   byConfidence: Record<DeadCodeConfidence, number>;
-  /** How to list the items below minConfidence, when there are some */
+  /** How to list the items below minConfidence, and the Python warning when a listed file is Python */
   hint?: string;
   entries: DeadCodeScanEntry[];
   /** Files a graphql-codegen config generates whose unused exports are left out (reason `generated:<config>#generates[...]`) */
@@ -61,12 +61,21 @@ export function filterByConfidence(
   return { listed: items.filter((item) => meetsConfidence(item.confidence, minConfidence)), byConfidence: countByConfidence(items) };
 }
 
-/** A pointer to the unlisted items, or undefined when every item is listed. */
-export function confidenceHint(byConfidence: Record<DeadCodeConfidence, number>, minConfidence: DeadCodeConfidence): string | undefined {
+const PYTHON_UNUSED_HINT = "Python: a use through a module attribute (`package.module.name`) may be missed; check by hand before you remove a listed symbol.";
+
+/** A pointer to the unlisted items, plus a warning when a listed file is Python (#1002); undefined when neither applies. */
+export function confidenceHint(
+  byConfidence: Record<DeadCodeConfidence, number>,
+  minConfidence: DeadCodeConfidence,
+  listedFiles: readonly string[] = [],
+): string | undefined {
   const hidden = (["medium", "low"] as const).filter((level) => !meetsConfidence(level, minConfidence) && byConfidence[level] > 0);
-  if (hidden.length === 0) return undefined;
   const counts = hidden.map((level) => `${byConfidence[level]} ${level}`).join(", ");
-  return `${counts}-confidence item(s) not listed: pass minConfidence ${hidden.at(-1)} to list them.`;
+  const hints = [
+    ...(hidden.length > 0 ? [`${counts}-confidence item(s) not listed: pass minConfidence ${hidden.at(-1)} to list them.`] : []),
+    ...(listedFiles.some((file) => file.toLowerCase().endsWith(".py")) ? [PYTHON_UNUSED_HINT] : []),
+  ];
+  return hints.join(" ") || undefined;
 }
 
 /** Throws when the unused-export check does not read `filePath`'s language: never an empty success (story F2). */
@@ -107,7 +116,7 @@ export async function scanDeadCode(
   });
   const hint = rawResult.scannedFiles === 0
     ? `No source file the unused-export check reads in ${getRelativePath(scopePath, rootDir) || "."}: it reads ${DEAD_CODE_EXTENSIONS.join(", ")} files.`
-    : confidenceHint(byConfidence, minConfidence);
+    : confidenceHint(byConfidence, minConfidence, entries.map((entry) => entry.filePath));
 
   return {
     rootDir,
