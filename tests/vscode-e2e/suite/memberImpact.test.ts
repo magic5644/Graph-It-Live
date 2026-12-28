@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import * as vscode from 'vscode';
-import { settleFileEvents, sleep } from './_helpers';
+import { settleFileEvents, sleep, writeFixture } from './_helpers';
 
 type Answer = Record<string, unknown>;
 
@@ -26,9 +26,8 @@ suite('Method impact language model tools (#975)', function () {
     if (typeof vscode.lm.invokeTool !== 'function') this.skip();
     await vscode.commands.executeCommand('graph-it-live.graphView.focus');
     await sleep(800);
-    await settleFileEvents([uri(UNIT)], () => vscode.workspace.fs.createDirectory(uri(UNIT)));
     // The caller sits in the same file: the extension call graph does not link two files created after its first pass.
-    await settleFileEvents([uri(SERVICE)], () => vscode.workspace.fs.writeFile(uri(SERVICE), Buffer.from(serviceSource)), 60_000);
+    await writeFixture(root(), { [SERVICE]: serviceSource }, 60_000);
   });
 
   suiteTeardown(async () => {
