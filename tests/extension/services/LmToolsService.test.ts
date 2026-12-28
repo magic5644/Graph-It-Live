@@ -168,6 +168,10 @@ function createLogger(): VsCodeLogger {
   } as unknown as VsCodeLogger;
 }
 
+/** A symbol graph listing `names`, so the symbol check finds them. */
+const listing = (...names: string[]) =>
+  vi.fn().mockResolvedValue({ symbols: names.map((name) => ({ name })), dependencies: [] });
+
 function createProvider(overrides: Partial<{
   spider: unknown;
   callGraphService: unknown;
@@ -990,7 +994,7 @@ describe('LmToolsService', () => {
     });
 
     it('returns an empty list when nothing depends on the symbol', async () => {
-      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents: vi.fn().mockResolvedValue([]) } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents: vi.fn().mockResolvedValue([]), getSymbolGraph: listing('helper') } }), logger }).registerAll();
 
       const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper' }) as Record<string, unknown>;
 
@@ -1015,7 +1019,7 @@ describe('LmToolsService', () => {
         }
         return [];
       });
-      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents, getSymbolGraph: listing('helper') } }), logger }).registerAll();
 
       const result = await invokeTool(TOOL, {
         filePath: '/workspace/src/a.ts', symbolName: 'helper', includeTransitive: true, maxDepth: 3,
@@ -1041,7 +1045,7 @@ describe('LmToolsService', () => {
         }
         return [{ sourceSymbolId: `${targetFile}:isEven`, targetSymbolId: `${file}:isOdd`, targetFilePath: file }];
       });
-      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents, getSymbolGraph: listing('isEven') } }), logger }).registerAll();
 
       const result = await invokeTool(TOOL, {
         filePath: '/workspace/src/a.ts', symbolName: 'isEven', includeTransitive: true, maxDepth: 3,
@@ -1095,7 +1099,7 @@ describe('LmToolsService', () => {
       const getSymbolDependents = vi.fn().mockResolvedValue([
         { sourceSymbolId: 'C:/repo/src/caller.ts:run', targetSymbolId: '/workspace/src/a.ts:helper', targetFilePath: '/workspace/src/a.ts' },
       ]);
-      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { getSymbolDependents, getSymbolGraph: listing('helper') } }), logger }).registerAll();
 
       const result = await invokeTool(TOOL, { filePath: '/workspace/src/a.ts', symbolName: 'helper' }) as Record<string, unknown>;
 
@@ -1206,6 +1210,8 @@ describe('LmToolsService', () => {
       findUnusedSymbols: fail, getExportedSymbols: fail, getSymbolDependents: fail, verifyDependencyUsage: fail,
       traceFunctionExecution: fail, buildFullIndex: fail, scanDeadCode: fail,
       clearCache: vi.fn(),
+      // These check the symbol before they analyze: list it, so the analysis is what fails.
+      ...(/(symbol_dependents|impact_analysis|trace_function)/.test(tool as string) && { getSymbolGraph: listing('helper') }),
       invalidateFile: () => { throw new Error('analyzer failed'); },
     };
     vi.mocked(fsPromises.readFile).mockResolvedValue(
@@ -1706,7 +1712,7 @@ describe('LmToolsService', () => {
         visitedSymbols: [`${A}:main`, `${B}:run`],
         maxDepthReached: false,
       });
-      new LmToolsService({ provider: createProvider({ spider: { traceFunctionExecution } }), logger }).registerAll();
+      new LmToolsService({ provider: createProvider({ spider: { traceFunctionExecution, getSymbolGraph: listing('main') } }), logger }).registerAll();
 
       const result = await invokeTool('graph-it-live_trace_function_execution', { filePath: A, symbolName: 'main' }) as Record<string, unknown>;
 

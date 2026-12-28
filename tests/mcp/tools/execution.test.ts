@@ -55,6 +55,23 @@ describe("execution tools", () => {
       expect(spiderMock.traceFunctionExecution).not.toHaveBeenCalled();
     });
 
+    it("refuses a name a Go file does not write, and notes a written one as not verified (#995)", async () => {
+      const filePath = await createTempFile(tempDir, "m.go", "package m\nfunc helper() {}\n");
+      setupWorkerState({
+        getSymbolGraph: vi.fn(async () => ({ symbols: [] })),
+        traceFunctionExecution: vi.fn(async () => ({
+          rootSymbol: { id: `${filePath}:helper`, filePath, symbolName: "helper" },
+          callChain: [],
+          visitedSymbols: [],
+          maxDepthReached: false,
+        })),
+      });
+
+      await expect(executeTraceFunctionExecution({ filePath, symbolName: "nope" })).rejects.toThrow("Symbol 'nope' not found in m.go.");
+      const result = await executeTraceFunctionExecution({ filePath, symbolName: "helper" });
+      expect(result.note).toContain("Run query_call_graph with direction=callees");
+    });
+
     it("should enrich call chain with relative paths", async () => {
       const filePath = await createTempFile(tempDir, "main.ts", "");
       const resolvedFilePath = path.join(tempDir, "utils.ts");

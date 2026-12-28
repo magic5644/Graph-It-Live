@@ -50,6 +50,12 @@ export const noCallerNote = (name: string): string =>
 export const undeterminedNote = (name: string, reason: string): string =>
   `Callers of '${name}' could not be determined (${reason}), so this does not prove the change is safe.`;
 
+/** A name the file writes but its symbol graph does not list: nothing about it was checked. */
+export const unverifiedNote = (name: string, direction: "callers" | "callees"): string => {
+  const safety = direction === "callers" ? " This does not prove the change is safe." : "";
+  return `'${shownText(name)}' is not listed in the symbol graph of this file, so its ${direction} were not verified. Run query_call_graph with direction=${direction} to read them.${safety}`;
+};
+
 export const TYPE_KINDS = new Set(["class", "interface", "type"]);
 /** Languages whose methods the symbol graph names `Class.method`; Python and Rust ones are bare, Go and Java have none. */
 const QUALIFIED_METHOD_LANGS = new Set<string>(["typescript", "javascript"]);
@@ -472,6 +478,6 @@ export async function checkImpactSymbol(
   failure: string | undefined,
 ): Promise<SymbolCheck> {
   const check = await checkSymbolInFile(spider, filePath, symbolName);
-  if (check.status !== "missing" || failure === undefined || QUALIFIED_METHOD_LANGS.has(fileExtToLang(filePath) ?? "")) return check;
+  if (check.status === "found" || failure === undefined || QUALIFIED_METHOD_LANGS.has(fileExtToLang(filePath) ?? "")) return check;
   return checkSymbolInFile(spider, filePath, splitName(symbolName)[1]);
 }

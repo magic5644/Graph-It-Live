@@ -26,6 +26,7 @@ import {
   FilePathSchema,
   FindDecoratorsParamsSchema,
   FindUnusedSymbolsParamsSchema,
+  GetImpactAnalysisParamsSchema,
   createErrorResponse,
   createSuccessResponse,
   INVALIDATE_FILES_MAX,
@@ -70,6 +71,7 @@ import {
   ambiguousOwners,
   asksBareName,
   checkImpactSymbol,
+  unverifiedNote,
   indexedNodes,
   listLimited,
   noCallerNote,
@@ -231,6 +233,7 @@ function toRelativePath(absolutePath: string, workspaceRoot: string): string {
 /** Tools with no MCP twin whose parameters are checked as strictly. */
 const LM_ONLY_SCHEMAS: Partial<Record<string, ZodType>> = {
   get_symbol_callers: z.object({ filePath: FilePathSchema, symbolName: SymbolNameSchema, includeTypeOnly: z.boolean().optional() }).strict(),
+  get_symbol_dependents: GetImpactAnalysisParamsSchema.omit({ includeTransitive: true, maxDepth: true }),
 };
 
 const NO_KEYS: ReadonlySet<string> = new Set();
@@ -1324,6 +1327,30 @@ export class LmToolsService {
     return rootDir ? lmMemberImpact(this.csharpContext(spider, rootDir), filePath, symbolName, depth) : Promise.resolve(undefined);
   }
 
+  /**
+   * Refuses a name the file does not declare or write, and a missing file. Returns the note of an answer that was not
+   * verified, to add to it.
+   */
+  private async requireSymbol(
+    spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>,
+    filePath: string,
+    symbolName: string,
+    failure: string | undefined,
+    direction: 'callers' | 'callees',
+  ): Promise<string | undefined> {
+    const rootDir = this.getWorkspaceRoot();
+    const symbolCheck = await checkImpactSymbol(spider, filePath, symbolName, failure);
+    if (symbolCheck.status === 'missing') {
+      const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
+      throw new Error(symbolNotFoundMessage(symbolName, fileLabel, symbolCheck.suggestions));
+    }
+    if (symbolCheck.status === 'unverified') {
+      if (rootDir) requireRegularFile(filePath, rootDir);
+      return unverifiedNote(symbolName, direction);
+    }
+    return direction === 'callers' ? unroutedMemberNote(spider, filePath, symbolName, failure) : undefined;
+  }
+
   private async symbolGraphImpact(
     spider: NonNullable<ReturnType<GraphProvider['getSpiderForLmTools']>>,
     filePath: string,
@@ -1332,12 +1359,7 @@ export class LmToolsService {
   ): Promise<vscode.LanguageModelToolResult> {
     const { symbolName, includeTransitive = false, maxDepth = 3 } = input;
     const rootDir = this.getWorkspaceRoot();
-    const symbolCheck = await checkImpactSymbol(spider, filePath, symbolName, failure);
-    if (symbolCheck.status === 'missing') {
-      const fileLabel = rootDir ? toWorkspaceRelativePath(filePath, rootDir) : nodePath.basename(filePath);
-      return this.errorResult(symbolNotFoundMessage(symbolName, fileLabel, symbolCheck.suggestions));
-    }
-    const note = symbolCheck.status === 'found' ? await unroutedMemberNote(spider, filePath, symbolName, failure) : undefined;
+    const note = await this.requireSymbol(spider, filePath, symbolName, failure, 'callers');
     const directDependents = await spider.getSymbolDependents(filePath, symbolName);
     const impactedItems = directDependents.map((dep) => this.buildImpactItem(dep, 1, rootDir));
 
@@ -1811,7 +1833,7 @@ export class LmToolsService {
               ]);
             }
             const dependents = await spider.getSymbolDependents(filePath, symbolName);
-            const note = dependents.length === 0 ? await unroutedMemberNote(spider, filePath, symbolName, member?.failure) : undefined;
+            const note = dependents.length === 0 ? await this.requireSymbol(spider, filePath, symbolName, member?.failure, 'callers') : undefined;
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(
                 JSON.stringify({
@@ -1865,6 +1887,7 @@ export class LmToolsService {
               );
               return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(traced))]);
             }
+            const note = await this.requireSymbol(spider, filePath, symbolName, undefined, 'callees');
             const result = await spider.traceFunctionExecution(filePath, symbolName, maxDepth);
             const relativePath = rootDir ? toRelativePath(filePath, rootDir) : filePath;
             return new vscode.LanguageModelToolResult([
@@ -1893,6 +1916,7 @@ export class LmToolsService {
                     ...(entry.relation && { relation: entry.relation }),
                   })),
                   visitedSymbols: result.visitedSymbols,
+                  ...(note && { note }),
                 }),
               ),
             ]);

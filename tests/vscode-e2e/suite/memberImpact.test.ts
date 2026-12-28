@@ -60,4 +60,17 @@ suite('Method impact language model tools (#975)', function () {
     assert.match(String((await callers('boots')).error), /not found in the call graph index/);
     assert.match(String((await callers('boot', `${UNIT}/absent.ts`)).error), /^File not found: /);
   });
+
+  test('refuses a name a Go file does not write, and says a written one was not verified (#995)', async () => {
+    const goFile = `${UNIT}/m.go`;
+    await settleFileEvents([uri(goFile)], () => vscode.workspace.fs.writeFile(uri(goFile), Buffer.from('package m\nfunc helper() {}\n')), 60_000);
+    try {
+      const unknown = await invoke('graph-it-live_get_symbol_dependents', 'nope', goFile);
+      assert.match(String(unknown.error), /Symbol 'nope' not found in src\/memberImpact\/m\.go/);
+      const written = await invoke('graph-it-live_get_impact_analysis', 'helper', goFile);
+      assert.match(String(written.note), /Run query_call_graph with direction=callers/);
+    } finally {
+      await settleFileEvents([uri(goFile)], () => vscode.workspace.fs.delete(uri(goFile), { useTrash: false }), 60_000);
+    }
+  });
 });

@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { ensureCallGraphReady } from "./callgraph";
 import { assertSelectorLanguage, CSHARP_FILE, traceCsharpMember } from "./csharpCallGraph";
+import { unverifiedNote } from "./memberCallGraph";
 
 /** A C# symbol traces through the call graph: the symbol graph has no member-to-member edge. */
 async function traceCsharp(params: TraceFunctionExecutionParams): Promise<TraceFunctionExecutionResult> {
@@ -72,5 +73,6 @@ export async function executeTraceFunctionExecution(
     maxDepthReached: result.maxDepthReached,
     callChain: enrichedCallChain,
     visitedSymbols: result.visitedSymbols,
+    ...(symbolCheck.status === "unverified" && { note: unverifiedNote(symbolName, "callees") }),
   };
 }

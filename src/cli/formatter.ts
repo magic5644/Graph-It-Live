@@ -301,6 +301,7 @@ function formatTrace(data: Record<string, unknown>): string {
     callChain.length > 0 ? `Call Chain:\n${chainLines.join("\n")}` : "Call Chain: (empty)",
     "",
     visitedSymbols.length > 0 ? `Visited Symbols:\n${visitedLines.join("\n")}` : "Visited Symbols: (none)",
+    ...(typeof data["note"] === "string" ? ["", data["note"]] : []),
   ].join("\n");
 }
 

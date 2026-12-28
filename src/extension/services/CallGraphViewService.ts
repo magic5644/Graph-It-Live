@@ -140,7 +140,8 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   /** The last invalidation: a query started after it must not read the index it drops. */
   private invalidation: Promise<void> = Promise.resolve();
   /** Long-lived GraphExtractor — caches compiled tree-sitter Query objects across files */
-  private extractor: GraphExtractor | null = null;
+  /** One per workspace folder: an extractor resolves imports from the root it was made with. */
+  private readonly extractors = new Map<string, GraphExtractor>();
   private readonly outputChannel: vscode.OutputChannel;
   /** Buffered graph result — replayed if callGraphMounted arrives after initial postMessage */
   private pendingGraph: ReturnType<typeof queryNeighbourhood> | null = null;
@@ -677,9 +678,11 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
         finally { release(); }
       }
     }
-    try { this.extractor?.dispose(); }
-    catch (err: unknown) { this.log(`[CallGraph] Failed to dispose extractor: ${errorMessage(err)}`); }
-    this.extractor = null;
+    for (const extractor of this.extractors.values()) {
+      try { extractor.dispose(); }
+      catch (err: unknown) { this.log(`[CallGraph] Failed to dispose extractor: ${errorMessage(err)}`); }
+    }
+    this.extractors.clear();
     try { this.indexer?.dispose(); }
     catch (err: unknown) { this.log(`[CallGraph] Failed to dispose indexer: ${errorMessage(err)}`); }
     this.indexer = null;
@@ -753,11 +756,13 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
   }
 
   private ensureExtractor(workspaceRoot: string): GraphExtractor {
-    this.extractor ??= new GraphExtractor({
+    const key = normalizePath(workspaceRoot);
+    const extractor = this.extractors.get(key) ?? new GraphExtractor({
       extensionPath: this.context.extensionPath,
       workspaceRoot,
     });
-    return this.extractor;
+    this.extractors.set(key, extractor);
+    return extractor;
   }
 
   /** Waits for a process indexing right now, so its DB is the one restored. */

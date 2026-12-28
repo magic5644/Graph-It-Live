@@ -15,7 +15,7 @@ import { validateFileExists } from "../../shared/pathSecurity";
 import { ensureCallGraphReady } from "./callgraph";
 import { assertSelectorLanguage, CSHARP_FILE, impactCsharpMember, transitiveTypeError } from "./csharpCallGraph";
 import { withExtractor } from "./csharpExtractor";
-import { checkImpactSymbol, memberImpact, unroutedMemberNote, type MemberImpact } from "./memberCallGraph";
+import { checkImpactSymbol, memberImpact, unroutedMemberNote, unverifiedNote, type MemberImpact } from "./memberCallGraph";
 import { workerState } from "../shared/state";
 import type {
     AnalyzeBreakingChangesParams,
@@ -328,11 +328,7 @@ function generateImpactSummary(
   typeOnlyCount: number,
   fileCount: number,
   level: "high" | "medium" | "low",
-  symbolVerified: boolean,
 ): string {
-  if (totalCount === 0 && !symbolVerified) {
-    return `No known dependents found for '${symbolName}', but the symbols of this file could not be listed, so the symbol itself was not verified.`;
-  }
   if (totalCount === 0) {
     return `Symbol '${symbolName}' has no known dependents. Changes should be safe.`;
   }
@@ -368,7 +364,6 @@ function generateImpactSummary(
 function impactResult(
   target: GetImpactAnalysisResult["targetSymbol"],
   items: ImpactedItem[],
-  symbolVerified: boolean,
   paging: CsharpPaging = {},
 ): GetImpactAnalysisResult {
   const metrics = calculateImpactMetrics(items);
@@ -384,7 +379,7 @@ function impactResult(
     typeOnlyImpactCount: metrics.typeOnlyCount,
     impactedItems: items,
     affectedFiles,
-    summary: generateImpactSummary(target.symbolName, items.length, metrics.runtimeCount, metrics.typeOnlyCount, affectedFiles.length, impactLevel, symbolVerified),
+    summary: generateImpactSummary(target.symbolName, items.length, metrics.runtimeCount, metrics.typeOnlyCount, affectedFiles.length, impactLevel),
     ...paging,
   };
 }
@@ -403,7 +398,7 @@ function annotatedSummary(summary: string, items: ImpactedItem[], note: string |
 }
 
 function memberResult({ target, items, paging, note }: MemberImpact): GetImpactAnalysisResult {
-  const result = impactResult(target, items, true, paging);
+  const result = impactResult(target, items, paging);
   return { ...result, summary: annotatedSummary(result.summary, items, note) };
 }
 
@@ -435,10 +430,10 @@ async function executeCsharpImpact(params: GetImpactAnalysisParams): Promise<Get
     const { key, dependents } = await csharpTypeDependents(workerState.getSpider(), filePath, rootDir, nodes, selector);
     const items = dependents.map((dep) => createImpactedItem(dep, 1, rootDir));
     const target = { id: `${filePath}:${key}`, filePath, relativePath: getRelativePath(filePath, rootDir), symbolName: shownText(symbolName) };
-    return impactResult(target, items, true, { dataSource: "symbol-graph" });
+    return impactResult(target, items, { dataSource: "symbol-graph" });
   }
   const { target, items, paging } = impactCsharpMember(await openCallGraphDb(), rootDir, { filePath, symbolName, symbolId: params.symbolId, startLine: params.startLine }, includeTransitive ? maxDepth : 1);
-  return impactResult(target, items, true, paging);
+  return impactResult(target, items, paging);
 }
 
 /**
@@ -528,10 +523,9 @@ export async function executeGetImpactAnalysis(
       metrics.typeOnlyCount,
       affectedFilesSet.size,
       impactLevel,
-      symbolCheck.status === "found",
     ),
     impactedItems,
-    symbolCheck.status === "found" ? await unroutedMemberNote(spider, filePath, symbolName, member.failure) : undefined,
+    symbolCheck.status === "found" ? await unroutedMemberNote(spider, filePath, symbolName, member.failure) : unverifiedNote(symbolName, "callers"),
   );
 
   return {

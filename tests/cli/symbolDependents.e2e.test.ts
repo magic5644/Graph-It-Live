@@ -29,6 +29,7 @@ const FILES: Record<string, string> = {
   ].join("\n"),
   "src/named.ts": 'import { target } from "./core";\nexport const viaNamed = () => target(1);\n',
   "src/ns.ts": 'import * as core from "./core";\nexport const viaNamespace = () => core.target(2);\n',
+  "src/m.go": "package m\nfunc helper() {}\n",
   "src/ns.test.ts": 'import * as core from "./core";\nimport { vi } from "vitest";\nexport const spy = vi.spyOn(core, "target");\n',
 };
 
@@ -68,5 +69,25 @@ describe.skipIf(!distExists)("symbol dependents (E2E)", { timeout: 60_000 }, () 
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Symbol 'doesNotExist' not found in src/core.ts");
+  });
+
+  const onGo = (command: string, symbolName: string) =>
+    command === "trace"
+      ? cli("trace", `src/m.go#${symbolName}`)
+      : cli(...command.split(" "), `--filePath=${path.join(workspace, "src", "m.go")}`, `--symbolName=${symbolName}`);
+  const goCommands = ["tool get_impact_analysis", "tool trace_function_execution", "trace"];
+
+  it.each(goCommands)("%s refuses a name a Go file does not write (#995)", (command) => {
+    const result = onGo(command, "nope");
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Symbol 'nope' not found in src/m.go.");
+  });
+
+  it.each(goCommands)("%s says a written Go function was not verified (#995)", (command) => {
+    const result = onGo(command, "helper");
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Run query_call_graph with direction=");
   });
 });

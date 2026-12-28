@@ -16,6 +16,7 @@ import { lmState, registerLmTools } from './lmToolHarness';
 const FILES: Record<string, string> = {
   'two.ts': 'export class A {\n  run(): void {}\n  idle(): void {}\n}\nexport class B {\n  run(): void {}\n}\n',
   'use.ts': "import { A } from './two';\nexport function useA(a: A): void { a.run(); }\n",
+  'm.go': 'package m\nfunc helper() {}\n',
 };
 
 describe('methods on the symbol language model tools (#975)', () => {
@@ -25,10 +26,11 @@ describe('methods on the symbol language model tools (#975)', () => {
   const spider = {
     getSymbolGraph: vi.fn(async () => ({ symbols: [], dependencies: [] })),
     getSymbolDependents: vi.fn(async () => []),
+    traceFunctionExecution: vi.fn(async () => ({ rootSymbol: { id: '', filePath: '', symbolName: '' }, callChain: [], visitedSymbols: [], maxDepthReached: false })),
   };
 
-  async function invoke(tool: string, symbolName: string): Promise<Record<string, unknown>> {
-    const input = { filePath: path.join(harness.root, 'two.ts'), symbolName, response_format: 'json' };
+  async function invoke(tool: string, symbolName: string, extra: object = {}): Promise<Record<string, unknown>> {
+    const input = { filePath: path.join(harness.root, 'two.ts'), symbolName, response_format: 'json', ...extra };
     const result = await lmState.tools.get(`graph-it-live_${tool}`)!.invoke({ input }, { isCancellationRequested: false });
     return JSON.parse(result.content[0].value) as Record<string, unknown>;
   }
@@ -62,6 +64,25 @@ describe('methods on the symbol language model tools (#975)', () => {
 
   it.each(['get_impact_analysis', 'get_symbol_dependents'])('%s reports an ambiguous method name', async (tool) => {
     expect(JSON.stringify(await invoke(tool, 'run'))).toContain('A.run (line 2), B.run (line 6)');
+  });
+
+  const symbolTools = ['get_impact_analysis', 'get_symbol_dependents', 'trace_function_execution'];
+  const onGo = (tool: string, symbolName: string) => invoke(tool, symbolName, { filePath: path.join(harness.root, 'm.go') });
+
+  it.each(symbolTools)('%s refuses a name the file does not write (#995)', async (tool) => {
+    expect((await onGo(tool, 'nope')).error).toContain("Symbol 'nope' not found in m.go.");
+  });
+
+  it.each(symbolTools)('%s says a written but unlisted name was not verified (#995)', async (tool) => {
+    expect((await onGo(tool, 'helper')).note).toContain('Run query_call_graph with direction=');
+  });
+
+  it.each([
+    ['an unknown parameter', { nope: 1 }, 'nope'],
+    ['a wrong type', { symbolName: 3 }, 'symbolName'],
+    ['a missing file', { filePath: 'gone.go' }, 'gone.go'],
+  ])('get_symbol_dependents refuses %s (#995)', async (_case, extra, named) => {
+    expect((await invoke('get_symbol_dependents', 'helper', extra)).error).toContain(named);
   });
 
   it('says the call graph is not built instead of answering', async () => {
