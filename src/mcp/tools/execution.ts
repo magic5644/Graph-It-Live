@@ -1,4 +1,5 @@
-import { checkSymbolInFile, symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
+import { checkSymbolInFile } from "../../analyzer/utils/symbolCheck";
+import { symbolNotFoundMessage } from "../../analyzer/utils/SymbolLookup";
 import { getRelativePath } from "../shared/helpers";
 import { validateFileExists } from "../../shared/pathSecurity";
 import { workerState } from "../shared/state";

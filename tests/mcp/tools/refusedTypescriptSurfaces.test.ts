@@ -10,7 +10,7 @@ import { Parser } from "@/analyzer/Parser";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import { SpiderError, SpiderErrorCode } from "@/analyzer/types";
 import { PathResolver } from "@/analyzer/utils/PathResolver";
-import { checkSymbolInFile } from "@/analyzer/utils/SymbolLookup";
+import { checkSymbolInFile } from "@/analyzer/utils/symbolCheck";
 import { workerState } from "@/mcp/shared/state";
 import { executeAnalyzeFileLogic } from "@/mcp/tools/logic";
 import { executeGetImpactAnalysis } from "@/mcp/tools/impact";

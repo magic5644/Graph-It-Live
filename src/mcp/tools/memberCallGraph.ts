@@ -15,7 +15,7 @@ import { SpiderError, SpiderErrorCode, type SymbolDependency, type SymbolInfo } 
 import { readCurrentFile } from "@/analyzer/utils/currentFile";
 import { pythonDeclarations } from "@/analyzer/utils/pythonSignatures";
 import { visibleText } from "@/analyzer/utils/skippedFiles";
-import { checkSymbolInFile, type SymbolCheck } from "@/analyzer/utils/SymbolLookup";
+import { checkSymbolInFile, type SymbolCheck } from "@/analyzer/utils/symbolCheck";
 import { normalizePath } from "@/shared/path";
 import { toWorkspaceRelativePath } from "@/shared/pathSecurity";
 import type { CsharpPaging, ImpactedItem } from "../types";

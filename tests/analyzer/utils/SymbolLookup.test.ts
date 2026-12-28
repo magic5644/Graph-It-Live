@@ -3,12 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  checkSymbolInFile,
   closestFileNames,
   closestNames,
   closestPathsHint,
   symbolNotFoundMessage,
 } from "../../../src/analyzer/utils/SymbolLookup";
+import { checkSymbolInFile } from "../../../src/analyzer/utils/symbolCheck";
 import { SpiderError, SpiderErrorCode, type SymbolInfo } from "../../../src/analyzer/types";
 
 const symbol = (name: string): SymbolInfo => ({
