@@ -13,7 +13,8 @@ import { ISymbolAnalyzer, SpiderError, SpiderErrorCode, SymbolDependency, Symbol
 import { defaultExportNameOf, isComponentFactory } from "./utils/declarations";
 import { analyzeReactIdentity } from "./ReactIdentity";
 import { isSfcFile, langOf, parseSfc, scriptKindOf, type ScriptLang } from "./sfc/sfcBlocks";
-import { analyzeVueTemplate } from "./sfc/vueTemplate";
+import { analyzeSvelteMarkup, type SvelteMarkupUsage } from "./sfc/svelteMarkup";
+import { analyzeVueTemplate, type VueTemplateAnalysis } from "./sfc/vueTemplate";
 import { endLineOf, startLineOf } from "./utils/lineNumbers";
 import { bracketDepth } from "./utils/bracketDepth";
 import { descendantsOfKind } from "./utils/descendants";
@@ -30,6 +31,7 @@ type UsedSymbol = {
 /** Files whose JSX ts-morph parses, as the call graph does (`.js` keeps the TypeScript grammar there). */
 const JSX_FILE = /\.[jt]sx$/i;
 const VUE_FILE = /\.vue$/i;
+const SVELTE_FILE = /\.svelte$/i;
 // The TypeScript program drops a file of unknown extension (no checker, so no exports): an SFC script view is
 // analyzed under `<file>.vue.sfc.<lang>`, and every path read back from ts-morph is the SFC's own.
 const SFC_ANALYZED_PATH = /(\.(?:vue|svelte))\.sfc\.[jt]sx?$/i;
@@ -1004,7 +1006,7 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
       fileScopeUsages.push(...deps);
     }
 
-    if (VUE_FILE.test(filePath)) fileScopeUsages.push(...this.templateUsages(filePath, content, importMap, localNames));
+    if (VUE_FILE.test(filePath) || SVELTE_FILE.test(filePath)) fileScopeUsages.push(...this.templateUsages(filePath, content, importMap, localNames));
 
     if (fileScopeUsages.length > 0) {
       // Use a special ID for file-scope usage
@@ -1016,9 +1018,9 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
   }
 
   /**
-   * A Vue template's uses of the script's imports and top-level declarations (`<Child />`, `@click="save"`,
-   * `{{ total() }}`), owned by the file scope like a top-level statement, at their `.vue` lines. A template read
-   * only in part uses every binding, so no usage verdict reports one unused.
+   * A Vue template's or Svelte markup's uses of the script's imports and top-level declarations (`<Child />`, `@click="save"`,
+   * `{{ total() }}`), owned by the file scope like a top-level statement, at their lines in the file. A Vue template
+   * read only in part uses every binding, so no usage verdict reports one unused.
    */
   private templateUsages(
     filePath: string,
@@ -1027,12 +1029,16 @@ export class SymbolAnalyzer implements ISymbolAnalyzer {
     localNames: Set<string>,
   ): UsedSymbol[] {
     const bindings = new Set([...importMap.keys(), ...localNames]);
-    const { usages, complete, template } = analyzeVueTemplate(filePath, content, bindings, this.rootDir);
+    const { usages, complete, template }: Pick<VueTemplateAnalysis, "complete" | "template"> & { usages: SvelteMarkupUsage[] } = SVELTE_FILE.test(filePath)
+      ? { usages: analyzeSvelteMarkup(content, bindings), complete: true, template: undefined }
+      : analyzeVueTemplate(filePath, content, bindings, this.rootDir);
     // Uses may be missing from a partial template (`pug`, external `src`, dynamic `:is`): any binding may be used.
     const assumed = complete ? [] : [...bindings].map((name) => ({ kind: "reference" as const, name, line: template?.line ?? 1 }));
     const used: UsedSymbol[] = [];
-    for (const { kind, name, line } of [...usages, ...assumed]) {
-      const importInfo = importMap.get(name);
+    for (const { kind, name, line, member } of [...usages, ...assumed.map((use) => ({ ...use, member: undefined }))]) {
+      const imported = importMap.get(name);
+      // `ns.fmt` uses the export `fmt`, not the whole module.
+      const importInfo = imported?.originalName === "*" && member ? { ...imported, originalName: member } : imported;
       const called = kind === "call";
       addUnique(used, importInfo
         ? {
