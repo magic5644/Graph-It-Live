@@ -7,17 +7,19 @@ const inOrder = (...parts: RegExp[]): RegExp => new RegExp(parts.map((part) => p
 const MEMBER_AHEAD = /(?=(?:\s{0,99}\??\.\s{0,99}([A-Za-z_$][\w$]*))?)/;
 
 /**
- * Outside `{...}`: a block to skip, an expression start, a directive naming a value (`use:tip`, the `class:on` shorthand),
- * a component tag (`<Card>`, `<ui.Card>`). An unclosed block runs to the end of the file, and the repeats of this file are
- * bounded: a hostile file stays linear to read.
+ * Outside `{...}`: the start of a block to skip, an expression start, a directive naming a value (`use:tip`, the
+ * `class:on` shorthand), a component tag (`<Card>`, `<ui.Card>`). The repeats of this file are bounded: a hostile file
+ * stays linear to read.
  */
 const MARKUP_TOKEN = anyOf("g",
-  /<(script|style)\b[^>]{0,999}>[\s\S]*?(?:<\/\1\s*>|$)/,
-  /<!--[\s\S]*?(?:-->|$)/,
+  /<(?:script|style)(?=[\s>])|<!--/,
   /\{/,
   inOrder(/(?<=\s)/, /(?:use|transition|in|out|animate|(?:class|style|bind)(?=:[\w$|]+[^\w$|=]))/, /:([\w$]+)/, MEMBER_AHEAD),
   inOrder(/<([A-Z][\w$]*|[a-z_$][\w$]*(?=\.))/, MEMBER_AHEAD),
 );
+
+/** What ends a skipped block; an unclosed one runs to the end of the file. `<Style>` is a component, not a block. */
+const BLOCK_END = new Map([["<script", "</script"], ["<style", "</style"], ["<!--", "-->"]]);
 
 /** Inside `{...}`: text to skip (comments, one-line strings, regex literals), a delimiter, or a name and its dots. */
 const EXPRESSION_TOKEN = anyOf("g",
@@ -72,6 +74,13 @@ function* markupNames(markup: string): Generator<MarkupName> {
     const match = token.exec(markup);
     if (!match) return;
     position = token.lastIndex;
+    const blockEnd = BLOCK_END.get(match[0]);
+    if (blockEnd) {
+      const end = markup.indexOf(blockEnd, position);
+      if (end === -1) return;
+      position = end + blockEnd.length;
+      continue;
+    }
     if (moveDelimiter(open, match[0])) continue;
     const name = top === undefined ? markupName(match) : expressionName(match, markup.slice(position, position + 20));
     if (name) yield { ...name, start: position - name.name.length };
@@ -92,10 +101,8 @@ function moveDelimiter(open: string[], text: string): boolean {
   return true;
 }
 
-/** Undefined for a skipped block. */
-function markupName([, , directive, exported, component, part]: RegExpExecArray): Omit<MarkupName, "start"> | undefined {
-  if (directive) return { kind: "reference", name: directive, member: exported };
-  return component ? { kind: "component", name: component, member: part } : undefined;
+function markupName([, directive, exported, component, part]: RegExpExecArray): Omit<MarkupName, "start"> {
+  return directive ? { kind: "reference", name: directive, member: exported } : { kind: "component", name: component, member: part };
 }
 
 /** Undefined for skipped text and for a property (`x.name`). */

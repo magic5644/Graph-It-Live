@@ -109,6 +109,8 @@ describe('Svelte markup uses', () => {
         ['regex with a quote after an arrow', `<p>{xs.map(x => /"/.test(x) ? fmt(1) : "")}</p>`],
         ['style tag in an expression', '{@html `<style>${fmt(1)}</style>`}'],
         ['unclosed tag in a string before', "{@html '<style>'}{fmt(1)}"],
+        ['content of a component named Style', '<Style>{fmt(1)}</Style>'],
+        ['after a style block', '<style>p{a:1}</style ><p>{fmt(1)}</p>'],
         ['member component', '<fmt.Card />'],
         ['apostrophe in text before', "<p>don't {fmt(1)}</p>"],
         ['brace in a string before', '<p>{"}" + fmt(1)}</p>'],
