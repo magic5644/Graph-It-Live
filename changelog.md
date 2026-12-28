@@ -23,6 +23,7 @@ Patch release: several answers that wrongly said "no caller" or "safe to change"
 
 ### Changed
 
+- Impact analysis is slower on large TypeScript projects: 1.26 s instead of 0.80 s for a CLI call with a warm index on 2,047 files. Other commands stay within about 15 % of 1.27.0 on that project, and within a few percent on the Rust and Python projects measured.
 - Dependencies: minor and patch updates, among them `vis-network` 10.3.18 (exported HTML graph pages). `npm audit`: 0 vulnerabilities (PR #1020).
 
 ## v1.27.0
