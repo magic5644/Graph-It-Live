@@ -513,6 +513,27 @@ describe("PathResolver - candidate probing", () => {
   });
 });
 
+describe("PathResolver - imports from the folder itself (#998)", () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-dot-")));
+    fs.mkdirSync(path.join(root, "k/sub"), { recursive: true });
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it.each([
+    [".", "k/use.ts"],
+    ["..", "k/sub/up.ts"],
+    ["..", "k/sub/up.js"],
+  ])("resolves `%s` from %s to the index file, and to nothing without one", async (specifier, from) => {
+    const resolve = () => new PathResolver(undefined, true, root).resolve(path.join(root, from), specifier);
+    expect(await resolve()).toBeNull();
+    const index = path.join(root, "k/index.ts");
+    fs.writeFileSync(index, "export {};");
+    expect(await resolve()).toBe(normalizePath(index));
+  });
+});
+
 /** #774: where a relative or alias import points, so one resolving to no file is told apart from a package. */
 describe("PathResolver.localTargetOf", () => {
   let root: string;
