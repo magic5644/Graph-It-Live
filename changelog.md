@@ -9,6 +9,7 @@
 - `review-pr` in a workspace that is a subfolder of the Git repository now finds the consumers of a changed symbol, and leaves out changes outside that folder; before, a breaking removal was rated low (#1010).
 - TypeScript and JavaScript: an import from `"."` or `".."` is now linked to the `index` file of the folder; before, dependencies, referencing files and callers missed it (#998).
 - MCP server: `query_call_graph` no longer slows down sharply after many files behind one barrel changed (#997).
+- Dependents, trace and impact (VS Code, MCP, CLI): a symbol the file does not write is now an error with the closest names, also for Go, Java, GraphQL and empty files; a name written there that cannot be checked is answered with a note that names `query_call_graph`, and each folder of a multi-folder workspace gets its own call graph links (#995).
 
 ## v1.27.0
 

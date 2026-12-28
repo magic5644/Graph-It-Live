@@ -241,3 +241,12 @@ describe("find_decorators check markdown view (#868)", () => {
     expect(markdown).toContain("_Next page: offset 2._");
   });
 });
+
+describe("markdown views of an unverified symbol (#995)", () => {
+  it.each([
+    ["get_impact_analysis", { summary: "'helper' is not verified.", impactedItems: [] }, "'helper' is not verified."],
+    ["trace_function_execution", { note: "Its callees were not verified.", callChain: [] }, "Its callees were not verified."],
+  ])("%s prints it", (tool, data, sentence) => {
+    expect(renderToolMarkdown(`graphitlive_${tool}`, data)).toContain(sentence);
+  });
+});

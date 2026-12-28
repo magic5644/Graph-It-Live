@@ -105,6 +105,26 @@ describe("CallGraphViewService workspace lifecycle", () => {
     }
   });
 
+  it.each([["one", "two"], ["two", "one"]])("links the files of each workspace folder, %s indexed before %s (#995)", async (first, second) => {
+    const service = make();
+    const indexer = () => (service as unknown as Internals).indexer!;
+    try {
+      for (const name of [first, second]) {
+        const folder = path.join(harness.root, `${first}-${second}`, name);
+        await fs.mkdir(folder, { recursive: true });
+        await fs.writeFile(path.join(folder, "leaf.ts"), "export function leaf() { return 1; }\n");
+        await fs.writeFile(path.join(folder, "use.ts"), 'import { leaf } from "./leaf";\nexport function use() { return leaf(); }\n');
+        await service.indexWorkspaceIfNeeded(folder);
+        expect(indexer().getIndexSnapshot().edges).toHaveLength(1);
+        await service.invalidateIndex();
+      }
+    } finally {
+      await service.disposeAsync();
+      // The other tests index the whole harness root.
+      await fs.rm(path.join(harness.root, `${first}-${second}`), { recursive: true, force: true });
+    }
+  });
+
   it("refuses a review target outside the workspace root", async () => {
     const service = make();
     try {

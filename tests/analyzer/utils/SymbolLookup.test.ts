@@ -192,3 +192,47 @@ describe("symbolNotFoundMessage", () => {
     );
   });
 });
+
+describe("checkSymbolInFile reads the file for a name the symbol graph does not list (#995)", () => {
+  const check = async (fileName: string, content: string, listed: string[], symbolName: string) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "symbol-lookup-"));
+    try {
+      const filePath = path.join(root, fileName);
+      fs.writeFileSync(filePath, content);
+      return await checkSymbolInFile(spiderWith(listed), filePath, symbolName);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ["a Python constant", "c.py", "LIMIT = 3\n", [], "LIMIT"],
+    ["a TypeScript default export", "d.ts", "export default () => 1;\n", [], "default"],
+    ["a named re-export beside a declaration", "r.ts", "export { a } from './a';\nexport const b = 1;\n", ["b"], "a"],
+    ["a nested function", "n.ts", "export function outer() { function inner() {} }\n", ["outer"], "inner"],
+    ["a class member by its full name", "b.py", "class Box:\n    def open(self): pass\n", ["Box"], "Box.open"],
+    ["a Go constant", "m.go", "package m\nconst Max = 1\n", [], "Max"],
+    ["a Java field", "Shop.java", "class Shop { static final int MAX = 1; }\n", [], "MAX"],
+    ["a GraphQL enum value", "s.graphql", "enum Color { RED }\n", [], "RED"],
+    ["a name with a combining mark", "u.py", "cafe\u0301 = 1\n", [], "cafe\u0301"],
+    ["a name behind a star re-export", "star.ts", "export * from './a';\n", [], "anything"],
+    ["a CommonJS forwarding export", "cj.js", "if (x) module.exports = require('./a');\n", [], "anything"],
+    ["a CommonJS default export", "v.js", "module.exports = 1;\n", [], "default"],
+    ["a TypeScript export assignment", "e.ts", "const a = 1;\nexport = a;\n", ["a"], "default"],
+    ["a Vue default export", "C.vue", "<script setup></script>\n", [], "default"],
+  ])("does not refuse %s", async (_case, fileName, content, listed, symbolName) => {
+    await expect(check(fileName, content, listed, symbolName)).resolves.toEqual({ status: "unverified" });
+  });
+
+  it.each([
+    ["Go", "m.go", "package m\nfunc helper() {}\n", [], "nope"],
+    ["a truncated Go name", "m.go", "package m\nfunc helper() {}\n", [], "help"],
+    ["Java", "Shop.java", "class Shop { void total() {} }\n", [], "nope"],
+    ["GraphQL", "s.graphql", "type Query { a: Int }\n", [], "nope"],
+    ["an empty file", "empty.ts", "", [], "nope"],
+    ["a named re-export only file", "r.ts", "export { a } from './a';\n", [], "nope"],
+    ["a CommonJS object export", "v.js", "module.exports = { a: 1 };\n", [], "nope"],
+  ])("refuses an unknown name in %s", async (_case, fileName, content, listed, symbolName) => {
+    await expect(check(fileName, content, listed, symbolName)).resolves.toMatchObject({ status: "missing" });
+  });
+});

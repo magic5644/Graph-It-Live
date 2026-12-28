@@ -270,6 +270,11 @@ export function nextPageLine(d: Data, show: (command: string) => string = comman
   return `Relations past the first ${text(d.nextOffset)} are not shown. Next page (POSIX shell, from the workspace root): ${show(d.nextPageCommand.replaceAll(/[\r\n]/g, " "))}`;
 }
 
+/** What an answer does not prove: without it an empty table reads as safe. */
+function noteLines(note: unknown): string[] {
+  return note === undefined ? [] : [markdownText(text(note)), ""];
+}
+
 function nextPageLines(d: Data): string[] {
   const line = nextPageLine(d);
   return line === undefined ? [] : [line, ""];
@@ -461,6 +466,7 @@ const VIEWS: Record<string, View> = {
     `# Execution trace from ${code((d.rootSymbol as Data | undefined)?.symbolName)}`,
     "",
     ...bullets([["Calls", d.callCount], ["Distinct symbols", d.uniqueSymbolCount], ["Depth limit reached", d.maxDepthReached], ["Data source", d.dataSource]]),
+    ...noteLines(d.note),
     ...table("Calls", d.callChain, ["depth", "callerSymbolId", "calledSymbolId", "resolvedRelativePath", "line"]),
     ...nextPageLines(d),
   ],
@@ -491,6 +497,8 @@ const VIEWS: Record<string, View> = {
       ["Transitive", d.transitiveImpactCount],
       ["Data source", d.dataSource],
     ]),
+    ...noteLines(d.summary),
+    ...noteLines(d.note),
     ...table("Impacted symbols", d.impactedItems, ["symbolId", "filePath", "line", "usageType", "depth"]),
     ...nextPageLines(d),
     ...list("Affected files", d.affectedFiles),

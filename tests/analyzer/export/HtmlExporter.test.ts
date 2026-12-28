@@ -6,7 +6,8 @@ const mockWriteFileSync = vi.hoisted(() => vi.fn());
 const mockMkdirSync = vi.hoisted(() => vi.fn());
 const mockExistsSync = vi.hoisted(() => vi.fn((_file: string) => false));
 
-vi.mock('node:fs', () => ({
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs')>()),
   default: {
     readFileSync: mockReadFileSync,
     writeFileSync: mockWriteFileSync,

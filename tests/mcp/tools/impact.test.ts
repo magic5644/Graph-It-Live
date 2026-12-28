@@ -404,7 +404,7 @@ describe("impact tools", () => {
     });
 
     it("does not claim safety when the file's symbols cannot be listed", async () => {
-      const filePath = await createTempFile(tempDir, "main.go", "");
+      const filePath = await createTempFile(tempDir, "main.go", "func Main() {}\n");
       setupWorkerState({
         getSymbolGraph: vi.fn(async () => ({ symbols: [], dependencies: [] })),
         getSymbolDependents: vi.fn(async () => []),
@@ -413,7 +413,20 @@ describe("impact tools", () => {
       const result = await executeGetImpactAnalysis({ filePath, symbolName: "Main" });
 
       expect(result.summary).not.toContain("should be safe");
-      expect(result.summary).toContain("was not verified");
+      expect(result.summary).toContain("were not verified. Run query_call_graph with direction=callers");
+    });
+
+    it("refuses a name a Go file does not write, and says a written one was not verified (#995)", async () => {
+      const filePath = await createTempFile(tempDir, "m.go", "package m\nfunc helper() {}\n");
+      setupWorkerState({
+        getSymbolGraph: vi.fn(async () => ({ symbols: [], dependencies: [] })),
+        getSymbolDependents: vi.fn(async () => []),
+      });
+
+      await expect(executeGetImpactAnalysis({ filePath, symbolName: "nope" })).rejects.toThrow("Symbol 'nope' not found in m.go.");
+      const { summary } = await executeGetImpactAnalysis({ filePath, symbolName: "helper" });
+      expect(summary).toContain("Run query_call_graph with direction=callers");
+      expect(summary).not.toContain("should be safe");
     });
 
     it("still reports dependents of a verified symbol", async () => {

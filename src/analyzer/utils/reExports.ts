@@ -126,6 +126,33 @@ const namespaceReExportsOf = memoByContent((filePath, content): Array<{ specifie
   return namespaces;
 });
 
+/**
+ * The CommonJS (or `export =`) side of a JS/TS module: whether it assigns its exports, and whether it assigns the
+ * whole of them from a `require(...)`, whose names are not written in this file.
+ */
+export function readCommonJsExports(filePath: string, content: string): { assigns: boolean; forwards: boolean } {
+  const sourceFile = parse(filePath, content);
+  const found = { assigns: false, forwards: false };
+  const visit = (node: ts.Node): void => {
+    if (ts.isExportAssignment(node) && node.isExportEquals) found.assigns = true;
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = node.left.getText(sourceFile);
+      found.assigns ||= /^(?:module\.)?exports\b/.test(target);
+      found.forwards ||= (target === 'module.exports' || target === 'exports') && callsRequire(node.right);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+/** A `require(...)` in the expression itself, not in the body of a function it declares. */
+function callsRequire(node: ts.Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') return true;
+  return ts.forEachChild(node, (child) => callsRequire(child) || undefined) === true;
+}
+
 /** `export * ...` or `export { ... }`, with or without `from` (the local form re-exports imports). */
 const REEXPORT_FROM = /\bexport\s*(?:type\s+)?[*{]/;
 const EXPORT_DEFAULT = /\bexport\s+default\s/;

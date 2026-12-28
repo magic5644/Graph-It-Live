@@ -1721,6 +1721,8 @@ export interface CallChainEntry {
  * Result of trace_function_execution tool
  */
 export interface TraceFunctionExecutionResult extends CsharpPaging {
+  /** Set when the root symbol is not listed in the symbol graph: its callees were not verified */
+  note?: string;
   /** The root symbol being traced */
   rootSymbol: {
     id: string;
