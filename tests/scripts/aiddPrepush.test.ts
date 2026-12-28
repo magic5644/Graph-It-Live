@@ -5,11 +5,11 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, needsComplexity, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, effectiveSkips, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, complexityScope, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, effectiveSkips, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -264,12 +264,32 @@ describe('parseOptions', () => {
   });
 });
 
-describe('needsComplexity', () => {
-  it('is true for the analyzer only', () => {
-    expect(needsComplexity(['src/analyzer/x.ts', 'a.md'])).toBe(true);
-    expect(needsComplexity(['src/analyzer/queries/a.scm'])).toBe(true);
-    expect(needsComplexity(['src/mcp/x.ts', 'scripts/a.mjs', 'tests/analyzer/a.ts', 'src/analyzerx/a.ts'])).toBe(false);
-    expect(needsComplexity([])).toBe(false);
+describe('complexityScope', () => {
+  it.each([
+    [['src/analyzer/x.ts', 'a.md']],
+    [['src/analyzer/queries/a.scm']],
+    [['src/analyzer/utils/pythonReview.ts', 'src/analyzer/ReviewGateAnalyzer.ts']],
+    [['src/analyzer/exporter/a.ts']],
+  ])('measures every language for %j', (files) => {
+    expect(complexityScope(files)).toEqual({ languages: undefined });
+  });
+
+  it('measures TypeScript alone when only the review changed', () => {
+    expect(complexityScope(['src/analyzer/ReviewGateAnalyzer.ts', 'src/analyzer/llm/a.ts', 'changelog.md'])).toEqual({ languages: ['typescript'] });
+  });
+
+  it('has every review-pr shape in the TypeScript template', () => {
+    const dir = path.join(process.cwd(), 'scripts', 'complexity');
+    const withReview = readdirSync(dir).filter((name) => readFileSync(path.join(dir, name), 'utf8').includes('"review-pr"'));
+    expect(withReview).toEqual(['typescript.json']);
+  });
+
+  it.each([
+    [[]],
+    [['src/mcp/x.ts', 'scripts/a.mjs', 'tests/analyzer/a.ts', 'src/analyzerx/a.ts']],
+    [['src/analyzer/export/HtmlExporter.ts', 'src/analyzer/BranchWatchAnalyzer.ts']],
+  ])('measures nothing for %j', (files) => {
+    expect(complexityScope(files)).toBeNull();
   });
 });
 
@@ -353,7 +373,7 @@ describe('checkComplexity', () => {
 
   it('does not run the probe when no analyzer file changed', async () => {
     const d = deps();
-    expect(await checkComplexity(['src/mcp/a.ts'], d)).toEqual({ ok: true, detail: 'no src/analyzer file touched' });
+    expect(await checkComplexity(['src/mcp/a.ts'], d)).toEqual({ ok: true, detail: 'no analyzer file that reads source text touched' });
     expect(d.run).not.toHaveBeenCalled();
   });
 
@@ -373,6 +393,15 @@ describe('checkComplexity', () => {
     expect(failed.detail).toContain('go/nest ratio 3.00');
     const thrown = await checkComplexity(['src/analyzer/a.ts'], deps({ run: vi.fn().mockRejectedValue(new Error('boom')) }));
     expect(thrown).toEqual({ ok: false, detail: 'boom' });
+  });
+
+  it('hands the languages of the change to the probe', async () => {
+    const review = deps();
+    await checkComplexity(['src/analyzer/ReviewGateAnalyzer.ts'], review);
+    expect(review.run).toHaveBeenCalledWith(expect.objectContaining({ languages: ['typescript'] }));
+    const parser = deps();
+    await checkComplexity(['src/analyzer/Parser.ts'], parser);
+    expect(parser.run.mock.calls[0][0].languages).toBeUndefined();
   });
 
   it('accepts --only complexity', () => {
