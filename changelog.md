@@ -2,9 +2,18 @@
 
 ## v1.27.1
 
+Patch release: several answers that wrongly said "no caller" or "safe to change" are now correct, or say what they could not check.
+
+**Upgrading.** Dependents, trace and impact now fail on a symbol name the file does not write (#995): a script that read an empty answer must handle the error.
+
 ### Fixed
 
-- Python: when `review-pr` finds no user of a removed or changed symbol, or an unused-export check lists a Python symbol, the answer now says that a use through a package `__init__.py` or a module attribute may be missed (#1002).
+- Impact analysis (MCP, CLI, VS Code tool): a method called on an instance now lists its callers in TypeScript, JavaScript, Python, Go, Java and Rust; before, `get_impact_analysis` could answer "Changes should be safe" for a method that has callers. A name that several classes declare is now an ambiguity error (#975).
+- `review-pr` and `analyze_breaking_changes` report a changed or removed method of a Python class, with the files that use it; before, they reported nothing. What cannot be compared is listed as "Not compared", and the review is then partial (#984).
+- VS Code tool `get_symbol_callers`: a name that several types declare, an unknown name or a file that is not indexed is now an error that says what to do; before, the tool answered for the first match, or with an empty list. `Class.method` is accepted (#985).
+- VS Code: the language model tools keep the calls between an edited file and the other files after a save; since 1.27.0 they could be lost until the index was rebuilt (#987).
+- A damaged index file in `.graph-it` is now detected when it is loaded, and the index is rebuilt.
+- Python: when `review-pr` finds no user of a removed or changed symbol, the answer now says that a use through a package `__init__.py` or a module attribute may be missed; an unused-export check that lists a Python symbol says the same of a module attribute (#1002).
 - Large Python and Rust projects: indexing and `review-pr` use less memory and no longer skip readable files.
 - MCP server: the callers and importers of a file stay complete after one of its callers was edited; before, `query_call_graph`, `find_referencing_files` and `get_impact_analysis` could answer 0 until `rebuild_index` (#986).
 - `review-pr` in a workspace that is a subfolder of the Git repository now finds the consumers of a changed symbol, and leaves out changes outside that folder; before, a breaking removal was rated low (#1010).
