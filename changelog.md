@@ -21,6 +21,10 @@ Patch release: several answers that wrongly said "no caller" or "safe to change"
 - MCP server: `query_call_graph` no longer slows down sharply after many files behind one barrel changed (#997).
 - Dependents, trace and impact (VS Code, MCP, CLI): a symbol the file does not write is now an error with the closest names, also for Go, Java, GraphQL and empty files; a name written there that cannot be checked is answered with a note that names `query_call_graph`, and each folder of a multi-folder workspace gets its own call graph links (#995).
 
+### Changed
+
+- Dependencies: minor and patch updates, among them `vis-network` 10.3.18 (exported HTML graph pages). `npm audit`: 0 vulnerabilities (PR #1020).
+
 ## v1.27.0
 
 Minor release for .NET and for decorators. C# reaches every analysis (file edges by declared type, Symbol View, symbol tools, `review-pr` signatures, attributes, dead code); `.sln` and `.csproj` files become units, edges and views; `graph-it decorators` lists decorators and checks that one is present.
