@@ -1707,7 +1707,7 @@ graph-it trace <file>#<Symbol> [options]
 
 **What it does:**
 
-A symbol the file does not declare exits with code 1 and the closest names (`Symbol 'rnu' not found in src/a.ts. Did you mean: run?`), as the MCP tool `trace_function_execution` does; a missing file exits with code 1 too. Starting from the specified symbol, follows every outgoing call edge recursively (DFS) and returns a tree showing the complete execution flow:
+A symbol the file does not write exits with code 1 and the closest names (`Symbol 'rnu' not found in src/a.ts. Did you mean: run?`), as the MCP tool `trace_function_execution` does; a missing file exits with code 1 too. A name written in the file that its symbol graph does not list, such as an imported one, is answered with a note that its callees were not verified. Starting from the specified symbol, follows every outgoing call edge recursively (DFS) and returns a tree showing the complete execution flow:
 - Each function call with its file location
 - Call ordering (numbered edges)
 - Recursive calls / cycles detected and labelled
