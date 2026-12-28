@@ -549,7 +549,7 @@ export class BranchWatchAnalyzer {
       for (const ref of [from, ...(to === undefined ? [] : [to])]) {
         if (ref.length === 0 || ref.startsWith('-')) throw new RefusedRefError();
       }
-      const args = ['diff', '--no-ext-diff', '--no-textconv', '-M', '--name-status', '-z', '--diff-filter=R', from, ...(to === undefined ? [] : [to]), '--'];
+      const args = ['diff', '--no-ext-diff', '--no-textconv', '-M', '--relative', '--name-status', '-z', '--diff-filter=R', from, ...(to === undefined ? [] : [to]), '--'];
       const { stdout, stderr } = await this.run(args, { maxBuffer: CHANGED_FILE_LIST_MAX_BYTES, timeout: 30_000, locale: true });
       const parsed = parseRenames(stdout, moves, renameKey);
       // Git 2.56 says "exhaustive rename detection was skipped", older versions "inexact": the pinned wording is the real-git test's.

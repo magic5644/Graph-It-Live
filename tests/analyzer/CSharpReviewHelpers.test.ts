@@ -65,8 +65,8 @@ describe("namesType / typeWord", () => {
 
 describe("grepArgs (S5)", () => {
   it("is a word search of fixed strings over .cs files, names passed through -e, no shell", () => {
-    expect(grepArgs(["A", "B"], "HEAD")).toEqual(["grep", "-l", "-z", "-I", "-F", "-w", "--full-name", "--untracked", "-e", "A", "-e", "B", "--", "*.cs"]);
-    expect(grepArgs(["A"], "feature")).toEqual(["grep", "-l", "-z", "-I", "-F", "-w", "--full-name", "-e", "A", "feature", "--", "*.cs"]);
+    expect(grepArgs(["A", "B"], "HEAD")).toEqual(["grep", "-l", "-z", "-I", "-F", "-w", "--no-full-name", "--untracked", "-e", "A", "-e", "B", "--", "*.cs"]);
+    expect(grepArgs(["A"], "feature")).toEqual(["grep", "-l", "-z", "-I", "-F", "-w", "--no-full-name", "-e", "A", "feature", "--", "*.cs"]);
   });
 
   it("passes a name that looks like an option after -e", () => {

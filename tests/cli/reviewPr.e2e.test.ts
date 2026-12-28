@@ -229,6 +229,83 @@ describe.skipIf(!fsSync.existsSync(cliEntry))("review-pr CLI E2E", () => {
     }
   }, 60_000);
 
+  // Git answers relative to the repository: a workspace in a subfolder gets the same review, without the changes around it.
+  it("gives the same review at the root and in a subfolder of the repository, through the CLI and MCP alike (#1010)", async () => {
+    const root = await createRepository();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+    const app = path.join(root, "app");
+    const files: Record<string, string> = {
+      "lib.ts": "export function f(a: number) { return a; }\nexport function g() {}\n",
+      "use.ts": "import { f } from './lib';\nf(1);\n",
+      "gone.ts": "export function gone() { return 1; }\n",
+      "useGone.ts": "import { gone } from './gone';\ngone();\n",
+      "moved.ts": "export function moved() { return 1; }\n",
+      "useMoved.ts": "import { moved } from './moved';\nmoved();\n",
+      "lib.py": "def pf(a):\n    return a\n\ndef pg():\n    pass\n",
+      "use.py": "from lib import pf\npf(1)\n",
+      "A.cs": "namespace N;\npublic class A { public int M(int a) => a; public void K() {} }\n",
+      "B.cs": "namespace N;\npublic class B { public int R() => new A().M(1); }\n",
+      "Gone.cs": "namespace N;\npublic class Gone { }\n",
+      "UseGone.cs": "namespace N;\npublic class UseGone { public Gone G; }\n",
+    };
+    const change = async (folder: string) => {
+      await fs.writeFile(path.join(folder, "lib.ts"), "export function g() {}\n");
+      await fs.writeFile(path.join(folder, "lib.py"), "def pg():\n    pass\n");
+      await fs.writeFile(path.join(folder, "A.cs"), "namespace N;\npublic class A { public void K() {} }\n");
+      await fs.rm(path.join(folder, "gone.ts"));
+      await fs.rm(path.join(folder, "Gone.cs"));
+      await fs.mkdir(path.join(folder, "sub"));
+      await fs.rename(path.join(folder, "moved.ts"), path.join(folder, "sub", "moved.ts"));
+      git("add", "-A");
+    };
+    const review = (workspace: string, ...head: string[]) => JSON.parse(runCli("review-pr", "--workspace", workspace, "--base", "main", ...head, "--format", "json"));
+    const alone = await fs.mkdtemp(path.join(os.tmpdir(), "review-pr-e2e-"));
+    try {
+      await fs.mkdir(app);
+      for (const [file, content] of Object.entries(files)) {
+        await fs.writeFile(path.join(app, file), content);
+        await fs.writeFile(path.join(alone, file), content);
+      }
+      await fs.writeFile(path.join(root, ".gitignore"), ".graph-it/\n");
+      git("add", "-A");
+      git("commit", "-m", "app");
+      git("checkout", "-b", "feature");
+      // A user setting that makes "git grep" answer relative to the repository.
+      git("config", "grep.fullName", "true");
+      await change(app);
+      // The same project as its own repository.
+      const own = (...args: string[]) => execFileSync("git", args, { cwd: alone, stdio: "ignore" });
+      const identity = ["-c", "user.email=e2e@example.com", "-c", "user.name=E2E"];
+      await fs.writeFile(path.join(alone, ".gitignore"), ".graph-it/\n");
+      own("init", "--initial-branch=main");
+      own("add", "-A");
+      own(...identity, "commit", "-m", "app");
+      own("checkout", "-b", "feature");
+      await change(alone);
+      own("add", "-A");
+
+      const expected = review(alone);
+      expect(expected.changedFiles).toEqual(["A.cs", "Gone.cs", "gone.ts", "lib.py", "lib.ts", "moved.ts", "sub/moved.ts"]);
+      const consumers = Object.fromEntries(expected.symbols.map((symbol: { name: string; consumers: { unverified: string[] } }) => [symbol.name, symbol.consumers.unverified]));
+      expect(consumers).toEqual({ "N.A.M": ["B.cs"], "N.Gone": ["UseGone.cs"], f: ["use.ts"], pf: ["use.py"], gone: ["useGone.ts"], moved: ["useMoved.ts"] });
+      expect(review(app)).toEqual(expected);
+
+      const session = await startMcpSession(cliEntry, app, app);
+      try {
+        const mcp = JSON.parse((await session.callTool("graphitlive_review_pr", { baseRef: "main", response_format: "json" })).content[0].text);
+        expect(mcp.data).toEqual(expected);
+      } finally {
+        await closeSession(session.child);
+      }
+
+      git("commit", "-m", "change");
+      own(...identity, "commit", "-m", "change");
+      expect(review(app, "--head", "feature")).toEqual(review(alone, "--head", "feature"));
+    } finally {
+      for (const folder of [root, alone]) await fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }, 120_000);
+
   it("reports a changed Python method, its caller and what was not compared, the CLI and MCP alike (#984)", async () => {
     const root = await createRepository();
     const service = (parameters: string) => `class Service:\n    def init(${parameters}):\n        return 1\n\nif True:\n    def late(${parameters}): pass\n`;
