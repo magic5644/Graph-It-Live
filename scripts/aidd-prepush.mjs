@@ -462,9 +462,19 @@ function checkE2e(files, head, handback) {
   return { ok: false, detail: `${sensitive.length} file-event/E2E file(s) touched (${sensitive.slice(0, 3).join(', ')}); e2e-os.yml on ${head.slice(0, 8)}: ${state}. Run: ${command}` };
 }
 
-/** True when the change touches the analyzer: the complexity probe measures its work. A deletion-only change skips (changedFiles drops deleted files). */
-export function needsComplexity(files) {
-  return files.some((file) => file.startsWith('src/analyzer/'));
+// Analyzer code that never reads source text: it renders, groups or stores results.
+const NO_PARSING = /^src\/analyzer\/(?:(?:community|export|llm|stats)\/|BranchWatchAnalyzer\.ts$)/;
+// Used by `review-pr` only, whose shapes are all in the TypeScript template.
+const REVIEW_ONLY = 'src/analyzer/ReviewGateAnalyzer.ts';
+
+/**
+ * What the complexity probe measures for a change: `null` = nothing (no analyzer file that reads source text), else the
+ * `runProbe` languages, `undefined` = all of them. A deletion-only change skips (changedFiles drops deleted files).
+ */
+export function complexityScope(files) {
+  const parsing = files.filter((file) => file.startsWith('src/analyzer/') && !NO_PARSING.test(file));
+  if (parsing.length === 0) return null;
+  return { languages: parsing.every((file) => file === REVIEW_ONLY) ? ['typescript'] : undefined };
 }
 
 /** Newest mtime (ms) of the regular files under `dir`, symlinks not followed; 0 when there is none. */
@@ -500,14 +510,15 @@ export function complexityResult(report) {
 
 const statMtimeMs = (file) => (existsSync(file) ? lstatSync(file).mtimeMs : null);
 
-/** Complexity probe when `src/analyzer/**` changed (the key is always written); a thrown error is a failed check, never a pass. */
+/** Complexity probe when code that reads source text changed, see `complexityScope` (the key is always written); a thrown error is a failed check, never a pass. */
 export async function checkComplexity(files, deps = {}) {
   const { run = runProbe, newest = newestMtimeMs, mtime = statMtimeMs } = deps;
-  if (!needsComplexity(files)) return { ok: true, detail: 'no src/analyzer file touched' };
+  const scope = complexityScope(files);
+  if (!scope) return { ok: true, detail: 'no analyzer file that reads source text touched' };
   const stale = staleBuild(newest(path.join(ROOT, 'src')), { graphIt: mtime(path.join(ROOT, 'dist', 'graph-it.js')), astWorker: mtime(path.join(ROOT, 'dist', 'astWorker.js')) });
   if (!stale.ok) return stale;
   try {
-    return complexityResult(await run({ maxRatio: DEFAULT_MAX_RATIO, cli: path.join(ROOT, 'dist', 'graph-it.js') }));
+    return complexityResult(await run({ ...scope, maxRatio: DEFAULT_MAX_RATIO, cli: path.join(ROOT, 'dist', 'graph-it.js') }));
   } catch (error) {
     return { ok: false, detail: error.message };
   }
