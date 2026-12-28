@@ -460,6 +460,7 @@ const VIEWS: Record<string, View> = {
     `# Unused exports of ${code(d.filePath)}`,
     "",
     ...bullets([["Unused", `${text(d.unusedCount)} of ${text(d.totalExportedSymbols)} exports`], ["Lowest confidence listed", d.minConfidence]]),
+    ...noteLines(d.hint),
     ...table("Unused exports", d.unusedSymbols, ["name", "kind", "line", "confidence", "reason"]),
   ],
   trace_function_execution: (d) => [
@@ -546,6 +547,7 @@ const VIEWS: Record<string, View> = {
       ["By confidence", d.byConfidence],
       ["Partial (maxFiles reached)", d.truncated],
     ]),
+    ...noteLines(d.hint),
     ...unresolvedImports(d.unresolvedImports),
     ...table(
       "Unused exports",

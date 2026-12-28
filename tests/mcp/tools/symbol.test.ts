@@ -166,6 +166,23 @@ describe("symbol tools", () => {
       expect(result.unusedSymbols[0].category).toBe("type");
     });
 
+    const PYTHON = "Python: a use through a module attribute (`package.module.name`) may be missed; check by hand before you remove a listed symbol.";
+    const NOT_LISTED = "1 low-confidence item(s) not listed: pass minConfidence low to list them.";
+    it.each([
+      ["lib.py", ["high"], PYTHON],
+      ["lib.py", ["high", "low"], `${NOT_LISTED} ${PYTHON}`],
+      ["lib.py", ["low"], NOT_LISTED],
+      ["lib.py", [], undefined],
+      ["lib.ts", ["high"], undefined],
+    ])("warns about module attributes for %s listing %j (#1002)", async (name, confidences, hint) => {
+      const filePath = await createTempFile(tempDir, name, "");
+      setupWorkerState({
+        findUnusedSymbols: vi.fn(async () => confidences.map((confidence) => ({ name: confidence, kind: "function", line: 1, confidence }))),
+        getExportedSymbols: vi.fn(async () => []),
+      });
+      expect((await executeFindUnusedSymbols({ filePath })).hint).toBe(hint);
+    });
+
     it("reads a Go file through the exported-symbol count of the unused-export check (#699)", async () => {
       const filePath = await createTempFile(tempDir, "store.go", "package store\n");
       const spiderMock = {

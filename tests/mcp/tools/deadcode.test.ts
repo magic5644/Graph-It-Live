@@ -110,6 +110,24 @@ describe("deadcode tools", () => {
       expect(result.hint).toBe(hint);
     });
 
+    it.each([
+      ["lib.py", "high", "Python: a use through a module attribute (`package.module.name`) may be missed; check by hand before you remove a listed symbol."],
+      ["lib.py", "low", "1 low-confidence item(s) not listed: pass minConfidence low to list them."],
+      ["lib.ts", "high", undefined],
+    ] as const)("warns about module attributes only when %s lists a %s item (#1002)", async (name, confidence, hint) => {
+      setupWorkerState({
+        scanDeadCode: vi.fn(async () => ({
+          excluded: [],
+          entries: [{ filePath: path.join(tempDir, name), unusedSymbols: [makeSymbol("f", undefined, undefined, confidence)] }],
+          scannedFiles: 1,
+          skippedFiles: 0,
+          filesBeyondLimit: 0,
+        })),
+      });
+
+      expect((await executeScanDeadCode({})).hint).toBe(hint);
+    });
+
     it("should keep the category set by the language analyzer", async () => {
       const fileA = path.join(tempDir, "index.ts");
 

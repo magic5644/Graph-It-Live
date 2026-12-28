@@ -944,7 +944,7 @@ export class LmToolsService {
               spider.getExportedSymbols(filePath),
             ]);
             const { listed: unusedSymbols, byConfidence } = filterByConfidence(found, min);
-            const hint = confidenceHint(byConfidence, min);
+            const hint = confidenceHint(byConfidence, min, unusedSymbols.length > 0 ? [filePath] : []);
             const exportedCount = exported.length;
             return new vscode.LanguageModelToolResult([
               new vscode.LanguageModelTextPart(

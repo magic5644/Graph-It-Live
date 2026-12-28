@@ -35,6 +35,11 @@ describe("markdown views (#769)", () => {
     expect(renderToolMarkdown("graphitlive_graph_context", { mode: "search", nodes: [] })).toContain("_No node matches the request._");
   });
 
+  it.each(["graphitlive_find_unused_symbols", "graphitlive_scan_dead_code"])("%s shows the hint (#1002)", (tool) => {
+    const hint = "Python: a use through a module attribute (`package.module.name`) may be missed";
+    expect(renderToolMarkdown(tool, { filePath: "lib.py", scopePath: ".", hint })).toContain(hint);
+  });
+
   it("lists graph_context limitations (#912)", () => {
     const text = renderToolMarkdown("graphitlive_graph_context", { mode: "impact", nodes: [], limitations: ["Dependents of Logger not loaded: limit"] });
     expect(text).toContain("## Limitations (1)");

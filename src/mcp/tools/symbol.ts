@@ -62,7 +62,7 @@ export async function executeFindUnusedSymbols(
 
   const minConfidence = params.minConfidence ?? "high";
   const { listed: unusedSymbols, byConfidence } = filterByConfidence(await spider.findUnusedSymbols(filePath), minConfidence);
-  const hint = confidenceHint(byConfidence, minConfidence);
+  const hint = confidenceHint(byConfidence, minConfidence, unusedSymbols.length > 0 ? [filePath] : []);
 
   // Get all exported symbols to calculate percentage
   const exportedSymbols = await spider.getExportedSymbols(filePath);
