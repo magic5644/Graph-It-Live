@@ -6,7 +6,7 @@
 
 ### Fixed
 
-- Call graph, impact analysis and callers (CLI, MCP, VS Code): a method called on a field of the object (`this.service.go()`, `self.service.go()`) now has its edge when the type of the field is written in the code, in TypeScript, Python, Rust and C# (#988). A call that was linked by name to a method of another class, often the calling method itself, no longer is. A field whose type is only inferred (`this.service = new Service()`) is still not followed.
+- Call graph, impact analysis and callers (CLI, MCP, VS Code): a method called on a field of the object (`this.service.go()`, `self.service.go()`) is now linked to the class written as the type of the field, in TypeScript, Python, Rust and C# (#988). Several of these calls were missing, or linked by name to a method of another class. Only a plain type name is followed: not a type that is inferred (`this.service = new Service()`), nullable (`Service | null`, `Optional[Service]`), quoted, qualified (`ns.Service`) or wrapped (`Box<Service>`). When the type is not followed, or its class is not found, a method name declared only once in the file can still be linked by name.
 
 ## v1.27.1
 
