@@ -277,7 +277,7 @@ function typeTargets(root: TreeNode, calls: TreeNode[], lang: "java" | "csharp",
     java,
     declared,
     aliases: java ? new Map() : csharpUsingAliases(root, filePath, workspaceRoot),
-    declarations: {},
+    declarations: { fixedTypes: true },
     budget,
     local: () => localTypes ??= declaredTypeNames(root, java
       ? ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration"]
