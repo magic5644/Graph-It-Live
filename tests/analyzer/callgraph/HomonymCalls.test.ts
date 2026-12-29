@@ -92,6 +92,7 @@ const FIELDS: Case[] = [
   ]),
   ...shadowing("C# field", "A.cs", CS_PREFIX, [
     ["fields and a property through this", "class C { A f, g; B P { get; } void R() { this.g.Compute(); } void R2() { this.P.Compute(); } }\n", ["R2:2 -> Compute:1", "R:2 -> Compute:0"]],
+    ["?. and !. (#1026)", "class C { B f; void R() { f?.Compute(); } void R2(A p) { p!.Compute(); } void R3() { this.f?.Compute(); } }\n", ["R2:2 -> Compute:0", "R3:2 -> Compute:1", "R:2 -> Compute:1"]],
     ["a type parameter and an unknown field", "class C<B> { B f; void R() { this.f.Compute(); this.h.Compute(); } }\n", []],
   ]),
 ];

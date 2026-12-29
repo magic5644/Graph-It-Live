@@ -114,6 +114,21 @@ describe("qualified calls (#507)", () => {
         "U.cs": "namespace N; public class U { S _s; void Bare() { _s.Go(); } void This() { this._s.Go(); } }\n",
       }, ["U.cs#Bare -> S.cs#Go", "U.cs#This -> S.cs#Go"]],
     ]);
+    // #1026: `?.` and `!.` give the edge of the plain dot, on every receiver; `T` declares the same name.
+    check(["?.", "!."].map((dot): Case => [`C#: ${dot} on a field, this.field, a parameter and a local`, {
+      "S.cs": "namespace N; public class S { public void Go() {} }\n", "T.cs": "namespace N; public class T { public void Go() {} }\n",
+      "U.cs": `namespace N; public class U { S? _s; void Bare() { _s${dot}Go(); } void Local() { S? l = null; l${dot}Go(); } void Param(S? p) { p${dot}Go(); } void This() { this._s${dot}Go(); } }\n`,
+    }, ["U.cs#Bare -> S.cs#Go", "U.cs#Local -> S.cs#Go", "U.cs#Param -> S.cs#Go", "U.cs#This -> S.cs#Go"]]));
+    check([
+      ["C#: ?. on a delegate, an untyped value and an indexer links nowhere", {
+        "S.cs": "namespace N; public class S { public void Invoke() {} public void Go() {} }\n",
+        "U.cs": "namespace N; public class U { event System.Action Ev; void A() { Ev?.Invoke(); } void B() { var u = Make(); u?.Go(); u!.Go(); } void C(S[] a) { a?[0].Go(); } }\n",
+      }, []],
+      ["C#: ?. on a static member reads the member, as a plain dot does", {
+        "S.cs": "namespace N; public class S { public static S Current; public void Go() {} }\n",
+        "U.cs": "namespace N; public class U { void Cond(S x) { x?.S.Go(); } void Dot(S x) { x.S.Go(); } }\n",
+      }, ["U.cs#Cond -> S.cs#Go", "U.cs#Dot -> S.cs#Go"]],
+    ]);
     check([
       ["Rust: two structs of the same file", {
         "u.rs": "struct A;\nimpl A { fn go(&self) {} }\nstruct B;\nimpl B { fn go(&self) {} }\nstruct U { b: B }\nimpl U { fn run(&self) { self.b.go(); } }\n",

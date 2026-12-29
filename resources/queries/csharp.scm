@@ -64,6 +64,12 @@
   function: (member_access_expression
     name: (identifier) @call))
 
+; Null-conditional invocation: obj?.Method()
+(invocation_expression
+  function: (conditional_access_expression
+    (member_binding_expression
+      name: (identifier) @call)))
+
 ; --------------------------------------------------------------------------
 ; INHERITS
 ; --------------------------------------------------------------------------
