@@ -48,7 +48,7 @@ import { isComponentFactory, type DeclarationReads } from "@/analyzer/utils/decl
 import { LOCAL_ONLY, resolvePythonImportCalls } from "./pythonImportBindings";
 import { fileReturns, type FileReturns } from "./returnedTypes";
 import { extractGraphQL } from "./graphqlExtractor";
-import { definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFolder } from "./qualifiedCalls";
+import { csharpReceiver, definitionOwner, QUALIFIED_PREFIX, resolveQualifiedCalls, workspaceFolder } from "./qualifiedCalls";
 import { enclosingType, enclosingTypeNode, methodOwner, objectType, type ScopeTypes } from "./receiverTypes";
 import { EnclosingDefinitions } from "./enclosingDefinitions";
 import { parentOf } from "./parentOf";
@@ -187,6 +187,7 @@ const MEMBER_ACCESS_PARENT_TYPES = new Set([
   "attribute",                // Python
   "field_expression",         // Rust
   "member_access_expression", // C#
+  "member_binding_expression", // C# `?.`
 ]);
 
 function isMemberAccessCapture(node: TreeNode): boolean {
@@ -213,7 +214,6 @@ const MEMBER_OBJECT_FIELD: Record<string, string> = {
   member_expression: "object",
   attribute: "object",
   field_expression: "value",
-  member_access_expression: "expression",
   selector_expression: "operand",
   scoped_identifier: "path",
   method_invocation: "object",
@@ -240,6 +240,7 @@ function isSelfObject(memberType: string | undefined, object: TreeNode | null | 
 function memberObject(node: TreeNode): TreeNode | null | undefined {
   const member = parentOf(node);
   if (member?.type === "method_reference") return member.namedChildren[0];
+  if (member?.type === "member_access_expression" || member?.type === "member_binding_expression") return csharpReceiver(node);
   const objectField = MEMBER_OBJECT_FIELD[member?.type ?? ""];
   return objectField === undefined ? undefined : member?.childForFieldName(objectField);
 }

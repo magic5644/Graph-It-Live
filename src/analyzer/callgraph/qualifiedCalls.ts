@@ -51,8 +51,20 @@ function receiverOf(call: TreeNode, memberType: string, nameField: string, recei
   return member.childForFieldName(receiverField);
 }
 
+/** Receiver of the C# member `name` names, the same node for `x.M`, `x?.M` and `x!.M` (#1026); null when it is no member. */
+export function csharpReceiver(name: TreeNode): TreeNode | null {
+  let receiver = receiverOf(name, "member_access_expression", "name", "expression");
+  const member = parentOf(name);
+  if (member?.type === "member_binding_expression") receiver = parentOf(member)?.childForFieldName("condition") ?? null;
+  while (receiver?.type === "postfix_unary_expression") receiver = receiver.firstChild; // `this` is an anonymous node
+  return receiver;
+}
+
 /** `a.B` -> `B`, `B` -> `B`: the type segment a qualified receiver ends with. */
 function lastSegment(node: TreeNode | null, qualifiedType: string, nameField: string): TreeNode | null {
+  if (node?.type === "conditional_access_expression") { // C# `a?.B`
+    return node.lastNamedChild?.type === "member_binding_expression" ? node.lastNamedChild.childForFieldName(nameField) : null;
+  }
   if (node?.type === "identifier") return node;
   return node?.type === qualifiedType ? node.childForFieldName(nameField) : null;
 }
@@ -216,7 +228,7 @@ function typeCallTarget(call: TreeNode, context: TypeContext): string | null | u
   const { java, declared, aliases } = context;
   const receiver = java
     ? receiverOf(call, "method_invocation", "name", "object")
-    : receiverOf(call, "member_access_expression", "name", "expression");
+    : csharpReceiver(call);
   const field = receiver && fieldType(receiver, context.declarations); // C# `this._s`
   if (field && context.local().has(field)) return undefined; // left to the same-file method lookup (#505)
   const type = field ?? declaredReceiverType(receiver, context.declarations, context.local, declared);
