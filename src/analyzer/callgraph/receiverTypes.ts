@@ -160,6 +160,8 @@ function declaredBindings(declaration: TreeNode, wanted?: ReadonlySet<string>): 
 export interface ScopeTypes {
   byName?: Map<string, Array<[number, string | null]>>;
   wanted?: ReadonlySet<string>;
+  /** Java, C#: an assignment never changes the type of a name declared in a scope around it. */
+  fixedTypes?: boolean;
   /** Answers already found, keyed by name and scope (`name\0<scope id>`, `name\0*` for "one type everywhere"). */
   resolved?: Map<string, string | null | undefined>;
   /** Fields of each type already read, by scope node id. */
@@ -185,17 +187,39 @@ function typesIn(bindings: Array<[number, string | null]>, start: number, end: n
   return types;
 }
 
-function bindingsOf(root: TreeNode, wanted?: ReadonlySet<string>): Map<string, Array<[number, string | null]>> {
+function bindingsOf(root: TreeNode, { wanted, fixedTypes }: ScopeTypes): Map<string, Array<[number, string | null]>> {
   const byName = new Map<string, Array<[number, string | null]>>();
-  for (const declaration of root.descendantsOfType(VARIABLE_DECLARATIONS)) {
-    if (!declaration) continue;
-    for (const [name, type] of declaredBindings(declaration, wanted)) {
-      const found = byName.get(name) ?? [];
-      found.push([declaration.startIndex, type]);
-      byName.set(name, found);
+  const nodes = root.descendantsOfType(VARIABLE_DECLARATIONS).filter(node => node !== null);
+  const assignments = fixedTypes ? nodes.filter(node => node.type === "assignment_expression") : [];
+  const bound = assignments.flatMap(node => declaredBindings(node, wanted).map(([name, type]) => ({ node, name, type })));
+  // Scopes declaring each assigned name: the assignments they enclose say nothing of its type.
+  const declaring = new Map(bound.map(({ name }) => [name, new Set<number | undefined>()]));
+  for (const node of nodes) {
+    if (fixedTypes && node.type === "assignment_expression") continue;
+    for (const [name, type] of declaredBindings(node, wanted)) {
+      addBinding(byName, name, [node.startIndex, type]);
+      declaring.get(name)?.add(nearestScope(node, OWNER_KIND)?.id);
     }
   }
+  // The others (an inherited field) are bindings, as in every language.
+  const kept = bound.filter(({ node, name }) => !isEnclosedBy(node, declaring.get(name)));
+  for (const { node, name, type } of kept) addBinding(byName, name, [node.startIndex, type]);
+  for (const name of new Set(kept.map(binding => binding.name))) byName.get(name)?.sort(([a], [b]) => a - b);
   return byName;
+}
+
+function addBinding(byName: Map<string, Array<[number, string | null]>>, name: string, binding: [number, string | null]): void {
+  const found = byName.get(name);
+  if (found) found.push(binding);
+  else byName.set(name, [binding]);
+}
+
+/** Whether one of `scopes` (ids; undefined is the file) encloses `node`. */
+function isEnclosedBy(node: TreeNode, scopes: ReadonlySet<number | undefined> | undefined): boolean {
+  if (!scopes?.size) return false;
+  let scope = nearestScope(node, OWNER_KIND);
+  while (scope && !scopes.has(scope.id)) scope = nearestScope(scope, OWNER_KIND);
+  return scopes.has(scope?.id);
 }
 
 /**
@@ -203,13 +227,13 @@ function bindingsOf(root: TreeNode, wanted?: ReadonlySet<string>): Map<string, A
  * first, then of the file; the name itself when nothing declares it (a type: `B.m()`, a Rust unit struct).
  * A binding with no readable type (untyped parameter, loop or catch variable) leaves it unresolved.
  * `scopes` caches the declarations of one file.
- * A rebinding (`b = other`) counts as a declaration, so a variable given two types is unresolved.
+ * A rebinding (`b = other`) counts as a declaration, so a variable given two types is unresolved (not in Java, C#: `fixedTypes`).
  * shortcut: a scope's nested functions and blocks count as the scope, so one name declared with two types
  * in them is unresolved; a variable holding a returned value (`const b = make()`) is not typed; upgrade with
  * variable propagation. A field (`this.b.m()`): fieldType (#988). A call's own value: returnedTypes (#623).
  */
 export function variableType(receiver: TreeNode, scopes: ScopeTypes): string | null {
-  scopes.byName ??= bindingsOf(receiver.tree.rootNode, scopes.wanted);
+  scopes.byName ??= bindingsOf(receiver.tree.rootNode, scopes);
   const name = receiver.text;
   const bindings = scopes.byName.get(name);
   if (!bindings) return name; // a global or a type: no scope walk

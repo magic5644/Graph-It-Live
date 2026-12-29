@@ -43,6 +43,7 @@ const SHADOWING: Case[] = [
   ]),
   ...shadowing("Java", "A.java", JAVA_PREFIX, [
     ["a field links (control)", "class C { B b = new B(); int r() { return b.compute(); } }\n", ["r:2 -> compute:1"]],
+    ["a field assigned in the constructor, and an inherited one another class declares (#1026)", "class O { A g; } class C extends P { B b; C(B x) { b = x; } void r() { b.compute(); } void r2() { g = new B(); g.compute(); } }\n", ["r2:2 -> compute:1", "r:2 -> compute:1"]],
     ["a foreach variable shadows it", "class C { B b = new B(); void r(java.util.List<A> items) { for (var b : items) b.compute(); } }\n", []],
     // `items` is declared with a type not read (qualified generic): `forEach` links nowhere either (#499).
     ["a lambda parameter shadows it", "class C { B b = new B(); void r(java.util.List<A> items) { items.forEach(b -> b.compute()); } }\n", []],
@@ -94,6 +95,9 @@ const FIELDS: Case[] = [
     ["fields and a property through this", "class C { A f, g; B P { get; } void R() { this.g.Compute(); } void R2() { this.P.Compute(); } }\n", ["R2:2 -> Compute:1", "R:2 -> Compute:0"]],
     ["?. and !. (#1026)", "class C { B f; void R() { f?.Compute(); } void R2(A p) { p!.Compute(); } void R3() { this.f?.Compute(); } }\n", ["R2:2 -> Compute:0", "R3:2 -> Compute:1", "R:2 -> Compute:1"]],
     ["a property and a property named like its type (#1026)", "class C { B P { get; } A A { get; } void R() { P.Compute(); } void R2() { A.Compute(); } }\n", ["R2:2 -> Compute:0", "R:2 -> Compute:1"]],
+    ["a field assigned in the constructor (#1026)", "class C { B f; C(B x) { f = x; } void R() { f.Compute(); } }\n", ["R:2 -> Compute:1"]],
+    ["an inherited field typed by its assignment (#1026)", "class C : Base { C() { g = new B(); } void R() { g.Compute(); } }\n", ["R:2 -> Compute:1"]],
+    ["an inherited field that another class declares (#1026)", "class O { A g; } class C : Base { void R() { g = new B(); g.Compute(); } void R2() { g.Compute(); } }\n", ["R:2 -> Compute:1"]],
     ["a type parameter and an unknown field", "class C<B> { B f; void R() { this.f.Compute(); this.h.Compute(); } }\n", []],
   ]),
 ];

@@ -758,7 +758,7 @@ export class GraphExtractor {
     }
     // Vue compiler macros are compiled away: never a call target, even of a same-named workspace function.
     const edgeCaptures = template ? captures.filter(c => c.name !== "call" || !VUE_COMPILER_MACROS.has(c.node.text)) : captures;
-    const edges = this.buildEdges(edgeCaptures, enclosing, nameToNodeIds, definitions, importTargets, identity.isReact);
+    const edges = this.buildEdges(edgeCaptures, enclosing, nameToNodeIds, definitions, importTargets, identity.isReact, lang === "java" || lang === "csharp");
     if (template) edges.push(...addTemplateGraph(template, { lang, path: normalizedFilePath, folder }, nodeMap, nameToNodeIds));
     return { nodes: [...nodeMap.values()], edges };
   }
@@ -837,10 +837,11 @@ export class GraphExtractor {
     definitions: Map<string, TreeNode>,
     importTargets: Map<number, string | null>,
     reactContext: boolean,
+    fixedTypes: boolean,
   ): CallGraphEdge[] {
     const edges: CallGraphEdge[] = [];
     const seenEdges = new Map<string, CallGraphEdge>();
-    const homonyms: HomonymContext = { definitions, declarations: {} };
+    const homonyms: HomonymContext = { definitions, declarations: { fixedTypes } };
 
     for (const capture of captures) {
       const relationType = captureNameToRelationType(capture.name);

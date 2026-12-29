@@ -126,6 +126,14 @@ describe("qualified calls (#507)", () => {
         ...typed,
         "U.cs": "namespace N; public class U { public S Svc { get; set; } public T T { get; } public S? Opt { get; } public dynamic Dyn { get; } void Bare() { Svc.Go(); } void Named() { T.Go(); } void Cond() { Opt?.Go(); } void Untyped() { Dyn.Go(); } }\n",
       }, ["U.cs#Bare -> S.cs#Go", "U.cs#Cond -> S.cs#Go", "U.cs#Named -> T.cs#Go"]],
+      ["C#: a field and a property assigned in the constructor (#1026)", {
+        ...typed,
+        "U.cs": "namespace N; public class U { readonly S _s; T Svc { get; } public U(S s, T svc) { _s = s ?? throw new E(); Svc = svc; } void Field() { _s.Go(); } void Prop() { Svc.Go(); } void Untyped() { var v = Make(); v = s; v.Go(); } }\n",
+      }, ["U.cs#Field -> S.cs#Go", "U.cs#Prop -> T.cs#Go"]],
+      ["Java: a field assigned in the constructor (#1026)", {
+        "S.java": "class S { void go() {} }\n", "T.java": "class T { void go() {} }\n",
+        "U.java": "class U { final S s; U(S x) { s = x; } void field() { s.go(); } void untyped() { var v = make(); v = x; v.go(); } }\n",
+      }, ["U.java#field -> S.java#go"]],
       ["C#: a call with type arguments (#1026)", {
         ...typed,
         "U.cs": "namespace N; public class U { S _s; void Dot() { _s.Gen<int>(); } void Cond() { this._s?.Gen<int>(); } void Own() { Mine<int>(); } void This() { this.Mine<int>(); } void Mine<X>() {} void Untyped() { var u = Make(); u.Gen<int>(); } }\n",
@@ -441,16 +449,16 @@ describe("qualified calls (#507)", () => {
         "forms.js": "import { Calculator } from './service.js';\nexport function m(d) { const c = new Calculator(); return c.compute(1) + d.compute(2); }\n",
       }, ["forms.js#m -> service.js#Calculator:0", "forms.js#m -> service.js#compute:0"]],
       ["TS: a file with no import links no member call", ts("export function m(c) { return c.compute(1) + Calculator.compute(2); }\n"), []],
-      ["Java: no edge for a variable of unknown type or a rebound parameter, never by name", {
+      ["Java: no edge for a variable of unknown type; a reassigned parameter keeps its type", {
         "Calculator.java": "class Calculator { int compute(int x) { return x * 2; } }\n",
         "OtherCalculator.java": "class OtherCalculator { int compute(int x) { return x * 3; } }\n",
         "Forms.java": "class Forms { int m(Calculator c) { var x = make(); c = other(); return x.compute(1) + c.compute(2); } }\n",
-      }, []],
-      ["C#: no edge for a variable of unknown type or a rebound parameter", {
+      }, ["Forms.java#m -> Calculator.java#compute:0"]],
+      ["C#: no edge for a variable of unknown type; a reassigned parameter keeps its type", {
         "Calculator.cs": "class Calculator { public int Compute(int x) { return x * 2; } }\n",
         "OtherCalculator.cs": "class OtherCalculator { public int Compute(int x) { return x * 3; } }\n",
         "Forms.cs": "class Forms { int M(Calculator c) { var x = Make(); c = Other(); return x.Compute(1) + c.Compute(2); } }\n",
-      }, []],
+      }, ["Forms.cs#M -> Calculator.cs#Compute:0"]],
       ["Go: no edge for a variable of unknown type or a rebound parameter, never by name", {
         "calc.go": "package p\n\ntype Calc struct{}\n\nfunc (Calc) Compute(x int) int { return x }\n",
         "forms.go": "package p\n\nfunc M(c Calc) int { x := make(); c = other(); return x.Compute(1) + c.Compute(2) }\n",
