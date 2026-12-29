@@ -288,8 +288,9 @@ CREATE TABLE IF NOT EXISTS metadata (
  * v23: TS/JS class and method declarations are stored per file for the decorator check (#868).
  * v24: C# attribute applications are stored per file with their using directives; identities are resolved after each pass (#924).
  * v25: C# class and method declarations and class base lists are stored per file for the attribute check (#925).
+ * v26: a method called on a field of `this`/`self` whose type is written links to the method of that type (#988).
  */
-const CURRENT_SCHEMA_VERSION = 25;
+const CURRENT_SCHEMA_VERSION = 26;
 
 /**
  * Optional FTS5 schema for fast symbol name search.

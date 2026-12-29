@@ -65,6 +65,37 @@ const SHADOWING: Case[] = [
   ]),
 ];
 
+/** #988: a call on a field of `this`/`self` reaches the method of the field's written type, else nothing. */
+const FIELDS: Case[] = [
+  ...shadowing("TS field", "a.ts", TS_PREFIX, [
+    ["typed fields of two classes", "class C { private f: A; r() { this.f.compute(); } }\nclass D { f?: B; r2() { this.f?.compute(); } }\n", ["r2:4 -> compute:1", "r:3 -> compute:0"]],
+    ["a constructor property, awaited", "class C { constructor(readonly f: B) {} async r() { await this.f.compute(); } }\n", ["r:3 -> compute:1"]],
+    ["a private #field and an arrow keeping this", "class C { #f: B; r() { return [1].map(() => this.#f.compute()); } }\n", ["r:3 -> compute:1"]],
+    ["a plain constructor parameter is no field", "class C { constructor(f: B) {} r() { this.f.compute(); } }\n", []],
+    ["no written type, an inherited field, a type parameter", "class C { f; r() { this.f.compute(); } }\nclass P { g: B; }\nclass D extends P { r2() { this.g.compute(); } }\nclass E<B> { h: B; r3() { this.h.compute(); } }\n", []],
+    ["this of a nested function or of an object method", "class C { f: B; r() { function n() { this.f.compute(); } return { m() { this.f.compute(); } }; } }\n", []],
+    ["a chain is not read", "class C { f: B; r() { this.f.g.compute(); } }\n", []],
+    ["a local of the same name is another variable", "class C { f: B; r(f: A) { this.f.compute(); } }\n", ["r:3 -> compute:1"]],
+  ]),
+  ...shadowing("Python field", "a.py", PY_PREFIX, [
+    ["annotated on the class or on self", "class C:\n    f: A\n    def __init__(self, g):\n        self.g: B = g\n    def r(self):\n        self.f.compute()\n        self.g.compute()\n", ["r:13 -> compute:1", "r:13 -> compute:5"]],
+    ["assigned from a typed parameter, None aside", "class C:\n    def __init__(self, f: B):\n        self.f = f\n    def stop(self):\n        self.f = None\n    def r(self):\n        self.f.compute()\n", ["r:14 -> compute:5"]],
+    ["assigned with two types", "class C:\n    def __init__(self, f: B, a: A):\n        self.f = f\n        self.f = a\n    def r(self):\n        self.f.compute()\n", []],
+    ["assigned from an unknown value too", "class C:\n    def __init__(self, f: B):\n        self.f = f\n        self.f, x = other\n    def r(self):\n        self.f.compute()\n", []],
+    ["an untyped parameter, a local annotation, an inherited field", "class C:\n    g: B\n    def __init__(self, f):\n        self.f = f\n        h: B = f\n    def r(self):\n        self.f.compute()\n        self.h.compute()\nclass D(C):\n    def r2(self):\n        self.g.compute()\n", []],
+    ["a nested class keeps its own fields", "class C:\n    f: A\n    class N:\n        f: B\n        def r(self):\n            self.f.compute()\n", ["r:13 -> compute:5"]],
+  ]),
+  ...shadowing("Rust field", "a.rs", RS_PREFIX, [
+    ["fields of two structs", "struct C { f: A }\nstruct D<'a> { f: &'a B }\nimpl C { fn r(&self) { self.f.compute(); } }\nimpl<'a> D<'a> { fn r2(&self) { self.f.compute(); } }\n", ['r2:7 -> @@qualified:["module","B","compute"]', 'r:6 -> @@qualified:["module","A","compute"]']],
+    ["a wrapper is not read: one candidate links by name, homonyms do not", "struct U;\nimpl U { fn only(&self) {} }\nstruct C { f: Box<U>, g: Box<A> }\nimpl C { fn r(&self) { self.f.only(); self.g.compute(); } }\n", ["r:7 -> only:5"]],
+    ["a type parameter, an unknown field, a struct of another file", "struct C<B> { f: B }\nimpl<B> C<B> { fn r(&self) { self.f.compute(); self.g.compute(); } }\nimpl Other { fn r2(&self) { self.f.compute(); } }\n", []],
+  ]),
+  ...shadowing("C# field", "A.cs", CS_PREFIX, [
+    ["fields and a property through this", "class C { A f, g; B P { get; } void R() { this.g.Compute(); } void R2() { this.P.Compute(); } }\n", ["R2:2 -> Compute:1", "R:2 -> Compute:0"]],
+    ["a type parameter and an unknown field", "class C<B> { B f; void R() { this.f.Compute(); this.h.Compute(); } }\n", []],
+  ]),
+];
+
 describe("calls to same-named methods (#505)", () => {
   let harness: Harness;
   beforeAll(async () => { harness = await createTreeSitterHarness("gil-homonyms-"); });
@@ -192,7 +223,7 @@ describe("calls to same-named methods (#505)", () => {
     expect(edges.filter(e => e.typeRelation === "INHERITS").map(e => e.targetId)).toEqual([`${file}:A:0`]);
   });
 
-  it.each([...cases, ...SHADOWING])("%s", async (_title, name, source, expected) => {
+  it.each([...cases, ...SHADOWING, ...FIELDS])("%s", async (_title, name, source, expected) => {
     expect(await calls(name, source)).toEqual(expected);
   });
 });

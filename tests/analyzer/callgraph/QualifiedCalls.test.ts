@@ -86,6 +86,41 @@ describe("qualified calls (#507)", () => {
       expect(await bothOrders(files, lines)).toEqual(expected);
     });
 
+  describe("calls on a field whose type is written (#988)", () => {
+    const ts = "export class S { go(): void {} }\n";
+    const decoy = "export class T { go(): void {} }\n";
+    check([
+      ["TypeScript: an imported type, renamed", {
+        "s.ts": ts, "t.ts": decoy,
+        "u.ts": 'import { S as Svc } from "./s";\nexport class U { constructor(private s: Svc) {} go(): void { this.s.go(); } }\n',
+      }, ["u.ts#go -> s.ts#go"]],
+      ["TypeScript: a type the file does not import links nowhere", {
+        "s.ts": ts, "u.ts": 'import { X } from "./t";\nexport class U { s: S; x: X; run(): void { this.s.go(); } }\n', "t.ts": decoy,
+      }, []],
+      ["TypeScript: a method called on what a field's method returns", {
+        "s.ts": ts, "t.ts": decoy, "f.ts": 'import { S } from "./s";\nexport class F { make(): S { return new S(); } }\n',
+        "u.ts": 'import { F } from "./f";\nexport class U { constructor(private f: F) {} run(): void { this.f.make().go(); } }\n',
+      }, ["f.ts#make -> s.ts#S", "u.ts#run -> f.ts#make", "u.ts#run -> s.ts#go"]],
+      ["Python: an imported type", {
+        "s.py": "class S:\n    def go(self): pass\n", "t.py": "class T:\n    def go(self): pass\n",
+        "u.py": "from s import S\nclass U:\n    def __init__(self, s: S):\n        self.s = s\n    def run(self): self.s.go()\n",
+      }, ["u.py#run -> s.py#go"]],
+      ["Rust: a struct of another file", {
+        "s.rs": "pub struct S;\nimpl S { pub fn go(&self) {} }\n", "t.rs": "pub struct T;\nimpl T { pub fn go(&self) {} }\n",
+        "u.rs": "use crate::s::S;\npub struct U { s: S }\nimpl U { pub fn run(&self) { self.s.go(); } }\n",
+      }, ["u.rs#run -> s.rs#go"]],
+      ["C#: this._s like _s", {
+        "S.cs": "namespace N; public class S { public void Go() {} }\n", "T.cs": "namespace N; public class T { public void Go() {} }\n",
+        "U.cs": "namespace N; public class U { S _s; void Bare() { _s.Go(); } void This() { this._s.Go(); } }\n",
+      }, ["U.cs#Bare -> S.cs#Go", "U.cs#This -> S.cs#Go"]],
+    ]);
+    check([
+      ["Rust: two structs of the same file", {
+        "u.rs": "struct A;\nimpl A { fn go(&self) {} }\nstruct B;\nimpl B { fn go(&self) {} }\nstruct U { b: B }\nimpl U { fn run(&self) { self.b.go(); } }\n",
+      }, ["u.rs#run -> u.rs#go:3"]],
+    ], true);
+  });
+
   describe("Go", () => {
     const base = {
       "go.mod": "module example.com/probe\n\ngo 1.22\n",
