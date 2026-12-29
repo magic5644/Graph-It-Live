@@ -2,18 +2,16 @@
 
 ## v1.27.2
 
-Patch release: two cases where an export or a method that is used was reported with no user are now correct.
+Patch release: several cases where an export or a method that is used was reported with no user are now correct.
 
 **Upgrading.** The first run rebuilds the call graph once (call-graph schema 26).
 
 ### Fixed
 
 - `review-pr` and impact analysis: an export used only in the markup of a Svelte file (`{fmt(x)}`, `use:action`, `transition:fade`, `<Component />`) now counts as used (#1022). Before, `graph-it review-pr --base main` rated its removal low; it now rates it high and names the Svelte file. The call graph still has no link from Svelte markup.
-- Call graph, impact analysis and callers (CLI, MCP, VS Code): a method called on a field of the object (`this.service.go()`, `self.service.go()`) is now linked to the class written as the type of the field, in TypeScript, Python, Rust and C# (#988). Several of these calls were missing, or linked by name to a method of another class. Only a plain type name is followed: not a type that is inferred (`this.service = new Service()`), nullable (`Service | null`, `Optional[Service]`), quoted, qualified (`ns.Service`) or wrapped (`Box<Service>`). When the type is not followed, or its class is not found, a method name declared only once in the file can still be linked by name. In C#, a nullable field (`Service? _service`) is followed when the call is written with a plain dot.
-
-### Known limit
-
-- C#: a call written `service?.Go()` or `service!.Go()` is not linked, on a field or a parameter, as in earlier versions. Impact analysis can then answer "Changes should be safe" for a method that is called only this way: search for the method name before you change it.
+- Call graph, impact analysis and callers (CLI, MCP, VS Code): a method called on a field of the object (`this.service.go()`, `self.service.go()`) is now linked to the class written as the type of the field, in TypeScript, Python, Rust and C# (#988). Several of these calls were missing, or linked by name to a method of another class. Only a plain type name is followed: not a type that is inferred (`this.service = new Service()`), nullable (`Service | null`, `Optional[Service]`), quoted, qualified (`ns.Service`) or wrapped (`Box<Service>`). When the type is not followed, or its class is not found, a method name declared only once in the file can still be linked by name. In C#, a nullable field (`Service? _service`) is followed.
+- Call graph, impact analysis and callers (CLI, MCP, VS Code), in C#: calls written `service?.Go()`, `service!.Go()` or `service.Go<T>()`, and calls on a property, are now linked like `service.Go()` on a field (#1026). Before, impact analysis could answer "Changes should be safe" for a method called only this way.
+- Call graph, impact analysis and callers (CLI, MCP, VS Code), in C# and Java: a field, property, parameter or local variable that is assigned later, such as `_service = service;` in a constructor, keeps its declared type (#1026). Before, the calls made on it were missing from the callers.
 
 ## v1.27.1
 
