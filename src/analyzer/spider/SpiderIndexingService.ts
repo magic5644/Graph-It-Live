@@ -234,14 +234,14 @@ export class SpiderIndexingService {
       const normalized = normalizePath(filePath);
       log.debug(`Re-indexing stale file: ${filePath}`);
       try {
-        this.reverseIndexManager.removeDependenciesFromSource(normalized);
+        // The links stay until the new ones replace them, as in Spider.reanalyzeFile.
+        this.reverseIndexManager.forgetSkipped(normalized);
         this.dependencyCache.delete(normalized);
         log.debug(`Deleted cache for ${filePath}, re-analyzing...`);
         await this.dependencyAnalyzer.analyze(filePath);
         log.debug(`Successfully re-analyzed ${filePath}`);
       } catch (error) {
         log.error(`Failed to re-index ${filePath}:`, error);
-        this.reverseIndexManager.removeDependenciesFromSource(normalized);
         this.reverseIndexManager.recordSkipped(filePath, skipReason(error, filePath));
       }
 

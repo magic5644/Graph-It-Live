@@ -113,6 +113,9 @@ export class SpiderDependencyAnalyzer {
     const fileHash = await ReverseIndex.getFileHashFromDisk(diskFilePath);
     if (fileHash) {
       this.reverseIndexManager.addDependencies(normalizedFilePath, dependencies, fileHash, outOfRootImports, unresolvedImports);
+    } else {
+      // Gone since it was read.
+      this.reverseIndexManager.removeDependenciesFromSource(normalizedFilePath);
     }
   }
 }

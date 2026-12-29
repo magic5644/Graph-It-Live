@@ -33,6 +33,14 @@ export class SpiderCacheCoordinator {
     return wasInCache;
   }
 
+  /** The file is read again right after: its links stay until the new ones replace them, so no query sees it without any. */
+  invalidateForReread(filePath: string): void {
+    const normalized = normalizePath(filePath);
+    this.dependencyCache.delete(normalized);
+    this.symbolCache.delete(normalized);
+    this.reverseIndexManager.forgetSkipped(normalized);
+  }
+
   invalidateFiles(filePaths: string[]): number {
     let invalidatedCount = 0;
     for (const filePath of filePaths) {
