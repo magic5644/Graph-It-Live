@@ -52,7 +52,9 @@ function receiverOf(call: TreeNode, memberType: string, nameField: string, recei
 }
 
 /** Receiver of the C# member `name` names, the same node for `x.M`, `x?.M` and `x!.M` (#1026); null when it is no member. */
-export function csharpReceiver(name: TreeNode): TreeNode | null {
+export function csharpReceiver(call: TreeNode): TreeNode | null {
+  const generic = parentOf(call);
+  const name = generic?.type === "generic_name" ? generic : call;
   let receiver = receiverOf(name, "member_access_expression", "name", "expression");
   const member = parentOf(name);
   if (member?.type === "member_binding_expression") receiver = parentOf(member)?.childForFieldName("condition") ?? null;
@@ -208,6 +210,15 @@ function declaredReceiverType(receiver: TreeNode | null, declarations: ScopeType
   return type === receiver.text || (type && local().has(type)) ? undefined : type;
 }
 
+/** Type the file writes for a receiver, one named like its type included (C# `Service Service { get; }`); null when none is. */
+function writtenType(receiver: TreeNode, declarations: ScopeTypes, declared: Set<string>): string | null {
+  const field = fieldType(receiver, declarations); // C# `this._s`
+  if (field || receiver.type !== "identifier" || !declared.has(receiver.text)) return field;
+  const type = variableType(receiver, declarations);
+  // variableType answers the name itself when nothing binds it.
+  return type !== receiver.text || declarations.byName?.get(type)?.some(([, bound]) => bound === type) ? type : null;
+}
+
 /** What a Java/C# file declares, read once for all its calls. */
 interface TypeContext {
   java: boolean;
@@ -229,9 +240,9 @@ function typeCallTarget(call: TreeNode, context: TypeContext): string | null | u
   const receiver = java
     ? receiverOf(call, "method_invocation", "name", "object")
     : csharpReceiver(call);
-  const field = receiver && fieldType(receiver, context.declarations); // C# `this._s`
-  if (field && context.local().has(field)) return undefined; // left to the same-file method lookup (#505)
-  const type = field ?? declaredReceiverType(receiver, context.declarations, context.local, declared);
+  const written = receiver && writtenType(receiver, context.declarations, declared);
+  if (written && context.local().has(written)) return undefined; // left to the same-file method lookup (#505)
+  const type = written ?? declaredReceiverType(receiver, context.declarations, context.local, declared);
   const [qualifiedType, nameField] = java ? ["field_access", "field"] : ["member_access_expression", "name"];
   // A local variable of unknown or ambiguous type (`var x = make()`, rebound) links nowhere, never by name.
   if (type === null) return null;

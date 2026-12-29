@@ -64,6 +64,17 @@
   function: (member_access_expression
     name: (identifier) @call))
 
+; Generic invocation: Foo<T>(), obj.Method<T>(), obj?.Method<T>()
+(invocation_expression
+  function: [
+    (generic_name (identifier) @call)
+    (member_access_expression
+      name: (generic_name (identifier) @call))
+    (conditional_access_expression
+      (member_binding_expression
+        name: (generic_name (identifier) @call)))
+  ])
+
 ; Null-conditional invocation: obj?.Method()
 (invocation_expression
   function: (conditional_access_expression
