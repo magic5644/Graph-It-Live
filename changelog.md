@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Upgrading.** The first run rebuilds the call graph once (call-graph schema 26).
+
+### Fixed
+
+- Call graph, impact analysis and callers (CLI, MCP, VS Code): a method called on a field of the object (`this.service.go()`, `self.service.go()`) now has its edge when the type of the field is written in the code, in TypeScript, Python, Rust and C# (#988). A call that was linked by name to a method of another class, often the calling method itself, no longer is. A field whose type is only inferred (`this.service = new Service()`) is still not followed.
+
 ## v1.27.1
 
 Patch release: several answers that wrongly said "no caller" or "safe to change" are now correct, or say what they could not check.

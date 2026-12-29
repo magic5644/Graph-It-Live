@@ -162,7 +162,14 @@ export interface ScopeTypes {
   wanted?: ReadonlySet<string>;
   /** Answers already found, keyed by name and scope (`name\0<scope id>`, `name\0*` for "one type everywhere"). */
   resolved?: Map<string, string | null | undefined>;
+  /** Fields of each type already read, by scope node id. */
+  fields?: Map<number, FieldTypes>;
+  /** Rust: fields of the file's structs, by struct name (an `impl` block holds none). */
+  structs?: Map<string, FieldTypes>;
 }
+
+/** Types a type's fields are written with, by field name; null when unread. */
+type FieldTypes = Map<string, Set<string | null>>;
 
 /** Types of the bindings that start in [start, end); `bindings` are in document order. Stops at two types. */
 function typesIn(bindings: Array<[number, string | null]>, start: number, end: number): Set<string | null> {
@@ -198,8 +205,8 @@ function bindingsOf(root: TreeNode, wanted?: ReadonlySet<string>): Map<string, A
  * `scopes` caches the declarations of one file.
  * A rebinding (`b = other`) counts as a declaration, so a variable given two types is unresolved.
  * shortcut: a scope's nested functions and blocks count as the scope, so one name declared with two types
- * in them is unresolved; fields (`this.b.m()`) are not typed, nor a variable holding a returned value
- * (`const b = make()`); upgrade with field and variable propagation. A call's own value: returnedTypes (#623).
+ * in them is unresolved; a variable holding a returned value (`const b = make()`) is not typed; upgrade with
+ * variable propagation. A field (`this.b.m()`): fieldType (#988). A call's own value: returnedTypes (#623).
  */
 export function variableType(receiver: TreeNode, scopes: ScopeTypes): string | null {
   scopes.byName ??= bindingsOf(receiver.tree.rootNode, scopes.wanted);
@@ -244,10 +251,141 @@ function scopeWalkType(receiver: TreeNode, name: string, bindings: Array<[number
   return type;
 }
 
+/** Member accesses on `this`/`self`: the fields holding their object and their member name, per grammar. */
+const FIELD_ACCESS: Record<string, [object: string, name: string]> = {
+  member_expression: ["object", "property"], // TS/JS
+  attribute: ["object", "attribute"], // Python
+  field_expression: ["value", "field"], // Rust
+  member_access_expression: ["expression", "name"], // C#
+};
+
+/** Modifiers that make a TS constructor parameter a field. */
+const PARAMETER_PROPERTY = new Set(["accessibility_modifier", "override_modifier", "readonly"]);
+
+/** Name of the field `object` reads on `this`/`self` (`s` of `this.s`), or null. */
+function ownFieldName(object: TreeNode): string | null {
+  const access = FIELD_ACCESS[object.type];
+  const target = access && object.childForFieldName(access[0]);
+  if (!target) return null;
+  const self = target.type === "this" || target.type === "self" || (object.type === "attribute" && target.text === "self");
+  return self ? object.childForFieldName(access[1])?.text ?? null : null;
+}
+
+/** Nodes of a type's body that declare a field: `[name node, type node]`. */
+function declaredFields(scope: TreeNode): Array<[TreeNode | null, TreeNode | null]> {
+  return (scope.childForFieldName("body")?.namedChildren ?? []).flatMap((member): Array<[TreeNode | null, TreeNode | null]> => {
+    switch (member.type) {
+      case "public_field_definition": // TS
+      case "field_declaration": { // Rust, C#
+        const declaration = member.namedChildren.find(child => child.type === "variable_declaration");
+        if (!declaration) return [[member.childForFieldName("name"), member.childForFieldName("type")]];
+        return declaration.namedChildren.filter(child => child.type === "variable_declarator")
+          .map(child => [child.childForFieldName("name") ?? child.firstNamedChild, declaration.childForFieldName("type")]);
+      }
+      case "property_declaration": return [[member.childForFieldName("name"), member.childForFieldName("type")]]; // C#
+      case "method_definition": // TS: constructor(private readonly s: S)
+        if (member.childForFieldName("name")?.text !== "constructor") return [];
+        return (member.childForFieldName("parameters")?.namedChildren ?? [])
+          .filter(parameter => parameter.children.some(child => PARAMETER_PROPERTY.has(child.type)))
+          .map(parameter => [parameter.childForFieldName("pattern"), parameter.childForFieldName("type")]);
+      default: return [];
+    }
+  });
+}
+
 /**
- * Type of the object of a member call: a variable's type, a type itself (`B.m()`), a construction (`new B()`);
- * null when unproven. `this`/`self` are no variable: the caller reads their enclosing type.
+ * Fields of a Python class: annotated (`s: S`, `self.s: S = x`), else assigned from a variable of known type
+ * (`self.s = s`). `self.s = None` says nothing of the type; any other value leaves the field untyped.
+ */
+function pythonFields(scope: TreeNode, scopes: ScopeTypes): FieldTypes {
+  const annotated: FieldTypes = new Map();
+  const assigned: FieldTypes = new Map();
+  for (const assignment of scope.descendantsOfType("assignment")) {
+    const left = assignment.childForFieldName("left");
+    if (!left || nearestScope(assignment, THIS_KIND)?.id !== scope.id) continue;
+    const type = assignment.childForFieldName("type");
+    const inClassBody = left.type === "identifier" && nearestScope(assignment, OWNER_KIND)?.id === scope.id;
+    if (type) {
+      const name = inClassBody ? left.text : ownFieldName(left);
+      if (name !== null) addType(annotated, name, typeNameOf(type));
+    } else if (assignment.childForFieldName("right")?.type !== "none") {
+      addAssigned(assigned, assignment, left, scopes);
+    }
+  }
+  return new Map([...assigned, ...annotated]);
+}
+
+/** Fields an assignment without annotation sets: typed by a variable (`self.s = s`), untyped otherwise (`self.a, self.b = x`). */
+function addAssigned(fields: FieldTypes, assignment: TreeNode, left: TreeNode, scopes: ScopeTypes): void {
+  const right = assignment.childForFieldName("right");
+  for (const target of left.type === "attribute" ? [left] : left.namedChildren) {
+    const name = ownFieldName(target);
+    if (name !== null) addType(fields, name, target === left && right?.type === "identifier" ? variableType(right, scopes) : null);
+  }
+}
+
+function addType(fields: FieldTypes, name: string, type: string | null): void {
+  fields.set(name, (fields.get(name) ?? new Set()).add(type));
+}
+
+/** Rust `Box<S>`, `Vec<S>`: a call may go through the wrapper to `S`, so neither is proven; `S<'a>` is `S`. */
+function isRustWrapper(type: TreeNode | null): boolean {
+  return type?.descendantsOfType("type_arguments").some(list => list.namedChildren.some(argument => argument.type !== "lifetime")) ?? false;
+}
+
+/** Fields the body of `scope` declares; one typed by a type parameter (`class Box<T> { s: T }`) has no known type. */
+function writtenFields(scope: TreeNode, fields: FieldTypes = new Map()): FieldTypes {
+  const generics = new Set(scope.namedChildren.filter(child => child.type === "type_parameters" || child.type === "type_parameter_list")
+    .flatMap(list => list.namedChildren).map(parameter => parameter.firstNamedChild?.text ?? parameter.text));
+  for (const [name, typeNode] of declaredFields(scope)) {
+    const type = scope.type === "struct_item" && isRustWrapper(typeNode) ? null : typeNameOf(typeNode);
+    if (name) addType(fields, name.text, type !== null && generics.has(type) ? null : type);
+  }
+  return fields;
+}
+
+function structFields(root: TreeNode): Map<string, FieldTypes> {
+  const structs = new Map<string, FieldTypes>();
+  for (const struct of root.descendantsOfType("struct_item")) {
+    const name = scopeName(struct) ?? "";
+    structs.set(name, writtenFields(struct, structs.get(name)));
+  }
+  return structs;
+}
+
+/** Fields of the type around a call: a Rust `impl` reads those of its struct. */
+function fieldsOf(scope: TreeNode, scopes: ScopeTypes): FieldTypes {
+  if (scope.type === "class_definition") return pythonFields(scope, scopes);
+  if (scope.type !== "impl_item") return writtenFields(scope);
+  scopes.structs ??= structFields(scope.tree.rootNode);
+  return scopes.structs.get(scopeName(scope) ?? "") ?? new Map();
+}
+
+/**
+ * Type written for the field `object` reads on its enclosing type: `this.s`, `self.s` (#988). Null when `object` is
+ * no such field, or when its type is not written, is inherited, or is given twice.
+ * shortcut: a type only inferred (`this.s = new S()`), wrapped (Rust `Box<S>`, Python `Optional[S]`), nullable (`S | null`),
+ * quoted (Python `"S"`) or qualified (`ns.S`), and a chain (`this.a.b.m()`) are not read; upgrade with type inference.
+ */
+export function fieldType(object: TreeNode, scopes: ScopeTypes): string | null {
+  const name = ownFieldName(object);
+  const scope = name === null ? null : nearestScope(object, THIS_KIND);
+  if (name === null || !scope || !TYPE_SCOPES.has(scope.type)) return null;
+  const read = (scopes.fields ??= new Map());
+  let fields = read.get(scope.id);
+  if (!fields) {
+    fields = fieldsOf(scope, scopes);
+    read.set(scope.id, fields);
+  }
+  const types = fields.get(name);
+  return types?.size === 1 ? [...types][0] : null;
+}
+
+/**
+ * Type of the object of a member call: a variable's type, a field's (`this.s`), a type itself (`B.m()`), a
+ * construction (`new B()`); null when unproven. `this`/`self` are no variable: the caller reads their enclosing type.
  */
 export function objectType(object: TreeNode, scopes: ScopeTypes): string | null {
-  return object.type === "identifier" ? variableType(object, scopes) : typeNameOf(object);
+  if (object.type === "identifier") return variableType(object, scopes);
+  return fieldType(object, scopes) ?? typeNameOf(object);
 }

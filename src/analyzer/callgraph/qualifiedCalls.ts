@@ -6,7 +6,7 @@ import { MAX_CSHARP_USING_CHARS, MAX_CSHARP_USINGS_PER_FILE, type OutputBudget }
 import { namespaceName } from "../languages/csharpSyntax";
 import { assertContainerFits, extractLimitError } from "./extractLimits";
 import { parentOf } from "./parentOf";
-import { methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
+import { fieldType, methodOwner, variableType, type ScopeTypes } from "./receiverTypes";
 import { nearestScope, type ScopeKind } from "./scopeIndex";
 
 /**
@@ -217,7 +217,9 @@ function typeCallTarget(call: TreeNode, context: TypeContext): string | null | u
   const receiver = java
     ? receiverOf(call, "method_invocation", "name", "object")
     : receiverOf(call, "member_access_expression", "name", "expression");
-  const type = declaredReceiverType(receiver, context.declarations, context.local, declared);
+  const field = receiver && fieldType(receiver, context.declarations); // C# `this._s`
+  if (field && context.local().has(field)) return undefined; // left to the same-file method lookup (#505)
+  const type = field ?? declaredReceiverType(receiver, context.declarations, context.local, declared);
   const [qualifiedType, nameField] = java ? ["field_access", "field"] : ["member_access_expression", "name"];
   // A local variable of unknown or ambiguous type (`var x = make()`, rebound) links nowhere, never by name.
   if (type === null) return null;
@@ -325,11 +327,13 @@ function rustUseAliases(root: TreeNode): Map<string, UseAlias> {
 
 /**
  * Type of the receiver of `recv.f()`: the type the enclosing function declares for it (parameter or
- * annotated `let`), or the receiver itself when it is a capitalised name nothing declares (unit struct).
- * shortcut: no inference (`let c = Calc::new()`, closures, fields, `self`) and a name declared with
+ * annotated `let`) or its struct for a field (`self.s`), or the receiver itself when it is a capitalised name
+ * nothing declares (unit struct).
+ * shortcut: no inference (`let c = Calc::new()`, closures, `self`) and a name declared with
  * two types in one function is skipped; upgrade with return-type inference.
  */
-function rustReceiverType(receiver: TreeNode | null, call: TreeNode, declared: Map<number, Map<string, Set<string | null>>>): string | null {
+function rustReceiverType(receiver: TreeNode | null, call: TreeNode, declared: Map<number, Map<string, Set<string | null>>>, scopes: ScopeTypes): string | null {
+  if (receiver?.type === "field_expression") return fieldType(receiver, scopes);
   if (receiver?.type !== "identifier") return null;
   const fn = nearestScope(call, RUST_FUNCTION);
   const own = fn ? rustDeclaredTypes(fn, declared).get(receiver.text) : undefined;
@@ -365,6 +369,7 @@ function rustTargets(root: TreeNode, calls: TreeNode[]): Map<number, string | nu
   const inline = new Set(root.descendantsOfType("mod_item").filter(mod => mod.childForFieldName("body")).map(mod => mod.childForFieldName("name")?.text ?? ""));
   const targets = new Map<number, string | null>();
   const declaredTypes = new Map<number, Map<string, Set<string | null>>>();
+  const scopes: ScopeTypes = {};
   for (const call of calls) {
     if (isPassedVariable(call, declared)) {
       targets.set(call.id, null); // a passed `let` or parameter, not a function
@@ -376,7 +381,7 @@ function rustTargets(root: TreeNode, calls: TreeNode[]): Map<number, string | nu
       continue;
     }
     const scoped = lastSegment(receiverOf(call, "scoped_identifier", "name", "path"), "scoped_identifier", "name")?.text;
-    const key = scoped ?? rustReceiverType(receiverOf(call, "field_expression", "field", "value"), call, declaredTypes);
+    const key = scoped ?? rustReceiverType(receiverOf(call, "field_expression", "field", "value"), call, declaredTypes, scopes);
     if (!key || RUST_SELF_PATHS.has(key) || (scoped && inline.has(key))) continue;
     targets.set(call.id, stub("module", aliases.get(key)?.name ?? key, call.text));
   }
