@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageService } from "@/analyzer/LanguageService";
+import { Parser } from "@/analyzer/Parser";
+import { ReverseIndex } from "@/analyzer/ReverseIndex";
 import { Spider } from "@/analyzer/Spider";
 import { normalizePath } from "@/shared/path";
 
@@ -255,4 +257,65 @@ describe("Spider incremental C# re-resolution", { timeout: 60_000 }, () => {
     expect(normalizePath(abs("Services/Svc.cs"))).toBeTruthy();
     expect(Object.keys(await cold())).not.toContain("Models/User.cs");
   });
+});
+
+describe("Spider keeps the links of a file while it is read again", () => {
+  let root: string;
+  let spider: Spider;
+  const abs = (name: string) => path.join(root, name);
+  const importers = async (name: string) => (await spider.findReferencingFiles(abs(name))).map((dep) => path.basename(dep.path));
+
+  beforeEach(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-reread-")));
+    fs.writeFileSync(abs("used.ts"), "export const used = 1;\n");
+    fs.writeFileSync(abs("other.ts"), "export const other = 1;\n");
+    fs.writeFileSync(abs("app.ts"), 'import { used } from "./used";\nconsole.log(used);\n');
+    spider = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+    await spider.buildFullIndex();
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await spider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const REREADS: Array<[string, () => Promise<unknown>]> = [
+    ["reanalyzeFile", () => spider.reanalyzeFile(abs("app.ts"))],
+    ["reindexStaleFiles", () => spider.reindexStaleFiles([abs("app.ts")])],
+  ];
+
+  it.each(REREADS)("%s: a query during the reading gets the previous links, then the new ones", async (_name, reread) => {
+    fs.writeFileSync(abs("app.ts"), 'import { other } from "./other";\nconsole.log(other);\n');
+    const during: string[][] = [];
+    const parse = Parser.prototype.parseImports;
+    vi.spyOn(Parser.prototype, "parseImports").mockImplementation(async function (this: Parser, file: string) {
+      during.push(await importers("used.ts"));
+      return parse.call(this, file);
+    });
+
+    await reread();
+
+    expect(during).toEqual([["app.ts"]]);
+    expect(await importers("used.ts")).toEqual([]);
+    expect(await importers("other.ts")).toEqual(["app.ts"]);
+  });
+
+  const FAILURES: Array<[string, () => void]> = [
+    ["deleted", () => fs.rmSync(abs("app.ts"))],
+    ["too large", () => fs.writeFileSync(abs("app.ts"), `import "./used";\n//${"x".repeat(5 * 1024 * 1024)}\n`)],
+    ["unreadable", () => { fs.rmSync(abs("app.ts")); fs.mkdirSync(abs("app.ts")); }],
+    ["gone after its reading", () => { vi.spyOn(ReverseIndex, "getFileHashFromDisk").mockResolvedValue(null); }],
+  ];
+
+  it.each(REREADS.flatMap(([name, reread]) => FAILURES.map(([failure, fail]) => [name, failure, reread, fail] as const)))(
+    "%s: a file %s leaves no link behind",
+    async (_name, _failure, reread, fail) => {
+      expect(await importers("used.ts")).toEqual(["app.ts"]);
+      fail();
+
+      await reread();
+
+      expect(await importers("used.ts")).toEqual([]);
+    },
+  );
 });

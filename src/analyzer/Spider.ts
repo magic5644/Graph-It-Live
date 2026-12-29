@@ -576,7 +576,8 @@ export class Spider {
   }
 
   async reanalyzeFile(filePath: string): Promise<Dependency[] | null> {
-    this.invalidateFile(filePath);
+    this.referenceLookup.clearFallbackCache();
+    this.cacheCoordinator.invalidateForReread(filePath);
     try {
       return await this.analyze(filePath);
     } catch (error) {

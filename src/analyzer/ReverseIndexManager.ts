@@ -72,9 +72,13 @@ export class ReverseIndexManager {
     this.reverseIndex?.addDependencies(sourcePath, dependencies, fileHash, outOfRootImports, unresolvedImports);
   }
 
+  /** A re-analysis records the file again when it still fails. */
+  forgetSkipped(filePath: string): void {
+    this.skipped.delete(normalizePath(filePath));
+  }
+
   removeDependenciesFromSource(sourcePath: string): void {
-    // A re-analysis records the file again when it still fails.
-    this.skipped.delete(normalizePath(sourcePath));
+    this.forgetSkipped(sourcePath);
     this.reverseIndex?.removeDependenciesFromSource(sourcePath);
   }
 

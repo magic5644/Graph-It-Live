@@ -203,8 +203,9 @@ export class ReverseIndex {
     this.skippedFiles.delete(normalizedSourcePath);
   }
 
-  /** Remembers a file the analysis skipped, until it is analyzed or gone. */
+  /** Remembers a file the analysis skipped, until it is analyzed or gone. The links of its last reading go: a cold index has none. */
   addSkippedFile(filePath: string): void {
+    this.removeDependenciesFromSource(filePath);
     this.skippedFiles.add(normalizePath(filePath));
   }
 
