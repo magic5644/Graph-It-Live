@@ -17,7 +17,7 @@ function createService(options: {
   getSymbolGraph?: (filePath: string) => Promise<{ symbols: []; dependencies: SymbolDependency[] }>;
   config?: Partial<SpiderConfig>;
 }) {
-  const reverseIndex = { ensure: vi.fn(), addSymbolDependencies: vi.fn(), removeDependenciesFromSource: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
+  const reverseIndex = { ensure: vi.fn(), addSymbolDependencies: vi.fn(), removeDependenciesFromSource: vi.fn(), forgetSkipped: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
   const service = new SpiderIndexingService(
     { analyze: options.analyze } as unknown as SpiderDependencyAnalyzer,
     { delete: vi.fn() } as unknown as Cache<Dependency[]>,
@@ -116,8 +116,9 @@ describe('SpiderIndexingService', () => {
 
     expect(processed).toBe(5);
     expect(progress).toEqual([1, 2, 3, 4, 5]);
-    // c.ts: removed before re-analysis and again after its failure.
-    expect(reverseIndex.removeDependenciesFromSource).toHaveBeenCalledTimes(6);
+    // No link is removed ahead of the reading; the failed file goes through recordSkipped, which drops its links.
+    expect(reverseIndex.removeDependenciesFromSource).not.toHaveBeenCalled();
+    expect(reverseIndex.recordSkipped).toHaveBeenCalledExactlyOnceWith('/ws/c.ts', expect.any(String));
   });
 
   it('stops re-indexing once cancelled', async () => {
@@ -135,7 +136,7 @@ describe('SpiderIndexingService', () => {
 
 function withAffected(affectedBy: (file: string) => Promise<string[]>) {
   const analyzed: string[] = [];
-  const reverseIndex = { ensure: vi.fn(), removeDependenciesFromSource: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
+  const reverseIndex = { ensure: vi.fn(), removeDependenciesFromSource: vi.fn(), forgetSkipped: vi.fn(), clearSkipped: vi.fn(), recordSkipped: vi.fn(), isEnabled: () => true };
   const status = new IndexerStatus();
   const setTotal = vi.spyOn(status, 'setTotal');
   const service = new SpiderIndexingService(
