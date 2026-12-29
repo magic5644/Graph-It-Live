@@ -119,6 +119,18 @@ describe("qualified calls (#507)", () => {
       "S.cs": "namespace N; public class S { public void Go() {} }\n", "T.cs": "namespace N; public class T { public void Go() {} }\n",
       "U.cs": `namespace N; public class U { S? _s; void Bare() { _s${dot}Go(); } void Local() { S? l = null; l${dot}Go(); } void Param(S? p) { p${dot}Go(); } void This() { this._s${dot}Go(); } }\n`,
     }, ["U.cs#Bare -> S.cs#Go", "U.cs#Local -> S.cs#Go", "U.cs#Param -> S.cs#Go", "U.cs#This -> S.cs#Go"]]));
+    const generic = (name: string) => `namespace N; public class ${name} { public void Go() {} public void Gen<T>() {} }\n`;
+    const typed = { "S.cs": generic("S"), "T.cs": generic("T") };
+    check([
+      ["C#: a call on a property (#1026)", {
+        ...typed,
+        "U.cs": "namespace N; public class U { public S Svc { get; set; } public T T { get; } public S? Opt { get; } public dynamic Dyn { get; } void Bare() { Svc.Go(); } void Named() { T.Go(); } void Cond() { Opt?.Go(); } void Untyped() { Dyn.Go(); } }\n",
+      }, ["U.cs#Bare -> S.cs#Go", "U.cs#Cond -> S.cs#Go", "U.cs#Named -> T.cs#Go"]],
+      ["C#: a call with type arguments (#1026)", {
+        ...typed,
+        "U.cs": "namespace N; public class U { S _s; void Dot() { _s.Gen<int>(); } void Cond() { this._s?.Gen<int>(); } void Own() { Mine<int>(); } void This() { this.Mine<int>(); } void Mine<X>() {} void Untyped() { var u = Make(); u.Gen<int>(); } }\n",
+      }, ["U.cs#Cond -> S.cs#Gen", "U.cs#Dot -> S.cs#Gen", "U.cs#Own -> U.cs#Mine", "U.cs#This -> U.cs#Mine"]],
+    ]);
     check([
       ["C#: ?. on a delegate, an untyped value and an indexer links nowhere", {
         "S.cs": "namespace N; public class S { public void Invoke() {} public void Go() {} }\n",
@@ -483,10 +495,10 @@ describe("qualified calls (#507)", () => {
       ["leaves an unqualified call through `using static` to name matching", main("return Add(1, 2);", {
         "P.cs": "using static M;\npublic class P { public static int Run() { return Add(1, 2); } }\n",
       }), ["P.cs#Run -> D.cs#Add"]],
-      ["creates no edge for a library class, an unknown member, or a property named like the type", main("", {
+      ["creates no edge for a library class or an unknown member; a property named like its type is read as that type", main("", {
         "Console.cs": "public class Other { public static void WriteLine() {} }\n",
         "P.cs": "public class P {\n  public M M { get; }\n  public int Run() { Console.WriteLine(); return M.Missing() + M.Add(1, 2); }\n}\n",
-      }), []],
+      }), ["P.cs#Run -> M.cs#Add"]],
     ]);
   });
 

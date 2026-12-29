@@ -37,7 +37,7 @@ const VARIABLE_DECLARATIONS = [
   "lambda_expression", // Java, C#
   "for_statement", "for_in_clause", "parameters", "lambda_parameters", "default_parameter", // Python
   "enhanced_for_statement", "catch_formal_parameter", "inferred_parameters", // Java
-  "foreach_statement", "catch_declaration", // C#
+  "foreach_statement", "catch_declaration", "property_declaration", // C#
   "range_clause", // Go
   "for_expression", "closure_parameters", // Rust
   "assignment_expression", "assignment_statement", // a rebinding (`b = other`): TS/JS, Java, C#, Rust; Go

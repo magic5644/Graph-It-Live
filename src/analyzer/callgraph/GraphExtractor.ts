@@ -190,8 +190,14 @@ const MEMBER_ACCESS_PARENT_TYPES = new Set([
   "member_binding_expression", // C# `?.`
 ]);
 
+/** Parent of a called name, past the type arguments of a C# `Go<T>`. */
+function memberOf(node: TreeNode): TreeNode | null {
+  const parent = parentOf(node);
+  return parent?.type === "generic_name" ? parentOf(parent) : parent;
+}
+
 function isMemberAccessCapture(node: TreeNode): boolean {
-  return MEMBER_ACCESS_PARENT_TYPES.has(parentOf(node)?.type ?? "");
+  return MEMBER_ACCESS_PARENT_TYPES.has(memberOf(node)?.type ?? "");
 }
 
 function resolveEdgeTarget(
@@ -238,7 +244,7 @@ function isSelfObject(memberType: string | undefined, object: TreeNode | null | 
 
 /** The object of `node`'s member reference (`this` in `this.save`), or undefined when `node` is no member. */
 function memberObject(node: TreeNode): TreeNode | null | undefined {
-  const member = parentOf(node);
+  const member = memberOf(node);
   if (member?.type === "method_reference") return member.namedChildren[0];
   if (member?.type === "member_access_expression" || member?.type === "member_binding_expression") return csharpReceiver(node);
   const objectField = MEMBER_OBJECT_FIELD[member?.type ?? ""];
@@ -250,7 +256,7 @@ function memberObject(node: TreeNode): TreeNode | null | undefined {
  * (a same-name function elsewhere in the file is not one of them); every candidate for any other reference.
  */
 function ownMembers(node: TreeNode, candidates: string[] | undefined): string[] | undefined {
-  if (!candidates || candidates.length < 2 || !isSelfObject(parentOf(node)?.type, memberObject(node))) return candidates;
+  if (!candidates || candidates.length < 2 || !isSelfObject(memberOf(node)?.type, memberObject(node))) return candidates;
   const owner = enclosingTypeNode(node);
   if (!owner) return candidates;
   const [start, end] = [owner.startPosition.row, owner.endPosition.row];
@@ -279,7 +285,7 @@ interface HomonymContext { definitions: Map<string, TreeNode>; declarations: Sco
 
 /** Type of the receiver of a member call: `this`/`self`, a variable, a type (`B.m()`) or a construction (`new B()`). */
 function receiverType(node: TreeNode, object: TreeNode, declarations: ScopeTypes): string | null {
-  if (isSelfObject(parentOf(node)?.type, object)) return enclosingType(object);
+  if (isSelfObject(memberOf(node)?.type, object)) return enclosingType(object);
   return objectType(object, declarations);
 }
 
@@ -297,7 +303,7 @@ function homonymTargets(node: TreeNode, candidates: string[] | undefined, contex
   const object = memberObject(node) ?? undefined;
   let owner: string | null = null;
   if (object) owner = receiverType(node, object, context.declarations);
-  else if (IMPLICIT_THIS_CALLS.has(parentOf(node)?.type ?? "")) owner = enclosingType(node);
+  else if (IMPLICIT_THIS_CALLS.has(memberOf(node)?.type ?? "")) owner = enclosingType(node);
   if (object && owner === null) return null;
   const matching = candidates.filter((id) => {
     const definition = context.definitions.get(id);
@@ -331,7 +337,7 @@ function isExactReference(
   if (importTargets.has(node.id)) return true;
   if (targetId.startsWith("@@external:") || targetNodeIds?.length !== 1) return false;
   const object = memberObject(node);
-  return object === undefined || isSelfObject(parentOf(node)?.type, object);
+  return object === undefined || isSelfObject(memberOf(node)?.type, object);
 }
 
 /**
