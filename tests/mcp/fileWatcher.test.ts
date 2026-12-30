@@ -54,7 +54,10 @@ describe('MCP file watcher', () => {
       expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ event: 'change' }));
     }, { timeout: eventTimeout });
 
-    expect(workerState.spider!.getSerializedReverseIndex()).not.toContain(oldPath);
+    // The link to the old path goes when app.ts has been read again, after its event.
+    await vi.waitFor(() => {
+      expect(workerState.spider!.getSerializedReverseIndex()).not.toContain(oldPath);
+    }, { timeout: eventTimeout });
     await expect(workerState.spider!.analyze(oldPath)).rejects.toThrow();
     await workerState.spider!.reanalyzeFile(path.join(root, 'src/app.ts'));
     expect(await workerState.spider!.findReferencingFiles(newPath)).toHaveLength(1);

@@ -300,6 +300,25 @@ describe("Spider keeps the links of a file while it is read again", () => {
     expect(await importers("other.ts")).toEqual(["app.ts"]);
   });
 
+  it("an index saved during the reading lists the file as stale once restored", async () => {
+    fs.writeFileSync(abs("app.ts"), 'import { other } from "./other";\nconsole.log(other);\n// edited\n');
+    let saved = "";
+    const parse = Parser.prototype.parseImports;
+    vi.spyOn(Parser.prototype, "parseImports").mockImplementation(async function (this: Parser, file: string) {
+      saved = spider.getSerializedReverseIndex() ?? "";
+      return parse.call(this, file);
+    });
+    await spider.reanalyzeFile(abs("app.ts"));
+
+    const restored = new Spider({ rootDir: root, extensionPath: process.cwd(), enableReverseIndex: true });
+    try {
+      expect(restored.enableReverseIndex(saved)).toBe(true);
+      expect((await restored.validateReverseIndex())?.staleFiles).toEqual([normalizePath(abs("app.ts"))]);
+    } finally {
+      await restored.dispose();
+    }
+  });
+
   const FAILURES: Array<[string, () => void]> = [
     ["deleted", () => fs.rmSync(abs("app.ts"))],
     ["too large", () => fs.writeFileSync(abs("app.ts"), `import "./used";\n//${"x".repeat(5 * 1024 * 1024)}\n`)],
