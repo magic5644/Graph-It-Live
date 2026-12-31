@@ -17,6 +17,7 @@ import { PathResolver } from "../utils/PathResolver";
 import { resolveFileImports } from "../utils/resolveFileImports";
 import { describeSkippedFiles, relativeSkippedFiles } from "../utils/skippedFiles";
 import { buildArchitectureGraph, type AnalyzeFile } from "./ArchitectureGraphBuilder";
+import { readFromIndex, recordImports, reuseHeadImports, type HeadImports, type IndexedImports, type ReviewChange } from "./reviewBaseImports";
 import {
   ARCHITECTURE_BASELINE_FILE,
   ARCHITECTURE_CONFIG_FILE,
@@ -112,14 +113,18 @@ export class ArchitectureReviewError extends Error {
 /** What reviewArchitecture reads: the workspace, its warmed imports, and copies of Git refs. */
 export interface ArchitectureReviewHost {
   workspaceRoot: string;
-  /** Imports of a workspace file, e.g. `(file) => spider.analyze(file)`. */
+  /** Imports of a workspace file, read from the file, e.g. `(file) => spider.analyze(file)`. */
   analyzeFile: AnalyzeFile;
+  /** The saved imports of the workspace. Absent, or without `changes`: every head file is parsed. */
+  index?: IndexedImports;
   /** Runs `read` on a private copy of the tracked files of a Git ref. */
   withRefTree<T>(ref: string, read: (directory: string, limitations: string[]) => Promise<T>): Promise<T>;
   /** The commit `git diff base...head` compares `head` with. */
   mergeBase(base: string, head: string): Promise<string>;
   /** Git renames from `from` to `to` (undefined: the working tree), base path -> head path. Absent: no rename information (a warning). */
   renames?(from: string, to: string | undefined): Promise<RenameInfo>;
+  /** Files that differ from `from` to `to` (undefined: the working tree, untracked files included). Absent or failing: every base file is parsed. */
+  changes?(from: string, to: string | undefined): Promise<readonly ReviewChange[]>;
   /** Locates the WASM parsers of the non-TypeScript languages. */
   extensionPath?: string;
 }
@@ -212,20 +217,22 @@ export function treeAnalyzer(root: string, extensionPath?: string): AnalyzeFile 
 export async function readTreeImports(root: string, ref: string, analyzeFile: AnalyzeFile, limitations: string[]) {
   const relative = (file: string) => normalizePath(path.relative(root, normalizePath(file)));
   // The architecture graph leaves Rust `mod` edges out; the cycle check needs them to drop their pair.
-  const containment: GraphEdge[] = [];
+  // Kept per file: the builder may ask twice for one, and its last answer is the right one.
+  const containment = new Map<string, GraphEdge[]>();
   const graph = await buildArchitectureGraph(root, async (filePath) => {
     const dependencies = await analyzeFile(filePath);
-    for (const dependency of dependencies) {
+    const source = relative(filePath);
+    containment.set(source, dependencies.flatMap((dependency) => {
       const target = relative(dependency.path);
       // Same in-root guard as the graph's own edges.
-      if (dependency.type === "mod" && !target.startsWith("..") && !path.isAbsolute(target)) containment.push(fileEdge(relative(filePath), target, { type: "mod" }));
-    }
+      return dependency.type === "mod" && !target.startsWith("..") && !path.isAbsolute(target) ? [fileEdge(source, target, { type: "mod" })] : [];
+    }));
     return dependencies;
   });
   // Name each refused file and why: a refused consumer is absent from the consumers, so the count alone hides it.
   const skipped = describeSkippedFiles(relativeSkippedFiles(graph.failedFiles.map(({ filePath, skipReason }) => ({ file: filePath, reason: skipReason })), root));
   if (skipped) limitations.push(`Import graph at ${ref}: ${skipped}`);
-  const imports: GraphEdge[] = [...graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative })), ...containment];
+  const imports: GraphEdge[] = [...graph.edges.map((edge) => ({ source: edge.sourceRelative, target: edge.targetRelative })), ...graph.nodes.flatMap((node) => containment.get(relative(node.path)) ?? [])];
   return { graph, imports };
 }
 
@@ -262,7 +269,7 @@ async function readRulesFiles(root: string, ref: string, tolerant: boolean, limi
 }
 
 /**
- * The rules files and the whole import graph of the tree at `root` (one parse of every file, shared by
+ * The rules files and the whole import graph of the tree at `root` (one read of every file's imports, shared by
  * the import-cycle check, the rules and the structure snapshot).
  */
 async function readSide(root: string, ref: string, analyzeFile: AnalyzeFile, options: SideOptions, limitations: string[]): Promise<ArchitectureSide> {
@@ -295,13 +302,17 @@ export interface ReviewTrees {
   workingTree?: boolean;
 }
 
+/** Reads the working tree from the index when Git tells what changed: nothing else says where the index may be behind. */
+async function workingTreeReader({ index, analyzeFile, changes }: ArchitectureReviewHost, baseRef: string): Promise<AnalyzeFile> {
+  const listed = index && (await changes?.(baseRef, undefined).catch(() => undefined));
+  return index && listed ? readFromIndex(index, analyzeFile, listed) : analyzeFile;
+}
+
 /**
  * Reads the head (the working tree and its warmed imports at "HEAD", else a copy of the ref) and the
  * base (a copy of `baseRef`, or of its merge base with an explicit head, as `git diff` compares). The
  * rules are checked on both when the head has a config, with the head config when the base has none.
- *
- * shortcut: the base graph is built from scratch (every file parsed again); build it from the head
- * graph and the changed files only if review-pr gets slow on large repositories.
+ * The base parses only the files whose imports the diff can change (#1032).
  */
 export async function readReviewTrees(host: ArchitectureReviewHost, baseRef: string, headRef: string): Promise<ReviewTrees> {
   const limitations: string[] = [];
@@ -312,17 +323,23 @@ export async function readReviewTrees(host: ArchitectureReviewHost, baseRef: str
   const renames = host.renames?.(baseTreeRef, workingTree ? undefined : headRef).catch((): RenameInfo =>
     // A fixed reason: Git's message holds absolute paths and the command line, and the warning reaches PR comments.
     ({ moves: new Map(), complete: false, reason: "git error" }));
+  const headImports: HeadImports = new Map();
   const head = workingTree
-    ? await readSide(host.workspaceRoot, headRef, host.analyzeFile, { rulesFor: (config) => config, structureFor: (config) => config, tolerant: false }, limitations)
+    ? await readSide(host.workspaceRoot, headRef, recordImports(host.workspaceRoot, await workingTreeReader(host, baseTreeRef), headImports), { rulesFor: (config) => config, structureFor: (config) => config, tolerant: false }, limitations)
     : await host.withRefTree(headRef, (directory, copyLimitations) => {
       limitations.push(...copyLimitations);
-      return readSide(directory, headRef, treeAnalyzer(directory, host.extensionPath), { rulesFor: (config) => config, structureFor: (config) => config, tolerant: false }, limitations);
+      return readSide(directory, headRef, recordImports(directory, treeAnalyzer(directory, host.extensionPath), headImports), { rulesFor: (config) => config, structureFor: (config) => config, tolerant: false }, limitations);
     });
-  const base = await host.withRefTree(baseTreeRef, (directory, copyLimitations) => {
+  // Listed once the head is read: a file edited meanwhile is then parsed again, never reused.
+  const changes = host.changes?.(baseTreeRef, workingTree ? undefined : headRef).catch(() => undefined);
+  const base = await host.withRefTree(baseTreeRef, async (directory, copyLimitations) => {
     limitations.push(...copyLimitations);
+    const parse = treeAnalyzer(directory, host.extensionPath);
+    const diff = await changes;
     // Without a head config there is nothing to compare: the base rules are not checked.
     const options: SideOptions = { rulesFor: (config) => head.config && (config ?? head.config), structureFor: (config) => config ?? head.config, tolerant: true };
-    return readSide(directory, baseRef, treeAnalyzer(directory, host.extensionPath), options, limitations);
+    const headRoot = workingTree ? host.workspaceRoot : undefined;
+    return readSide(directory, baseRef, diff ? reuseHeadImports(directory, parse, headImports, diff, headRoot) : parse, options, limitations);
   });
   return { head, base, limitations, ...(renames === undefined ? {} : { renames: await renames }), workingTree };
 }

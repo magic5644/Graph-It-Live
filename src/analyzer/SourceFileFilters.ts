@@ -12,7 +12,7 @@ const ALWAYS_SKIPPED_DIRECTORIES = new Set(IGNORED_DIRECTORIES.filter(dir => dir
 export const DEFAULT_IGNORE_PATTERNS = ['tests/fixtures/', 'out-*/'];
 
 /** Ignore files read from the workspace root, in precedence order. */
-const IGNORE_FILES = ['.gitignore', '.graphitignore'];
+export const IGNORE_FILES: readonly string[] = ['.gitignore', '.graphitignore'];
 
 export type IgnoreMatcher = (relativePath: string, isDirectory: boolean) => boolean;
 
