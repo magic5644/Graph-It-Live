@@ -14,7 +14,6 @@ import { AstWorkerHost } from "../analyzer/ast/AstWorkerHost";
 import { IndexCache, restoreOrBuildIndex } from "../analyzer/cache/IndexCache";
 import { describeSkippedFiles } from "../analyzer/utils/skippedFiles";
 import { Parser } from "../analyzer/Parser";
-import { SourceFileCollector } from "../analyzer/SourceFileCollector";
 import { SpiderBuilder } from "../analyzer/SpiderBuilder";
 import { PathResolver } from "../analyzer/utils/PathResolver";
 import {
@@ -104,7 +103,6 @@ export class CliRuntime {
   private readonly requireProject: boolean;
   private _initialized = false;
   private _indexReady = false;
-  private _sourceFiles: string[] | null = null;
   private indexCache: IndexCache | null = null;
   private errorCollectorBackend: ErrorCollectorBackend | null = null;
   /** Phase lines on stderr (#717); disabled until the CLI entry point enables it for a long command on a TTY. */
@@ -243,7 +241,7 @@ export class CliRuntime {
 
     workerState.spider = builder.build();
     if (this.cacheEnabled) {
-      this.indexCache = new IndexCache(this.workspaceRoot, await this.collectSourceFiles());
+      this.indexCache = await IndexCache.open(this.workspaceRoot);
       workerState.indexCache = this.indexCache;
     }
     workerState.config = {
@@ -375,16 +373,6 @@ export class CliRuntime {
       return `  Loaded ${result.filesIndexed} files from cache (nothing changed)`;
     }
     return `  Loaded ${result.filesIndexed} files from cache, re-indexed ${result.filesAnalyzed} changed`;
-  }
-
-  /** Walk the workspace once per process and memoize the result. */
-  private async collectSourceFiles(): Promise<string[]> {
-    this._sourceFiles ??= await new SourceFileCollector({
-      excludeNodeModules: true,
-      yieldIntervalMs: 30,
-      isCancelled: () => false,
-    }).collectAllSourceFiles(this.workspaceRoot);
-    return this._sourceFiles;
   }
 
   /**

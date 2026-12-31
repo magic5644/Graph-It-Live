@@ -25,7 +25,7 @@ export type { SymbolRequest } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
 import { isProjectLink, SpiderError, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig } from './types';
-import { MAX_PROJECT_LINKS_SHOWN, RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
+import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN, RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { getLogger } from '@/shared/logger';
 import { normalizePath } from '@/shared/path';
@@ -825,9 +825,11 @@ export class Spider {
     stalePercentage: number;
     missingFiles: string[];
   } | null> {
+    const isExcluded = createExclusionMatcher(this.config.rootDir);
     return await this.reverseIndexManager.validate(staleThreshold, filesOnDisk, filesToCheck, ignoredFiles && {
       ignoredFiles,
-      isExcluded: createExclusionMatcher(this.config.rootDir),
+      // A .NET project file that is no source file (`.sln`, `.props`) is indexed only when the listing has it.
+      isExcluded: (file) => isExcluded(file) || (isProjectFamilyFile(file) && !isSupportedSourceFile(file)),
       importersToReadAgain: (imports, moved) => importersToReadAgain(imports, moved, this.languageService, this.resolver),
     });
   }

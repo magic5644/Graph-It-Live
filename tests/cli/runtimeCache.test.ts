@@ -402,4 +402,14 @@ describe("CliRuntime index cache", () => {
     const leftovers = fs.readdirSync(cacheDir).filter((f) => f.endsWith(".tmp"));
     expect(leftovers).toEqual([]);
   });
+
+  it("compares the saved index with the .NET project files too", async () => {
+    const solution = write("All.sln", "");
+    const runtime = new CliRuntime(tmpDir);
+    runtimes.push(runtime);
+
+    await runtime.init();
+
+    expect(workerState.indexCache?.sourceFiles).toContain(solution);
+  });
 });
