@@ -3,9 +3,10 @@
 // on each workspace, then reports which JSON paths differ: main vs branch, and branch warm vs cold (--reindex).
 // It also lists the edges the branch adds or loses against main, per workspace and edge kind (`architecture`):
 // `import` (file → file) and `unit:<down|upward|cycle>` (unit → unit); --delta saves them as JSON.
-// Usage: node scripts/qa-compare.mjs --main <main checkout>/dist/graph-it.js [--branch <graph-it.js>] [--delta <file.json>] <workspace>...
+// With --base <ref>, `review-pr --base <ref>` is compared too: the commit checked out in the workspace, against that ref.
+// Usage: node scripts/qa-compare.mjs --main <main checkout>/dist/graph-it.js [--branch <graph-it.js>] [--delta <file.json>] [--base <ref>] <workspace>...
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -76,17 +77,18 @@ export function parseOptions(argv) {
   const value = (name) => {
     const index = argv.indexOf(name);
     if (index === -1) return undefined;
-    if (!argv[index + 1] || argv[index + 1].startsWith('--')) throw new Error(`${name} needs a path.`);
+    if (!argv[index + 1] || argv[index + 1].startsWith('--')) throw new Error(`${name} needs a ${name === '--base' ? 'Git ref' : 'path'}.`);
     return argv[index + 1];
   };
   const main = value('--main');
   if (!main) throw new Error('--main <path to the main build graph-it.js> is required.');
   const branch = value('--branch') ?? path.join(ROOT, 'dist/graph-it.js');
   const delta = value('--delta');
-  const workspaces = argv.filter((arg, i) => !arg.startsWith('--') && !['--main', '--branch', '--delta'].includes(argv[i - 1]));
+  const base = value('--base');
+  const workspaces = argv.filter((arg, i) => !arg.startsWith('--') && !['--main', '--branch', '--delta', '--base'].includes(argv[i - 1]));
   if (workspaces.length === 0) throw new Error('Give at least one workspace.');
   for (const file of [main, branch, ...workspaces, ...(delta ? [path.dirname(path.resolve(delta))] : [])]) if (!existsSync(file)) throw new Error(`Not found: ${file}`);
-  return { main: path.resolve(main), branch: path.resolve(branch), delta: delta && path.resolve(delta), workspaces: workspaces.map((w) => path.resolve(w)) };
+  return { main: path.resolve(main), branch: path.resolve(branch), delta: delta && path.resolve(delta), base, workspaces: workspaces.map((w) => path.resolve(w)) };
 }
 
 function run(cli, workspace, args) {
@@ -96,6 +98,21 @@ function run(cli, workspace, args) {
   } catch {
     return { error: `exit ${result.status}: ${(result.stderr || result.stdout).trim().split('\n')[0]}` };
   }
+}
+
+/** `review-pr` of one build, evidence sorted (listed in the order files were read), or why the run proves nothing. */
+function review(cli, workspace, args) {
+  // Off a terminal, review-pr does not say which cache it read: drop the saved reviews, and ask `architecture` about the index.
+  rmSync(path.join(workspace, '.graph-it/cache/review'), { recursive: true, force: true });
+  if (!args.includes('--no-cache') && !args.includes('--reindex')) {
+    const index = run(cli, workspace, ['architecture']);
+    if (index.error) return index;
+    if (!reusedCache(index.stderr)) return { error: 'warm run did not reuse the index cache' };
+  }
+  const result = run(cli, workspace, args);
+  if (result.error) return result;
+  for (const symbol of result.json.symbols ?? []) symbol.evidence.sort((a, b) => byCode(JSON.stringify(a), JSON.stringify(b)));
+  return result;
 }
 
 /** The edges of one build on one workspace, or why they cannot be read. */
@@ -140,21 +157,26 @@ function compareEdges(mainCli, branch, workspace) {
   return { entry: { workspace, delta }, lines: describeDelta('edges main vs branch', delta) };
 }
 
+/** One line per command and comparison, main vs branch then branch warm vs cold, printed as soon as it is known. */
+function* compareAnswers(mainCli, branch, workspace, base) {
+  for (const [name, args, read = run] of [['check', ['check']], ['init', ['init', '--dry-run']], ...(base ? [['review-pr', ['review-pr', '--base', base], review]] : [])]) {
+    // main never reads or writes the cache, so its format cannot clash with the branch's.
+    const reference = read(mainCli, workspace, [...args, '--no-cache']);
+    const cold = read(branch, workspace, [...args, '--reindex']);
+    yield describe(`${name} main vs branch`, reference, cold);
+    yield describe(`${name} branch warm vs --reindex`, cold, read(branch, workspace, args));
+  }
+}
+
 export function main(argv) {
-  const { main: mainCli, branch, delta: deltaFile, workspaces } = parseOptions(argv);
+  const { main: mainCli, branch, delta: deltaFile, base, workspaces } = parseOptions(argv);
   let differs = false;
   const corpora = [];
   for (const workspace of workspaces) {
     console.log(`== ${workspace}`);
-    for (const [name, args] of [['check', ['check']], ['init', ['init', '--dry-run']]]) {
-      // main never reads or writes the cache, so its format cannot clash with the branch's.
-      const reference = run(mainCli, workspace, [...args, '--no-cache']);
-      const cold = run(branch, workspace, [...args, '--reindex']);
-      const warm = run(branch, workspace, args);
-      for (const line of [describe(`${name} main vs branch`, reference, cold), describe(`${name} branch warm vs --reindex`, cold, warm)]) {
-        differs ||= !line.endsWith(': identical');
-        console.log(line);
-      }
+    for (const line of compareAnswers(mainCli, branch, workspace, base)) {
+      differs ||= !line.endsWith(': identical');
+      console.log(line);
     }
     const { entry, lines } = compareEdges(mainCli, branch, workspace);
     differs ||= Boolean(entry.error) || entry.delta.length > 0;

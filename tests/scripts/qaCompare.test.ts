@@ -36,12 +36,14 @@ suite("parseOptions", () => {
   it("needs --main, a value after each option and at least one existing workspace", () => {
     expect(() => parseOptions([dir])).toThrow("--main");
     expect(() => parseOptions(["--main", "--branch", cli, dir])).toThrow("--main needs a path");
+    expect(() => parseOptions(["--main", cli, "--base", "--branch", cli])).toThrow("--base needs a Git ref");
     expect(() => parseOptions(["--main", cli])).toThrow("at least one workspace");
     expect(() => parseOptions(["--main", cli, "--branch", cli, path.join(dir, "absent")])).toThrow("Not found");
   });
 
   it("resolves the builds and the workspaces", () => {
-    expect(parseOptions(["--main", cli, "--branch", cli, dir])).toEqual({ main: cli, branch: cli, delta: undefined, workspaces: [dir] });
+    expect(parseOptions(["--main", cli, "--branch", cli, dir])).toEqual({ main: cli, branch: cli, delta: undefined, base: undefined, workspaces: [dir] });
+    expect(parseOptions(["--main", cli, "--base", "main", dir])).toMatchObject({ base: "main", workspaces: [dir] });
   });
 
   it("takes --delta as a file, not a workspace, in an existing folder", () => {
@@ -111,6 +113,7 @@ suite("describeDelta", () => {
 
 suite("main", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-compare-main-"));
+  const savedReviews = path.join(dir, ".graph-it/cache/review");
   // A fake build: prints the JSON of its fixture file for the command it gets (architecture, units, check, init).
   const build = (name: string, outputs: Record<string, unknown>) => {
     const file = path.join(dir, `${name}.mjs`);
@@ -176,6 +179,39 @@ console.log(a.includes("units") ? ${JSON.stringify(JSON.stringify(units()))} : c
     expect(code).toBe(1);
     expect(lines).toContain("edges branch warm vs --reindex import: +0 -1: - a -> b");
     expect(JSON.parse(fs.readFileSync(out, "utf8")).corpora[0].coldWarm).toEqual([{ kind: "import", added: [], lost: ["a -> b"] }]);
+  }, 60_000);
+
+  /**
+   * A build whose `review-pr` prints `evidence` for one symbol (`warm`: without a flag), or a saved review when the workspace has one.
+   * It says nothing about its caches, like the real one off a terminal; `architecture` prints `stderr`, and the other commands answer nothing.
+   */
+  function reviewBuild(name: string, { evidence = ["a", "b"], warm = evidence, stderr = "Loaded 3 files from cache (nothing changed)" }: { evidence?: string[]; warm?: string[]; stderr?: string } = {}) {
+    const file = path.join(dir, `${name}.mjs`);
+    fs.writeFileSync(file, `import fs from "node:fs";
+const a = process.argv.slice(2);
+if (a[0] === "architecture") console.error(${JSON.stringify(stderr)});
+if (a[0] !== "review-pr" || a[a.indexOf("--base") + 1] !== "HEAD~1") { console.log("{}"); process.exit(0); }
+const cold = a.includes("--reindex") || a.includes("--no-cache");
+if (fs.existsSync(${JSON.stringify(savedReviews)})) console.log(JSON.stringify({ symbols: [{ evidence: ["saved"] }] }));
+else console.log(JSON.stringify({ symbols: [{ evidence: cold ? ${JSON.stringify(evidence)} : ${JSON.stringify(warm)} }] }));`);
+    return file;
+  }
+
+  it.each([
+    ["evidence in another order", { evidence: ["b", "a"] }, ["review-pr main vs branch: identical", "review-pr branch warm vs --reindex: identical"]],
+    ["another evidence", { evidence: ["a", "c"] }, ['review-pr main vs branch: 1 difference(s): $.symbols[0].evidence[1] ("b" vs "c")']],
+    ["a warm run with another answer", { warm: ["a"] }, ["review-pr branch warm vs --reindex: 1 difference(s): $.symbols[0].evidence.length (2 vs 1)"]],
+    ["a warm run that indexed again", { stderr: "Indexed 3/3 files" }, ["review-pr branch warm vs --reindex: cannot compare (warm run did not reuse the index cache)"]],
+  ])("compares review-pr with --base: %s", (name, after, expected) => {
+    const slug = name.replaceAll(" ", "-");
+    const { lines } = log(() => main(["--main", reviewBuild(`${slug}-main`), "--branch", reviewBuild(`${slug}-branch`, after), "--base", "HEAD~1", dir]));
+    expect(lines).toEqual(expect.arrayContaining(expected));
+  }, 60_000);
+
+  it("computes every review again when the workspace holds a saved one", () => {
+    fs.mkdirSync(savedReviews, { recursive: true });
+    const { lines } = log(() => main(["--main", reviewBuild("saved-main"), "--branch", reviewBuild("saved-branch", { warm: ["a"] }), "--base", "HEAD~1", dir]));
+    expect(lines).toEqual(expect.arrayContaining(["review-pr main vs branch: identical", "review-pr branch warm vs --reindex: 1 difference(s): $.symbols[0].evidence.length (2 vs 1)"]));
   }, 60_000);
 
   it("says identical cold and warm edges explicitly", () => {
