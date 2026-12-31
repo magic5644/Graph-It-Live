@@ -32,9 +32,10 @@ function movesByLanguage(moved: readonly string[]): Map<Language, Moves> {
     const moves = byLanguage.get(language) ?? { names: new Set(), folders: new Set(), crates: [] };
     byLanguage.set(language, moves);
     const { dir, name, base } = path.posix.parse(file);
-    const folder = path.posix.basename(dir);
-    for (const word of namesIn(FOLDER_MODULES.has(base) ? folder : name)) moves.names.add(word);
-    for (const word of namesIn(folder).slice(-1)) moves.folders.add(word);
+    const isFolderModule = FOLDER_MODULES.has(base);
+    for (const word of namesIn(isFolderModule ? path.posix.basename(dir) : name)) moves.names.add(word);
+    // A folder module is a member of the folder above: `from app import x` can mean `app/x/__init__.py`.
+    for (const word of namesIn(path.posix.basename(isFolderModule ? path.posix.dirname(dir) : dir)).slice(-1)) moves.folders.add(word);
     if (base === 'lib.rs' || base === 'main.rs') moves.crates.push(`${path.posix.dirname(dir)}/`);
   }
   return byLanguage;
@@ -45,6 +46,29 @@ function mayNameMoved({ sourcePath, specifier, targetPath }: RecordedImport, { n
   const words = namesIn(specifier);
   return words.length === 0 || folders.has(words.at(-1) ?? '') || words.some((word) => names.has(word))
     || crates.some((crate) => sourcePath.startsWith(crate) || targetPath?.startsWith(crate));
+}
+
+const withoutExtension = (name: string): string => name.slice(0, name.length - path.posix.extname(name).length);
+
+/** The folders of a path and its file name, with and without the extension, in lower case (macOS and Windows open `./X` as `x.ts`). */
+const segmentsOf = (file: string): string[] => {
+  const segments = file.toLowerCase().split('/');
+  return [...segments, withoutExtension(segments.at(-1) ?? '')];
+};
+
+/**
+ * Whether a script import keeps its target, on its text alone: it ends with a name the target has (`@/lib/x`, `./x.js`) and
+ * no moved file has. An import whose target does not show its name (an exact alias, a renamed package) is resolved again.
+ * shortcut: an exact alias with several targets, whose first one appears under another name, waits for its importer to change;
+ * read the alias targets here if a project needs it.
+ */
+function keepsTarget({ sourcePath, specifier, targetPath }: RecordedImport, movedNames: ReadonlySet<string>): boolean {
+  if (targetPath === null) return false;
+  const text = specifier.startsWith('.') ? path.posix.join(path.posix.dirname(sourcePath), specifier) : specifier;
+  const last = path.posix.basename(text.split('?', 1)[0]).toLowerCase();
+  const names = [last, withoutExtension(last)];
+  const target = segmentsOf(targetPath);
+  return names.some((name) => target.includes(name)) && !names.some((name) => movedNames.has(name));
 }
 
 /**
@@ -67,8 +91,10 @@ export async function importersToReadAgain(
     else bySource.set(recorded.sourcePath, [recorded]);
   }
 
-  const resolvesElsewhere = async ({ sourcePath, specifier, targetPath }: RecordedImport): Promise<boolean> => {
-    if (!scriptsMoved && targetPath !== null) return false;
+  const movedNames = new Set(moved.flatMap(segmentsOf));
+  const resolvesElsewhere = async (recorded: RecordedImport): Promise<boolean> => {
+    const { sourcePath, specifier, targetPath } = recorded;
+    if (targetPath !== null && (!scriptsMoved || keepsTarget(recorded, movedNames))) return false;
     // The saved specifier is untrusted: one that leaves the workspace is never looked up (CWE-22).
     if (specifier.startsWith('.') && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier))) return targetPath !== null;
     if (!scriptsMoved && !(await resolver.localTargetOf(sourcePath, specifier))) return false;

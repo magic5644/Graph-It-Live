@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IndexCache, restoreOrBuildIndex } from "@/analyzer/cache/IndexCache";
+import { LanguageService } from "@/analyzer/LanguageService";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import type { SerializedReverseIndex } from "@/analyzer/types";
@@ -19,6 +20,12 @@ const GO = { "go.mod": "module example.com/other\n", "main.go": 'package main\ni
 const RUST = { "Cargo.toml": '[package]\nname = "app"\n', "src/main.rs": "mod a;\nmod b;\nfn main() {}\n", "src/a/mod.rs": "use crate::b::f;\n", "src/b.rs": "pub fn f() {}\n" };
 const GENERATED = { ".gitignore": "gen/\n", "use.ts": 'import { g } from "./gen/g";\nexport { g };\n' };
 const ASSET = { "use.ts": 'import d from "./data.json";\nexport { d };\n' };
+const NET = {
+  "Core/Core.csproj": '<Project Sdk="Microsoft.NET.Sdk"></Project>\n',
+  "Core/Tool.cs": "namespace Core;\npublic class Tool {}\n",
+};
+const SLN = { "All.sln": 'Project("{F}") = "Core", "Core\\Core.csproj", "{1}"\nEndProject\n' };
+const COMMON = { "build/Common.props": "<Project></Project>\n", "App/App.csproj": '<Project><Import Project="..\\build\\Common.props" /></Project>\n' };
 const ODD = ["__proto__", "constructor", "a+b (c) [d]"];
 
 type Files = Record<string, string | null>;
@@ -38,6 +45,11 @@ const CASES: Case[] = [
   { name: "an ignored file gives way to a folder", files: { ...TS, ".gitignore": "x.ts\n", "x.ts": X }, edit: { "x.ts": null }, read: 1 },
   { name: "a Python module takes over a package attribute", files: PY, edit: { "pkg/b.py": "c = 1\n" }, read: 2 },
   { name: "a Python module joins the package every import starts with", files: { ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`app/f${i}.py`, `from app.f${(i + 1) % 20} import a\na = 1\n`])), "main.py": "from app import new\n" }, edit: { "app/new.py": "c = 1\n" }, read: 2 },
+  { name: "a Python package takes over an attribute of its parent", files: { "app/__init__.py": "x = 1\n", "main.py": "from app import x\n" }, edit: { "app/x/__init__.py": "a = 1\n" }, read: 2 },
+  { name: "a solution file appears", files: NET, edit: SLN, read: 3 },
+  { name: "a solution file is ignored", files: { ...NET, ...SLN }, edit: { ".gitignore": "*.sln\n" }, read: 0 },
+  { name: "a solution file is no longer ignored", files: { ...NET, ...SLN, ".gitignore": "*.sln\n" }, edit: { ".gitignore": "\n" }, read: 3 },
+  { name: "a project that imports a file of a build folder changes", files: { ...NET, ...COMMON }, edit: { "App/App.csproj": COMMON["App/App.csproj"].replace("<Import", '<PropertyGroup /><Import'), "Core/New.cs": "namespace Core;\n" }, read: 4 },
   { name: "a Python package gets its own module", files: { "app/b.py": "c = 1\n", "main.py": "from app import b\n" }, edit: { "app/__init__.py": "b = 1\n" }, read: 2 },
   { name: "a file appears in an ignored folder", files: GENERATED, edit: { "gen/g.ts": X }, read: 1 },
   { name: "a file leaves an ignored folder", files: { ...GENERATED, "gen/g.ts": X }, edit: { "gen/g.ts": null }, read: 1 },
@@ -68,6 +80,8 @@ describe("a saved index after files moved", () => {
   };
 
   const index = async (cache: IndexCache | null) => {
+    // Each command is a new process: no parser keeps the ignore rules or the project files of the one before.
+    LanguageService.reset();
     const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
     spiders.push(spider);
     const outcome = await restoreOrBuildIndex(spider, { cache, reverseIndexOptions: OPTIONS, buildFullIndex: () => spider.buildFullIndex() });
