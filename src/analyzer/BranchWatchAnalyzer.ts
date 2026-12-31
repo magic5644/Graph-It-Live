@@ -707,7 +707,7 @@ export class BranchWatchAnalyzer {
     const bases = (await this.git(['merge-base', '--all', referenceSha, headSha]).catch(() => '')).trim().split('\n').filter(Boolean);
     if (bases.length !== 1) throw new BranchWatchError('ambiguous-base', 'A unique merge-base is unavailable. Check local history; branch watch does not fetch.');
     const mergeBaseSha = bases[0];
-    const changes = await this.collectChanges(mergeBaseSha, headSha, explicitHead);
+    const changes = await this.changes(mergeBaseSha, explicitHead ? headSha : undefined);
     const { fingerprint, limitations, readablePaths } = await this.captureContents(
       changes, { referenceSha, headSha, mergeBaseSha, branch }, explicitHead ? headSha : undefined);
     if (explicitHead) limitations.push(`Head ${selectedHead} is a committed reference; the active workspace index is used only for dependency context.`);
@@ -734,9 +734,11 @@ export class BranchWatchAnalyzer {
     })).trim();
   }
 
-  private async collectChanges(mergeBaseSha: string, headSha: string, explicitHead: boolean): Promise<BranchWatchChange[]> {
-    const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-status', '-z', mergeBaseSha];
-    if (explicitHead) diffArgs.push(headSha);
+  /** Files that differ from commit `from` to `to` (the working tree when undefined, untracked files included). */
+  async changes(from: string, to: string | undefined): Promise<BranchWatchChange[]> {
+    // --relative: the workspace may be a folder of the repository.
+    const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative', '--name-status', '-z', from];
+    if (to !== undefined) diffArgs.push(to);
     diffArgs.push('--');
     const diff = (await this.git(diffArgs)).split('\0');
     const changes: BranchWatchChange[] = [];
@@ -745,7 +747,7 @@ export class BranchWatchAnalyzer {
       if (!kinds[diff[i]]) throw new BranchWatchError('git-error', 'Git returned an unsupported change status.');
       changes.push({ path: this.relativePath(diff[i + 1]), kind: kinds[diff[i]] });
     }
-    if (!explicitHead) {
+    if (to === undefined) {
       for (const file of (await this.git(['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean)) {
         changes.push({ path: this.relativePath(file), kind: 'untracked' });
       }

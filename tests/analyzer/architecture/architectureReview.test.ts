@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { describeSkippedFiles } from "@/analyzer/utils/skippedFiles";
@@ -10,12 +8,11 @@ import {
   renderArchitectureMarkdown,
   readReviewTrees,
   reviewArchitecture,
-  treeAnalyzer,
   type ArchitectureReviewHost,
   type ArchitectureSide,
 } from "@/analyzer/architecture/architectureReview";
 import { parseArchitectureConfig, type ArchitectureViolation } from "@/analyzer/architecture/architectureRules";
-import { BranchWatchAnalyzer } from "@/analyzer/BranchWatchAnalyzer";
+import { commitGitWorkspace, createGitWorkspace, git, removeGitWorkspaces, reviewHost as host, writeFiles as write } from "./gitWorkspace";
 import { createRulesWorkspace } from "./rulesWorkspace";
 import type { ArchitectureRuleSummary } from "@/shared/architecture-model";
 import { normalizePath } from "@/shared/path";
@@ -152,58 +149,15 @@ const CONFIG = {
 };
 const IMPORTS_BACKEND = 'import { db } from "../backend/db";\nexport const app = db;\n';
 
-const workspaces: string[] = [];
-
-function git(root: string, ...args: string[]): void {
-  execFileSync("git", args, { cwd: root, stdio: "ignore" });
-}
-
-function write(root: string, files: Record<string, string | null>): void {
-  for (const [file, content] of Object.entries(files)) {
-    const target = path.join(root, file);
-    if (content === null) {
-      fs.rmSync(target);
-      continue;
-    }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content);
-  }
-}
-
 /** A Git workspace whose base commit (main) holds `base`; the config unless `withConfig` is false. */
-function createWorkspace(base: Record<string, string>, withConfig = true): string {
-  // realpath: the macOS tmpdir is a symlink (/var → /private/var), which the workspace checks resolve.
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "architecture-review-")));
-  workspaces.push(root);
-  git(root, "init", "--initial-branch=main");
-  git(root, "config", "user.email", "test@example.com");
-  git(root, "config", "user.name", "Test");
-  write(root, {
-    "frontend/app.ts": "export const app = 1;\n",
-    "backend/db.ts": "export const db = 1;\n",
-    ...(withConfig ? { "graphit.architecture.json": JSON.stringify(CONFIG) } : {}),
-    ...base,
-  });
-  git(root, "add", ".");
-  git(root, "commit", "-m", "base");
-  return root;
-}
-
-function host(root: string): ArchitectureReviewHost {
-  const branch = new BranchWatchAnalyzer(root);
-  return {
-    workspaceRoot: root,
-    analyzeFile: treeAnalyzer(root),
-    withRefTree: (ref, read) => branch.withRefTree(ref, read),
-    mergeBase: (base, head) => branch.mergeBase(base, head),
-    renames: (from, to) => branch.renames(from, to),
-  };
-}
-
-afterEach(() => {
-  // Retries: on Windows, a folder Git just used can briefly fail with EBUSY.
-  for (const root of workspaces.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+const createWorkspace = (base: Record<string, string>, withConfig = true): string => createGitWorkspace({
+  "frontend/app.ts": "export const app = 1;\n",
+  "backend/db.ts": "export const db = 1;\n",
+  ...(withConfig ? { "graphit.architecture.json": JSON.stringify(CONFIG) } : {}),
+  ...base,
 });
+
+afterEach(removeGitWorkspaces);
 
 // Spawns git and parses both trees; slow on Windows runners.
 describe("reviewArchitecture", { timeout: 60_000 }, () => {
@@ -279,13 +233,8 @@ describe("reviewArchitecture", { timeout: 60_000 }, () => {
 
   it("resolves imports by workspace package name on the base copy too: an untouched cycle stays unchanged (#616)", async () => {
     const root = createRulesWorkspace();
-    workspaces.push(root);
     fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n");
-    git(root, "init", "--initial-branch=main");
-    git(root, "config", "user.email", "test@example.com");
-    git(root, "config", "user.name", "Test");
-    git(root, "add", ".");
-    git(root, "commit", "-m", "base");
+    commitGitWorkspace(root);
     fs.appendFileSync(path.join(root, "backend/src/api.ts"), "// note\n");
     const { review } = reviewArchitecture(await readReviewTrees(host(root), "main", "HEAD"), ["backend/src/api.ts"]);
     expect(review).toMatchObject({ verdict: "unchanged", newErrors: 0 });

@@ -1,6 +1,8 @@
+import * as path from "node:path";
 import type { AnalyzeFile } from "../../analyzer/architecture/ArchitectureGraphBuilder";
 import { readReviewTrees, reviewArchitecture, type ReviewTrees } from "../../analyzer/architecture/architectureReview";
 import { addedFileCycles, BranchWatchAnalyzer } from "../../analyzer/BranchWatchAnalyzer";
+import type { IndexedImports } from "../../analyzer/architecture/reviewBaseImports";
 import { ReviewCache } from "../../analyzer/cache/ReviewCache";
 import { ReviewGateAnalyzer, type SymbolDependentsProvider } from "../../analyzer/ReviewGateAnalyzer";
 import type { Spider } from "../../analyzer/Spider";
@@ -40,7 +42,8 @@ export function createSpiderDependentsProvider(
 ): SymbolDependentsProvider {
   // Read at runtime, not in the parameter type: every caller passes a full Spider, and the review
   // gate rates a new required member of an exported signature as breaking.
-  const { analyze } = spider as Partial<Pick<Spider, "analyze">>;
+  const { analyze, isReverseIndexEnabled } = spider as Partial<Pick<Spider, "analyze" | "isReverseIndexEnabled">>;
+  const isIndexed = () => isReverseIndexEnabled?.call(spider) ?? false;
   return {
     getSymbolDependents: (filePath, symbolName) => spider.getSymbolDependents(filePath, symbolName),
     getSymbolGraph: (filePath) => spider.getSymbolGraph(filePath),
@@ -49,7 +52,20 @@ export function createSpiderDependentsProvider(
       (await spider.findUnusedSymbols(filePath)).filter((symbol) => !symbol.reasons.includes("test-only-use")),
     findReferencingFiles: (filePath) => spider.findReferencingFiles(filePath),
     findReferencingFilesWithFallback: (filePath) => spider.findReferencingFilesWithFallback(filePath),
-    ...(rootDir && analyze && reviewTreeProvider(rootDir, (filePath) => analyze.call(spider, filePath), extensionPath)),
+    ...(rootDir && analyze && reviewTreeProvider(rootDir, (filePath) => analyze.call(spider, filePath), indexedImports(spider, rootDir), isIndexed, extensionPath)),
+  };
+}
+
+/** What the index holds, for the head of a review: after a restore, analyze() parses every file again (#1032). */
+export function indexedImports(spider: object, rootDir: string): IndexedImports | undefined {
+  const { analyzeFromIndex, getUnresolvedImports, getUnresolvedImportersOf } = spider as Partial<Pick<Spider, "analyzeFromIndex" | "getUnresolvedImports" | "getUnresolvedImportersOf">>;
+  return analyzeFromIndex && getUnresolvedImports && getUnresolvedImportersOf && {
+    read: (filePath) => analyzeFromIndex.call(spider, filePath),
+    unresolved: async (moves) => new Set([
+      // An ambiguous name depends on indexed files only, which the index follows.
+      ...(await getUnresolvedImports.call(spider) ?? []).flatMap(({ importer, ambiguous }) => (ambiguous ? [] : [importer])),
+      ...moves.flatMap((file) => getUnresolvedImportersOf.call(spider, path.join(rootDir, file))),
+    ]),
   };
 }
 
@@ -57,7 +73,7 @@ export function createSpiderDependentsProvider(
  * Import cycles and architecture rules of one review, read from the same head and base trees:
  * each pair of refs is parsed once, whichever check asks first (#603).
  */
-function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, extensionPath?: string):
+function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, index: IndexedImports | undefined, isIndexed: () => boolean, extensionPath?: string):
   Pick<SymbolDependentsProvider, "findFileCycles" | "reviewArchitecture"> {
   const git = new BranchWatchAnalyzer(rootDir, undefined, extensionPath);
   const trees = new Map<string, Promise<ReviewTrees>>();
@@ -68,9 +84,12 @@ function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, extension
       pending = readReviewTrees({
         workspaceRoot: rootDir,
         analyzeFile,
+        index,
         withRefTree: (ref, readTree) => git.withRefTree(ref, readTree),
         mergeBase: (base, head) => git.mergeBase(base, head),
         renames: (from, to) => git.renames(from, to),
+        // Without an index, a file too large to analyze reads as one without imports: the base parses every file and reports it.
+        ...(isIndexed() && { changes: (from: string, to: string | undefined) => git.changes(from, to) }),
         extensionPath,
       }, baseRef, headRef);
       trees.set(key, pending);
