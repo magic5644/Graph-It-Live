@@ -153,7 +153,7 @@ export function reuseHeadImports(root: string, parse: AnalyzeFile, head: HeadImp
   const moved = movedLanguages(root, changes, new Set(extendsConfigFiles(root, configs).map((file) => relativeTo(root, file))));
   if (workspaceRoot !== undefined && readsOtherAliases(workspaceRoot, files, new Set(configs.map((config) => relativeTo(root, config))))) moved.add(Language.TypeScript);
   const exists = presence();
-  const isPresent = (target: string) => !leavesRoot(target) && exists(path.join(root, target));
+  const isPresent = async (target: string) => !leavesRoot(target) && exists(path.join(root, target));
   return async (filePath) => {
     const file = relativeTo(root, filePath);
     const dependencies = changed.has(file) || moved.has(LanguageService.detectLanguage(file)) ? undefined : head.get(file);
