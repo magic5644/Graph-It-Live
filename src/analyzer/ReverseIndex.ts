@@ -7,6 +7,7 @@ import {
   SerializedReverseIndex,
   Dependency,
   type DependencyType,
+  type WorkspaceListing,
   isProjectLink,
   normalizePath,
   normalizePathForComparison,
@@ -40,8 +41,9 @@ const log = getLogger('ReverseIndex');
  * v10: C# file edges come from the types a file declares and uses, not from folders (#886).
  * v11: C# names bind among the projects of the file first (owners and ProjectReference closure), then the workspace (#898).
  * v12: .NET project-family files carry project links in `projectReverseMap`; cached `.csproj` entries had none (#958).
+ * v13: `ignoredFiles` lists the source files left out; an older index may hold imports that files moved since (#1037).
  */
-const INDEX_VERSION = 12;
+const INDEX_VERSION = 13;
 
 /** Project-link entries accepted from a restored index (#958, CWE-400). */
 export const MAX_PROJECT_LINK_ENTRIES = 500_000;
@@ -109,6 +111,9 @@ export class ReverseIndex {
 
   /** Files the analysis skipped (too large, unreadable): without a hash they look new on every run, but their folder is known. */
   private readonly skippedFiles: Set<string> = new Set();
+
+  /** Source files an ignore rule leaves out, seen when the index was made: an import can resolve to one, or stop to. */
+  private readonly ignoredFiles: Set<string> = new Set();
 
   /**
    * Root directory of the workspace (used for validation on deserialize)
@@ -368,6 +373,7 @@ export class ReverseIndex {
     this.outOfRootImports.clear();
     this.unresolvedImports.clear();
     this.skippedFiles.clear();
+    this.ignoredFiles.clear();
   }
 
   /**
@@ -423,6 +429,7 @@ export class ReverseIndex {
       ...(Object.keys(projectMapObj).length > 0 ? { projectReverseMap: projectMapObj } : {}),
       ...(this.droppedTargets.size > 0 ? { droppedTargets: [...this.droppedTargets] } : {}),
       ...(this.skippedFiles.size > 0 ? { skippedFiles: [...this.skippedFiles].filter((file) => isWorkspacePath(file, this.rootDir)) } : {}),
+      ...(this.ignoredFiles.size > 0 ? { ignoredFiles: [...this.ignoredFiles].filter((file) => isWorkspacePath(file, this.rootDir)) } : {}),
     };
   }
 
@@ -487,7 +494,8 @@ export class ReverseIndex {
       if (staysInside(target) && existsSync(target)) targetIsBack = true;
       else this.droppedTargets.add(target);
     }
-    for (const file of data.skippedFiles ?? []) if (staysInside(file)) this.skippedFiles.add(file);
+    for (const file of (data.skippedFiles ?? []).filter(staysInside)) this.skippedFiles.add(file);
+    for (const file of (data.ignoredFiles ?? []).filter(staysInside)) this.ignoredFiles.add(file);
     if (targetIsBack) log.info('A folder that was a link is back in the workspace; every file is analyzed again');
     for (const [filePath, hash] of Object.entries(data.fileHashes)) {
       // No importer changed, and its specifier may not name the target (an alias, a project reference): only analyzing every file finds them all.
@@ -502,20 +510,22 @@ export class ReverseIndex {
    *   files are checked, so a file created since the index was built stays invisible.
    *   The extension papers over that with a file watcher; the CLI has no watcher
    *   because its process dies between commands, so it must pass this list.
+   * @param listing Set when filesOnDisk is the whole listing: the files that came, left or are ignored now are then followed.
    * @returns Object with validation results
    */
   async validateIndex(
     staleThreshold: number = 0.2,
     filesOnDisk?: readonly string[],
     filesToCheck?: readonly string[],
+    listing?: WorkspaceListing,
   ): Promise<{
     isValid: boolean;
     staleFiles: string[];
     stalePercentage: number;
     missingFiles: string[];
   }> {
-    const staleFiles: string[] = [];
-    const missingFiles: string[] = [];
+    let staleFiles: string[] = [];
+    let missingFiles: string[] = [];
 
     const candidates = filesToCheck
       ? [...new Set(filesToCheck.map(normalizePath))]
@@ -535,8 +545,20 @@ export class ReverseIndex {
       }
     }
 
+    const skipped = new Set(this.skippedFiles);
+    const excluded = this.excludedFiles(filesOnDisk, listing);
+    if (excluded.size > 0) {
+      const isKept = (file: string) => !excluded.has(file);
+      staleFiles = staleFiles.filter(isKept);
+      missingFiles = [...missingFiles.filter(isKept), ...excluded];
+    }
+
     const newFiles = filesOnDisk ? this.addUnindexedFiles(filesOnDisk, staleFiles) : 0;
     this.addImportersOfDeleted(missingFiles, staleFiles);
+    if (listing) {
+      const added = staleFiles.filter((file) => !this.fileHashes.has(file) && !skipped.has(file));
+      await this.addImportersOfMoved([...added, ...missingFiles, ...this.ignoredFilesMoved(listing.ignoredFiles)], listing, missingFiles, staleFiles);
+    }
 
     // Denominator covers every distinct file considered: indexed ∪ on-disk.
     const totalFiles = (filesToCheck ? candidates.length : this.fileHashes.size) + newFiles;
@@ -551,6 +573,44 @@ export class ReverseIndex {
     };
   }
 
+  /** Indexed files the listing no longer has because a rule leaves them out now: for the index they are deleted. */
+  private excludedFiles(filesOnDisk?: readonly string[], listing?: WorkspaceListing): Set<string> {
+    if (!filesOnDisk || !listing) return new Set();
+    const listed = new Set(filesOnDisk.map((file) => normalizePath(file)));
+    return new Set([...this.fileHashes.keys()].filter((file) => !listed.has(file) && listing.isExcluded(file)));
+  }
+
+  /** The ignored files that came or left since the list was recorded. */
+  private ignoredFilesMoved(ignoredFiles: readonly string[]): string[] {
+    const current = new Set(ignoredFiles.map((file) => normalizePath(file)));
+    return [...[...current].filter((file) => !this.ignoredFiles.has(file)), ...[...this.ignoredFiles].filter((file) => !current.has(file))];
+  }
+
+  /** Records the ignored source files of the workspace; returns whether the list changed. */
+  setIgnoredFiles(ignoredFiles: readonly string[]): boolean {
+    if (this.ignoredFilesMoved(ignoredFiles).length === 0) return false;
+    this.ignoredFiles.clear();
+    for (const file of ignoredFiles) this.ignoredFiles.add(normalizePath(file));
+    return true;
+  }
+
+  /** Appends to staleFiles the files whose imports have another answer: a target out of the index is gone, or `moved` files changed it (#1037). */
+  private async addImportersOfMoved(moved: readonly string[], listing: WorkspaceListing, missingFiles: readonly string[], staleFiles: string[]): Promise<void> {
+    const read = new Set([...missingFiles, ...staleFiles]);
+    const append = (importer: string) => {
+      if (read.has(importer)) return;
+      read.add(importer);
+      staleFiles.push(importer);
+    };
+    // With node_modules indexed, a package target is its bare name, not a path.
+    const outside = [...this.reverseMap].filter(([target]) => path.isAbsolute(target) && !this.fileHashes.has(target));
+    const present = await mapWithConcurrency(outside, STAT_CONCURRENCY, ([target]) => fs.access(target).then(() => true, () => false));
+    for (const [index, [, sources]] of outside.entries()) if (!present[index]) for (const importer of sources.keys()) append(importer);
+
+    const imports = [...this.reverseMap].flatMap(([targetPath, sources]) => [...sources].map(([sourcePath, entry]) => ({ sourcePath, specifier: entry.module, targetPath })));
+    const unresolved = this.getUnresolvedImports().map((entry) => ({ ...entry, targetPath: null }));
+    for (const importer of await listing.importersToReadAgain([...imports, ...unresolved].filter(({ sourcePath }) => !read.has(sourcePath)), moved)) append(importer);
+  }
 
   /** Appends the importers of deleted files to staleFiles: re-analysed, their import is recorded as unresolved (#774). */
   private addImportersOfDeleted(missingFiles: readonly string[], staleFiles: string[]): void {
@@ -787,8 +847,8 @@ function validProjectSection(section: unknown, rootDir: string): boolean {
 const DEPENDENCY_TYPES: ReadonlySet<unknown> = new Set<DependencyType>(['import', 'require', 'export', 'dynamic', 'side-effect', 'mod', 'project', 'contains']);
 
 /** The code edges and file hashes hold what `serialize` writes: their values reach answers as they are. */
-function validCodeSections({ reverseMap, fileHashes, droppedTargets = [], skippedFiles = [] }: SerializedReverseIndex, rootDir: string): boolean {
-  return [droppedTargets, skippedFiles].every((paths: unknown) => Array.isArray(paths) && paths.every((filePath: unknown) => typeof filePath === 'string' && isWorkspacePath(filePath, rootDir)))
+function validCodeSections({ reverseMap, fileHashes, droppedTargets = [], skippedFiles = [], ignoredFiles = [] }: SerializedReverseIndex, rootDir: string): boolean {
+  return [droppedTargets, skippedFiles, ignoredFiles].every((paths: unknown) => Array.isArray(paths) && paths.every((filePath: unknown) => typeof filePath === 'string' && isWorkspacePath(filePath, rootDir)))
     && Object.entries(reverseMap).every(([targetPath, entries]: [string, unknown]) => isWorkspacePath(targetPath, rootDir)
       && Array.isArray(entries) && entries.every((entry) => validEntry(entry, rootDir)))
     && Object.entries(fileHashes).every(([filePath, hash]: [string, FileHash | null]) => isWorkspacePath(filePath, rootDir) && Number.isFinite(hash?.mtime) && Number.isFinite(hash?.size));

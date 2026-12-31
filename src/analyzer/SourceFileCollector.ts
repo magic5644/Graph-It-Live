@@ -7,6 +7,12 @@ import { getLogger } from '../shared/logger';
 
 const log = getLogger('SourceFileCollector');
 
+/** The ignored source files each complete walk met, by the list it returned: its callers only carry that list. */
+const ignoredByListing = new WeakMap<readonly string[], readonly string[]>();
+
+/** The source files the walk that returned `files` left out by an ignore rule; undefined for any other list. An ignored folder is not entered. */
+export const ignoredFilesOf = (files: readonly string[]): readonly string[] | undefined => ignoredByListing.get(files);
+
 export interface SourceFileCollectorOptions {
   excludeNodeModules: boolean;
   yieldIntervalMs?: number;
@@ -52,12 +58,16 @@ export class SourceFileCollector {
     // `.csproj` stays where it was: it is a supported source file.
     const isProject = (file: string) => isProjectFamilyFile(file) && !isSupportedSourceFile(path.basename(file));
     const project = files.filter((file) => isProject(file) && !inDotnetSkippedDirectory(path.relative(rootDir, file)));
-    return [...files.filter((file) => !isProject(file)), ...project];
+    const indexed = [...files.filter((file) => !isProject(file)), ...project];
+    const ignored = ignoredByListing.get(files);
+    if (ignored) ignoredByListing.set(indexed, ignored);
+    return indexed;
   }
 
   /** The files whose name `accept`s, walked like the source files (same ignore rules and order). */
   async collectFiles(rootDir: string, accept: (fileName: string) => boolean): Promise<string[]> {
     const files: string[] = [];
+    const ignored: string[] = [];
     let lastYieldTime = Date.now();
     const isIgnoredByRules = createIgnoreMatcher(rootDir);
 
@@ -67,6 +77,7 @@ export class SourceFileCollector {
       // `.gitignore` usually lists node_modules; keep the excludeNodeModules opt-out effective
       const insideIncludedNodeModules = !this.excludeNodeModules && relativePath.split(path.sep).includes('node_modules');
       if (!insideIncludedNodeModules && isIgnoredByRules(relativePath, entry.isDirectory())) {
+        if (entry.isFile() && isSupportedSourceFile(entry.name)) ignored.push(fullPath);
         return;
       }
 
@@ -108,6 +119,7 @@ export class SourceFileCollector {
     };
 
     await walkDir(rootDir);
+    if (!this.isCancelled()) ignoredByListing.set(files, ignored);
     return files;
   }
 

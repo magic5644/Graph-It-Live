@@ -7,6 +7,7 @@ import { FileReader } from './FileReader';
 import { IndexerStatus, type IndexerStatusSnapshot } from './IndexerStatus';
 import { markUnsettled } from './utils/unsettledResults';
 import { LanguageService } from './LanguageService';
+import { importersToReadAgain } from './movedImports';
 import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
 import { SourceFileCollector } from './SourceFileCollector';
@@ -817,13 +818,23 @@ export class Spider {
     return this.reverseIndexManager.getSerialized();
   }
 
-  async validateReverseIndex(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[]): Promise<{
+  /** @param ignoredFiles The ignored source files of the walk that gave filesOnDisk, only when that list is the whole workspace. */
+  async validateReverseIndex(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[], ignoredFiles?: readonly string[]): Promise<{
     isValid: boolean;
     staleFiles: string[];
     stalePercentage: number;
     missingFiles: string[];
   } | null> {
-    return this.reverseIndexManager.validate(staleThreshold, filesOnDisk, filesToCheck);
+    return await this.reverseIndexManager.validate(staleThreshold, filesOnDisk, filesToCheck, ignoredFiles && {
+      ignoredFiles,
+      isExcluded: createExclusionMatcher(this.config.rootDir),
+      importersToReadAgain: (imports, moved) => importersToReadAgain(imports, moved, this.languageService, this.resolver),
+    });
+  }
+
+  /** Records the ignored source files the index was made beside; returns whether the list changed. */
+  setIgnoredFiles(ignoredFiles: readonly string[]): boolean {
+    return this.reverseIndexManager.setIgnoredFiles(ignoredFiles);
   }
 
   /**

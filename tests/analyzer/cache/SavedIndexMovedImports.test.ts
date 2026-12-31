@@ -1,0 +1,160 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { IndexCache, restoreOrBuildIndex } from "@/analyzer/cache/IndexCache";
+import type { Spider } from "@/analyzer/Spider";
+import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
+import type { SerializedReverseIndex } from "@/analyzer/types";
+import { normalizePath } from "@/shared/path";
+
+const OPTIONS = { excludeNodeModules: true, ignoreTypeImports: false };
+const ACME = "src/main/java/com/acme";
+const TOOL = "package com.acme.lib;\npublic class Tool {}\n";
+const APP = { [`app/${ACME}/App.java`]: "package com.acme;\nimport com.acme.lib.Tool;\nclass App {}\n" };
+const X = "export const x = 1;\n";
+const TS = { "x/index.ts": X, "use.ts": 'import { x } from "./x";\nexport { x };\n' };
+const PY = { "pkg/__init__.py": "b = 1\n", "pkg/use.py": "from . import b\n" };
+const GO = { "go.mod": "module example.com/other\n", "main.go": 'package main\nimport "example.com/app/z/util"\n', "z/util/m.go": "package util\n" };
+const RUST = { "Cargo.toml": '[package]\nname = "app"\n', "src/main.rs": "mod a;\nmod b;\nfn main() {}\n", "src/a/mod.rs": "use crate::b::f;\n", "src/b.rs": "pub fn f() {}\n" };
+const GENERATED = { ".gitignore": "gen/\n", "use.ts": 'import { g } from "./gen/g";\nexport { g };\n' };
+const ASSET = { "use.ts": 'import d from "./data.json";\nexport { d };\n' };
+const ODD = ["__proto__", "constructor", "a+b (c) [d]"];
+
+type Files = Record<string, string | null>;
+interface Case {
+  name: string;
+  files: Record<string, string>;
+  /** File contents to write; null deletes the file. */
+  edit: Files;
+  /** Files read again, padding never among them; the count is what a too wide rule would raise. */
+  read: number;
+}
+
+const CASES: Case[] = [
+  { name: "a TypeScript file takes over a folder", files: TS, edit: { "x.ts": X }, read: 2 },
+  { name: "a TypeScript file gives way to a folder", files: { ...TS, "x.ts": X }, edit: { "x.ts": null }, read: 1 },
+  { name: "an ignored file takes over a folder", files: { ...TS, ".gitignore": "x.ts\n" }, edit: { "x.ts": X }, read: 1 },
+  { name: "an ignored file gives way to a folder", files: { ...TS, ".gitignore": "x.ts\n", "x.ts": X }, edit: { "x.ts": null }, read: 1 },
+  { name: "a Python module takes over a package attribute", files: PY, edit: { "pkg/b.py": "c = 1\n" }, read: 2 },
+  { name: "a Python module joins the package every import starts with", files: { ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`app/f${i}.py`, `from app.f${(i + 1) % 20} import a\na = 1\n`])), "main.py": "from app import new\n" }, edit: { "app/new.py": "c = 1\n" }, read: 2 },
+  { name: "a Python package gets its own module", files: { "app/b.py": "c = 1\n", "main.py": "from app import b\n" }, edit: { "app/__init__.py": "b = 1\n" }, read: 2 },
+  { name: "a file appears in an ignored folder", files: GENERATED, edit: { "gen/g.ts": X }, read: 1 },
+  { name: "a file leaves an ignored folder", files: { ...GENERATED, "gen/g.ts": X }, edit: { "gen/g.ts": null }, read: 1 },
+  { name: "an asset appears", files: ASSET, edit: { "data.json": "{}\n" }, read: 1 },
+  { name: "an asset leaves", files: { ...ASSET, "data.json": "{}\n" }, edit: { "data.json": null }, read: 1 },
+  { name: "a Go folder takes over another", files: GO, edit: { "a/util/m.go": "package util\n" }, read: 2 },
+  { name: "a Java folder is ignored", files: { ...APP, [`lib/${ACME}/lib/Tool.java`]: TOOL, [`old/${ACME}/lib/Tool.java`]: TOOL }, edit: { ".gitignore": "lib/\n" }, read: 1 },
+  { name: "a Java class takes over another", files: { ...APP, [`old/${ACME}/lib/Tool.java`]: TOOL }, edit: { [`lib/${ACME}/lib/Tool.java`]: TOOL }, read: 2 },
+  { name: "a C# folder is ignored", files: { "lib/Tool.cs": "namespace Acme.Lib;\npublic class Tool {}\n", "app/App.cs": "using Acme.Lib;\nnamespace Acme.App;\npublic class App { Tool t; }\n" }, edit: { ".gitignore": "lib/\n" }, read: 1 },
+  { name: "a Rust file takes over a folder module", files: RUST, edit: { "src/a.rs": "pub fn g() {}\n" }, read: 2 },
+  { name: "a crate gets a library root", files: RUST, edit: { "src/lib.rs": "pub mod b;\n" }, read: 3 },
+  { name: "names odd in a path or an object", files: { ...Object.fromEntries(ODD.map((name) => [`${name}/index.ts`, X])), "use.ts": ODD.map((name, i) => `import { x as x${i} } from "./${name}";\n`).join("") }, edit: Object.fromEntries(ODD.map((name) => [`${name}.ts`, X])), read: 4 },
+  { name: "several files move at once", files: { ...TS, ...PY, "gone.ts": X, "old.ts": 'import "./gone";\n' }, edit: { "x.ts": X, "pkg/b.py": "c = 1\n", "gone.ts": null, "gone/index.ts": X }, read: 6 },
+  { name: "nothing moves", files: { ...TS, ".gitignore": "skip.ts\n", "skip.ts": X, "none.ts": 'import "./gone.json";\nimport "./gone";\nimport "react";\n' }, edit: {}, read: 0 },
+];
+
+describe("a saved index after files moved", () => {
+  let root: string;
+  const spiders: Spider[] = [];
+
+  const write = (files: Files) => {
+    for (const [file, text] of Object.entries(files)) {
+      const target = path.join(root, file);
+      if (text === null) { fs.rmSync(target); continue; }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, text);
+    }
+  };
+
+  const index = async (cache: IndexCache | null) => {
+    const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+    spiders.push(spider);
+    const outcome = await restoreOrBuildIndex(spider, { cache, reverseIndexOptions: OPTIONS, buildFullIndex: () => spider.buildFullIndex() });
+    return { outcome, answer: answerOf(spider) };
+  };
+
+  /** Edges, files and imports without a target, in an order of their own. */
+  const answerOf = (spider: Spider) => {
+    const { reverseMap, unresolvedImports, fileHashes } = JSON.parse(spider.getSerializedReverseIndex() ?? "") as SerializedReverseIndex;
+    const local = (file: string) => path.posix.relative(normalizePath(root), file);
+    return [
+      ...Object.entries(reverseMap).flatMap(([target, entries]) => entries.map((entry) => `${local(entry.sourcePath)} -> ${local(target)}`)),
+      ...Object.entries(unresolvedImports ?? {}).flatMap(([source, specifiers]) => specifiers.map((specifier) => `${local(source)} -x ${specifier}`)),
+      ...Object.keys(fileHashes).map(local),
+    ].sort((a, b) => a.localeCompare(b));
+  };
+
+  const savedIndex = () => path.join(root, ".graph-it/cache/reverse-index.json");
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-moved-")));
+    write(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`pad/p${i}.ts`, `export const p${i} = ${i};\n`])));
+  });
+
+  afterEach(async () => {
+    await Promise.all(spiders.splice(0).map((spider) => spider.dispose()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(CASES)("answers like a new index when $name", async ({ files, edit, read }) => {
+    write(files);
+    const before = await index(await IndexCache.open(root));
+    write(edit);
+
+    const saved = await index(await IndexCache.open(root));
+    const next = await index(await IndexCache.open(root));
+    const fresh = await index(null);
+
+    expect(saved.answer).toEqual(fresh.answer);
+    expect(saved.outcome).toMatchObject({ fromCache: true, filesAnalyzed: read });
+    expect(next.answer).toEqual(fresh.answer);
+    expect(next.outcome).toMatchObject({ fromCache: true, filesAnalyzed: 0 });
+    if (Object.keys(edit).length > 0) expect(fresh.answer).not.toEqual(before.answer);
+  }, 60_000);
+
+  it("writes the index again when only the list of ignored files changed", async () => {
+    write({ ...TS, ".gitignore": "alone.ts\n" });
+    await index(await IndexCache.open(root));
+    write({ "alone.ts": X });
+
+    const { outcome } = await index(await IndexCache.open(root));
+
+    expect(outcome).toMatchObject({ fromCache: true, filesAnalyzed: 0 });
+    expect((JSON.parse(fs.readFileSync(savedIndex(), "utf8")) as { ignoredFiles?: string[] }).ignoredFiles).toEqual([normalizePath(path.join(root, "alone.ts"))]);
+  }, 60_000);
+
+  it("reads the importer again, not the file outside, when the saved specifier leaves the workspace", async () => {
+    write(TS);
+    await index(await IndexCache.open(root));
+    const saved = JSON.parse(fs.readFileSync(savedIndex(), "utf8")) as SerializedReverseIndex;
+    for (const entry of Object.values(saved.reverseMap).flat()) entry.module = "../outside/s";
+    fs.writeFileSync(savedIndex(), JSON.stringify(saved));
+    write({ "x.ts": X });
+
+    const { answer } = await index(await IndexCache.open(root));
+
+    expect(answer).toContain("use.ts -> x.ts");
+  }, 60_000);
+
+  it.each([["a path outside the workspace", "/etc/other.ts"], ["a number", 1]])("builds again when the saved list of ignored files holds %s", async (_, forged) => {
+    write(TS);
+    await index(await IndexCache.open(root));
+    const saved = JSON.parse(fs.readFileSync(savedIndex(), "utf8")) as SerializedReverseIndex;
+    fs.writeFileSync(savedIndex(), JSON.stringify({ ...saved, ignoredFiles: [forged] }));
+
+    expect((await index(await IndexCache.open(root))).outcome).toMatchObject({ fromCache: false });
+  }, 60_000);
+
+  it("keeps the indexed files a partial list leaves out", async () => {
+    write({ ...TS, ".gitignore": "" });
+    const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+    spiders.push(spider);
+    await spider.buildFullIndex();
+    write({ ".gitignore": "x/\n" });
+    const use = path.join(root, "use.ts");
+
+    expect(await spider.validateReverseIndex(0.2, [use])).toMatchObject({ staleFiles: [], missingFiles: [] });
+    expect((await spider.validateReverseIndex(0.2, [use], undefined, []))?.missingFiles).toEqual([normalizePath(path.join(root, "x/index.ts"))]);
+  }, 60_000);
+});
