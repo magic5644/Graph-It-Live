@@ -10,6 +10,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { RESOLVER_CONFIG_FILE_REGEX } from "../../shared/constants";
 import { normalizePath } from "../../shared/path";
+import { namesIn } from "../movedImports";
 import { extendsConfigFiles, resolverConfigFiles } from "../cache/configFingerprint";
 import { Language } from "../language";
 import { LanguageService } from "../LanguageService";
@@ -61,9 +62,6 @@ export interface IndexedImports {
   /** The files, normalized, with an import the index has no target for, and that names a file of the workspace or one of `moves` (workspace-relative). */
   unresolved(moves: readonly string[]): Promise<ReadonlySet<string>>;
 }
-
-/** The names in a path or an import specifier: `./lib/x`, `com.acme.Tool`, `crate::a`. */
-const namesIn = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}_$-]+/gu) ?? [];
 
 /**
  * Imports of a working-tree file: those of `index`, or what `parse` reads when they may have moved unseen. The index

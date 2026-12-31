@@ -60,7 +60,7 @@ describe("project maps", () => {
   it("round-trips through serialize; a code-only index writes no project section", () => {
     const index = filled();
     const data = index.serialize();
-    expect(data.version).toBe(12);
+    expect(data.version).toBe(13);
     expect(Object.keys(data.projectReverseMap ?? {}).sort()).toEqual(["/ws/lib/Lib.csproj", "/ws/src/App.csproj", "/ws/src/a.cs"]);
     expect(Object.values(data.reverseMap).flat().every((entry) => entry.type === "import")).toBe(true);
     const back = ReverseIndex.deserialize(JSON.parse(JSON.stringify(data)) as SerializedReverseIndex, root)!;

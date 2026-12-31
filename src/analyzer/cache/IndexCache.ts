@@ -15,7 +15,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SourceFileCollector } from "../SourceFileCollector";
+import { ignoredFilesOf, SourceFileCollector } from "../SourceFileCollector";
 import { isSupportedSourceFile } from "../SourceFileFilters";
 import type { Spider } from "../Spider";
 import { getLogger } from "../../shared/logger";
@@ -122,6 +122,8 @@ export class IndexCache {
   readonly dir: string;
   /** The files fingerprinted; a restored index must cover them, not only its own entries. */
   readonly sourceFiles: readonly string[];
+  /** The ignored source files of the walk that gave sourceFiles; undefined for a list of another origin. */
+  readonly ignoredFiles: readonly string[] | undefined;
   private readonly workspaceRoot: string;
   /** Undefined when resolver configs cannot be fingerprinted: the cache is then disabled. */
   private readonly fingerprint: string | undefined;
@@ -134,6 +136,7 @@ export class IndexCache {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.dir = IndexCache.dirFor(this.workspaceRoot);
     this.sourceFiles = sourceFiles;
+    this.ignoredFiles = ignoredFilesOf(sourceFiles);
     // Resolver configs sit beside code: .NET project-family files (#958) never add a folder to look in.
     this.fingerprint = configFingerprint(this.workspaceRoot, sourceFiles.filter((file) => isSupportedSourceFile(path.basename(file))));
   }
@@ -495,13 +498,17 @@ export async function restoreOrBuildIndex(
     if (cacheWarning) outcome.cacheWarning = cacheWarning;
     Object.assign(outcome, skippedOf(spider));
 
-    const changed = !outcome.fromCache || outcome.filesAnalyzed > 0 || deleted > 0;
+    const ignoredChanged = recordIgnoredFiles(spider, cache?.ignoredFiles);
+    const changed = !outcome.fromCache || outcome.filesAnalyzed > 0 || deleted > 0 || ignoredChanged;
     if (cache && !outcome.cancelled) saveIndex(spider, cache, options, changed);
     return outcome;
   } finally {
     release();
   }
 }
+
+/** Whether the list of ignored files changed; a list that is not known leaves the recorded one. */
+const recordIgnoredFiles = (spider: Spider, files: readonly string[] | undefined): boolean => files !== undefined && spider.setIgnoredFiles(files);
 
 const cacheNames = (files: string[]): string => files.map((file) => ".graph-it/cache/" + file).join(", ");
 
@@ -560,7 +567,7 @@ async function reindexChanged(
 ): Promise<IndexRun | null> {
   // Files on disk the index never saw count as stale: an index persisted
   // mid-build would otherwise validate against its own few entries only.
-  const validation = await spider.validateReverseIndex(STALE_THRESHOLD, cache.sourceFiles);
+  const validation = await spider.validateReverseIndex(STALE_THRESHOLD, cache.sourceFiles, undefined, cache.ignoredFiles);
   if (!validation?.isValid) {
     log.info("Cached index too stale, rebuilding from scratch");
     return null;

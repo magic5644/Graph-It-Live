@@ -299,6 +299,24 @@ export interface SerializedReverseIndex {
   droppedTargets?: string[];
   /** Files the analysis skipped: their folders are known, although no file hash names them */
   skippedFiles?: string[];
+  /** Source files an ignore rule left out of the listing the index was made from */
+  ignoredFiles?: string[];
+}
+
+/** An import of the reverse index; no target when it resolved to nothing. Paths are normalized. */
+export interface RecordedImport {
+  sourcePath: string;
+  specifier: string;
+  targetPath: string | null;
+}
+
+/** What a full source listing tells beyond its files, to bring a saved index to the answers of a new one (#1037). */
+export interface WorkspaceListing {
+  ignoredFiles: readonly string[];
+  /** Whether an existing source file is one the listing leaves out. */
+  isExcluded(filePath: string): boolean;
+  /** The files whose imports may have another answer since the `moved` files came or left. */
+  importersToReadAgain(imports: readonly RecordedImport[], moved: readonly string[]): Promise<string[]>;
 }
 
 export interface SymbolInfo {

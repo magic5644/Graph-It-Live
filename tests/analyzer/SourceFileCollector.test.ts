@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { tmpdir } from 'node:os';
-import { SourceFileCollector } from '../../src/analyzer/SourceFileCollector';
+import { ignoredFilesOf, SourceFileCollector } from '../../src/analyzer/SourceFileCollector';
 
 async function createTempWorkspace(structure: Record<string, string | null>): Promise<string> {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'collector-'));
@@ -46,6 +46,23 @@ describe('SourceFileCollector', () => {
 
       const files = await collector.collectAllSourceFiles(root);
       expect(toRelativePosix(files, root)).toEqual(['src/component.jsx', 'src/index.ts']);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['a complete walk', false, ['gen.ts']],
+    ['a cancelled walk', true, undefined],
+  ])('gives the ignored source files of %s', async (_, cancelled, expected) => {
+    const root = await createTempWorkspace({ '.gitignore': 'gen.*\nout/\n', 'main.ts': '', 'gen.ts': '', 'gen.txt': '', 'out/inside.ts': '' });
+
+    try {
+      const collector = new SourceFileCollector({ excludeNodeModules: true, yieldIntervalMs: 1, yieldCallback: noopYield, isCancelled: () => cancelled });
+      const ignored = ignoredFilesOf(await collector.collectAllSourceFiles(root));
+
+      expect(ignored && toRelativePosix([...ignored], root)).toEqual(expected);
+      expect(ignoredFilesOf([])).toBeUndefined();
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

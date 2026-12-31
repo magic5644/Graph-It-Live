@@ -1,6 +1,6 @@
 import { ReverseIndex } from './ReverseIndex';
 import { SymbolReverseIndex } from './SymbolReverseIndex';
-import { normalizePath, type Dependency, type FileHash, type SymbolDependency } from './types';
+import { normalizePath, type Dependency, type FileHash, type SymbolDependency, type WorkspaceListing } from './types';
 import { MISSING_FILE } from './utils/skippedFiles';
 import type { OutOfRootImports } from './utils/workspaceBoundary';
 
@@ -153,8 +153,12 @@ export class ReverseIndexManager {
     return this.reverseIndex ? JSON.stringify(this.reverseIndex.serialize()) : null;
   }
 
-  validate(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[]) {
-    return this.reverseIndex?.validateIndex(staleThreshold, filesOnDisk, filesToCheck) ?? null;
+  validate(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[], listing?: WorkspaceListing) {
+    return this.reverseIndex?.validateIndex(staleThreshold, filesOnDisk, filesToCheck, listing) ?? null;
+  }
+
+  setIgnoredFiles(ignoredFiles: readonly string[]): boolean {
+    return this.reverseIndex?.setIgnoredFiles(ignoredFiles) ?? false;
   }
 
   getStats() {

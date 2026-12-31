@@ -654,7 +654,7 @@ describe("IndexCache", () => {
         onReindexStart,
       });
 
-      expect(spider.validateReverseIndex).toHaveBeenCalledWith(0.2, sourceFiles());
+      expect(spider.validateReverseIndex).toHaveBeenCalledWith(0.2, sourceFiles(), undefined, undefined);
       expect(spider.handleFileDeleted).toHaveBeenCalledWith("/w/gone.ts");
       expect(onReindexStart).toHaveBeenCalledWith(1);
       // The deleted files let the index re-resolve the files that used their types (#886).
