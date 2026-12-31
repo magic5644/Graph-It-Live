@@ -304,7 +304,8 @@ export class CSharpParser implements ILanguageAnalyzer {
     }
     // An unusable declarations file with a restored reverse index asks for everything too (the untrusted flag).
     const affected = await index.affectedByModel({ scope, moved, everyone });
-    return links.size === 0 ? affected : [...new Set([...affected, ...links])];
+    // A project can import a file of a folder no index walks (`build/Common.props`): it stays out of the index (#1037).
+    return links.size === 0 ? affected : [...new Set([...affected, ...[...links].filter((link) => index.inWorkspace(link))])];
   }
 
   /** The edges of every file were just bound against the current model: nothing is unknown any more (a full build). */
