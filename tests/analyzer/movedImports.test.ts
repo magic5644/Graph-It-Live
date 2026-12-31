@@ -23,6 +23,7 @@ describe("importersToReadAgain", () => {
     ["a Python import without a name", "c:/w/pkg/use.py", ".", "c:/w/pkg/new.py", true],
     ["a folder inside the import only", "c:/w/use.py", "app.pkg.other", "c:/w/app/new.py", false],
     ["the module of a package", "c:/w/use.py", "app.pkg.other", "c:/w/app/__init__.py", true],
+    ["the parent folder of a new package", "c:/w/use.py", "app", "c:/w/app/x/__init__.py", true],
     ["the module of a Rust folder", "/w/src/main.rs", "crate::a::f", "/w/src/a/mod.rs", true],
     ["a Rust crate root", "/w/k/src/b.rs", "std::fmt", "/w/k/src/lib.rs", true],
     ["the root of another crate", "/w/k/src/b.rs", "std::fmt", "/w/kk/src/lib.rs", false],
@@ -39,6 +40,24 @@ describe("importersToReadAgain", () => {
     ["a target at last", "C:\\w\\x.ts", null, ["c:/w/use.ts"]],
   ])("resolves a TypeScript import again and finds %s", async (_, now, before, expected) => {
     expect(await readAgain([imported("c:/w/use.ts", "./x", before)], ["c:/w/x.ts"], { "./x": now }).result).toEqual(expected);
+  });
+
+  it.each([
+    ["another name", "./x", "/w/x.ts", "/w/other.ts", 0],
+    ["the emitted extension", "./x.js", "/w/x.ts", "/w/other.ts", 0],
+    ["a bundler query", "./x.vue?raw", "/w/x.vue", "/w/other.ts", 0],
+    ["an alias", "@/lib/x", "/w/src/lib/x.ts", "/w/other.ts", 0],
+    ["the same name", "@/lib/x", "/w/src/lib/x.ts", "/w/b/lib/x.js", 1],
+    ["the same name in another case", "./X", "/w/x.ts", "/w/X.js", 1],
+    ["an index file", "./x", "/w/x.js", "/w/x/index.ts", 1],
+    ["the index file of the folder itself", ".", "/w/index.ts", "/w/index.js", 1],
+    ["any name, for an alias that hides its target", "config", "/w/src/default.ts", "/w/gen/first.ts", 1],
+    ["any name, for a renamed package", "@acme/core", "/w/packages/kernel/index.ts", "/w/packages/kernel/index.js", 1],
+  ])("resolves an import with a target again only for %s", async (_, specifier, target, moved, expected) => {
+    const run = readAgain([imported("/w/use.ts", specifier, target)], [moved], { [specifier]: target });
+
+    expect(await run.result).toEqual([]);
+    expect(run.resolvePath).toHaveBeenCalledTimes(expected);
   });
 
   it("never looks up a saved specifier that leaves the workspace", async () => {
