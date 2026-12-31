@@ -67,6 +67,8 @@ export default [
       "no-console": "off",
       // Mirrors SonarCloud S9382 so new loops are flagged before push; warn only: existing sequential awaits are often intended.
       "no-await-in-loop": "warn",
+      // Mirrors SonarCloud S4123, which the local Sonar analysis does not report.
+      "@typescript-eslint/await-thenable": "error",
     },
   },
   {
