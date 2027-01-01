@@ -4,6 +4,8 @@ import type { FileChangeScheduler } from "../../src/extension/services/FileChang
 import { DOTNET_BUILD_FILE_GLOB, PROJECT_MARKER_GLOB } from "../../src/analyzer/utils/workspaceBoundary";
 import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB } from "../../src/shared/constants";
 
+const IGNORE_RULES_GLOB = "**/{.gitignore,.graphitignore}";
+
 type Listener = (uri: { fsPath: string }) => void;
 
 const watchers = vi.hoisted(() => [] as Array<{
@@ -66,9 +68,9 @@ describe("SourceFileWatcher", () => {
     });
   });
 
-  it("watches source files, architecture rules, resolver configs (#419) and project markers (#758)", () => {
-    expect(watchers.map(watcher => watcher.glob)).toEqual([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB, "**/*"]);
-    expect(subscriptions).toHaveLength(5);
+  it("watches source files, architecture rules, resolver configs (#419), project markers (#758) and ignore files (#1037)", () => {
+    expect(watchers.map(watcher => watcher.glob)).toEqual([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB, IGNORE_RULES_GLOB, "**/*"]);
+    expect(subscriptions).toHaveLength(6);
   });
 
   describe("created folders (#960)", () => {
@@ -87,7 +89,7 @@ describe("SourceFileWatcher", () => {
         ["/workspace/src/App/App.csproj", "create"],
         ["/workspace/src/App/Program.cs", "create"],
       ]));
-      expect(new Set(disk.findCalls.map((call) => call.glob))).toEqual(new Set([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB]));
+      expect(new Set(disk.findCalls.map((call) => call.glob))).toEqual(new Set([WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB, IGNORE_RULES_GLOB]));
       expect(disk.findCalls.every((call) => call.base === "/workspace/src/App" && call.exclude.includes("node_modules"))).toBe(true);
     });
 
@@ -159,6 +161,8 @@ describe("SourceFileWatcher", () => {
     create({ fsPath: "/workspace/node_modules/lib/package.json" });
     change({ fsPath: String.raw`C:\workspace\dist\tsconfig.json` });
     remove({ fsPath: "/workspace/.git/package.json" });
+    // #1037: saving the index is no file that moved, a review would answer it each time.
+    watchers[5].listeners.create({ fsPath: "/workspace/.graph-it/cache/reverse-index.json" });
 
     expect(enqueue).not.toHaveBeenCalled();
   });
@@ -187,8 +191,8 @@ describe("SourceFileWatcher", () => {
     });
 
     it("has its own watcher, disposed and subscribed like the others", () => {
-      expect(watchers).toHaveLength(6);
-      expect(subscriptions).toHaveLength(6);
+      expect(watchers).toHaveLength(7);
+      expect(subscriptions).toHaveLength(7);
       sourceWatcher.dispose();
       expect(props().dispose).toHaveBeenCalledTimes(1);
     });

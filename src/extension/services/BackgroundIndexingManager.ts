@@ -24,6 +24,8 @@ interface BackgroundIndexingManagerOptions {
   spider: Spider;
   logger: Logger;
   onIndexingComplete: () => Promise<void>;
+  /** The index was restored or built: the events received meanwhile are still to be followed (#1037). */
+  onIndexReady?: () => Promise<void>;
   initialConfig: BackgroundIndexingConfig;
 }
 
@@ -37,6 +39,7 @@ export class BackgroundIndexingManager {
   private readonly spider: Spider;
   private readonly log: Logger;
   private readonly onIndexingComplete: () => Promise<void>;
+  private readonly onIndexReady?: () => Promise<void>;
   private _statusBarItem: vscode.StatusBarItem | null = null;
   private config: BackgroundIndexingConfig;
   private indexingStartTimer?: ReturnType<typeof setTimeout>;
@@ -58,6 +61,7 @@ export class BackgroundIndexingManager {
     this.spider = options.spider;
     this.log = options.logger;
     this.onIndexingComplete = options.onIndexingComplete;
+    this.onIndexReady = options.onIndexReady;
     this.config = options.initialConfig;
   }
 
@@ -127,8 +131,10 @@ export class BackgroundIndexingManager {
    * process holds the lock: it is indexing and writes a fresher index itself.
    * Also skipped while the index is partial (build cancelled, e.g. on shutdown).
    */
-  async persistIndex(): Promise<void> {
+  async persistIndex(settled = this.spider.isIndexSettled()): Promise<void> {
     if (!this.cacheTask || !this.indexComplete) return;
+    // Nothing would correct a half-followed index: the next reader brings the one saved before up to date (#1037).
+    if (!await settled) return;
     const serialized = this.spider.getSerializedReverseIndex();
     if (!serialized) return;
     const cache = await this.cacheTask;
@@ -173,6 +179,9 @@ export class BackgroundIndexingManager {
 
   private async disposeResources(): Promise<void> {
     this.disposed = true;
+    // Asked before anything stops: a cancelled pass would read as settled.
+    const settled = this.spider.isIndexSettled();
+    settled.catch(() => {});
     this.cancelScheduledIndexing();
     this.spider.cancelIndexing();
     if (this.hideStatusTimer) {
@@ -184,7 +193,7 @@ export class BackgroundIndexingManager {
     await Promise.allSettled([this.restoreTask, this.indexingTask].filter((task): task is Promise<void> => task !== null));
     // Saved once on shutdown rather than on every file save: the next reader
     // re-validates file mtimes and re-indexes only what changed since.
-    await this.persistIndex().catch((error: unknown) => this.log.warn('Could not persist index:', error));
+    await this.persistIndex(settled).catch((error: unknown) => this.log.warn('Could not persist index:', error));
   }
 
   /**
@@ -308,7 +317,7 @@ export class BackgroundIndexingManager {
         progress.report({ message: 'Validating index...' });
         // Files on disk the index never saw count as stale: an index persisted
         // mid-build otherwise validates against its own few entries only.
-        const validation = await this.spider.validateReverseIndex(undefined, cache.sourceFiles);
+        const validation = await this.spider.validateReverseIndex(undefined, cache.sourceFiles, undefined, cache.ignoredFiles);
 
         if (this.disposed) return;
 
@@ -319,8 +328,11 @@ export class BackgroundIndexingManager {
         }
 
         const { staleFiles, missingFiles } = validation;
+        const ignoredChanged = cache.ignoredFiles !== undefined && this.spider.setIgnoredFiles(cache.ignoredFiles);
         if (staleFiles.length === 0 && missingFiles.length === 0) {
           this.indexComplete = true;
+          await this.onIndexReady?.();
+          if (ignoredChanged) await this.persistIndex();
           this.log.info('Successfully restored and validated persisted index');
           this.warnOutOfRootImports();
           return;
@@ -333,6 +345,7 @@ export class BackgroundIndexingManager {
         await this.spider.reindexStaleFiles(staleFiles, undefined, missingFiles);
         if (this.disposed) return;
         this.indexComplete = true;
+        await this.onIndexReady?.();
         await this.persistIndex();
         this.log.info('Incremental re-index complete:', staleFiles.length, 'changed,', missingFiles.length, 'deleted');
         this.warnOutOfRootImports();
@@ -395,7 +408,11 @@ export class BackgroundIndexingManager {
         this.log.info('Indexed', result.indexedFiles, 'files in', result.duration, 'ms');
         this.statusBarItem.text = `$(check) Graph-It-Live: ${result.indexedFiles} files indexed`;
         this.warnOutOfRootImports();
+        // A new walk: the cache may have been opened long before this build.
+        const { ignoredFiles } = await IndexCache.open(this.spider.workspaceRoot);
+        if (ignoredFiles) this.spider.setIgnoredFiles(ignoredFiles);
         this.indexComplete = true;
+        await this.onIndexReady?.();
         await this.persistIndex();
         if (this.disposed) return;
         await this.onIndexingComplete();

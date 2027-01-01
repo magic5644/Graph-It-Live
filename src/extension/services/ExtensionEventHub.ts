@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { createExclusionMatcher, IGNORE_FILES } from "../../analyzer/SourceFileFilters";
 import type { Spider } from "../../analyzer/Spider";
 import { VIEWABLE_SOURCE_FILE_REGEX } from "../../shared/constants";
+import { normalizePath } from "../../shared/path";
 import type { VsCodeLogger } from "../extensionLogger";
 import type { EditorNavigationService } from "./EditorNavigationService";
 import type { EventType } from "./FileChangeScheduler";
@@ -35,6 +37,8 @@ export interface EventHubOptions {
   onResolverConfigChanged?: () => Promise<void>;
   /** False when the file graph on screen cannot change with this file: a create/change then skips the refresh (a refresh drops the user's expansions). */
   affectsFileGraph?: (filePath: string) => boolean;
+  /** A review read this file again or removed it from the index, for stores neither the Spider nor this hub owns (#1037). */
+  onFileReviewed?: (filePath: string, eventType: EventType) => void;
 }
 
 export class ExtensionEventHub {
@@ -52,6 +56,7 @@ export class ExtensionEventHub {
   private readonly log: VsCodeLogger;
   private readonly onResolverConfigChanged?: () => Promise<void>;
   private readonly affectsFileGraph?: (filePath: string) => boolean;
+  private readonly onFileReviewed?: (filePath: string, eventType: EventType) => void;
   private fileSaveDebounceTimer?: NodeJS.Timeout;
   private disposed = false;
   private readonly activeOperations = new Set<Promise<void>>();
@@ -61,6 +66,7 @@ export class ExtensionEventHub {
     this.unusedAnalysisCache = options.unusedAnalysisCache;
     this.stateManager = options.stateManager;
     this.affectsFileGraph = options.affectsFileGraph;
+    this.onFileReviewed = options.onFileReviewed;
     this.navigationService = options.navigationService;
     this.viewProvider = options.viewProvider;
     this.updateGraph = options.updateGraph;
@@ -90,7 +96,7 @@ export class ExtensionEventHub {
     this.unusedAnalysisCache?.invalidate([filePath]);
     this.stateManager.invalidateSymbolCache(filePath);
 
-    await this.spider.reanalyzeFile(filePath);
+    await this.readAgain(this.spider, filePath);
 
     if (this.stateManager.currentSymbol) {
       await this.handleDrillDown(this.stateManager.currentSymbol, true);
@@ -197,6 +203,12 @@ export class ExtensionEventHub {
       return;
     }
 
+    if (this.isIgnoreFile(this.spider, filePath)) {
+      this.spider.noteMovedFile(filePath);
+      return;
+    }
+    if (eventType !== "change") this.spider.noteMovedFile(filePath);
+
     if (!VIEWABLE_SOURCE_FILE_REGEX.test(filePath)) {
       return;
     }
@@ -206,17 +218,14 @@ export class ExtensionEventHub {
     switch (eventType) {
       case "create":
       case "change":
-        if (await this.spider.reanalyzeFile(filePath) === null) {
+        if (!await this.readAgain(this.spider, filePath)) {
           // Deleted before its queued event ran: the delete event that follows updates the index.
           if (!fs.existsSync(filePath)) return;
           throw new Error(`Dependency index could not analyze changed file: ${filePath}`);
         }
         {
           const reanalyzed = await this.spider.reanalyzeDependentsOf(filePath, eventType);
-          const affects = this.affectsFileGraph;
-          if (this.stateManager.currentSymbol || !affects || [filePath, ...reanalyzed].some(affects)) {
-            await this.refreshByCurrentView();
-          }
+          await this.refreshIfAffected([filePath, ...reanalyzed]);
         }
         break;
 
@@ -225,6 +234,51 @@ export class ExtensionEventHub {
         await this.spider.reanalyzeDependentsOf(filePath, "delete");
         await this.handleDeletedFileRefresh(filePath);
         break;
+    }
+  }
+
+  /** False when the analysis failed. An excluded file never enters the index: only its cached analysis goes. */
+  private async readAgain(spider: Spider, filePath: string): Promise<boolean> {
+    if (!createExclusionMatcher(spider.workspaceRoot)(filePath)) return await spider.reanalyzeFile(filePath) !== null;
+    spider.invalidateFile(filePath);
+    return true;
+  }
+
+  /** Only the ignore files of the workspace root are read. */
+  private isIgnoreFile(spider: Spider, filePath: string): boolean {
+    return IGNORE_FILES.includes(path.basename(filePath))
+      && normalizePath(path.dirname(filePath)) === normalizePath(spider.workspaceRoot);
+  }
+
+  /** Once per burst of events, and once the index is ready: follows the files that moved, then redraws what changed. */
+  handleBurstEnd(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return this.trackOperation(this.reviewAndRefresh());
+  }
+
+  private async reviewAndRefresh(): Promise<void> {
+    const reviewed = await this.reviewMovedFiles();
+    if (reviewed.length > 0) await this.refreshIfAffected(reviewed);
+  }
+
+  /**
+   * Brings the index to the answers of a new one after the files that came, left or became ignored (#1037); returns
+   * the files read again or removed. Never rejects: a failed review is logged, and the next refresh reviews again.
+   */
+  async reviewMovedFiles(): Promise<string[]> {
+    if (this.disposed || !this.spider) return [];
+    try {
+      const { reread, removed } = await this.spider.reviewMovedFiles();
+      const reviewed = [...reread, ...removed];
+      if (reviewed.length === 0) return reviewed;
+      this.unusedAnalysisCache?.invalidate(reviewed);
+      for (const file of reviewed) this.stateManager.invalidateSymbolCache(file);
+      for (const file of reread) this.onFileReviewed?.(file, "change");
+      for (const file of removed) this.onFileReviewed?.(file, "delete");
+      return reviewed;
+    } catch (error) {
+      this.log.warn("Could not follow the files that moved; the next refresh tries again:", error instanceof Error ? error.message : String(error));
+      return [];
     }
   }
 
@@ -244,6 +298,14 @@ export class ExtensionEventHub {
     this.activeOperations.add(operation);
     void operation.finally(() => this.activeOperations.delete(operation)).catch(() => {});
     return operation;
+  }
+
+  /** Skips the refresh when nothing on screen can change with these files. */
+  private async refreshIfAffected(files: readonly string[]): Promise<void> {
+    const affects = this.affectsFileGraph;
+    if (this.stateManager.currentSymbol || !affects || files.some((file) => affects(file))) {
+      await this.refreshByCurrentView();
+    }
   }
 
   private async refreshByCurrentView(): Promise<void> {

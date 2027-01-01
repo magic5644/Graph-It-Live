@@ -6,6 +6,9 @@ const log = getExtensionLogger('FileChangeScheduler');
 
 export type EventType = 'create' | 'change' | 'delete';
 
+/** Holds idle while the end of a burst is handled; NUL never occurs in a path. */
+const BURST_END_KEY = '\u0000burst-end';
+
 interface ScheduledJob {
   filePath: string;
   eventType: EventType;
@@ -17,6 +20,8 @@ interface ScheduledJob {
 interface FileChangeSchedulerOptions {
   processHandler: (filePath: string, eventType: EventType) => Promise<void>;
   debounceDelay?: number;
+  /** Runs once after the last event of a burst; idle waits for it. */
+  onBurstEnd?: () => Promise<void>;
 }
 
 /**
@@ -37,11 +42,15 @@ export class FileChangeScheduler {
   private readonly activeTasks = new Set<Promise<void>>();
   private readonly debounceDelay: number;
   private readonly processHandler: (filePath: string, eventType: EventType) => Promise<void>;
+  private readonly onBurstEnd?: () => Promise<void>;
+  /** An event was handled since the last burst end. */
+  private burstOpen = false;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
 
   constructor(options: FileChangeSchedulerOptions) {
     this.processHandler = options.processHandler;
+    this.onBurstEnd = options.onBurstEnd;
     this.debounceDelay = options.debounceDelay ?? 300; // 300ms default
   }
 
@@ -128,7 +137,7 @@ export class FileChangeScheduler {
       log.debug(`Error listing ${folderPath}:`, error);
     } finally {
       this.jobs.delete(key);
-      this.settleIdle();
+      await this.track(this.endBurst());
     }
   }
 
@@ -149,11 +158,15 @@ export class FileChangeScheduler {
     return this.jobs.size;
   }
 
+  private track(task: Promise<void>): Promise<void> {
+    this.activeTasks.add(task);
+    void task.finally(() => this.activeTasks.delete(task)).catch(() => {});
+    return task;
+  }
+
   private scheduleJob(normalizedPath: string, eventType: EventType): void {
     const timerId = setTimeout(() => {
-      const task = this.executeJob(normalizedPath);
-      this.activeTasks.add(task);
-      void task.finally(() => this.activeTasks.delete(task)).catch(() => {});
+      void this.track(this.executeJob(normalizedPath));
     }, this.debounceDelay);
 
     this.jobs.set(normalizedPath, {
@@ -199,6 +212,26 @@ export class FileChangeScheduler {
       this.scheduleJob(normalizedPath, currentJob.eventType);
     } else {
       this.jobs.delete(normalizedPath);
+    }
+    await this.endBurst();
+  }
+
+  /** Runs the burst hook when no job is left, again when other events were handled meanwhile, then settles idle. */
+  private async endBurst(): Promise<void> {
+    this.burstOpen = true;
+    // The running hook sees `burstOpen` when it ends.
+    if (this.jobs.has(BURST_END_KEY)) return;
+    while (this.onBurstEnd && this.burstOpen && this.jobs.size === 0 && !this.disposed) {
+      this.burstOpen = false;
+      this.jobs.set(BURST_END_KEY, { filePath: BURST_END_KEY, eventType: 'change', timerId: null, inFlight: true, needsReschedule: false });
+      try {
+        // eslint-disable-next-line no-await-in-loop -- one hook at a time: a later burst waits for the one before
+        await this.onBurstEnd();
+      } catch (error) {
+        this.failures.set(BURST_END_KEY, error);
+        log.debug('Error at the end of a burst:', error);
+      }
+      this.jobs.delete(BURST_END_KEY);
     }
     this.settleIdle();
   }

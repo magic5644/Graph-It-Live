@@ -21,6 +21,66 @@ function sleep(ms: number): Promise<void> {
 }
 
 describe('FileChangeScheduler', () => {
+  describe('end of a burst (#1037)', () => {
+    beforeEach(() => { vi.useRealTimers(); });
+
+    const setup = (onBurstEnd: () => Promise<void>) => {
+      const processHandler = vi.fn(async () => {});
+      return { processHandler, scheduler: new FileChangeScheduler({ processHandler, debounceDelay: 20, onBurstEnd }) };
+    };
+
+    it('runs once after the last event, before idle', async () => {
+      const onBurstEnd = vi.fn(async () => { await sleep(30); });
+      const { processHandler, scheduler } = setup(onBurstEnd);
+      for (const name of ['a', 'b', 'c']) scheduler.enqueue(`/project/${name}.ts`, 'create');
+      await scheduler.enqueueListed('/project/dir', async () => ['/project/dir/d.ts']);
+      await scheduler.whenIdle();
+      expect(processHandler).toHaveBeenCalledTimes(4);
+      expect(onBurstEnd).toHaveBeenCalledOnce();
+      expect(scheduler.getPendingCount()).toBe(0);
+      await scheduler.dispose();
+    });
+
+    it('runs again for an event handled while it ran', async () => {
+      let first = true;
+      const onBurstEnd = vi.fn(async () => {
+        if (!first) return;
+        first = false;
+        scheduler.enqueue('/project/late.ts', 'create');
+        await sleep(60);
+      });
+      const { processHandler, scheduler } = setup(onBurstEnd);
+      scheduler.enqueue('/project/a.ts', 'create');
+      await scheduler.whenIdle();
+      expect(processHandler).toHaveBeenCalledTimes(2);
+      expect(onBurstEnd).toHaveBeenCalledTimes(2);
+      await scheduler.dispose();
+    });
+
+    it('reports a failed hook to the idle waiter and stays usable', async () => {
+      const onBurstEnd = vi.fn(async () => {}).mockRejectedValueOnce(new Error('refresh failed'));
+      const { scheduler } = setup(onBurstEnd);
+      scheduler.enqueue('/project/a.ts', 'create');
+      await expect(scheduler.whenIdle()).rejects.toThrow('refresh failed');
+      scheduler.enqueue('/project/a.ts', 'change');
+      await scheduler.whenIdle();
+      expect(onBurstEnd).toHaveBeenCalledTimes(2);
+      await scheduler.dispose();
+    });
+
+    it('is waited for on dispose and does not start after it', async () => {
+      let ended = false;
+      const onBurstEnd = vi.fn(async () => { await sleep(40); ended = true; });
+      const { scheduler } = setup(onBurstEnd);
+      scheduler.enqueue('/project/a.ts', 'create');
+      await vi.waitFor(() => expect(onBurstEnd).toHaveBeenCalledOnce());
+      await scheduler.dispose();
+      expect(ended).toBe(true);
+      await scheduler.enqueueListed('/project/dir', async () => []);
+      expect(onBurstEnd).toHaveBeenCalledOnce();
+    });
+  });
+
   it('waits through queued and in-flight updates and rejects failed updates', async () => {
     vi.useFakeTimers();
     let finish!: () => void;

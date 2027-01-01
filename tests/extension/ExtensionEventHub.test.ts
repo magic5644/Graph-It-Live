@@ -13,6 +13,10 @@ const fileDocument = (fsPath: string, scheme = "file") => ({ uri: { scheme, fsPa
 
 function createOptions(overrides: Partial<EventHubOptions> = {}): EventHubOptions {
   const spider = {
+    workspaceRoot: "/workspace",
+    noteMovedFile: vi.fn(),
+    reviewMovedFiles: vi.fn(async () => ({ reread: [] as string[], removed: [] as string[] })),
+    invalidateFile: vi.fn(),
     reanalyzeFile: vi.fn(),
     reanalyzeDependentsOf: vi.fn(async () => []),
     handleResolverConfigChange: vi.fn(),
@@ -106,6 +110,85 @@ describe("ExtensionEventHub", () => {
 
     expect(options.spider?.handleFileDeleted).toHaveBeenCalledWith("/workspace/src/old.ts");
     expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith("/workspace/src/old.ts", "delete");
+  });
+
+  // #1037: an import can lead to a file that came or left without its importer changing.
+  it.each([
+    ["/workspace/src/a.ts", "create", true],
+    ["/workspace/src/a.ts", "delete", true],
+    ["/workspace/src/a.ts", "change", false],
+    ["/workspace/src/data.json", "create", true],
+    ["/workspace/.gitignore", "change", true],
+    ["/workspace/.graphitignore", "delete", true],
+    ["/workspace/src/.gitignore", "change", false],
+  ] as const)("notes %s for the next review on %s: %s", async (file, event, noted) => {
+    const options = createOptions();
+
+    await new ExtensionEventHub(options).handleFileChange(file, event);
+
+    expect(vi.mocked(options.spider!.noteMovedFile).mock.calls).toEqual(noted ? [[file]] : []);
+  });
+
+  it.each(["create", "change"] as const)("never puts an excluded file into the index on %s, yet reviews its importers", async (event) => {
+    const options = createOptions();
+    const file = "/workspace/tests/fixtures/gen.ts";
+
+    await new ExtensionEventHub(options).handleFileChange(file, event);
+    await new ExtensionEventHub(options).handleFileSaved(file);
+
+    expect(options.spider?.reanalyzeFile).not.toHaveBeenCalled();
+    expect(options.spider?.invalidateFile).toHaveBeenCalledTimes(2);
+    expect(options.spider?.reanalyzeDependentsOf).toHaveBeenCalledWith(file, event);
+  });
+
+  describe("review of the moved files (#1037)", () => {
+    const review = { reread: ["/workspace/use.ts"], removed: ["/workspace/old.ts"] };
+
+    it("drops the files read again or removed from every cache, then redraws", async () => {
+      const onFileReviewed = vi.fn();
+      const options = createOptions({ onFileReviewed, affectsFileGraph: (file) => file === "/workspace/old.ts" });
+      vi.mocked(options.spider!.reviewMovedFiles).mockResolvedValueOnce(review);
+
+      await new ExtensionEventHub(options).handleBurstEnd();
+
+      expect(options.unusedAnalysisCache?.invalidate).toHaveBeenCalledWith(["/workspace/use.ts", "/workspace/old.ts"]);
+      expect(vi.mocked(options.stateManager.invalidateSymbolCache).mock.calls).toEqual([["/workspace/use.ts"], ["/workspace/old.ts"]]);
+      expect(onFileReviewed.mock.calls).toEqual([["/workspace/use.ts", "change"], ["/workspace/old.ts", "delete"]]);
+      expect(options.updateGraph).toHaveBeenCalledExactlyOnceWith(true, "fileChange");
+    });
+
+    it.each([
+      ["nothing moved", { reread: [], removed: [] }],
+      ["no drawn file is concerned", review],
+    ])("keeps the view as it is when %s", async (_case, result) => {
+      const options = createOptions({ affectsFileGraph: () => false });
+      vi.mocked(options.spider!.reviewMovedFiles).mockResolvedValueOnce(result);
+
+      await new ExtensionEventHub(options).handleBurstEnd();
+
+      expect(options.updateGraph).not.toHaveBeenCalled();
+    });
+
+    it("logs a failed review without rejecting, and reviews again the next time", async () => {
+      const options = createOptions();
+      vi.mocked(options.spider!.reviewMovedFiles).mockRejectedValueOnce(new Error("disk gone")).mockResolvedValueOnce(review);
+      const hub = new ExtensionEventHub(options);
+
+      expect(await hub.reviewMovedFiles()).toEqual([]);
+      expect(options.logger.warn).toHaveBeenCalledWith(expect.stringContaining("next refresh tries again"), "disk gone");
+      expect(options.unusedAnalysisCache?.invalidate).not.toHaveBeenCalled();
+      expect(await hub.reviewMovedFiles()).toEqual(["/workspace/use.ts", "/workspace/old.ts"]);
+    });
+
+    it("reviews nothing without a spider or once disposed", async () => {
+      expect(await new ExtensionEventHub(createOptions({ spider: undefined })).reviewMovedFiles()).toEqual([]);
+      const options = createOptions();
+      const hub = new ExtensionEventHub(options);
+      await hub.dispose();
+      await hub.handleBurstEnd();
+      expect(await hub.reviewMovedFiles()).toEqual([]);
+      expect(options.spider?.reviewMovedFiles).not.toHaveBeenCalled();
+    });
   });
 
   // #387: importers of a file that did not exist yet never change themselves.

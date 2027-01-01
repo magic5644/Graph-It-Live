@@ -14,10 +14,12 @@
  */
 
 import { IndexCache } from "@/analyzer/cache/IndexCache";
+import { isAutoImportDeclaration } from "@/analyzer/callgraph/autoImports";
 import { type CallGraphEdge, CallGraphIndexer, type CallGraphNode, extractionFailure, getSqlJsWasmPath, type IndexErrorReason, recordsIndexFailures } from "@/analyzer/callgraph/CallGraphIndexer";
 import { queryNeighbourhood } from "@/analyzer/callgraph/CallGraphQuery";
 import { collectChangedFiles, fileExtToLang, getQueryFreshnessCutoffs, GraphExtractor, type ExtractionResult } from "@/analyzer/callgraph/GraphExtractor";
 import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
+import { createExclusionMatcher } from "@/analyzer/SourceFileFilters";
 import type { DeclarationReads } from "@/analyzer/utils/declarations";
 import type {
   CallGraphExtensionMessage,
@@ -929,7 +931,10 @@ export class CallGraphViewService implements vscode.Disposable, ICallGraphQueryS
     extractor: GraphExtractor,
     skipPath?: string,
   ): Promise<void> {
-    const changed = [...this.changedFiles];
+    // An excluded file that was written stays out, as in the workspace pass; the auto-import declarations are read all the same.
+    const isExcluded = createExclusionMatcher(workspaceRoot);
+    const changed = [...this.changedFiles].filter(([file, eventType]) =>
+      eventType === "delete" || !isExcluded(file) || isAutoImportDeclaration(path.relative(workspaceRoot, file)));
     this.changedFiles.clear();
     // Files whose callers are linked again. Go and Java call within a package without an import: only the index knows
     // those callers, read before their edges go.

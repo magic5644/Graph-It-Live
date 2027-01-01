@@ -109,6 +109,7 @@ export interface GraphProviderServiceContainerOptions {
   handleBuildFileEvent?: (filePath: string, eventType: EventType) => void;
   onResolverConfigChanged?: () => Promise<void>;
   affectsFileGraph?: (filePath: string) => boolean;
+  onFileReviewed?: (filePath: string, eventType: EventType) => void;
 }
 
 export interface GraphProviderServiceContainerResult {
@@ -213,6 +214,7 @@ export function createGraphProviderServiceContainer(
           spider: container.get(graphProviderServiceTokens.spider),
           logger: options.logger,
           onIndexingComplete: options.onIndexingComplete,
+          onIndexReady: () => container.get(graphProviderServiceTokens.eventHub).handleBurstEnd(),
           initialConfig: configSnapshot,
         }),
     );
@@ -222,6 +224,7 @@ export function createGraphProviderServiceContainer(
       () =>
         new FileChangeScheduler({
           processHandler: options.handleFileChange,
+          onBurstEnd: () => container.get(graphProviderServiceTokens.eventHub).handleBurstEnd(),
           debounceDelay: 300,
         }),
     );
@@ -302,6 +305,7 @@ export function createGraphProviderServiceContainer(
           logger: options.logger,
           onResolverConfigChanged: options.onResolverConfigChanged,
           affectsFileGraph: options.affectsFileGraph,
+          onFileReviewed: options.onFileReviewed,
         }),
     );
   }
