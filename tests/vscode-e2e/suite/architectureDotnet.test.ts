@@ -185,8 +185,8 @@ suite('Architecture view: .NET project graph (#894)', () => {
     }
   });
 
-  // 55 projects, project i references i-1 and i-2: with the 28 fixture units the level holds 83 units, past the 60-unit cap.
-  test('stays readable at 83 units: the cap message counts the declared edges, every drawn unit is labelled', async function () {
+  // 55 projects, project i references i-1 and i-2: with the 29 fixture units the level holds 84 units, past the 60-unit cap.
+  test('stays readable at 84 units: the cap message counts the declared edges, every drawn unit is labelled', async function () {
     this.timeout(300000);
     const count = 55;
     const files: Record<string, string> = {};
@@ -200,7 +200,7 @@ suite('Architecture view: .NET project graph (#894)', () => {
     try {
       await writeFixture(root(), files);
       const report = await openFresh('the capped .NET level', current => current.unitCapNote !== undefined);
-      const units = 28 + count;
+      const units = 29 + count;
       assert.match(report.unitCapNote ?? '', new RegExp(String.raw`^Showing \d+ of ${units} units\. \d+ of ${refs} declared edges drawn\.`), report.unitCapNote);
       assert.ok((report.unitLevel?.declaredEdges ?? 0) > 0 && (report.unitLevel?.declaredEdges ?? 0) <= refs, 'dotted edges are drawn between the drawn units');
       assert.ok(report.unitLevel!.units <= 60, 'the diagram cap holds');

@@ -39,7 +39,7 @@ interface ArchitectureRender {
 // architecture edges, #595):
 //   node dist/graph-it.js architecture --level units --format json -w tests/fixtures
 //   node dist/graph-it.js architecture --groups --communities louvain --format json -w tests/fixtures
-// Path mode draws the units (28 detected projects: the 14 projects, and one unit per top-level folder
+// Path mode draws the units (29 detected projects: the 14 projects, and one unit per top-level folder
 // outside them instead of a catch-all (root), #776; 9 unit edges, the 2 edges of the workspaces-project
 // core ↔ types cycle in red); bench-permanent holds 3 folder groups and 3 group edges (its src ↔ components cycle).
 // go-project (go.mod) and sample-project (tsconfig.json) are units of their own (#758).
@@ -48,7 +48,7 @@ interface ArchitectureRender {
 // Louvain: rendered groups = groups.length + 1 for the unassigned files.
 const EXPECTED = {
   // 3 layers (@ws/web… on 2, core, types, bench-permanent… on 0); 1 cycle block (core ↔ types).
-  units: { groups: 28, groupEdges: 9, redEdges: 2, layers: 3, cycles: 1 },
+  units: { groups: 29, groupEdges: 9, redEdges: 2, layers: 3, cycles: 1 },
   bench: { groups: 3, groupEdges: 3 },
   // WALK_FILES, written for the folder walk: zz-walk (top.ts) → zz-walk/inner (holding a and b), a → b.
   walk: { groups: 2, groupEdges: 1, inner: { groups: 2, groupEdges: 1 }, evidenceOf: 'zz-walk/inner/a' },
@@ -64,32 +64,32 @@ const EXPECTED = {
   },
   // node dist/graph-it.js architecture --level units --matrix --format json -w tests/fixtures (and --folder bench-permanent, --communities louvain).
   matrix: {
-    units: { rows: 28, cells: 29, fileEdges: 214, upwardCells: 1, cycles: 1 },
+    units: { rows: 29, cells: 29, fileEdges: 214, upwardCells: 1, cycles: 1 },
     bench: { rows: 3, cells: 5, fileEdges: 118, upwardCells: 1, cycles: 1 },
     louvain: { rows: 26, cells: 26, fileEdges: 214, upwardCells: 0, cycles: 0 },
   },
   // RULES_CONFIG written at the workspace root, then:
   //   node dist/graph-it.js check-architecture --format json -w tests/fixtures
   // web-not-ui: the 2 pairs of the @ws/web → @ws/ui edge; no-unit-cycles: both core ↔ types imports.
-  // The elements are the units (#776): web, ui and (unmatched) (179 files); core ↔ types sit inside
+  // The elements are the units (#776): web, ui and (unmatched) (180 files); core ↔ types sit inside
   // (unmatched), so only the web → ui edge is drawn violating. Units of
   //   node dist/graph-it.js architecture --level units --format json -w tests/fixtures (with RULES_CONFIG).
   rules: {
     panel: ['web-not-ui=2', 'no-unit-cycles=2'],
     units: 3,
     violationEdges: 1,
-    unmatchedWarning: '$.elements: 179 files match no element; drawn in unit "(unmatched)"',
+    unmatchedWarning: '$.elements: 180 files match no element; drawn in unit "(unmatched)"',
     title: 'Rule "web-not-ui" (error): 2 violating file pairs: The web app reaches the UI kit through core.',
   },
   // roleCounts of: node dist/graph-it.js architecture --level units --format json -w tests/fixtures
   // (with ROLES_CONFIG written at the workspace root for `declared`).
   roles: {
-    legend: ['application=1', 'function=1', 'library=5', 'tooling=1', 'unknown=20'],
+    legend: ['application=1', 'function=1', 'library=5', 'tooling=1', 'unknown=21'],
     libraries: 5,
-    declared: ['application=1', 'function=1', 'frontend=1', 'library=5', 'tooling=1', 'unknown=19'],
+    declared: ['application=1', 'function=1', 'frontend=1', 'library=5', 'tooling=1', 'unknown=20'],
   },
   // ELEMENTS_CONFIG (#776), units of the same command: web (@ws/web, frontend declared, 2 files), ui (@ws/ui,
-  // library declared, 1 file), rest (library inferred from its importers, 179 files); 4 unit edges, rest ↔ ui a
+  // library declared, 1 file), rest (library inferred from its importers, 180 files); 4 unit edges, rest ↔ ui a
   // cycle; web → ui violates web-not-ui (2 new); web-not-ui sits on web → ui and web → rest, rest-not-web
   // passes on rest → ui (ui → rest is checked by no rule); 0 config warnings.
   elements: {
@@ -963,7 +963,7 @@ suite('Architecture view mode', () => {
       const rendered = await readRendered();
       // node dist/graph-it.js architecture --level units --format json -w tests/fixtures: no file sits at the fixtures' root.
       assert.deepStrictEqual(rendered.configWarnings?.map(warning => warning.split(';')[0]), ['$.roles["(root)"]: "(root)" matches no unit']);
-      assert.match(rendered.configWarnings?.[0] ?? '', /now in the units bench-permanent, symbols, .* and 5 more$/);
+      assert.match(rendered.configWarnings?.[0] ?? '', /now in the units bench-permanent, symbols, .* and 6 more$/);
       assert.strictEqual(rendered.unitsHeader, `${EXPECTED.units.groups} detected projects`);
       assert.strictEqual(rendered.rulesError, undefined);
     } finally {
