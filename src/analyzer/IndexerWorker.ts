@@ -33,23 +33,14 @@
  * @see Requirements 5.3 - Support Electron Environment (workers delegate to extension host)
  */
 
-import { ConsoleLogger } from "@/shared/logger";
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { LanguageService } from "./LanguageService";
-import {
-  isIndexedFile,
-  isSupportedSourceFile,
-  shouldSkipDirectory,
-} from "./SourceFileFilters";
+import { SourceFileCollector } from "./SourceFileCollector";
 import type { Dependency } from "./types";
-import { inDotnetSkippedDirectory } from "./utils/workspaceBoundary";
 import { isPathWithinRootCanonical } from "@/shared/pathSecurity";
 import { resolveFileImports } from "./utils/resolveFileImports";
 import { skipReason } from "./utils/skippedFiles";
-
-const log = new ConsoleLogger("IndexerWorker");
 
 interface WorkerConfig {
   rootDir: string;
@@ -106,68 +97,6 @@ let cancelled = false;
 function postMessage(msg: WorkerResponse): void {
   parentPort?.postMessage(msg);
 }
-
-/** Code files, and the .NET project-family files outside build output (#958), as SourceFileCollector.collectIndexedFiles. */
-function isWalkedFile(name: string, fullPath: string, root: string): boolean {
-  if (isSupportedSourceFile(name)) return true;
-  return isIndexedFile(name) && !inDotnetSkippedDirectory(path.relative(root, fullPath));
-}
-
-/**
- * Async generator that streams supported source file paths from a directory tree.
- * Never accumulates all paths in memory — yields one path at a time.
- * Safe to cancel mid-stream via the module-level `cancelled` flag.
- */
-async function* walkSourceFilesAsync(
-  dir: string,
-  excludeNodeModules: boolean,
-  root: string = dir,
-): AsyncGenerator<string> {
-  if (cancelled) return;
-
-  let entries;
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    // Silently skip directories that don't exist or can't be read
-    if (
-      (error as NodeJS.ErrnoException).code !== "ENOENT" &&
-      (error as NodeJS.ErrnoException).code !== "EACCES"
-    ) {
-      log.error("Error reading directory in IndexerWorker", dir, error);
-    }
-    return;
-  }
-
-  for (const entry of entries) {
-    if (cancelled) return;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!shouldSkipDirectory(entry.name, excludeNodeModules)) {
-        yield* walkSourceFilesAsync(fullPath, excludeNodeModules, root);
-      }
-    } else if (entry.isFile() && isWalkedFile(entry.name, fullPath, root)) {
-      yield fullPath;
-    }
-  }
-}
-
-/**
- * Count supported source files without storing their paths.
- * Uses `walkSourceFilesAsync` under the hood so it consumes O(1) memory.
- */
-async function countSourceFiles(
-  dir: string,
-  excludeNodeModules: boolean,
-): Promise<number> {
-  let count = 0;
-  for await (const _file of walkSourceFilesAsync(dir, excludeNodeModules)) {
-    if (cancelled) break;
-    count++;
-  }
-  return count;
-}
-
 
 /**
  * Analyze a single file and extract its dependencies
@@ -235,12 +164,13 @@ async function runIndexing(config: WorkerConfig): Promise<void> {
       config.ignoreTypeImports,
     );
 
-    // Phase 1: Count files without loading paths into memory
+    // Phase 1: List the files, by the walk of every other indexer: same ignore rules, same answers (#1037)
     postMessage({ type: "counting" });
-    const totalFiles = await countSourceFiles(
-      config.rootDir,
-      config.excludeNodeModules ?? true,
-    );
+    const files = await new SourceFileCollector({
+      excludeNodeModules: config.excludeNodeModules ?? true,
+      isCancelled: () => cancelled,
+    }).collectIndexedFiles(config.rootDir);
+    const totalFiles = files.length;
 
     if (cancelled) {
       postMessage({
@@ -254,15 +184,13 @@ async function runIndexing(config: WorkerConfig): Promise<void> {
     const skipped: Array<{ filePath: string; reason: string }> = [];
     let processed = 0;
 
-    // Phase 2: Stream files one at a time — never stores all paths in memory
-    for await (const filePath of walkSourceFilesAsync(
-      config.rootDir,
-      config.excludeNodeModules ?? true,
-    )) {
+    // Phase 2: Analyze them one at a time
+    for (const filePath of files) {
       if (cancelled) {
         break;
       }
 
+      // eslint-disable-next-line no-await-in-loop -- one file at a time: a cancel message is read between two files
       const result = await analyzeFile(filePath, languageService, config.rootDir);
       if ("skipped" in result) {
         skipped.push({ filePath, reason: result.skipped });

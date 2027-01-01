@@ -1,7 +1,7 @@
 /**
  * E2E regression for #264: an import resolving outside the opened folder used
  * to be dropped silently. The folder (tests/fixtures) holds
- * out-of-root-import/consumer.ts, whose import targets tests/out-of-root-target/,
+ * import-out-of-root/consumer.ts, whose import targets tests/out-of-root-target/,
  * so after background indexing the index status must report the skipped import.
  */
 
