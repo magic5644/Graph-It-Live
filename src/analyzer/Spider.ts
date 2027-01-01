@@ -965,7 +965,8 @@ export class Spider {
   async isIndexSettled(): Promise<boolean> {
     if (this.followingMoves !== null || this.movedFiles.size + this.rereads.size + this.queuingDependents.size + this.activeIndexingOperations.size > 0 || this.dependentsDrain !== null) return false;
     const [applied, current] = await Promise.all([this.resolverInputs, this.readResolverInputs(Infinity)]);
-    return applied.size === current.size && [...current].every(([file, inputs]) => applied.get(file) === inputs);
+    // A deleted config that was followed stays as null.
+    return [...new Set([...applied.keys(), ...current.keys()])].every((file) => (applied.get(file) ?? null) === (current.get(file) ?? null));
   }
 
   /** Records the ignored source files the index was made beside; returns whether the list changed. */
