@@ -96,15 +96,31 @@ export async function importersToReadAgain(
   }
 
   const movedNames = new Set(moved.flatMap(segmentsOf));
+  const targetsOf = async (sourcePath: string, specifier: string): Promise<string[]> => {
+    const targets = await resolveTargets(languageService.getAnalyzer(sourcePath), sourcePath, specifier, (file) => resolver.isWithinWorkspace(file));
+    return targets.flatMap((target) => (target.path ? [normalizePath(target.path)] : []));
+  };
+  // The saved specifier is untrusted: one that leaves the workspace is never looked up (CWE-22).
+  const leavesWorkspace = (sourcePath: string, specifier: string): boolean =>
+    specifier.startsWith('.') && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier));
+  const hasScriptTarget = async (sourcePath: string, specifier: string): Promise<boolean> => {
+    if (leavesWorkspace(sourcePath, specifier)) return false;
+    if (!scriptsMoved && !(await resolver.localTargetOf(sourcePath, specifier))) return false;
+    return (await targetsOf(sourcePath, specifier)).length > 0;
+  };
+  // Hundreds of files may ask for the same missing file or package, before each query: one answer for a place, or for a name in a folder.
+  const answers = new Map<string, Promise<boolean>>();
   const resolvesElsewhere = async (recorded: RecordedImport): Promise<boolean> => {
     const { sourcePath, specifier, targetPath } = recorded;
-    if (targetPath !== null && (!scriptsMoved || keepsTarget(recorded, movedNames))) return false;
-    // The saved specifier is untrusted: one that leaves the workspace is never looked up (CWE-22).
-    if (specifier.startsWith('.') && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier))) return targetPath !== null;
-    if (!scriptsMoved && !(await resolver.localTargetOf(sourcePath, specifier))) return false;
-    const targets = await resolveTargets(languageService.getAnalyzer(sourcePath), sourcePath, specifier, (file) => resolver.isWithinWorkspace(file));
-    const found = targets.flatMap((target) => (target.path ? [normalizePath(target.path)] : []));
-    return targetPath === null ? found.length > 0 : !found.includes(targetPath);
+    if (targetPath !== null) {
+      if (!scriptsMoved || keepsTarget(recorded, movedNames)) return false;
+      return leavesWorkspace(sourcePath, specifier) || !(await targetsOf(sourcePath, specifier)).includes(targetPath);
+    }
+    const folder = path.dirname(sourcePath);
+    const key = specifier.startsWith('.') ? path.join(folder, specifier) : `${folder}\0${specifier}`;
+    const answer = answers.get(key) ?? hasScriptTarget(sourcePath, specifier);
+    answers.set(key, answer);
+    return answer;
   };
   // A file of an ignored folder is in no list of moved files: only its import, without a target until then, tells it.
   const reads = new ReportReads();

@@ -246,4 +246,9 @@ export class Parser implements ILanguageAnalyzer {
   ): Promise<ImportResolution> {
     return this.pathResolver.resolveImport(extractFilePath(fromFile), moduleSpecifier);
   }
+
+  /** @see PathResolver.forgetFolders */
+  forgetFolders(): void {
+    this.pathResolver.forgetFolders();
+  }
 }

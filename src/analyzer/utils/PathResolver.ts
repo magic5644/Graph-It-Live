@@ -95,8 +95,14 @@ export class PathResolver {
     this.excludeNodeModules = excludeNodeModules;
   }
 
+  /** Files may have come or left: the next lookup lists the `baseUrl` folders again (#1037). */
+  forgetFolders(): void {
+    this.baseUrlEntries.clear();
+  }
+
   /** Forgets every tsconfig / package.json read, so the next resolve reads the current configuration (#419). */
   clearCaches(): void {
+    this.forgetFolders();
     this.pathAliases.clear();
     this.tsConfigPromise = undefined;
     this.isConfigLoaded = false;

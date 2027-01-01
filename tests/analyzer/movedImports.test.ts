@@ -84,6 +84,23 @@ describe("importersToReadAgain", () => {
     expect(run.localTargetOf).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a missing file", (i: number) => imported(`/w/f${i}/a.ts`, "../gone")],
+    ["a package, in one folder", (i: number) => imported(`/w/f${i}.ts`, "vitest")],
+  ])("looks %s up once for all its importers", async (_, importOf) => {
+    const run = readAgain(Array.from({ length: 50 }, (_unused, i) => importOf(i)), []);
+
+    expect(await run.result).toEqual([]);
+    expect(run.localTargetOf).toHaveBeenCalledTimes(1);
+    expect(run.resolvePath.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("reads every importer of a file that is there now", async () => {
+    const run = readAgain([imported("/w/a/u.ts", "../gone"), imported("/w/b/u.ts", "../gone"), imported("/w/b/v.ts", "./gone")], [], { "../gone": "/w/gone.ts" });
+
+    expect(await run.result).toEqual(["/w/a/u.ts", "/w/b/u.ts"]);
+  });
+
   it.each([100, 200])("does one lookup for each import of %i files", async (count) => {
     const run = readAgain(Array.from({ length: count }, (_, i) => imported(`/w/f${i % 10}.ts`, `./g${i}`)), Array.from({ length: count }, (_, i) => `/w/m${i}.ts`));
 
