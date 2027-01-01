@@ -15,6 +15,8 @@ import { normalizePath } from "../../shared/path";
 import { workerState } from "../shared/state";
 import type { McpWorkerResponse } from "../types";
 
+type WatchEvent = "change" | "add" | "unlink";
+
 /**
  * Resolve a directory path to its real long-name form.
  *
@@ -248,7 +250,7 @@ export async function stopFileWatcher(): Promise<void> {
  */
 function handleFileChange(
   postMessage: (msg: McpWorkerResponse) => void,
-  event: "change" | "add" | "unlink",
+  event: WatchEvent,
   filePath: string,
   watchRoot: string,
 ): void {
@@ -337,7 +339,7 @@ const DEPENDENTS_EVENT = { add: "create", change: "change", unlink: "delete" } a
  * The call graph has its own database; Spider invalidation does not refresh it.
  * Re-extract the file on the next graph query, even if its mtime did not move.
  */
-function refreshCallGraph(event: "change" | "add" | "unlink", filePath: string): void {
+function refreshCallGraph(event: WatchEvent, filePath: string): void {
   if (!reachesCallGraph(filePath)) return;
   workerState.markCallGraphStale([filePath]);
   if (event === "unlink") workerState.callGraphIndexer?.invalidateFile(filePath);
@@ -348,7 +350,7 @@ function refreshCallGraph(event: "change" | "add" | "unlink", filePath: string):
  */
 function performFileInvalidation(
   postMessage: (msg: McpWorkerResponse) => void,
-  event: "change" | "add" | "unlink",
+  event: WatchEvent,
   filePath: string,
 ): void {
   if (!workerState.spider) {

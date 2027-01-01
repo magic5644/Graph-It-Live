@@ -349,6 +349,12 @@ export class LanguageService {
     }
   }
 
+  /** Cheap enough to run before each query: see PathResolver.forgetFolders. */
+  forgetFolders(): void {
+    const prefix = `${this.rootDir ?? ""}\u0000`;
+    for (const [key, parser] of LanguageService.typeScriptParsers) if (key.startsWith(prefix)) parser.forgetFolders();
+  }
+
   /**
    * Files came or left: no analyzer may answer from the list of files it made before. New ignore rules (`rulesChanged`)
    * also reach the C# declarations, which the next use compares with the disk as a saved index does.

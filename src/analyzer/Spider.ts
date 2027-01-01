@@ -633,8 +633,8 @@ export class Spider {
   }
 
   private async queueDependentsOf(filePath: string, event: 'create' | 'change' | 'delete', includeSelf = true): Promise<string[]> {
-    const queued = new Set<string>();
-    if (event === 'create') for (const importer of this.reverseIndexManager.getUnresolvedImportersOf(filePath)) queued.add(normalizePath(importer));
+    const importers = event === 'create' ? this.reverseIndexManager.getUnresolvedImportersOf(filePath) : [];
+    const queued = new Set(importers.map((importer) => normalizePath(importer)));
     try {
       const declares = LanguageService.isSupported(filePath) && this.languageService.getAnalyzer(filePath).affectedBy !== undefined;
       if (declares) {
@@ -906,6 +906,8 @@ export class Spider {
     if (this.disposed || !this.reverseIndexManager.isEnabled()) return { reread: [], removed: [] };
     // An index being built: the noted files wait for the next review.
     if (this.coldBuild !== null || this.activeIndexingOperations.size > 0) return { reread: [], removed: [] };
+    this.resolver.forgetFolders();
+    this.languageService.forgetFolders();
     if (this.movedFiles.size === 0 && !(await this.reverseIndexManager.hasMovedTarget(this.importersToReadAgain))) return { reread: [], removed: [] };
     const moved = [...this.movedFiles];
     this.movedFiles.clear();
