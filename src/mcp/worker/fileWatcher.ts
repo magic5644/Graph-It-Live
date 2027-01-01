@@ -1,4 +1,4 @@
-import { watch } from "chokidar";
+import { type FSWatcher, watch } from "chokidar";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -57,6 +57,9 @@ const HTML_FILE = /\.html?$/i;
 /** The file whose event stands for a reload of the ignore rules: one for a burst of edits of both files. */
 const IGNORE_RULES_KEY = ".gitignore";
 
+/** The wait during which a new watcher and the one it replaces both report. */
+const HANDOVER_KEY = "watcher handover";
+
 /**
  * Source files, the go.mod and Cargo.toml naming what they import (#1037), and the JSON configs their imports resolve through (#419): tsconfig / package.json and the
  * `extends` targets named otherwise (#431). Which JSON file counts is decided per event, as the set follows `extends`.
@@ -88,9 +91,11 @@ export function setupFileWatcher(
   const isIgnoreFile = (filePath: string): boolean => IGNORE_FILES.includes(path.relative(watchRoot, filePath));
   let isIgnoredByRules = createIgnoreMatcher(watchRoot);
   let pollingFallbackStarted = false;
+  /** Whether the newest watcher reports: its first scan is over. */
+  let isNewestReady = false;
   const startWatching = (usePolling: boolean, afterRulesChange = false): void => {
     let initialScanComplete = false;
-    let watcherActive = true;
+    isNewestReady = false;
     const watcher = watch(watchRoot, {
       // Generated auto-import declarations (`.nuxt/imports.d.ts`, often git-ignored) rebind call graph names: watched.
       ignored: (filePath, stats) => !isAutoImportDeclaration(path.relative(watchRoot, filePath)) && (
@@ -108,30 +113,28 @@ export function setupFileWatcher(
       },
     });
     workerState.fileWatcher = watcher;
-    const replaceWatcher = (polling: boolean, rulesChanged: boolean): void => {
-      watcherActive = false;
-      void watcher.close().catch((closeError: Error) => {
-        log.error("Could not restart file watcher:", closeError.message);
-      });
-      if (workerState.fileWatcher === watcher) startWatching(polling, rulesChanged);
-    };
-    // Only a new watcher sees a folder the rules let in again.
+    // Only a new watcher sees a folder the rules let in again. The one in place reports until then: an event that no
+    // watcher reports is lost, and a config or a template has nothing else to bring it back.
     const reloadIgnoreRules = (): void => {
       isIgnoredByRules = createIgnoreMatcher(watchRoot);
       noteIgnoreRulesChange();
-      replaceWatcher(usePolling, true);
+      if (isNewestReady) {
+        closeReplaced(workerState.outgoingFileWatcher);
+        workerState.outgoingFileWatcher = workerState.fileWatcher;
+      } else closeReplaced(workerState.fileWatcher);
+      startWatching(usePolling || pollingFallbackStarted, true);
     };
 
     for (const event of ["change", "add", "unlink"] as const) {
       watcher.on(event, (filePath: string) => {
-        if (!watcherActive || !initialScanComplete) return;
+        if (!initialScanComplete) return;
         if (isIgnoreFile(filePath)) debounce(IGNORE_RULES_KEY, reloadIgnoreRules);
         else handleFileChange(postMessage, event, filePath, watchRoot);
       });
     }
 
     watcher.on("addDir", (directory: string) => {
-      if (!watcherActive || !initialScanComplete) return;
+      if (!initialScanComplete) return;
       scheduleDirectoryReconciliation(postMessage, directory, watchRoot, isIgnoredByRules);
     });
 
@@ -140,7 +143,12 @@ export function setupFileWatcher(
       if (code === "EMFILE" && !usePolling && !pollingFallbackStarted) {
         pollingFallbackStarted = true;
         log.warn("Native file watcher exhausted file handles; retrying with polling");
-        replaceWatcher(true, afterRulesChange);
+        // Both share their file handles: the one that reports the error may be the one on its way out.
+        const isHandover = workerState.outgoingFileWatcher !== null;
+        closeReplaced(workerState.outgoingFileWatcher);
+        workerState.outgoingFileWatcher = null;
+        closeReplaced(workerState.fileWatcher);
+        startWatching(true, afterRulesChange || isHandover);
         return;
       }
       if (code === "EMFILE" && !usePolling && pollingFallbackStarted) return;
@@ -150,11 +158,17 @@ export function setupFileWatcher(
 
     watcher.on("ready", () => {
       initialScanComplete = true;
+      isNewestReady = true;
       log.debug("File watcher ready");
-      if (!afterRulesChange || !watcherActive) return;
-      // What moved while no watcher was listening is found by the listing of this review.
+      if (!afterRulesChange) return;
+      // What moved in a folder that no watcher listened to is found by the listing of this review.
       noteIgnoreRulesChange();
-      void reviewMovedFiles();
+      // Not at once: a write still in progress may be known to the old watcher only.
+      debounce(HANDOVER_KEY, () => {
+        closeReplaced(workerState.outgoingFileWatcher);
+        workerState.outgoingFileWatcher = null;
+        reviewAfterBurst();
+      });
     });
   };
 
@@ -171,6 +185,12 @@ export function setupFileWatcher(
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     log.error("Failed to setup file watcher:", errorMessage);
   }
+}
+
+function closeReplaced(watcher: FSWatcher | null): void {
+  void watcher?.close().catch((error: Error) => {
+    log.error("Could not close the replaced file watcher:", error.message);
+  });
 }
 
 function scheduleDirectoryReconciliation(
@@ -228,6 +248,8 @@ async function reportNewDirectoryFiles(
  * Stop the file watcher and cleanup
  */
 export async function stopFileWatcher(): Promise<void> {
+  closeReplaced(workerState.outgoingFileWatcher);
+  workerState.outgoingFileWatcher = null;
   if (workerState.fileWatcher) {
     const watcher = workerState.fileWatcher;
     workerState.fileWatcher = null;
