@@ -1,4 +1,6 @@
 import { GoParser } from '@/analyzer/languages/GoParser';
+import { ReportReads } from '@/analyzer/utils/ReportReads';
+import { normalizePath } from '@/shared/path';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -180,6 +182,24 @@ describe('GoParser', () => {
           expect(result).toBeTruthy();
           expect(result).toMatch(/\.go$/);
     });
+
+          it('reads each go.mod once per report to name the folder of a package (#1037)', async () => {
+            const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-go-target-')));
+            fs.mkdirSync(path.join(root, 'cmd/app'), { recursive: true });
+            fs.writeFileSync(path.join(root, 'go.mod'), 'module example.com/one\n');
+            const scopedParser = new GoParser(root, process.cwd());
+            const reads = new ReportReads();
+            const targetFrom = (file: string, ofReport?: ReportReads) => scopedParser.localTargetOf(path.join(root, file), 'example.com/one/gen', ofReport);
+            const gen = normalizePath(path.join(root, 'gen'));
+
+            expect(await targetFrom('cmd/main.go', reads)).toBe(gen);
+            fs.writeFileSync(path.join(root, 'go.mod'), 'module example.com/two\n');
+            expect(await targetFrom('cmd/main.go', reads)).toBe(gen);
+            expect(await targetFrom('cmd/app/other.go', reads)).toBe(gen);
+            expect(await targetFrom('cmd/main.go')).toBeNull();
+
+            fs.rmSync(root, { recursive: true, force: true });
+          });
 
           it('should reject a path escaping through a symbolic link', () => {
             const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-go-root-'));

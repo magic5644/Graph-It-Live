@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fromFileModule, isInsideDir, libraryName, moduleDir, RustParser } from '@/analyzer/languages/RustParser';
 import { normalizePath } from '@/analyzer/types';
 import { ReportReads } from '@/analyzer/utils/ReportReads';
@@ -216,6 +216,18 @@ describe('RustParser.localTargetOf', () => {
     expect(await parser.localTargetOf(main, 'serde_json', reads)).toBeNull();
     expect(await parser.localTargetOf(main, 'generated', reads)).toBe(normalizePath(path.join(root, 'src/generated.rs')));
     expect(await parser.localTargetOf(main, 'generated')).toBeNull();
+  });
+
+  it('searches the file once for all its imports of one report', async () => {
+    const main = path.join(root, 'src/many.rs');
+    await fs.writeFile(main, '#[cfg(x)] pub mod one;\nMOD Two ;\nmod three { }\n');
+    const reads = new ReportReads();
+    const text = vi.spyOn(reads, 'text');
+    const parser = new RustParser(root, process.cwd());
+    const targets = await Promise.all(['one', 'two', 'three', 'four'].map((name) => parser.localTargetOf(main, name, reads)));
+
+    expect(targets.map((target) => target && path.posix.basename(target))).toEqual(['one.rs', 'two.rs', null, null]);
+    expect(text).toHaveBeenCalledTimes(1);
   });
 
   it('is null when the importing file cannot be read', async () => {
