@@ -904,8 +904,8 @@ export class Spider {
   private async reviewMoves(): Promise<MovedFilesReview> {
     await this.settleReads();
     if (this.disposed || !this.reverseIndexManager.isEnabled()) return { reread: [], removed: [] };
-    // An index being built: the noted files wait for the next review.
-    if (this.coldBuild !== null || this.activeIndexingOperations.size > 0) return { reread: [], removed: [] };
+    // An index being built, or not built yet: the noted files wait for the next review.
+    if (!this.reverseIndexManager.isBuilt() || this.coldBuild !== null || this.activeIndexingOperations.size > 0) return { reread: [], removed: [] };
     this.resolver.forgetFolders();
     this.languageService.forgetFolders();
     if (this.movedFiles.size === 0 && !(await this.reverseIndexManager.hasMovedTarget(this.importersToReadAgain))) return { reread: [], removed: [] };
@@ -1090,6 +1090,7 @@ export class Spider {
     if (this.disposed) return { indexedFiles: 0, duration: 0, cancelled: true };
     const startedAt = Date.now();
     const result = await this.trackIndexingOperation(this.indexingService.buildFullIndex(progressCallback));
+    if (!result.cancelled) this.reverseIndexManager.markBuilt();
     this.snapshotResolverInputs(startedAt);
     return result;
   }
@@ -1104,6 +1105,7 @@ export class Spider {
     this.coldBuild = build;
     void build.finally(() => { if (this.coldBuild === build) this.coldBuild = null; }).catch(() => {});
     const result = await build;
+    if (!result.cancelled) this.reverseIndexManager.markBuilt();
     this.snapshotResolverInputs(startedAt);
     return result;
   }

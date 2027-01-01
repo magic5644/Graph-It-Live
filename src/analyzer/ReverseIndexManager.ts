@@ -12,6 +12,7 @@ export class ReverseIndexManager {
   private symbolReverseIndex: SymbolReverseIndex | null = null;
   /** Files the last analysis could not read or parse (binary, unreadable), keyed by normalized path: file -> reason. */
   private readonly skipped = new Map<string, string>();
+  private built = false;
 
   constructor(private readonly rootDir: string) {}
 
@@ -27,6 +28,7 @@ export class ReverseIndexManager {
         if (restoredIndex) {
           this.reverseIndex = restoredIndex;
           restored = true;
+          this.built = true;
         }
       } catch {
         restored = false;
@@ -37,6 +39,7 @@ export class ReverseIndexManager {
   }
 
   disable(): void {
+    this.built = false;
     this.reverseIndex?.clear();
     this.reverseIndex = null;
     this.symbolReverseIndex?.clear();
@@ -45,9 +48,19 @@ export class ReverseIndexManager {
   }
 
   clear(): void {
+    this.built = false;
     this.skipped.clear();
     this.reverseIndex?.clear();
     this.symbolReverseIndex?.clear();
+  }
+
+  markBuilt(): void {
+    this.built = true;
+  }
+
+  /** Whether the index was restored, or built to the end: until then it only holds the files read one by one. */
+  isBuilt(): boolean {
+    return this.built;
   }
 
   isEnabled(): boolean {

@@ -328,6 +328,27 @@ describe("a saved index after files moved", () => {
       expect(await spider.isIndexSettled()).toBe(false);
     }, 60_000);
 
+    it.each(["never built", "cleared"])("leaves an index that was %s to its next build", async (state) => {
+      write(TS);
+      LanguageService.reset();
+      const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+      spiders.push(spider);
+      if (state === "cleared") {
+        await spider.buildFullIndex();
+        spider.clearCache();
+      }
+      move(spider, { "x.ts": X });
+      await spider.reanalyzeFile(path.join(root, "x.ts"));
+
+      expect(await spider.reviewMovedFiles()).toEqual({ reread: [], removed: [] });
+      expect(spider.getCacheStats().reverseIndexStats?.indexedFiles).toBe(1);
+      expect(spider.hasMovedFiles).toBe(true);
+      await spider.buildFullIndex();
+      await spider.reviewMovedFiles();
+      expect(answerOf(spider)).toEqual((await index(null)).answer);
+      expect(spider.hasMovedFiles).toBe(false);
+    }, 60_000);
+
     it("leaves the files noted while the index is being built", async () => {
       const spider = await open(TS);
       move(spider, { "x.ts": X });

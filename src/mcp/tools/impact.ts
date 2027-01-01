@@ -74,14 +74,16 @@ export function indexedImports(spider: object, rootDir: string): IndexedImports 
  * each pair of refs is parsed once, whichever check asks first (#603).
  */
 function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, index: IndexedImports | undefined, isIndexed: () => boolean, extensionPath?: string):
-  Pick<SymbolDependentsProvider, "findFileCycles" | "reviewArchitecture"> {
+  Pick<SymbolDependentsProvider, "findFileCycles" | "reviewArchitecture" | "whenHeadRead"> {
   const git = new BranchWatchAnalyzer(rootDir, undefined, extensionPath);
-  const trees = new Map<string, Promise<ReviewTrees>>();
+  const trees = new Map<string, { read: Promise<ReviewTrees>; headRead: Promise<void> }>();
   const read = (baseRef: string, headRef: string) => {
     const key = `${baseRef}\0${headRef}`;
     let pending = trees.get(key);
     if (!pending) {
-      pending = readReviewTrees({
+      let onHeadRead = () => {};
+      const headRead = new Promise<void>((resolve) => { onHeadRead = resolve; });
+      const reading = readReviewTrees({
         workspaceRoot: rootDir,
         analyzeFile,
         index,
@@ -90,18 +92,23 @@ function reviewTreeProvider(rootDir: string, analyzeFile: AnalyzeFile, index: In
         renames: (from, to) => git.renames(from, to),
         // Without an index, a file too large to analyze reads as one without imports: the base parses every file and reports it.
         ...(isIndexed() && { changes: (from: string, to: string | undefined) => git.changes(from, to) }),
+        onHeadRead,
         extensionPath,
       }, baseRef, headRef);
+      // A head that cannot be read ends the wait too; the checks that read the trees report why.
+      reading.catch(onHeadRead);
+      pending = { read: reading, headRead };
       trees.set(key, pending);
     }
     return pending;
   };
   return {
     findFileCycles: async (changedFiles, baseRef, headRef) => {
-      const { head, base, limitations } = await read(baseRef, headRef);
+      const { head, base, limitations } = await read(baseRef, headRef).read;
       return { cycles: addedFileCycles(head.imports ?? [], base.imports ?? [], changedFiles), limitations };
     },
-    reviewArchitecture: async (changedFiles, baseRef, headRef) => reviewArchitecture(await read(baseRef, headRef), changedFiles, { base: baseRef, head: headRef }),
+    reviewArchitecture: async (changedFiles, baseRef, headRef) => reviewArchitecture(await read(baseRef, headRef).read, changedFiles, { base: baseRef, head: headRef }),
+    whenHeadRead: (baseRef, headRef) => read(baseRef, headRef).headRead,
   };
 }
 

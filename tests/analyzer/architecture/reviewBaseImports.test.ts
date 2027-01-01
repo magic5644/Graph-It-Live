@@ -12,6 +12,7 @@ import { JavaParser } from "@/analyzer/languages/JavaParser";
 import { PythonParser } from "@/analyzer/languages/PythonParser";
 import { RustParser } from "@/analyzer/languages/RustParser";
 import { Parser } from "@/analyzer/Parser";
+import { ReviewGateAnalyzer } from "@/analyzer/ReviewGateAnalyzer";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import type { Dependency } from "@/analyzer/types";
@@ -237,6 +238,37 @@ describe("readReviewTrees with the imports of the head reused", { timeout: 60_00
       expect(parses).toEqual({ workspace: [], copy: ["pkg/b.py"] });
     } finally {
       await Promise.all([indexer.dispose(), restored.dispose()]);
+    }
+  });
+
+  const PYTHON_API = (parameters: string): string => `class Service:\n    def init(${parameters}):\n        return 1\n`;
+  const PYTHON_CALLER = "from api import Service\n\ndef run():\n    return Service().init()\n";
+  const TS_CALLER = 'import { init } from "./api";\nexport const run = () => init();\n';
+  // The server learns of a file a moment after it is written: the review must not miss it meanwhile (#1037).
+  it.each<[string, Record<string, string>, Record<string, string>, string]>([
+    ["a Python caller just written", { "api.py": PYTHON_API("self") }, { "api.py": PYTHON_API("self, force"), "caller.py": PYTHON_CALLER }, "caller.py"],
+    ["a Python file that just became a caller", { "api.py": PYTHON_API("self"), "caller.py": "" }, { "api.py": PYTHON_API("self, force"), "caller.py": PYTHON_CALLER }, "caller.py"],
+    ["a TypeScript caller just written", { "api.ts": "export function init() {}\n" }, { "api.ts": "export function init(force: boolean) {}\n", "caller.ts": TS_CALLER }, "caller.ts"],
+  ])("lists %s before any event tells the open index", async (_name, base, edit, caller) => {
+    const root = createGitWorkspace({ ...base, ...UNTOUCHED });
+    const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+    try {
+      await spider.buildFullIndex();
+      writeFiles(root, edit);
+      const read = spider.analyzeFromIndex.bind(spider);
+      // Slow enough for the callers to be looked up first if the review does not wait.
+      vi.spyOn(spider, "analyzeFromIndex").mockImplementation(async (file) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return read(file);
+      });
+
+      const review = await new ReviewGateAnalyzer(root, createSpiderDependentsProvider(spider, root, process.cwd()), new Map(), process.cwd()).analyze({ baseRef: "main" });
+
+      const { updated, covered, unverified } = review.symbols.find(({ name }) => name.endsWith("init"))!.consumers;
+      expect(JSON.stringify([updated, covered, unverified])).toContain(caller);
+    } finally {
+      vi.restoreAllMocks();
+      await spider.dispose();
     }
   });
 
