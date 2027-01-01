@@ -26,7 +26,8 @@ describe('MCP file watcher', () => {
     workerState.config = { rootDir: root, excludeNodeModules: true, maxDepth: 50, extensionPath: process.cwd() };
     workerState.spider = new SpiderBuilder().withRootDir(root).withReverseIndex(true).build();
     workerState.symbolReverseIndex = new SymbolReverseIndex(root);
-    await workerState.spider.crawl(path.join(root, 'src/app.ts'));
+    // As the server does: it watches once the index is built.
+    await workerState.spider.buildFullIndex();
     postMessage.mockClear();
     setupFileWatcher(postMessage);
     await once(workerState.fileWatcher!, 'ready');

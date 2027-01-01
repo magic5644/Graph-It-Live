@@ -125,6 +125,8 @@ export interface ArchitectureReviewHost {
   renames?(from: string, to: string | undefined): Promise<RenameInfo>;
   /** Files that differ from `from` to `to` (undefined: the working tree, untracked files included). Absent or failing: every base file is parsed. */
   changes?(from: string, to: string | undefined): Promise<readonly ReviewChange[]>;
+  /** Called once the head is read: the index then holds every file of the working tree as it is on disk. */
+  onHeadRead?(): void;
   /** Locates the WASM parsers of the non-TypeScript languages. */
   extensionPath?: string;
 }
@@ -330,6 +332,7 @@ export async function readReviewTrees(host: ArchitectureReviewHost, baseRef: str
       limitations.push(...copyLimitations);
       return readSide(directory, headRef, recordImports(directory, treeAnalyzer(directory, host.extensionPath), headImports), { rulesFor: (config) => config, structureFor: (config) => config, tolerant: false }, limitations);
     });
+  host.onHeadRead?.();
   // Listed once the head is read: a file edited meanwhile is then parsed again, never reused.
   const changes = host.changes?.(baseTreeRef, workingTree ? undefined : headRef).catch(() => undefined);
   const base = await host.withRefTree(baseTreeRef, async (directory, copyLimitations) => {

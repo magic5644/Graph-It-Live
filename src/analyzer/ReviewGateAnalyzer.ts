@@ -180,6 +180,8 @@ export interface SymbolDependentsProvider {
   findFileCycles?(changedFiles: string[], baseRef: string, headRef: string): Promise<FileCycleAnalysis>;
   /** The architecture rules checked on the base and the head, compared; no review when neither has a config. */
   reviewArchitecture?(changedFiles: string[], baseRef: string, headRef: string): Promise<ArchitectureReading>;
+  /** Waits until the review has read the head, or failed to; never rejects. */
+  whenHeadRead?(baseRef: string, headRef: string): Promise<void>;
 }
 
 type ReviewDependent = Pick<SymbolDependency, "sourceSymbolId"> & Partial<Pick<SymbolDependency, "relation" | "line">>;
@@ -379,6 +381,8 @@ export class ReviewGateAnalyzer {
     const fileCyclesPromise = options.fileCycles === false ? Promise.resolve({ cycles: [], limitations: [] }) : this.collectFileCycles(changedFiles, options.baseRef, headRef);
     const cycleFiles = fileCyclesPromise.then((analysis) => new Set(analysis.cycles.flatMap((cycle) => cycle.changedFiles.map((file) => normalizePath(file)))));
     const sources = await this.loadChangedSources(changedFiles, options.baseRef, headRef);
+    // Reading the working tree brings the index up to date: a caller written a moment ago is in no event yet (#1037).
+    if (headRef === "HEAD") await this.dependents?.whenHeadRead?.(options.baseRef, headRef);
     let targets: ReturnType<MoveIndex["targets"]> | undefined;
     const unread: MoveIndex["unread"] = [];
     const moves: MoveIndex = {
