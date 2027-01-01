@@ -334,6 +334,20 @@ describe("a saved index after files moved", () => {
       expect(await spider.isIndexSettled()).toBe(false);
     }, 60_000);
 
+    it("is settled once a deleted config is followed", async () => {
+      write({ "pkg/package.json": '{"name":"pkg"}', "pkg/i.ts": X });
+      // Older than the index, as in a real project.
+      fs.utimesSync(path.join(root, "pkg/package.json"), 1, 1);
+      const spider = await open(TS);
+      expect(await spider.isIndexSettled()).toBe(true);
+      fs.rmSync(path.join(root, "pkg"), { recursive: true });
+      spider.handleFileDeleted(path.join(root, "pkg/i.ts"));
+      expect(await spider.isIndexSettled()).toBe(false);
+
+      await spider.handleResolverConfigChange(path.join(root, "pkg/package.json"));
+      expect(await spider.isIndexSettled()).toBe(true);
+    }, 60_000);
+
     it.each(["never built", "cleared"])("leaves an index that was %s to its next build", async (state) => {
       write(TS);
       LanguageService.reset();
