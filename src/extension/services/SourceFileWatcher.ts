@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { IGNORE_FILES } from '../../analyzer/SourceFileFilters';
 import { DOTNET_BUILD_FILE_GLOB, DOTNET_SKIPPED_DIRECTORIES, inDotnetSkippedDirectory, PROJECT_MARKER_GLOB } from '../../analyzer/utils/workspaceBoundary';
 import { ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, WATCH_GLOB, isProjectFamilyFile } from '../../shared/constants';
 import type { FileChangeScheduler } from './FileChangeScheduler';
@@ -25,7 +26,10 @@ function isBuildOutputProjectFile(uri: vscode.Uri): boolean {
   return folder !== undefined && inDotnetSkippedDirectory(path.relative(folder.uri.fsPath, uri.fsPath));
 }
 
-const IGNORED_DIRECTORIES = ['.git', 'node_modules', 'dist', 'build', 'out', 'coverage', '.vscode-test'];
+/** The ignore files: only the root ones count, the event hub leaves out the others. */
+const IGNORE_RULES_GLOB = `**/{${IGNORE_FILES.join(',')}}`;
+
+const IGNORED_DIRECTORIES = ['.git', '.graph-it', 'node_modules', 'dist', 'build', 'out', 'coverage', '.vscode-test'];
 
 export class SourceFileWatcher {
   private readonly logger: Logger;
@@ -38,7 +42,8 @@ export class SourceFileWatcher {
 
     // Architecture rule, resolver config and project marker files (go.mod, pom.xml...) are outside the source glob,
     // yet they make the index or the Architecture view stale: a project marker adds or removes a unit (#758).
-    const globs = [WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB];
+    // An ignore file moves the files it names in or out of the index (#1037).
+    const globs = [WATCH_GLOB, ARCHITECTURE_RULES_GLOB, RESOLVER_CONFIG_GLOB, PROJECT_MARKER_GLOB, IGNORE_RULES_GLOB];
     this.watchers = globs.map((glob) => vscode.workspace.createFileSystemWatcher(glob));
 
     const ignoredDirectories = new Set(IGNORED_DIRECTORIES);

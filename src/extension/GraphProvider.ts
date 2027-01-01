@@ -10,6 +10,7 @@ import { shown } from "../analyzer/architecture/dotnetXml";
 import { cycleEdgesByScope } from "../shared/cycleUtils";
 import { resolveReviewCallGraphPath } from "../shared/reviewTarget";
 import type { IndexerStatusSnapshot } from "../analyzer/IndexerStatus";
+import { createExclusionMatcher } from "../analyzer/SourceFileFilters";
 import { Spider } from "../analyzer/Spider";
 import { NO_DEPENDENCIES_FOUND, PROJECT_FILE_VIEW_TEXT, VIEWABLE_SOURCE_EXTENSIONS, isProjectFamilyFile, VIEWABLE_SOURCE_FILE_REGEX } from "../shared/constants";
 import type {
@@ -294,11 +295,15 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       const indexed = await spider.buildFullIndexInWorker(path.join(this.extensionUri.fsPath, 'dist', 'indexerWorker.js'));
       if (indexed.cancelled) throw new Error('Dependency index preparation was cancelled.');
     }
+    // A tracked file can be excluded (`tests/fixtures/`): the index never holds it.
+    const isExcluded = createExclusionMatcher(spider.workspaceRoot);
     const paths = snapshot.readablePaths.filter(file => LanguageService.isSupported(file))
-      .map(file => resolveReviewCallGraphPath(spider.workspaceRoot, file));
+      .map(file => resolveReviewCallGraphPath(spider.workspaceRoot, file))
+      .filter(file => !isExcluded(file));
     const changedPaths = (snapshot.changes ?? [])
       .filter(change => change.kind === 'deleted' || LanguageService.isSupported(change.path))
-      .map(change => resolveReviewCallGraphPath(spider.workspaceRoot, change.path));
+      .map(change => resolveReviewCallGraphPath(spider.workspaceRoot, change.path))
+      .filter(file => !isExcluded(file));
     const pathsToCheck = [...new Set([...paths, ...changedPaths])];
     const validation = await spider.validateReverseIndex(0, paths, pathsToCheck);
     for (const file of validation?.staleFiles ?? []) this.fileChangeScheduler?.enqueue(file, 'change');
@@ -409,8 +414,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     this.architectureViewService?.dispose();
     const unusedCache = this.unusedAnalysisCache;
     const shutdownTasks = [
-      this.spider?.beginShutdown(),
+      // First: it asks whether the index is settled before the spider stops.
       this.indexingManager?.dispose(),
+      this.spider?.beginShutdown(),
       this._branchWatchRegistration?.disposeAsync(),
       this._callGraphViewService?.disposeAsync(),
     ].filter((task): task is Promise<void> => task !== undefined);
@@ -507,6 +513,7 @@ export class GraphProvider implements vscode.WebviewViewProvider {
       handleDrillDown: this.handleDrillDown.bind(this),
       handleFileChange: this.handleFileChange.bind(this),
       affectsFileGraph: (filePath) => this.isDrawnFile(filePath),
+      onFileReviewed: (filePath, eventType) => this.markViewsStale(filePath, eventType),
       handleBuildFileEvent: (filePath, eventType) => this.handleBuildFileEvent(filePath, eventType),
       onResolverConfigChanged: async () => { await this._callGraphViewService?.invalidateIndex(); },
     });
@@ -606,12 +613,19 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     if (this._isDisposing) return;
     // HTML is watched for external Vue templates only: their owning `.vue` files re-read them, whatever happened.
     if (/\.html?$/i.test(filePath)) {
+      if (eventType !== "change") this.spider?.noteMovedFile(filePath);
       const owners = this.spider?.getExternalTemplateOwners(filePath) ?? [];
       // Their mtime did not move: the unused verdict cache would keep the old template's uses.
       this.unusedAnalysisCache?.invalidate(owners);
       await Promise.all(owners.map((owner) => this.handleFileChange(owner, "change")));
       return;
     }
+    this.markViewsStale(filePath, eventType);
+    await this.eventHub?.handleFileChange(filePath, eventType);
+  }
+
+  /** Drops what the views hold beside the index for a file that changed on disk or that a review read again. */
+  private markViewsStale(filePath: string, eventType: EventType): void {
     // Invalidate symbol graph cache when the analysed file changes on disk.
     if (this._symbolGraphCache?.filePath === filePath) {
       this._symbolGraphCache = null;
@@ -619,7 +633,6 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     }
     this.architectureViewService?.markStale(filePath, eventType);
     this._callGraphViewService?.markFileChanged(filePath, eventType);
-    await this.eventHub?.handleFileChange(filePath, eventType);
   }
 
   /** A props or targets file changed: only the Architecture view hears it (no re-index, no call-graph hook). */
@@ -1862,6 +1875,12 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     return true;
   }
 
+  /** A refresh inside a burst of events leaves the review to the end of the burst: one for all of them (#1037). */
+  private async reviewBeforeRefresh(refreshReason: string): Promise<void> {
+    if (refreshReason === "fileChange" && this.fileChangeScheduler?.getPendingCount()) return;
+    await this.eventHub?.reviewMovedFiles();
+  }
+
   private async _sendGraphUpdate(
     filePath: string,
     isRefresh: boolean,
@@ -1880,6 +1899,9 @@ export class GraphProvider implements vscode.WebviewViewProvider {
     const seq = ++this._graphUpdateSeq;
 
     if (await this.refusedProjectFileView(filePath, isRefresh)) return;
+
+    // A newer build may start meanwhile: this one then stops at the check after its crawl.
+    await this.reviewBeforeRefresh(refreshReason);
 
     try {
       // Step 1: Send immediate graph (fast, no usage check)

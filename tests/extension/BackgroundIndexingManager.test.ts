@@ -67,6 +67,8 @@ const createSpider = () => ({
     validateReverseIndex: vi.fn(async () => ({ isValid: true, staleFiles: [], missingFiles: [], stalePercentage: 0 })),
     reindexStaleFiles: vi.fn(async () => 0),
     handleFileDeleted: vi.fn(),
+    setIgnoredFiles: vi.fn(() => false),
+    isIndexSettled: vi.fn(async () => true),
     buildFullIndexInWorker: vi.fn(async () => ({ indexedFiles: 1, duration: 0, cancelled: false })),
     subscribeToIndexStatus: vi.fn(() => () => {}),
     getOutOfRootImports: vi.fn(() => ({ count: 0, examples: [] as string[] })),
@@ -91,6 +93,7 @@ const createManager = (config: Partial<BackgroundIndexingConfig> = {}) => {
         debug: vi.fn(),
     };
     const onIndexingComplete = vi.fn();
+    const onIndexReady = vi.fn(async () => {});
 
     const manager = new BackgroundIndexingManager({
         context: context as unknown as vscode.ExtensionContext,
@@ -98,13 +101,14 @@ const createManager = (config: Partial<BackgroundIndexingConfig> = {}) => {
         spider: spider as unknown as Spider,
         logger,
         onIndexingComplete,
+        onIndexReady,
         initialConfig: { ...baseConfig, ...config },
     });
     managers.push(manager);
     /** Runs what scheduleDeferredIndexing() starts once its delay elapses. */
     const restore = () => (manager as unknown as { tryRestoreIndex(): Promise<void> }).tryRestoreIndex();
 
-    return { manager, context, spider, restore, onIndexingComplete, logger };
+    return { manager, context, spider, restore, onIndexingComplete, onIndexReady, logger };
 };
 
 const managers: BackgroundIndexingManager[] = [];
@@ -576,7 +580,52 @@ describe('BackgroundIndexingManager', () => {
 
         await restore();
 
-        expect(spider.validateReverseIndex).toHaveBeenCalledWith(undefined, [path.join(workspaceRoot, 'a.ts')]);
+        expect(spider.validateReverseIndex).toHaveBeenCalledWith(undefined, [path.join(workspaceRoot, 'a.ts')], undefined, []);
+    });
+
+    // #1037: the ignored files are compared and recorded as the CLI does, and the events received meanwhile are followed.
+    it.each([
+        ['saves', true, 'SERIALIZED'],
+        ['leaves', false, 'FROM_CLI'],
+    ])('%s the restored index when the ignored files changed: %s', async (_verb, changed, saved) => {
+        fs.writeFileSync(path.join(workspaceRoot, '.gitignore'), 'gen.ts\n');
+        fs.writeFileSync(path.join(workspaceRoot, 'gen.ts'), 'export const g = 1;\n');
+        (await openCache()).save({ reverseIndex: { data: 'FROM_CLI', options } });
+        const { restore, spider, onIndexReady } = createManager();
+        spider.setIgnoredFiles.mockReturnValue(changed);
+
+        await restore();
+
+        const ignored = [path.join(workspaceRoot, 'gen.ts')];
+        expect(spider.validateReverseIndex).toHaveBeenCalledWith(undefined, [path.join(workspaceRoot, 'a.ts')], undefined, ignored);
+        expect(spider.setIgnoredFiles).toHaveBeenCalledWith(ignored);
+        expect(onIndexReady).toHaveBeenCalledOnce();
+        expect(cachedIndex()).toBe(saved);
+    });
+
+    it('records the files ignored at the time of a build, not when the window opened', async () => {
+        const { manager, spider, onIndexReady } = createManager();
+        await manager.forceReindex();
+        fs.writeFileSync(path.join(workspaceRoot, '.gitignore'), 'a.ts\n');
+
+        await manager.forceReindex();
+
+        expect(spider.setIgnoredFiles).toHaveBeenLastCalledWith([path.join(workspaceRoot, 'a.ts')]);
+        expect(onIndexReady).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not save on close an index that follows the events by half, asked before the spider stops', async () => {
+        const { manager, restore, spider } = createManager();
+        await restore();
+        spider.getSerializedReverseIndex.mockReturnValue('HALF');
+        spider.isIndexSettled.mockResolvedValue(false);
+        spider.isIndexSettled.mockClear();
+        spider.cancelIndexing.mockClear();
+
+        await manager.dispose();
+
+        expect(spider.isIndexSettled.mock.invocationCallOrder[0]).toBeLessThan(spider.cancelIndexing.mock.invocationCallOrder[0]);
+        expect(cachedIndex()).toBe('SERIALIZED');
     });
 
     it('indexes new and changed files even when the restored index is within the stale threshold', async () => {

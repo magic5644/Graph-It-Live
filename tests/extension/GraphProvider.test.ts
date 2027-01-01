@@ -99,6 +99,11 @@ vi.mock("../../src/analyzer/Spider", () => {
   const SpiderMock = vi.fn();
   SpiderMock.mockImplementation(function () {
     return {
+      workspaceRoot: spiderRootDir,
+      noteMovedFile: vi.fn(),
+      reviewMovedFiles: vi.fn().mockResolvedValue({ reread: [], removed: [] }),
+      setIgnoredFiles: vi.fn().mockReturnValue(false),
+      isIndexSettled: vi.fn().mockResolvedValue(true),
       analyze: vi
         .fn()
         .mockResolvedValue([path.join(spiderRootDir, "src", "utils.ts")]),
@@ -165,6 +170,43 @@ describe("GraphProvider", () => {
     expect(spider.buildFullIndexInWorker).not.toHaveBeenCalled();
     Object.assign(spider, { validateReverseIndex: vi.fn().mockResolvedValue({ isValid: false, staleFiles: [], missingFiles: [] }) });
     await expect(provider.prepareBranchWatchIndex({ headSha: 'second', readablePaths: [] })).rejects.toThrow('incomplete');
+  });
+
+  // #1037: `tests/fixtures/` is tracked by Git and never indexed: asking for it would read as an incomplete index.
+  it("leaves the excluded files out of the branch watch validation", async () => {
+    const spider = provider.getSpiderForLmTools()!;
+    const validateReverseIndex = vi.fn().mockResolvedValue({ isValid: true, staleFiles: [], missingFiles: [] });
+    Object.assign(spider, { getIndexStatus: () => ({ state: 'complete', total: 1 }), isReverseIndexEnabled: () => true, validateReverseIndex });
+
+    await provider.prepareBranchWatchIndex({
+      headSha: 'first',
+      readablePaths: ['src/main.ts', 'tests/fixtures/x.ts'],
+      changes: [{ kind: 'modified', path: 'tests/fixtures/x.ts' }] as never,
+    });
+
+    const main = normalizePath(path.join(testRootDir, 'src', 'main.ts'));
+    const [, paths, toCheck] = validateReverseIndex.mock.calls[0] as [number, string[], string[]];
+    expect([paths, toCheck].map((list) => list.map(normalizePath))).toEqual([[main], [main]]);
+  });
+
+  // #1037: what no event tells (an ignored folder, an asset) is followed before the graph is read.
+  it.each([
+    ["navigation", 0, 1],
+    ["fileChange", 0, 1],
+    ["fileChange", 2, 0],
+    ["manual", 2, 1],
+  ] as const)("reviews the moved files before a %s refresh with %i pending events: %i", async (reason, pending, reviews) => {
+    const spider = getService<any>(graphProviderServiceTokens.spider);
+    const webview = { postMessage: vi.fn(), asWebviewUri: vi.fn(), options: {}, html: "", onDidReceiveMessage: vi.fn(), cspSource: "test" };
+    await (provider as any)["_stateManager"].setLastActiveFilePath(path.join(testRootDir, "src", "main.ts"));
+    (provider as any)._view = { webview };
+    vi.spyOn(provider.fileChangeScheduler!, "getPendingCount").mockReturnValue(pending);
+
+    await provider.updateGraph(true, reason);
+
+    expect(spider.reviewMovedFiles).toHaveBeenCalledTimes(reviews);
+    expect(spider.crawl).toHaveBeenCalled();
+    if (reviews > 0) expect(spider.reviewMovedFiles.mock.invocationCallOrder[0]).toBeLessThan(spider.crawl.mock.invocationCallOrder[0]);
   });
 
   it("prepares branch watch when the branch deletes a source file (#313)", async () => {
@@ -241,8 +283,8 @@ describe("GraphProvider", () => {
     const spider = getService(graphProviderServiceTokens.spider);
     expect(spider).toBeDefined();
     expect(Spider).toHaveBeenCalled();
-    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758), MSBuild props and targets (#896), created folders (#960).
-    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(6);
+    // Source files, the architecture rule files the Architecture view reads, the resolver configs (#419) and the project markers (#758), MSBuild props and targets (#896), created folders (#960), ignore files (#1037).
+    expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledTimes(7);
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*", false, true, true);
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/*.{props,targets}");
     expect(vscode.workspace.createFileSystemWatcher).toHaveBeenCalledWith("**/graphit.architecture{,.baseline}.json");
@@ -1213,7 +1255,7 @@ describe("GraphProvider external Vue templates (#646)", () => {
   function standIn(owners: Record<string, string[]>) {
     const self = {
       _isDisposing: false,
-      spider: { getExternalTemplateOwners: vi.fn((file: string) => owners[file] ?? []) },
+      spider: { getExternalTemplateOwners: vi.fn((file: string) => owners[file] ?? []), noteMovedFile: vi.fn() },
       unusedAnalysisCache: { invalidate: vi.fn() },
       architectureViewService: { markStale: vi.fn() },
       handleFileChange: vi.fn().mockResolvedValue(undefined),
@@ -1233,6 +1275,8 @@ describe("GraphProvider external Vue templates (#646)", () => {
   it("ignores an HTML file no .vue reads, without marking the architecture stale", async () => {
     const { self, run } = standIn({});
     await run("/w/index.html", "create");
+    await run("/w/index.html", "change");
+    expect(self.spider.noteMovedFile.mock.calls).toEqual([["/w/index.html"]]);
     expect(self.handleFileChange).not.toHaveBeenCalled();
     expect(self.architectureViewService.markStale).not.toHaveBeenCalled();
   });
