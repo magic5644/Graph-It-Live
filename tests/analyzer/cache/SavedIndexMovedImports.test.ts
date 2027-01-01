@@ -43,9 +43,15 @@ interface Case {
 }
 
 const BASE_URL: Files = { "tsconfig.json": '{"compilerOptions":{"baseUrl":"."}}', "main.ts": 'import { x } from "app/x";\nexport const m = x;\n' };
+const DOT_ALIAS = {
+  ".gitignore": ".gen/\n",
+  "tsconfig.json": '{"compilerOptions":{"paths":{".gen/*":["./.gen/*"]}}}',
+  "src/main.ts": 'import { x } from ".gen/g";\nexport const m = x;\n',
+};
 const CASES: Case[] = [
   { name: "a folder appears under the baseUrl", files: BASE_URL, edit: { "app/x.ts": X }, read: 2 },
   { name: "an ignored folder appears under the baseUrl", files: { ...BASE_URL, ".gitignore": "app/\n" }, edit: { "app/x.ts": X }, read: 1 },
+  { name: "an ignored file appears under an alias that starts with a dot", files: DOT_ALIAS, edit: { ".gen/g.ts": X }, read: 1 },
   { name: "a TypeScript file takes over a folder", files: TS, edit: { "x.ts": X }, read: 2 },
   { name: "a TypeScript file gives way to a folder", files: { ...TS, "x.ts": X }, edit: { "x.ts": null }, read: 1 },
   { name: "an ignored file takes over a folder", files: { ...TS, ".gitignore": "x.ts\n" }, edit: { "x.ts": X }, read: 1 },

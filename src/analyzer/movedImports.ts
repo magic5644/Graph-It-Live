@@ -4,12 +4,14 @@ import { mapWithConcurrency } from '../shared/concurrency';
 import { normalizePath } from '../shared/path';
 import { Language, LanguageService } from './LanguageService';
 import type { RecordedImport } from './types';
-import type { PathResolver } from './utils/PathResolver';
+import { isRelativePath, type PathResolver } from './utils/PathResolver';
 import { ReportReads, stemOf } from './utils/ReportReads';
 import { resolveTargets } from './utils/resolveFileImports';
 
 /** Importing files resolved again at the same time, and imports of one file. */
 const RESOLVE_CONCURRENCY = 32;
+/** No file system holds a longer name. */
+const MAX_NAME_LENGTH = 255;
 
 /** The files that are the module of their folder. */
 const FOLDER_MODULES = new Set(['__init__.py', '__init__.pyi', 'mod.rs']);
@@ -66,7 +68,7 @@ const segmentsOf = (file: string): string[] => {
  */
 function keepsTarget({ sourcePath, specifier, targetPath }: RecordedImport, movedNames: ReadonlySet<string>): boolean {
   if (targetPath === null) return false;
-  const text = specifier.startsWith('.') ? path.posix.join(path.posix.dirname(sourcePath), specifier) : specifier;
+  const text = isRelativePath(specifier) ? path.posix.join(path.posix.dirname(sourcePath), specifier) : specifier;
   const last = path.posix.basename(text.split('?', 1)[0]).toLowerCase();
   const names = [last, withoutExtension(last)];
   const target = segmentsOf(targetPath);
@@ -102,17 +104,20 @@ export async function importersToReadAgain(
   };
   // The saved specifier is untrusted: one that leaves the workspace is never looked up (CWE-22).
   const leavesWorkspace = (sourcePath: string, specifier: string): boolean =>
-    specifier.startsWith('.') && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier));
+    isRelativePath(specifier) && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier));
   const reads = new ReportReads();
   // Every file `./x` can name starts with `x`: one listing of its folder spares a probe for each extension.
   const mayBeThere = (sourcePath: string, specifier: string): boolean => {
     const target = path.resolve(path.dirname(sourcePath), specifier.split('?', 1)[0]);
     const folder = path.dirname(target);
+    const name = path.basename(target);
+    // Before `stemOf`: normalizing a name takes a time that grows with the square of its length.
+    if (name.length > MAX_NAME_LENGTH) return false;
     const stems = reads.once(`inside\0${folder}`, () => resolver.isWithinWorkspace(folder)) ? reads.stemsIn(folder) : null;
-    return stems?.has(stemOf(path.basename(target))) ?? true;
+    return stems?.has(stemOf(name)) ?? true;
   };
   const hasScriptTarget = async (sourcePath: string, specifier: string): Promise<boolean> => {
-    if ((specifier.startsWith('.') && !mayBeThere(sourcePath, specifier)) || leavesWorkspace(sourcePath, specifier)) return false;
+    if ((isRelativePath(specifier) && !mayBeThere(sourcePath, specifier)) || leavesWorkspace(sourcePath, specifier)) return false;
     if (!scriptsMoved && !(await resolver.localTargetOf(sourcePath, specifier))) return false;
     return (await targetsOf(sourcePath, specifier)).length > 0;
   };
@@ -125,7 +130,7 @@ export async function importersToReadAgain(
       return leavesWorkspace(sourcePath, specifier) || !(await targetsOf(sourcePath, specifier)).includes(targetPath);
     }
     const folder = path.dirname(sourcePath);
-    const key = specifier.startsWith('.') ? path.join(folder, specifier) : `${folder}\0${specifier}`;
+    const key = isRelativePath(specifier) ? path.join(folder, specifier) : `${folder}\0${specifier}`;
     const answer = answers.get(key) ?? hasScriptTarget(sourcePath, specifier);
     answers.set(key, answer);
     return answer;

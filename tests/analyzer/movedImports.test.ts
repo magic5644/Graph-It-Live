@@ -95,6 +95,25 @@ describe("importersToReadAgain", () => {
     expect(run.localTargetOf.mock.calls.map(([, specifier]) => specifier)).toEqual(["./There.js?raw", "@/gone"]);
   });
 
+  it("takes an alias that starts with a dot for no relative path", async () => {
+    stemsIn.mockReturnValue(new Set());
+    const run = readAgain([imported("/w/a.ts", "./.gen/x"), imported("/w/a.ts", ".gen/x"), imported("/w/b.ts", "..gen/x")], [], { ".gen/x": "/w/gen/x.ts", "..gen/x": "/w/gen/x.ts" });
+
+    run.localTargetOf.mockResolvedValue("/w/gen/x");
+    expect(await run.result).toEqual(["/w/a.ts", "/w/b.ts"]);
+    expect(run.localTargetOf.mock.calls.map(([, specifier]) => specifier)).toEqual([".gen/x", "..gen/x"]);
+  });
+
+  it("compares no name longer than a file can have", async () => {
+    stemsIn.mockReturnValue(new Set(["b"]));
+    const normalize = vi.spyOn(String.prototype, "normalize");
+    const run = readAgain([imported("/w/a.ts", `./a${"\u0301".repeat(5000)}`), imported("/w/a.ts", "./b")], []);
+
+    expect(await run.result).toEqual([]);
+    expect(Math.max(...normalize.mock.contexts.map((text) => String(text).length))).toBeLessThan(256);
+    expect(run.localTargetOf).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["without a target", imported("/w/a.json", "./b")],
     ["with a target", imported("/w/a.zzz", "./b", "/w/b.ts")],

@@ -27,7 +27,7 @@ export class ReportReads {
       try {
         return new Set(fs.readdirSync(dir).map(stemOf));
       } catch (error) {
-        return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? new Set<string>() : null;
+        return ["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes((error as NodeJS.ErrnoException).code ?? "") ? new Set<string>() : null;
       }
     });
   }
