@@ -52,6 +52,8 @@ export class WorkerState {
     completed: false,
   };
   private _fileWatcher: FSWatcher | null = null;
+  /** The watcher that still reports while `fileWatcher`, its replacement, starts (#1037). */
+  outgoingFileWatcher: FSWatcher | null = null;
     private readonly _pendingInvalidations = new Map<string, NodeJS.Timeout>();
   private _callGraphIndexer: CallGraphIndexer | null = null;
   private _graphExtractor: GraphExtractor | null = null;
@@ -319,6 +321,8 @@ export class WorkerState {
       void this._fileWatcher.close();
       this._fileWatcher = null;
     }
+    void this.outgoingFileWatcher?.close();
+    this.outgoingFileWatcher = null;
 
     // Terminate AST worker
     if (this._astWorkerHost) {

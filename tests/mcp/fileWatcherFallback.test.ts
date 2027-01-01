@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     close: () => Promise<unknown>;
   }>,
   watch: vi.fn<(...args: unknown[]) => unknown>(),
+  /** Off: a test emits `ready` itself. */
+  isReadyAtOnce: true,
 }));
 
 vi.mock('chokidar', () => ({ watch: mocks.watch }));
@@ -24,17 +26,18 @@ describe('MCP file watcher polling fallback', () => {
   beforeEach(() => {
     vi.stubEnv('CI', 'false');
     mocks.watchers.length = 0;
+    mocks.isReadyAtOnce = true;
     mocks.watch.mockReset();
     mocks.watch.mockImplementation((_root, options) => {
       const emitter = new EventEmitter();
-      const close = vi.fn().mockResolvedValue(undefined);
+      const close = vi.fn(async () => { emitter.removeAllListeners(); });
       const usePolling = (options as { usePolling?: boolean }).usePolling === true;
       mocks.watchers.push({
         usePolling,
         emit: (event, error) => emitter.emit(event, error),
         close,
       });
-      queueMicrotask(() => emitter.emit('ready'));
+      if (mocks.isReadyAtOnce) queueMicrotask(() => emitter.emit('ready'));
       return Object.assign(emitter, { close });
     });
     workerState.reset();
@@ -143,7 +146,7 @@ describe('MCP file watcher polling fallback', () => {
       mocks.watchers[0].emit('change', at('.gitignore'));
       mocks.watchers[0].emit('add', at('.graphitignore'));
       mocks.watchers[0].emit('change', at('.gitignore'));
-      await vi.advanceTimersByTimeAsync(300);
+      await vi.advanceTimersByTimeAsync(600);
 
       expect(mocks.watchers).toHaveLength(2);
       expect(mocks.watchers[0].close).toHaveBeenCalledOnce();
@@ -151,6 +154,87 @@ describe('MCP file watcher polling fallback', () => {
       expect([...new Set(spider.noteMovedFile.mock.calls.flat())]).toEqual([at('.gitignore')]);
       expect(spider.reviewMovedFiles).toHaveBeenCalledOnce();
       expect(spider.reanalyzeFile).not.toHaveBeenCalled();
+    });
+
+    describe('while the watcher of the new rules starts', () => {
+      const editRules = async (): Promise<void> => {
+        mocks.watchers[0].emit('change', at('.gitignore'));
+        await vi.advanceTimersByTimeAsync(300);
+      };
+
+      beforeEach(async () => {
+        mocks.isReadyAtOnce = false;
+        await editRules();
+        expect(mocks.watchers).toHaveLength(2);
+      });
+
+      it('follows the events of the watcher in place', async () => {
+        mocks.watchers[0].emit('change', at('a.ts'));
+        mocks.watchers[1].emit('add', at('first-scan.ts'));
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(spider.reanalyzeFile.mock.calls).toEqual([[normalizePath(at('a.ts'))]]);
+        expect(mocks.watchers[0].close).not.toHaveBeenCalled();
+      });
+
+      it('follows a write that ends as the new watcher gets ready, once', async () => {
+        mocks.watchers[1].emit('ready');
+        await vi.advanceTimersByTimeAsync(150);
+        mocks.watchers[0].emit('change', at('a.ts'));
+        mocks.watchers[1].emit('change', at('a.ts'));
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(spider.reanalyzeFile).toHaveBeenCalledOnce();
+        expect(spider.reviewMovedFiles).toHaveBeenCalledOnce();
+        expect(mocks.watchers[0].close).toHaveBeenCalledOnce();
+        expect(mocks.watchers[1].close).not.toHaveBeenCalled();
+      });
+
+      it('starts again when the rules change once more', async () => {
+        await editRules();
+        expect(mocks.watchers).toHaveLength(3);
+        expect(mocks.watchers[1].close).toHaveBeenCalledOnce();
+        expect(mocks.watchers[0].close).not.toHaveBeenCalled();
+
+        mocks.watchers[2].emit('ready');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.watchers[0].close).toHaveBeenCalledOnce();
+        expect(mocks.watchers[2].close).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the server stops', stopFileWatcher],
+        ['the state is reset', async () => workerState.reset()],
+      ])('closes both when %s', async (_when, stop) => {
+        await stop();
+
+        for (const watcher of mocks.watchers) expect(watcher.close).toHaveBeenCalledOnce();
+        expect(workerState.outgoingFileWatcher).toBeNull();
+      });
+    });
+
+    it.skipIf(process.platform === 'win32').each([0, 1])('polls once when watcher %i runs out of file handles during a change of the rules', async (failing) => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      await stopFileWatcher();
+      mocks.watchers.length = 0;
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+        setupFileWatcher(vi.fn());
+      } finally {
+        Object.defineProperty(process, 'platform', platform);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      mocks.isReadyAtOnce = false;
+      mocks.watchers[0].emit('change', at('.gitignore'));
+      await vi.advanceTimersByTimeAsync(300);
+      spider.reviewMovedFiles.mockClear();
+      mocks.watchers[failing].emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+
+      expect(mocks.watchers.map(({ usePolling }) => usePolling)).toEqual([false, false, true]);
+      for (const index of [0, 1]) expect(mocks.watchers[index].close).toHaveBeenCalledOnce();
+      mocks.watchers[2].emit('ready');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(spider.reviewMovedFiles).toHaveBeenCalledOnce();
     });
 
     it('starts no new watcher when the server stops during a burst', async () => {
