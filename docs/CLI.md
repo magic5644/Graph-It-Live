@@ -156,7 +156,8 @@ cd /path/to/project && graph-it scan
 Each command runs in its own process, so without a cache every invocation would
 re-parse the whole workspace. `graph-it` persists its indexes under
 `.graph-it/cache/` in the workspace and reuses them on the next run, re-analyzing
-only the files that changed. The MCP server and the VS Code extension read and
+only the files that changed and those whose imports an added, moved, deleted or
+newly ignored file may lead elsewhere. The MCP server and the VS Code extension read and
 write the same cache, so whichever starts first indexes the workspace for all
 three:
 
@@ -225,10 +226,13 @@ log holds only the review.
 The cache is invalidated automatically when the CLI version changes, when a
 language query file is updated, per file by modification time and size, and
 whenever more than 20% of the workspace changed — that last case triggers a full
-rebuild. Added, deleted and renamed files are all detected. A running MCP server
-or VS Code extension also watches `package.json` and `tsconfig*.json` files: when
-one changes, it clears its resolver caches and re-indexes every indexed file,
-since imports may now resolve elsewhere without any importer changing.
+rebuild, as does renaming a Go module or a Rust crate. Added, deleted and renamed
+files are all detected, and so are changes to the root `.gitignore` and
+`.graphitignore`. A running MCP server or VS Code extension follows the same
+changes. It also watches `package.json`, `tsconfig*.json`, `go.mod` and
+`Cargo.toml` files: when one changes what imports resolve to, it clears its
+resolver caches and re-indexes every indexed file, since imports may now resolve
+elsewhere without any importer changing.
 
 Turn it off with `--no-cache` (or `GRAPH_IT_NO_CACHE=1`), and force a clean
 rebuild with `--reindex`. After each indexing run the CLI also writes
