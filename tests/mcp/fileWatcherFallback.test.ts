@@ -202,6 +202,33 @@ describe('MCP file watcher polling fallback', () => {
         expect(mocks.watchers[2].close).not.toHaveBeenCalled();
       });
 
+      it('keeps the watcher in place when the rules change as the new one takes over', async () => {
+        mocks.watchers[0].emit('change', at('.gitignore'));
+        await vi.advanceTimersByTimeAsync(150);
+        mocks.watchers[1].emit('ready');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.watchers).toHaveLength(3);
+        expect(mocks.watchers[1].close).not.toHaveBeenCalled();
+
+        mocks.watchers[2].emit('ready');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(mocks.watchers[1].close).toHaveBeenCalledOnce();
+        expect(mocks.watchers[2].close).not.toHaveBeenCalled();
+        expect(spider.reviewMovedFiles).toHaveBeenCalledOnce();
+      });
+
+      it('starts no watcher when the server stops before the new rules are read', async () => {
+        let closed = (): void => undefined;
+        vi.mocked(mocks.watchers[1].close).mockReturnValue(new Promise<void>((resolve) => { closed = resolve; }));
+        mocks.watchers[0].emit('change', at('.gitignore'));
+        const stopped = stopFileWatcher();
+        await vi.advanceTimersByTimeAsync(300);
+        closed();
+        await stopped;
+
+        expect(mocks.watchers).toHaveLength(2);
+      });
+
       it.each([
         ['the server stops', stopFileWatcher],
         ['the state is reset', async () => workerState.reset()],
