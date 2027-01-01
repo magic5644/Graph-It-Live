@@ -557,7 +557,7 @@ export class ReverseIndex {
     this.addImportersOfDeleted(missingFiles, staleFiles);
     if (listing) {
       const added = staleFiles.filter((file) => !this.fileHashes.has(file) && !skipped.has(file));
-      await this.addImportersOfMoved([...added, ...missingFiles, ...this.ignoredFilesMoved(listing.ignoredFiles)], listing, missingFiles, staleFiles);
+      await this.addImportersOfMoved([...added, ...missingFiles, ...this.ignoredFilesMoved(listing.ignoredFiles), ...(listing.moved ?? [])], listing, missingFiles, staleFiles);
     }
 
     // Denominator covers every distinct file considered: indexed ∪ on-disk.
@@ -602,14 +602,25 @@ export class ReverseIndex {
       read.add(importer);
       staleFiles.push(importer);
     };
-    // With node_modules indexed, a package target is its bare name, not a path.
-    const outside = [...this.reverseMap].filter(([target]) => path.isAbsolute(target) && !this.fileHashes.has(target));
-    const present = await mapWithConcurrency(outside, STAT_CONCURRENCY, ([target]) => fs.access(target).then(() => true, () => false));
-    for (const [index, [, sources]] of outside.entries()) if (!present[index]) for (const importer of sources.keys()) append(importer);
+    for (const importer of await this.importersOfLostTargets()) append(importer);
 
     const imports = [...this.reverseMap].flatMap(([targetPath, sources]) => [...sources].map(([sourcePath, entry]) => ({ sourcePath, specifier: entry.module, targetPath })));
     const unresolved = this.getUnresolvedImports().map((entry) => ({ ...entry, targetPath: null }));
     for (const importer of await listing.importersToReadAgain([...imports, ...unresolved].filter(({ sourcePath }) => !read.has(sourcePath)), moved)) append(importer);
+  }
+
+  /** The importers of the files out of the index (an ignored one, an asset) that are gone. */
+  private async importersOfLostTargets(): Promise<string[]> {
+    // With node_modules indexed, a package target is its bare name, not a path.
+    const outside = [...this.reverseMap].filter(([target]) => path.isAbsolute(target) && !this.fileHashes.has(target));
+    const present = await mapWithConcurrency(outside, STAT_CONCURRENCY, ([target]) => fs.access(target).then(() => true, () => false));
+    return outside.flatMap(([, sources], index) => (present[index] ? [] : [...sources.keys()]));
+  }
+
+  /** Whether an import has another answer while no event told it: a file out of the index is gone, or an import without a target has one now (#1037). */
+  async hasMovedTarget(importersToReadAgain: WorkspaceListing['importersToReadAgain']): Promise<boolean> {
+    if ((await this.importersOfLostTargets()).length > 0) return true;
+    return (await importersToReadAgain(this.getUnresolvedImports().map((entry) => ({ ...entry, targetPath: null })), [])).length > 0;
   }
 
   /** Appends the importers of deleted files to staleFiles: re-analysed, their import is recorded as unresolved (#774). */

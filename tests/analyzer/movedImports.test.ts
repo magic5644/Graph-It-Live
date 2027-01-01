@@ -77,6 +77,13 @@ describe("importersToReadAgain", () => {
     expect(run.isWithinWorkspace.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
+  it("looks up no Node.js built-in", async () => {
+    const run = readAgain([imported("/w/a.ts", "node:fs")], []);
+
+    expect(await run.result).toEqual([]);
+    expect(run.localTargetOf).not.toHaveBeenCalled();
+  });
+
   it.each([100, 200])("does one lookup for each import of %i files", async (count) => {
     const run = readAgain(Array.from({ length: count }, (_, i) => imported(`/w/f${i % 10}.ts`, `./g${i}`)), Array.from({ length: count }, (_, i) => `/w/m${i}.ts`));
 

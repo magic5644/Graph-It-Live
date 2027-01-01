@@ -157,6 +157,10 @@ export class ReverseIndexManager {
     return this.reverseIndex?.validateIndex(staleThreshold, filesOnDisk, filesToCheck, listing) ?? null;
   }
 
+  async hasMovedTarget(importersToReadAgain: WorkspaceListing['importersToReadAgain']): Promise<boolean> {
+    return this.reverseIndex?.hasMovedTarget(importersToReadAgain) ?? false;
+  }
+
   setIgnoredFiles(ignoredFiles: readonly string[]): boolean {
     return this.reverseIndex?.setIgnoredFiles(ignoredFiles) ?? false;
   }

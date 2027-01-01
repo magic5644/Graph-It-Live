@@ -10,8 +10,8 @@ import { LanguageService } from './LanguageService';
 import { importersToReadAgain } from './movedImports';
 import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
-import { SourceFileCollector } from './SourceFileCollector';
-import { createExclusionMatcher, isIndexedFile, isSupportedSourceFile } from './SourceFileFilters';
+import { ignoredFilesOf, SourceFileCollector } from './SourceFileCollector';
+import { createExclusionMatcher, IGNORE_FILES, isIndexedFile, isSupportedSourceFile } from './SourceFileFilters';
 import { extendsConfigFiles, isManifestOf, manifestFiles, resolverConfigFiles } from './cache/configFingerprint';
 import { SpiderCacheCoordinator } from './spider/SpiderCacheCoordinator';
 import { SpiderDependencyAnalyzer } from './spider/SpiderDependencyAnalyzer';
@@ -24,7 +24,7 @@ import { SpiderSymbolService, type SymbolRequest } from './spider/SpiderSymbolSe
 export type { SymbolRequest } from './spider/SpiderSymbolService';
 import { SpiderWorkerManager } from './spider/SpiderWorkerManager';
 import { SymbolDependencyHelper } from './SymbolDependencyHelper';
-import { isProjectLink, SpiderError, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig } from './types';
+import { isProjectLink, SpiderError, type Dependency, type ILanguageAnalyzer, type IndexingProgressCallback, type ProjectLinksResult, type ProjectNotes, type SpiderConfig, type WorkspaceListing } from './types';
 import { isProjectFamilyFile, MAX_PROJECT_LINKS_SHOWN, RESOLVER_CONFIG_FILE_REGEX } from '@/shared/constants';
 import { mapWithConcurrency } from '@/shared/concurrency';
 import { getLogger } from '@/shared/logger';
@@ -42,6 +42,12 @@ const log = getLogger('Spider');
 
 // Some file systems store mtimes in whole seconds: an edit during indexing may predate its start by that much.
 const MTIME_GRANULARITY_MS = 2000;
+
+/** What a review of moved files did: the files read again, and those that left the index. */
+export interface MovedFilesReview {
+  reread: string[];
+  removed: string[];
+}
 
 /**
  * Internal interface defining all services required by Spider.
@@ -254,6 +260,12 @@ export class Spider {
   private readonly pendingDependents = new Set<string>();
   private dependentsDrain: Promise<void> | null = null;
   private readonly queuingDependents = new Set<Promise<unknown>>();
+  private readonly rereads = new Set<Promise<unknown>>();
+  /** Files that came or left since the last review of the imports they may change, normalized (#1037). */
+  private readonly movedFiles = new Set<string>();
+  private followingMoves = false;
+  private movedReview: Promise<unknown> = Promise.resolve();
+  private queuedMovedReview: Promise<MovedFilesReview> | null = null;
   /** The pending worker cold build: an edit made meanwhile may be missed by the worker, so its file is queued. */
   private coldBuild: Promise<unknown> | null = null;
   private disposed = false;
@@ -577,6 +589,16 @@ export class Spider {
   }
 
   async reanalyzeFile(filePath: string): Promise<Dependency[] | null> {
+    const reread = this.readAgain(filePath);
+    this.rereads.add(reread);
+    try {
+      return await reread;
+    } finally {
+      this.rereads.delete(reread);
+    }
+  }
+
+  private async readAgain(filePath: string): Promise<Dependency[] | null> {
     this.referenceLookup.clearFallbackCache();
     this.cacheCoordinator.invalidateForReread(filePath);
     try {
@@ -624,6 +646,8 @@ export class Spider {
       log.warn(`Cannot list the files affected by ${filePath}:`, error);
     }
     if (this.coldBuild !== null && includeSelf) queued.add(normalizePath(filePath));
+    // An event tells of a file the index leaves out too: only its importers are read again (#1037).
+    if (queued.has(normalizePath(filePath)) && createExclusionMatcher(this.config.rootDir)(filePath)) queued.delete(normalizePath(filePath));
     for (const file of queued) this.pendingDependents.add(file);
     return [...queued];
   }
@@ -827,8 +851,11 @@ export class Spider {
     return this.reverseIndexManager.getSerialized();
   }
 
-  /** @param ignoredFiles The ignored source files of the walk that gave filesOnDisk, only when that list is the whole workspace. */
-  async validateReverseIndex(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[], ignoredFiles?: readonly string[]): Promise<{
+  /**
+   * @param ignoredFiles The ignored source files of the walk that gave filesOnDisk, only when that list is the whole workspace.
+   * @param moved Files known to have come or left, whatever the index holds.
+   */
+  async validateReverseIndex(staleThreshold = 0.2, filesOnDisk?: readonly string[], filesToCheck?: readonly string[], ignoredFiles?: readonly string[], moved?: readonly string[]): Promise<{
     isValid: boolean;
     staleFiles: string[];
     stalePercentage: number;
@@ -837,10 +864,97 @@ export class Spider {
     const isExcluded = createExclusionMatcher(this.config.rootDir);
     return await this.reverseIndexManager.validate(staleThreshold, filesOnDisk, filesToCheck, ignoredFiles && {
       ignoredFiles,
+      moved,
       // A .NET project file that is no source file (`.sln`, `.props`) is indexed only when the listing has it.
       isExcluded: (file) => isExcluded(file) || (isProjectFamilyFile(file) && !isSupportedSourceFile(file)),
-      importersToReadAgain: (imports, moved) => importersToReadAgain(imports, moved, this.languageService, this.resolver),
+      importersToReadAgain: this.importersToReadAgain,
     });
+  }
+
+  private readonly importersToReadAgain: WorkspaceListing['importersToReadAgain'] = (imports, moved) =>
+    importersToReadAgain(imports, moved, this.languageService, this.resolver);
+
+  /** Tells that a file came or left, ignored ones and the ignore files included: the next review follows it (#1037). */
+  noteMovedFile(filePath: string): void {
+    this.movedFiles.add(normalizePath(filePath));
+  }
+
+  get hasMovedFiles(): boolean {
+    return this.movedFiles.size > 0;
+  }
+
+  /**
+   * Brings the index to the answers of a new one after the files given to `noteMovedFile`, one pass for all of them.
+   * Without any, it only looks for what no event tells (ignored folders, assets): cheap enough to run before each query.
+   * It waits for the events being handled; calls made meanwhile share the next pass. Rejects when the pass failed: the
+   * files stay noted, so the next call reviews them again.
+   */
+  reviewMovedFiles(): Promise<MovedFilesReview> {
+    if (!this.queuedMovedReview) {
+      const queued = this.movedReview.then(() => {
+        this.queuedMovedReview = null;
+        return this.reviewMoves();
+      });
+      this.queuedMovedReview = queued;
+      this.movedReview = queued.catch(() => null);
+    }
+    return this.queuedMovedReview;
+  }
+
+  private async reviewMoves(): Promise<MovedFilesReview> {
+    await this.settleReads();
+    if (this.disposed || !this.reverseIndexManager.isEnabled()) return { reread: [], removed: [] };
+    // An index being built: the noted files wait for the next review.
+    if (this.coldBuild !== null || this.activeIndexingOperations.size > 0) return { reread: [], removed: [] };
+    if (this.movedFiles.size === 0 && !(await this.reverseIndexManager.hasMovedTarget(this.importersToReadAgain))) return { reread: [], removed: [] };
+    const moved = [...this.movedFiles];
+    this.movedFiles.clear();
+    this.followingMoves = true;
+    try {
+      return await this.followMoves(moved);
+    } catch (error) {
+      for (const file of moved) this.movedFiles.add(file);
+      throw error;
+    } finally {
+      this.followingMoves = false;
+    }
+  }
+
+  private async followMoves(moved: readonly string[]): Promise<MovedFilesReview> {
+    const { rootDir } = this.config;
+    const ignoreFiles = new Set(IGNORE_FILES.map((name) => normalizePath(path.join(rootDir, name))));
+    this.languageService.filesMoved(moved.some((file) => ignoreFiles.has(file)));
+    this.referenceLookup.clearFallbackCache();
+    // Its own collector: that of the index stops when an indexing is cancelled, and half a listing reads as deleted files.
+    const files = await new SourceFileCollector({ excludeNodeModules: true }).collectIndexedFiles(rootDir);
+    const ignoredFiles = ignoredFilesOf(files) ?? [];
+    const validation = await this.validateReverseIndex(1, files, undefined, ignoredFiles, moved);
+    const reread = validation?.staleFiles ?? [];
+    const removed = validation?.missingFiles ?? [];
+    for (const file of removed) this.handleFileDeleted(file);
+    if (reread.length + removed.length > 0) {
+      await this.reindexStaleFiles(reread, undefined, removed);
+      if (this.cancellation.isCancelled()) throw new Error('the indexing was cancelled');
+    }
+    this.setIgnoredFiles(ignoredFiles);
+    return { reread, removed };
+  }
+
+  /** Waits for the reads that events started, and those they lead to. */
+  private async settleReads(): Promise<void> {
+    await this.resolverReindex;
+    const running = [...this.rereads, ...this.queuingDependents, this.dependentsDrain].filter((read) => read !== null);
+    // The dependents wait for a cold build: no query does.
+    if (running.length === 0 || this.coldBuild !== null) return;
+    await Promise.allSettled(running);
+    return this.settleReads();
+  }
+
+  /** Whether the index follows every event and every resolver config: a half-followed one must not be saved, nothing would correct it (#1037). */
+  async isIndexSettled(): Promise<boolean> {
+    if (this.followingMoves || this.movedFiles.size + this.rereads.size + this.queuingDependents.size + this.activeIndexingOperations.size > 0 || this.dependentsDrain !== null) return false;
+    const [applied, current] = await Promise.all([this.resolverInputs, this.readResolverInputs(Infinity)]);
+    return applied.size === current.size && [...current].every(([file, inputs]) => applied.get(file) === inputs);
   }
 
   /** Records the ignored source files the index was made beside; returns whether the list changed. */
