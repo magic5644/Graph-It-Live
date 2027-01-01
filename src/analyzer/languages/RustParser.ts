@@ -178,11 +178,10 @@ export class RustParser implements ILanguageAnalyzer {
       return isInsideDir(target, path.resolve(this.rootDir)) ? normalizePath(target) : null;
     }
     if (!/^\w+$/u.test(moduleSpecifier)) return null;
-    const content = await reads.text(file);
-    if (content === null) return null;
     // shortcut: a `mod x;` in a comment or nested inline module counts too; a false hit only reports an import.
-    const declared = new RegExp(String.raw`\bmod\s+${moduleSpecifier}\s*;`, "iu").test(content);
-    return declared ? normalizePath(path.join(moduleDir(file), `${moduleSpecifier}.rs`)) : null;
+    const declared = await reads.once(`mod\0${file}`, async () =>
+      new Set(Array.from(((await reads.text(file)) ?? "").matchAll(/\bmod\s+(\w+)\s*;/giu), ([, name]) => name.toLowerCase())));
+    return declared.has(moduleSpecifier.toLowerCase()) ? normalizePath(path.join(moduleDir(file), `${moduleSpecifier}.rs`)) : null;
   }
 
   /**

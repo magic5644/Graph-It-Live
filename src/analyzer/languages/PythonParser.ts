@@ -7,6 +7,7 @@ import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
 import { extractFilePath } from "../utils/PathExtractor";
+import { ReportReads } from "../utils/ReportReads";
 import { mergeImport } from "../utils/resolveFileImports";
 import { WasmParserFactory } from "./WasmParserFactory";
 
@@ -297,7 +298,7 @@ export class PythonParser implements ILanguageAnalyzer {
    * the submodule of a workspace package (`pkg.gen` when `pkg/__init__.py` exists). Null for anything else, as the
    * standard library and site-packages hold most absolute imports.
    */
-  async localTargetOf(fromFile: string, moduleSpecifier: string): Promise<string | null> {
+  async localTargetOf(fromFile: string, moduleSpecifier: string, reads = new ReportReads()): Promise<string | null> {
     const fromDir = path.dirname(extractFilePath(fromFile));
     const dots = /^\.*/u.exec(moduleSpecifier)?.[0].length ?? 0;
     const segments = moduleSpecifier.slice(dots).split(".").filter(Boolean);
@@ -307,8 +308,11 @@ export class PythonParser implements ILanguageAnalyzer {
       return segments.length > 0 && isPathWithinRootCanonical(dir, this.rootDir) ? normalizePath(path.join(dir, ...segments)) : null;
     }
     if (segments.length < 2) return null;
-    const dirs = await this.searchDirs(fromDir);
-    const packages = await Promise.all(dirs.map((dir) => this.fileExists(path.join(dir, segments[0], "__init__.py"))));
+    const dirs = await reads.once(`python folders\0${fromDir}`, () => this.searchDirs(fromDir));
+    const packages = await Promise.all(dirs.map((dir) => {
+      const init = path.join(dir, segments[0], "__init__.py");
+      return reads.once(`exists\0${init}`, () => this.fileExists(init));
+    }));
     const index = packages.indexOf(true);
     return index < 0 ? null : normalizePath(path.join(dirs[index], ...segments));
   }

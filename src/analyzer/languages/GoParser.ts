@@ -7,6 +7,7 @@ import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
 import { readManifest } from "../utils/currentFile";
 import { extractFilePath } from "../utils/PathExtractor";
+import { ReportReads } from "../utils/ReportReads";
 import { WasmParserFactory } from "./WasmParserFactory";
 
 /**
@@ -134,13 +135,13 @@ export class GoParser implements ILanguageAnalyzer {
      * The package directory an import under the nearest go.mod module path names, existing or not (#774): such an
      * import is in the workspace by definition. Null for the standard library and other modules.
      */
-    localTargetOf(fromFile: string, moduleSpecifier: string): Promise<string | null> {
-        return Promise.resolve(this.localTargetSync(fromFile, moduleSpecifier));
+    localTargetOf(fromFile: string, moduleSpecifier: string, reads = new ReportReads()): Promise<string | null> {
+        return Promise.resolve(this.localTargetSync(fromFile, moduleSpecifier, reads));
     }
 
-    private localTargetSync(fromFile: string, moduleSpecifier: string): string | null {
+    private localTargetSync(fromFile: string, moduleSpecifier: string, reads: ReportReads): string | null {
         if (this.isGoStdlibImport(moduleSpecifier) || moduleSpecifier.split('/').some(GoParser.isUnsafePart)) return null;
-        const moduleInfo = this.findGoModuleInfo(path.dirname(extractFilePath(fromFile)));
+        const moduleInfo = this.findGoModuleInfo(path.dirname(extractFilePath(fromFile)), reads);
         if (!moduleInfo || !moduleSpecifier.startsWith(moduleInfo.moduleName + '/')) return null;
         const pkgDir = path.resolve(moduleInfo.moduleDir, ...moduleSpecifier.slice(moduleInfo.moduleName.length + 1).split('/'));
         return this.isWithinRoot(pkgDir) ? normalizePath(pkgDir) : null;
@@ -203,21 +204,16 @@ export class GoParser implements ILanguageAnalyzer {
         return !firstPart.includes('.');
     }
 
-    /** Walk up from startDir to find the nearest go.mod within rootDir. */
-    private findGoModuleInfo(startDir: string): { moduleDir: string; moduleName: string } | null {
-        let currentDir = startDir;
-        const rootNorm = normalizePath(this.rootDir);
+    /** The nearest go.mod within rootDir, from `dir` up; each folder is read once per report. */
+    private findGoModuleInfo(dir: string, reads = new ReportReads()): { moduleDir: string; moduleName: string } | null {
+        return reads.once(`go.mod\0${dir}`, () => {
+            const moduleName = readGoModuleName(path.join(dir, 'go.mod'), this.rootDir);
+            if (moduleName) return { moduleDir: dir, moduleName };
 
-        while (true) {
-            const moduleName = readGoModuleName(path.join(currentDir, 'go.mod'), this.rootDir);
-            if (moduleName) return { moduleDir: currentDir, moduleName };
-
-            const parent = path.dirname(currentDir);
-            if (parent === currentDir) break; // filesystem root
-            if (!normalizePath(parent).startsWith(rootNorm)) break; // left workspace
-            currentDir = parent;
-        }
-        return null;
+            const parent = path.dirname(dir);
+            const inWorkspace = parent !== dir && normalizePath(parent).startsWith(normalizePath(this.rootDir));
+            return inWorkspace ? this.findGoModuleInfo(parent, reads) : null;
+        });
     }
 
     /** Return the first non-test .go file in a directory, sorted alphabetically. */

@@ -5,10 +5,10 @@ import { normalizePath } from '../shared/path';
 import { Language, LanguageService } from './LanguageService';
 import type { RecordedImport } from './types';
 import type { PathResolver } from './utils/PathResolver';
-import { ReportReads } from './utils/ReportReads';
+import { ReportReads, stemOf } from './utils/ReportReads';
 import { resolveTargets } from './utils/resolveFileImports';
 
-/** Importing files resolved again at the same time. */
+/** Importing files resolved again at the same time, and imports of one file. */
 const RESOLVE_CONCURRENCY = 32;
 
 /** The files that are the module of their folder. */
@@ -103,8 +103,16 @@ export async function importersToReadAgain(
   // The saved specifier is untrusted: one that leaves the workspace is never looked up (CWE-22).
   const leavesWorkspace = (sourcePath: string, specifier: string): boolean =>
     specifier.startsWith('.') && !resolver.isWithinWorkspace(path.resolve(path.dirname(sourcePath), specifier));
+  const reads = new ReportReads();
+  // Every file `./x` can name starts with `x`: one listing of its folder spares a probe for each extension.
+  const mayBeThere = (sourcePath: string, specifier: string): boolean => {
+    const target = path.resolve(path.dirname(sourcePath), specifier.split('?', 1)[0]);
+    const folder = path.dirname(target);
+    const stems = reads.once(`inside\0${folder}`, () => resolver.isWithinWorkspace(folder)) ? reads.stemsIn(folder) : null;
+    return stems?.has(stemOf(path.basename(target))) ?? true;
+  };
   const hasScriptTarget = async (sourcePath: string, specifier: string): Promise<boolean> => {
-    if (leavesWorkspace(sourcePath, specifier)) return false;
+    if ((specifier.startsWith('.') && !mayBeThere(sourcePath, specifier)) || leavesWorkspace(sourcePath, specifier)) return false;
     if (!scriptsMoved && !(await resolver.localTargetOf(sourcePath, specifier))) return false;
     return (await targetsOf(sourcePath, specifier)).length > 0;
   };
@@ -123,7 +131,6 @@ export async function importersToReadAgain(
     return answer;
   };
   // A file of an ignored folder is in no list of moved files: only its import, without a target until then, tells it.
-  const reads = new ReportReads();
   const hasTargetNow = async ({ sourcePath, specifier, targetPath }: RecordedImport): Promise<boolean> => {
     const analyzer = languageService.getAnalyzer(sourcePath);
     const target = targetPath === null ? await analyzer.localTargetOf?.(sourcePath, specifier, reads) : null;
@@ -135,10 +142,12 @@ export async function importersToReadAgain(
   const sources = [...bySource];
   const stale = await mapWithConcurrency(sources, RESOLVE_CONCURRENCY, async ([sourcePath, recorded]) => {
     const language = LanguageService.detectLanguage(sourcePath);
-    if (language === Language.TypeScript) return (await Promise.all(recorded.map(resolvesElsewhere))).includes(true);
+    // Only a damaged index names such a file: no analyzer reads it.
+    if (language === Language.Unknown) return false;
+    if (language === Language.TypeScript) return (await mapWithConcurrency(recorded, RESOLVE_CONCURRENCY, resolvesElsewhere)).includes(true);
     const moves = byLanguage.get(language);
     if (moves !== undefined && recorded.some((entry) => mayNameMoved(entry, moves))) return true;
-    return (await Promise.all(recorded.map(hasTargetNow))).includes(true);
+    return (await mapWithConcurrency(recorded, RESOLVE_CONCURRENCY, hasTargetNow)).includes(true);
   });
   return sources.flatMap(([sourcePath], index) => (stale[index] ? [sourcePath] : []));
 }

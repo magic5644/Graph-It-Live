@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 
+/** A file or folder name up to its first dot, whatever its case or the form of its accents: `User.service.ts` is `user`. */
+export const stemOf = (name: string): string => name.split(".", 1)[0].normalize("NFC").toLowerCase();
+
 /**
  * The file-system reads of one unresolved-import report, each made once: a workspace's imports point into the
  * same folders and files, read thousands of times otherwise (#774). Lives for one report only, so it never serves
@@ -10,6 +13,24 @@ export class ReportReads {
   private readonly names = new Map<string, string[]>();
   private readonly folders = new Map<string, boolean>();
   private readonly texts = new Map<string, Promise<string | null>>();
+  private readonly answers = new Map<string, unknown>();
+
+  /** The answer to `key`, computed once: what a language derives from the files it reads. */
+  once<T>(key: string, compute: () => T): T {
+    if (!this.answers.has(key)) this.answers.set(key, compute());
+    return this.answers.get(key) as T;
+  }
+
+  /** The stems (`stemOf`) of the files and folders of `dir`, none when it does not exist; null when they cannot be told. */
+  stemsIn(dir: string): ReadonlySet<string> | null {
+    return this.once(`stems\0${dir}`, () => {
+      try {
+        return new Set(fs.readdirSync(dir).map(stemOf));
+      } catch (error) {
+        return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? new Set<string>() : null;
+      }
+    });
+  }
 
   /** The file names of `dir`, none when it cannot be read. */
   fileNames(dir: string): readonly string[] {

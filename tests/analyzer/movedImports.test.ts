@@ -1,15 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LanguageService } from "@/analyzer/LanguageService";
 import { importersToReadAgain, namesIn } from "@/analyzer/movedImports";
 import type { RecordedImport } from "@/analyzer/types";
 import type { PathResolver } from "@/analyzer/utils/PathResolver";
+import { ReportReads } from "@/analyzer/utils/ReportReads";
 
 const imported = (sourcePath: string, specifier: string, targetPath: string | null = null): RecordedImport => ({ sourcePath, specifier, targetPath });
 
 /** `found`: where each specifier resolves now; `inside`: whether a path is in the workspace. */
 function readAgain(imports: RecordedImport[], moved: string[], found: Record<string, string> = {}, inside = true) {
   const resolvePath = vi.fn(async (_file: string, specifier: string) => found[specifier] ?? null);
-  const getAnalyzer = vi.fn(() => ({ resolvePath }));
+  const getAnalyzer = vi.fn((file: string) => {
+    if (/\.(?:json|zzz)$/.test(file)) throw new Error(`Unsupported language for file: ${file}`);
+    return { resolvePath };
+  });
   const localTargetOf = vi.fn(async (_file: string, specifier: string) => (specifier.startsWith(".") ? specifier : null));
   const isWithinWorkspace = vi.fn(() => inside);
   const result = importersToReadAgain(imports, moved, { getAnalyzer } as unknown as LanguageService, { localTargetOf, isWithinWorkspace } as unknown as PathResolver);
@@ -17,6 +21,12 @@ function readAgain(imports: RecordedImport[], moved: string[], found: Record<str
 }
 
 describe("importersToReadAgain", () => {
+  // The folders of these paths do not exist: their names are unknown, so each import is looked up.
+  let stemsIn: { mockReturnValue(names: ReadonlySet<string> | null): unknown };
+  beforeEach(() => {
+    stemsIn = vi.spyOn(ReportReads.prototype, "stemsIn").mockReturnValue(null);
+  });
+
   it.each([
     ["the name of a Python module", "c:/w/use.py", "pkg.New", "c:/w/pkg/new.py", true],
     ["the folder of a Python module", "c:/w/use.py", "app.pkg", "c:/w/app/pkg/new.py", true],
@@ -75,6 +85,40 @@ describe("importersToReadAgain", () => {
     expect(await run.result).toEqual([]);
     expect(run.resolvePath).toHaveBeenCalledTimes(1);
     expect(run.isWithinWorkspace.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("looks up no relative import whose folder holds no such name", async () => {
+    stemsIn.mockReturnValue(new Set(["there"]));
+    const run = readAgain([imported("/w/a.ts", "./gone"), imported("/w/b.ts", "./There.js?raw"), imported("/w/c.ts", "@/gone")], [], { "./There.js?raw": "/w/there.ts" });
+
+    expect(await run.result).toEqual(["/w/b.ts"]);
+    expect(run.localTargetOf.mock.calls.map(([, specifier]) => specifier)).toEqual(["./There.js?raw", "@/gone"]);
+  });
+
+  it.each([
+    ["without a target", imported("/w/a.json", "./b")],
+    ["with a target", imported("/w/a.zzz", "./b", "/w/b.ts")],
+  ])("passes over a saved import %s whose file has no analyzer", async (_, saved) => {
+    const run = readAgain([saved, imported("/w/c.ts", "./gone")], ["/w/gone.ts", "/w/b.ts"], { "./gone": "/w/gone.ts" });
+
+    expect(await run.result).toEqual(["/w/c.ts"]);
+  });
+
+  it("looks up a bounded number of the imports of one file at the same time", async () => {
+    let running = 0;
+    let most = 0;
+    const run = readAgain(Array.from({ length: 500 }, (_, i) => imported("/w/a.ts", `@/g${i}`)), []);
+    run.localTargetOf.mockImplementation(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((done) => { setImmediate(done); });
+      running -= 1;
+      return null;
+    });
+
+    expect(await run.result).toEqual([]);
+    expect(run.localTargetOf).toHaveBeenCalledTimes(500);
+    expect(most).toBeLessThanOrEqual(32);
   });
 
   it("looks up no Node.js built-in", async () => {
