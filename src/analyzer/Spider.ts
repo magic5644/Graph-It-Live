@@ -263,7 +263,7 @@ export class Spider {
   private readonly rereads = new Set<Promise<unknown>>();
   /** Files that came or left since the last review of the imports they may change, normalized (#1037). */
   private readonly movedFiles = new Set<string>();
-  private followingMoves = false;
+  private followingMoves: Promise<unknown> | null = null;
   private movedReview: Promise<unknown> = Promise.resolve();
   private queuedMovedReview: Promise<MovedFilesReview> | null = null;
   /** The pending worker cold build: an edit made meanwhile may be missed by the worker, so its file is queued. */
@@ -728,6 +728,7 @@ export class Spider {
       return null;
     }
 
+    await this.settleRereads();
     this.resolver.clearCaches();
     // Import parsers are shared per workspace and each holds its own resolver.
     LanguageService.releaseWorkspace(this.config.rootDir);
@@ -911,14 +912,15 @@ export class Spider {
     if (this.movedFiles.size === 0 && !(await this.reverseIndexManager.hasMovedTarget(this.importersToReadAgain))) return { reread: [], removed: [] };
     const moved = [...this.movedFiles];
     this.movedFiles.clear();
-    this.followingMoves = true;
+    const following = this.followMoves(moved);
+    this.followingMoves = following;
     try {
-      return await this.followMoves(moved);
+      return await following;
     } catch (error) {
       for (const file of moved) this.movedFiles.add(file);
       throw error;
     } finally {
-      this.followingMoves = false;
+      this.followingMoves = null;
     }
   }
 
@@ -942,6 +944,13 @@ export class Spider {
     return { reread, removed };
   }
 
+  /** Waits for the files being read, resolved with the old config: one the index does not hold yet would be left out of the re-index. */
+  private async settleRereads(): Promise<void> {
+    if (this.rereads.size === 0 && this.followingMoves === null) return;
+    await Promise.allSettled([...this.rereads, this.followingMoves]);
+    return this.settleRereads();
+  }
+
   /** Waits for the reads that events started, and those they lead to. */
   private async settleReads(): Promise<void> {
     await this.resolverReindex;
@@ -954,7 +963,7 @@ export class Spider {
 
   /** Whether the index follows every event and every resolver config: a half-followed one must not be saved, nothing would correct it (#1037). */
   async isIndexSettled(): Promise<boolean> {
-    if (this.followingMoves || this.movedFiles.size + this.rereads.size + this.queuingDependents.size + this.activeIndexingOperations.size > 0 || this.dependentsDrain !== null) return false;
+    if (this.followingMoves !== null || this.movedFiles.size + this.rereads.size + this.queuingDependents.size + this.activeIndexingOperations.size > 0 || this.dependentsDrain !== null) return false;
     const [applied, current] = await Promise.all([this.resolverInputs, this.readResolverInputs(Infinity)]);
     return applied.size === current.size && [...current].every(([file, inputs]) => applied.get(file) === inputs);
   }
