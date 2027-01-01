@@ -1,4 +1,5 @@
-import { toWorkspaceRelativePath } from "../../shared/pathSecurity";
+import * as fs from "node:fs";
+import { isPathWithinRootCanonical, toWorkspaceRelativePath } from "../../shared/pathSecurity";
 import { readCacheFile, refusalOf } from "../cache/cacheRead";
 import { visibleText } from "./skippedFiles";
 
@@ -19,5 +20,18 @@ export function readCurrentFile(filePath: string, rootDir: string): string {
     if (refusal === "ECACHE_NOT_REGULAR") throw new Error(`Cannot compare ${shown}: not a regular file.`, { cause: error });
     if (refusal) throw new Error(`File too large to compare: ${shown} is above 1 MiB.`, { cause: error });
     throw new Error(`Cannot read current file: ${shown}`, { cause: error });
+  }
+}
+
+/**
+ * The text of a `go.mod` or `Cargo.toml`, empty when it cannot be read: missing, a folder, above 1 MiB, or a link that
+ * leaves the workspace. A link inside it is followed.
+ */
+export function readManifest(filePath: string, rootDir: string): string {
+  try {
+    const target = fs.realpathSync.native(filePath);
+    return isPathWithinRootCanonical(filePath, rootDir) ? readCacheFile(target, MAX_CURRENT_FILE_BYTES).toString("utf8") : "";
+  } catch {
+    return "";
   }
 }

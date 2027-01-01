@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { configFingerprint, extendsConfigFiles } from "@/analyzer/cache/configFingerprint";
+import { configFingerprint, extendsConfigFiles, isManifestOf, manifestFiles, resolverConfigFiles } from "@/analyzer/cache/configFingerprint";
+import { normalizePath } from "@/shared/path";
 
 const info = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/logger", () => ({ getLogger: () => ({ info }) }));
@@ -10,14 +11,16 @@ vi.mock("@/shared/logger", () => ({ getLogger: () => ({ info }) }));
 describe("configFingerprint", () => {
   let root: string;
   let source: string;
+  let outside: string;
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-config-")));
+    outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "graph-it-outside-")));
     fs.mkdirSync(path.join(root, "src"));
     source = path.join(root, "src", "entry.ts");
     fs.writeFileSync(source, "export const value = 1;");
   });
   afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
+    for (const folder of [root, outside]) fs.rmSync(folder, { recursive: true, force: true });
     info.mockClear();
   });
 
@@ -61,6 +64,73 @@ describe("configFingerprint", () => {
     const before = configFingerprint(root, [source]);
     fs.writeFileSync(base, '{"compilerOptions":{"baseUrl":"."}}');
     expect(configFingerprint(root, [source])).not.toBe(before);
+  });
+
+  describe.each([
+    { manifest: "go.mod", file: "main.go", named: (name: string) => `module ${name}\n`, nameless: "go 1.22\n" },
+    { manifest: "Cargo.toml", file: "main.rs", named: (name: string) => `[package]\nname = "${name}"\n`, nameless: "[workspace]\n" },
+  ])("$manifest", ({ manifest, file, named, nameless }) => {
+    let code: string;
+    let target: string;
+    beforeEach(() => {
+      code = path.join(root, "src", file);
+      target = path.join(root, manifest);
+      fs.writeFileSync(code, "");
+    });
+
+    it("follows the name and nothing else in the file", () => {
+      fs.writeFileSync(target, named("a"));
+      const before = configFingerprint(root, [code]);
+      fs.writeFileSync(target, `${named("a")}\n# more\n`);
+      expect(configFingerprint(root, [code])).toBe(before);
+      fs.writeFileSync(target, named("b"));
+      expect(configFingerprint(root, [code])).not.toBe(before);
+    });
+
+    it("is not looked up without a source that reads it", () => {
+      const before = configFingerprint(root, [source]);
+      fs.writeFileSync(target, named("a"));
+      expect(configFingerprint(root, [source])).toBe(before);
+      expect(manifestFiles(root, [source])).toEqual([]);
+      expect(isManifestOf(target, () => [source])).toBe(false);
+    });
+
+    it("is no TypeScript configuration", () => {
+      fs.writeFileSync(target, named("a"));
+      expect(manifestFiles(root, [code])).toEqual([normalizePath(target)]);
+      expect(resolverConfigFiles(root, [code])).toEqual([]);
+    });
+
+    it("is recognised beside or above a source only, there or not", () => {
+      expect(isManifestOf(target, () => [code])).toBe(true);
+      expect(isManifestOf(path.join(root, "src", manifest), () => [code])).toBe(true);
+      expect(isManifestOf(path.join(root, "sr", manifest), () => [code])).toBe(false);
+      expect(isManifestOf(String.raw`C:\w` + `\\${manifest}`, () => [String.raw`c:\w\src` + `\\${file}`])).toBe(process.platform === "win32");
+    });
+
+    it.each([
+      ["a folder", () => fs.mkdirSync(target)],
+      ["too large", () => fs.writeFileSync(target, "#\n".repeat(600_000) + named("a"))],
+      ["a link outside the workspace", () => {
+        fs.writeFileSync(path.join(outside, manifest), named("a"));
+        fs.symlinkSync(path.join(outside, manifest), target);
+      }],
+    ].filter(([kind]) => process.platform !== "win32" || !kind.startsWith("a link")))("has no name and keeps the cache when it is %s", (_kind, make) => {
+      fs.writeFileSync(target, nameless);
+      const without = configFingerprint(root, [code]);
+      fs.rmSync(target);
+      make();
+      expect(configFingerprint(root, [code])).toBe(without);
+      expect(without).toBeTypeOf("string");
+    });
+
+    it.skipIf(process.platform === "win32")("follows a link inside the workspace", () => {
+      fs.writeFileSync(path.join(root, "real"), named("a"));
+      fs.symlinkSync(path.join(root, "real"), target);
+      const before = configFingerprint(root, [code]);
+      fs.writeFileSync(path.join(root, "real"), named("b"));
+      expect(configFingerprint(root, [code])).not.toBe(before);
+    });
   });
 
   it("handles cycles and extensionless parent configs", () => {

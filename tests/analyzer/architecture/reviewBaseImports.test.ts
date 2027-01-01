@@ -164,8 +164,8 @@ describe("readReviewTrees with the imports of the head reused", { timeout: 60_00
     await withSavedIndex(root, async (_spider, fromCache) => expect(fromCache).toBe(false));
     writeFiles(root, edit);
     await withSavedIndex(root, async (spider, fromCache) => {
-      // A changed TypeScript config discards the saved index.
-      expect(fromCache).toBe(!Object.keys(edit).some((file) => ["base.json", "tsconfig.json"].includes(file)));
+      // A changed TypeScript config or a renamed Go module or Rust crate discards the saved index.
+      expect(fromCache).toBe(!Object.keys(edit).some((file) => ["base.json", "tsconfig.json", "go.mod", "Cargo.toml"].includes(path.basename(file))));
       const host = { ...reusingHost(root), analyzeFile: (file: string) => spider.analyze(file), index: indexedImports(spider, root) };
       expect(await trees(host, "HEAD")).toEqual(await trees(parsingHost(root), "HEAD"));
     });

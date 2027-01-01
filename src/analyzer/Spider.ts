@@ -12,7 +12,7 @@ import { ReferencingFilesFinder } from './ReferencingFilesFinder';
 import { ReverseIndexManager } from './ReverseIndexManager';
 import { SourceFileCollector } from './SourceFileCollector';
 import { createExclusionMatcher, isIndexedFile, isSupportedSourceFile } from './SourceFileFilters';
-import { extendsConfigFiles, resolverConfigFiles } from './cache/configFingerprint';
+import { extendsConfigFiles, isManifestOf, manifestFiles, resolverConfigFiles } from './cache/configFingerprint';
 import { SpiderCacheCoordinator } from './spider/SpiderCacheCoordinator';
 import { SpiderDependencyAnalyzer } from './spider/SpiderDependencyAnalyzer';
 import { expansionFailure, fileEdge, SpiderGraphCrawler } from './spider/SpiderGraphCrawler';
@@ -686,9 +686,10 @@ export class Spider {
     return this.queuedResolverReindex;
   }
 
-  /** Whether a change to this file can alter import resolution: a tsconfig / package.json, or a config they extend (#431). */
+  /** Whether a change to this file can alter import resolution: a tsconfig / package.json, a config they extend (#431), or the go.mod / Cargo.toml of indexed sources (#1037). */
   isResolverConfig(filePath: string): boolean {
-    return RESOLVER_CONFIG_FILE_REGEX.test(filePath) || this.extendsConfigs.has(normalizePath(filePath));
+    return RESOLVER_CONFIG_FILE_REGEX.test(filePath) || this.extendsConfigs.has(normalizePath(filePath))
+      || isManifestOf(filePath, () => this.codeFiles());
   }
 
   private async reindexForResolverConfigs(): Promise<number | null> {
@@ -710,7 +711,7 @@ export class Spider {
     this.cache.clear();
     this.symbolCache.clear();
     const startedAt = Date.now();
-    const reindexed = await this.reindexStaleFiles(this.reverseIndexManager.getIndexedFiles());
+    const reindexed = await this.reindexStaleFiles([...new Set([...this.reverseIndexManager.getIndexedFiles(), ...this.followIndexedConfigs(configs, inputs)])]);
     // An edited `extends` can bring new configs in; a config outside the snapshot is still compared next time.
     this.snapshotResolverInputs(startedAt);
     // Read before the re-index: an edit during it differs from this value, so its own event re-indexes.
@@ -719,6 +720,14 @@ export class Spider {
     for (const [key, value] of snapshot) if (!next.has(key)) next.set(key, value);
     configs.forEach(([key], index) => next.set(key, inputs[index]));
     return reindexed;
+  }
+
+  /** A Cargo.toml is an indexed file too: one that is gone leaves the index. Returns those to read, new ones included. */
+  private followIndexedConfigs(configs: [string, string][], inputs: (string | null)[]): string[] {
+    const isExcluded = createExclusionMatcher(this.config.rootDir);
+    const indexed = configs.map(([key], index) => ({ key, input: inputs[index] })).filter(({ key }) => isSupportedSourceFile(path.basename(key)));
+    for (const { key, input } of indexed) if (input === null) this.handleFileDeleted(key);
+    return indexed.filter(({ key, input }) => input !== null && !isExcluded(key)).map(({ key }) => key);
   }
 
   /** @param indexedSince When the indexing began: a config modified since may not be what it read. */
@@ -731,7 +740,7 @@ export class Spider {
     try {
       const files = resolverConfigFiles(this.config.rootDir, this.codeFiles());
       this.extendsConfigs = new Set(extendsConfigFiles(this.config.rootDir, files));
-      await Promise.all(files.map(async (file) => {
+      await Promise.all([...files, ...manifestFiles(this.config.rootDir, this.codeFiles())].map(async (file) => {
         // Stat after reading: an edit in between leaves the config out, so its event re-indexes.
         const fileInputs = await this.resolver.readResolverInputs(file);
         if ((await fs.stat(file)).mtimeMs < indexedSince - MTIME_GRANULARITY_MS) inputs.set(file, fileInputs);

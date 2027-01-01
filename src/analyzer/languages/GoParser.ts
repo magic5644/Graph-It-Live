@@ -5,6 +5,7 @@ import { normalizePath } from "../../shared/path";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
+import { readManifest } from "../utils/currentFile";
 import { extractFilePath } from "../utils/PathExtractor";
 import { WasmParserFactory } from "./WasmParserFactory";
 
@@ -133,9 +134,13 @@ export class GoParser implements ILanguageAnalyzer {
      * The package directory an import under the nearest go.mod module path names, existing or not (#774): such an
      * import is in the workspace by definition. Null for the standard library and other modules.
      */
-    async localTargetOf(fromFile: string, moduleSpecifier: string): Promise<string | null> {
+    localTargetOf(fromFile: string, moduleSpecifier: string): Promise<string | null> {
+        return Promise.resolve(this.localTargetSync(fromFile, moduleSpecifier));
+    }
+
+    private localTargetSync(fromFile: string, moduleSpecifier: string): string | null {
         if (this.isGoStdlibImport(moduleSpecifier) || moduleSpecifier.split('/').some(GoParser.isUnsafePart)) return null;
-        const moduleInfo = await this.findGoModuleInfo(path.dirname(extractFilePath(fromFile)));
+        const moduleInfo = this.findGoModuleInfo(path.dirname(extractFilePath(fromFile)));
         if (!moduleInfo || !moduleSpecifier.startsWith(moduleInfo.moduleName + '/')) return null;
         const pkgDir = path.resolve(moduleInfo.moduleDir, ...moduleSpecifier.slice(moduleInfo.moduleName.length + 1).split('/'));
         return this.isWithinRoot(pkgDir) ? normalizePath(pkgDir) : null;
@@ -164,7 +169,7 @@ export class GoParser implements ILanguageAnalyzer {
 
     /** Try to resolve using go.mod module prefix. */
     private async resolveViaGoMod(fromFile: string, moduleSpecifier: string): Promise<string | null> {
-        const moduleInfo = await this.findGoModuleInfo(path.dirname(fromFile));
+        const moduleInfo = this.findGoModuleInfo(path.dirname(fromFile));
         if (!moduleInfo) return null;
         if (!moduleSpecifier.startsWith(moduleInfo.moduleName + '/')) return null;
 
@@ -199,15 +204,12 @@ export class GoParser implements ILanguageAnalyzer {
     }
 
     /** Walk up from startDir to find the nearest go.mod within rootDir. */
-    private async findGoModuleInfo(
-        startDir: string,
-    ): Promise<{ moduleDir: string; moduleName: string } | null> {
+    private findGoModuleInfo(startDir: string): { moduleDir: string; moduleName: string } | null {
         let currentDir = startDir;
         const rootNorm = normalizePath(this.rootDir);
 
         while (true) {
-            // eslint-disable-next-line no-await-in-loop -- nearest go.mod wins; stopping there avoids reading every ancestor go.mod
-            const moduleName = await this.readGoModuleName(path.join(currentDir, 'go.mod'));
+            const moduleName = readGoModuleName(path.join(currentDir, 'go.mod'), this.rootDir);
             if (moduleName) return { moduleDir: currentDir, moduleName };
 
             const parent = path.dirname(currentDir);
@@ -216,17 +218,6 @@ export class GoParser implements ILanguageAnalyzer {
             currentDir = parent;
         }
         return null;
-    }
-
-    /** Read the module name from a go.mod file; returns null if missing or unreadable. */
-    private async readGoModuleName(goModPath: string): Promise<string | null> {
-        try {
-            const content = await fs.readFile(goModPath, 'utf-8');
-            const match = /^module\s+(\S+)/mu.exec(content);
-            return match ? match[1] : null;
-        } catch {
-            return null;
-        }
     }
 
     /** Return the first non-test .go file in a directory, sorted alphabetically. */
@@ -264,4 +255,9 @@ export class GoParser implements ILanguageAnalyzer {
         return entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules';
     }
 
+}
+
+/** The module name a go.mod declares; null when it has none or cannot be read. */
+export function readGoModuleName(goModPath: string, rootDir: string): string | null {
+  return /^module\s+(\S+)/mu.exec(readManifest(goModPath, rootDir))?.[1] ?? null;
 }

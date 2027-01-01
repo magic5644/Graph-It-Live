@@ -446,6 +446,74 @@ describe('Spider - handleResolverConfigChange', () => {
   });
 });
 
+// #1037: Go and Rust imports start with the name their manifest declares.
+describe('Spider - handleResolverConfigChange for go.mod and Cargo.toml', () => {
+  const CARGO = '[package]\nname = "app"\n';
+  let tmpDir: string;
+  let spider: Spider;
+  const at = (relative: string) => path.join(tmpDir, relative);
+  const change = (relative: string) => spider.handleResolverConfigChange(at(relative));
+  const usesOf = async (relative: string) => (await spider.analyzeFromIndex(at(relative))).map((d) => d.path);
+
+  const indexFiles = async (files: Record<string, string>) => {
+    const past = new Date(Date.now() - 60_000);
+    for (const [relative, text] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(at(relative)), { recursive: true });
+      await fs.writeFile(at(relative), text);
+      await fs.utimes(at(relative), past, past);
+    }
+    spider = new SpiderBuilder().withRootDir(tmpDir).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+    await spider.buildFullIndex();
+  };
+
+  beforeEach(async () => {
+    tmpDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'graph-it-manifest-')));
+  });
+
+  afterEach(async () => {
+    await spider.dispose();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('re-indexes when the module name changes, not when the rest of go.mod does', async () => {
+    await indexFiles({
+      'go.mod': 'module example.com/app\n',
+      'main.go': 'package main\nimport "example.com/app/z/util"\n',
+      'a/util/m.go': 'package util\n',
+      'z/util/m.go': 'package util\n',
+    });
+    expect(spider.isResolverConfig(at('go.mod'))).toBe(true);
+    expect(spider.isResolverConfig(at('Cargo.toml'))).toBe(false);
+    expect(await usesOf('main.go')).toEqual([np(at('z/util/m.go'))]);
+
+    await fs.writeFile(at('go.mod'), 'module example.com/app\n\ngo 1.22\n');
+    expect(await change('go.mod')).toBeNull();
+
+    await fs.writeFile(at('go.mod'), 'module example.com/other\n');
+    expect(await change('go.mod')).toBeGreaterThan(0);
+    expect(await usesOf('main.go')).toEqual([np(at('a/util/m.go'))]);
+    expect(await change('go.mod')).toBeNull();
+  });
+
+  it('removes a deleted Cargo.toml from the index and adds a new one', async () => {
+    await indexFiles({ 'Cargo.toml': CARGO, 'src/lib.rs': 'pub mod b;\n', 'src/b.rs': 'pub fn f() {}\n', 'src/bin/x.rs': 'use app::b::f;\n' });
+    const crateUses = [np(at('src/b.rs')), np(at('src/lib.rs'))];
+    const indexed = () => Object.keys(JSON.parse(spider.getSerializedReverseIndex() ?? '').fileHashes);
+    expect(await usesOf('src/bin/x.rs')).toEqual(crateUses);
+    expect(indexed()).toContain(np(at('Cargo.toml')));
+
+    await fs.rm(at('Cargo.toml'));
+    expect(await change('Cargo.toml')).toBeGreaterThan(0);
+    expect(await usesOf('src/bin/x.rs')).toEqual([]);
+    expect(indexed()).not.toContain(np(at('Cargo.toml')));
+
+    await fs.writeFile(at('Cargo.toml'), CARGO);
+    expect(await change('Cargo.toml')).toBeGreaterThan(0);
+    expect(await usesOf('src/bin/x.rs')).toEqual(crateUses);
+    expect(indexed()).toContain(np(at('Cargo.toml')));
+  });
+});
+
 // #430: once indexed, a config edit re-indexes only when what resolution reads from it changes.
 describe('Spider - handleResolverConfigChange after a full index', () => {
   let tmpDir: string;
