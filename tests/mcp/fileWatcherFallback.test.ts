@@ -103,7 +103,8 @@ describe('MCP file watcher polling fallback', () => {
     const ignoredBy = (index: number) => (mocks.watch.mock.calls[index][1] as { ignored: (file: string, stats?: fs.Stats) => boolean }).ignored;
 
     beforeEach(async () => {
-      root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-burst-')));
+      // `native` as in the watcher: only it expands the short temp names of Windows (`RUNNER~1`).
+      root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'graph-it-burst-')));
       fs.mkdirSync(at('lib'));
       fs.writeFileSync(at('.gitignore'), 'lib/\nGen.cs\n');
       moved = new Set();
