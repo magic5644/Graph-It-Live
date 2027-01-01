@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IndexCache, restoreOrBuildIndex } from "@/analyzer/cache/IndexCache";
 import { LanguageService } from "@/analyzer/LanguageService";
+import { SourceFileCollector } from "@/analyzer/SourceFileCollector";
 import type { Spider } from "@/analyzer/Spider";
 import { SpiderBuilder } from "@/analyzer/SpiderBuilder";
 import type { SerializedReverseIndex } from "@/analyzer/types";
@@ -56,12 +57,15 @@ const CASES: Case[] = [
   { name: "a Python package gets its own module", files: { "app/b.py": "c = 1\n", "main.py": "from app import b\n" }, edit: { "app/__init__.py": "b = 1\n" }, read: 2 },
   { name: "a file appears in an ignored folder", files: GENERATED, edit: { "gen/g.ts": X }, read: 1 },
   { name: "a file leaves an ignored folder", files: { ...GENERATED, "gen/g.ts": X }, edit: { "gen/g.ts": null }, read: 1 },
+  { name: "a Go package appears in an ignored folder", files: { "go.mod": MOD["go.mod"], "main.go": GO["main.go"], ".gitignore": "z/\n" }, edit: { "z/util/m.go": "package util\n" }, read: 1 },
+  { name: "a Rust module appears in an ignored folder", files: { ...RUST, "src/b.rs": '#[path = "../gen/g.rs"]\nmod g;\npub fn f() {}\n', ".gitignore": "gen/\n" }, edit: { "gen/g.rs": "pub fn g() {}\n" }, read: 1 },
   { name: "an asset appears", files: ASSET, edit: { "data.json": "{}\n" }, read: 1 },
   { name: "an asset leaves", files: { ...ASSET, "data.json": "{}\n" }, edit: { "data.json": null }, read: 1 },
   { name: "a Go folder takes over another", files: GO, edit: { "a/util/m.go": "package util\n" }, read: 2 },
   { name: "a Java folder is ignored", files: { ...APP, [`lib/${ACME}/lib/Tool.java`]: TOOL, [`old/${ACME}/lib/Tool.java`]: TOOL }, edit: { ".gitignore": "lib/\n" }, read: 1 },
   { name: "a Java class takes over another", files: { ...APP, [`old/${ACME}/lib/Tool.java`]: TOOL }, edit: { [`lib/${ACME}/lib/Tool.java`]: TOOL }, read: 2 },
   { name: "a C# folder is ignored", files: { "lib/Tool.cs": "namespace Acme.Lib;\npublic class Tool {}\n", "app/App.cs": "using Acme.Lib;\nnamespace Acme.App;\npublic class App { Tool t; }\n" }, edit: { ".gitignore": "lib/\n" }, read: 1 },
+  { name: "the C# file of a global using is ignored", files: { "lib/Tool.cs": "namespace Acme.Lib;\npublic class Tool {}\n", "app/App.cs": "namespace Acme.App;\npublic class App { Tool t; }\n", "app/Usings.cs": "global using Acme.Lib;\n" }, edit: { ".gitignore": "Usings.cs\n" }, read: 2 },
   { name: "a Rust file takes over a folder module", files: RUST, edit: { "src/a.rs": "pub fn g() {}\n" }, read: 2 },
   { name: "a crate gets a library root", files: RUST, edit: { "src/lib.rs": "pub mod b;\n" }, read: 3 },
   { name: "names odd in a path or an object", files: { ...Object.fromEntries(ODD.map((name) => [`${name}/index.ts`, X])), "use.ts": ODD.map((name, i) => `import { x as x${i} } from "./${name}";\n`).join("") }, edit: Object.fromEntries(ODD.map((name) => [`${name}.ts`, X])), read: 4 },
@@ -214,4 +218,123 @@ describe("a saved index after files moved", () => {
     expect(await spider.validateReverseIndex(0.2, [use])).toMatchObject({ staleFiles: [], missingFiles: [] });
     expect((await spider.validateReverseIndex(0.2, [use], undefined, []))?.missingFiles).toEqual([normalizePath(path.join(root, "x/index.ts"))]);
   }, 60_000);
+
+  describe("while a server is open", () => {
+    const SILENT = /^gen\/|^z\/util|\.json$/;
+
+    const open = async (files: Files) => {
+      write(files);
+      LanguageService.reset();
+      const spider = new SpiderBuilder().withRootDir(root).withExtensionPath(process.cwd()).withReverseIndex(true).build();
+      spiders.push(spider);
+      await spider.buildFullIndex();
+      return spider;
+    };
+    /** Writes the files, and tells the ones a watcher sees: neither ignored folders nor assets. */
+    const move = (spider: Spider, edit: Files) => {
+      write(edit);
+      for (const file of Object.keys(edit)) if (!SILENT.test(file)) spider.noteMovedFile(path.join(root, file));
+    };
+
+    it.each(CASES)("answers like a new index when $name", async ({ files, edit }) => {
+      const spider = await open(files);
+      move(spider, edit);
+
+      await spider.reviewMovedFiles();
+      const live = answerOf(spider);
+      const walk = vi.spyOn(SourceFileCollector.prototype, "collectIndexedFiles");
+      const again = await spider.reviewMovedFiles();
+      const walks = walk.mock.calls.length;
+      walk.mockRestore();
+
+      expect(live).toEqual((await index(null)).answer);
+      expect(again).toEqual({ reread: [], removed: [] });
+      expect(walks).toBe(0);
+    }, 60_000);
+
+    it.each(CASES.filter(({ files, edit }) => ".gitignore" in edit || ".gitignore" in files))("answers like a new index when $name, then the ignore rules go", async ({ files, edit }) => {
+      const spider = await open(files);
+      move(spider, edit);
+      await spider.reviewMovedFiles();
+      move(spider, { ".gitignore": "" });
+      await spider.reviewMovedFiles();
+
+      expect(answerOf(spider)).toEqual((await index(null)).answer);
+    }, 60_000);
+
+    it("keeps an ignored C# file out when its event comes", async () => {
+      const app = "using Acme.Lib;\nnamespace Acme.App;\npublic class Gen { Tool t; }\n";
+      const spider = await open({ "lib/Tool.cs": "namespace Acme.Lib;\npublic class Tool {}\n", "app/Gen.cs": app, ".gitignore": "Gen.cs\n" });
+      const before = answerOf(spider);
+      write({ "app/Gen.cs": `${app}// edited\n` });
+
+      await spider.reanalyzeDependentsOf(path.join(root, "app/Gen.cs"), "change");
+      await spider.reanalyzeDependentsOf(path.join(root, "app/Gen.cs"), "create");
+      await spider.reviewMovedFiles();
+
+      expect(answerOf(spider)).toEqual(before);
+    }, 60_000);
+
+    it.each([20, 40])("follows %i files of one burst in one pass", async (count) => {
+      const names = Array.from({ length: count }, (_, i) => i);
+      const spider = await open(Object.fromEntries(names.map((i) => [`use/u${i}.ts`, `import "../m/f${i}";\n`])));
+      const walk = vi.spyOn(SourceFileCollector.prototype, "collectIndexedFiles");
+      move(spider, Object.fromEntries(names.map((i) => [`m/f${i}.ts`, X])));
+
+      const [first, second] = await Promise.all([spider.reviewMovedFiles(), spider.reviewMovedFiles()]);
+      const walks = walk.mock.calls.length;
+      walk.mockRestore();
+
+      expect(walks).toBe(1);
+      expect(second).toBe(first);
+      expect(first.reread).toHaveLength(2 * count);
+      expect(answerOf(spider)).toEqual((await index(null)).answer);
+    }, 60_000);
+
+    it("reviews again after a failure, and is not settled until then", async () => {
+      const spider = await open(TS);
+      expect(await spider.isIndexSettled()).toBe(true);
+      move(spider, { "x.ts": X });
+      const walk = vi.spyOn(SourceFileCollector.prototype, "collectIndexedFiles").mockRejectedValueOnce(new Error("disk gone"));
+
+      await expect(spider.reviewMovedFiles()).rejects.toThrow("disk gone");
+      walk.mockRestore();
+      expect(spider.hasMovedFiles).toBe(true);
+      expect(await spider.isIndexSettled()).toBe(false);
+
+      await spider.reviewMovedFiles();
+      expect(answerOf(spider)).toContain("use.ts -> x.ts");
+      expect(await spider.isIndexSettled()).toBe(true);
+    }, 60_000);
+
+    it("reviews again when the indexing was cancelled midway", async () => {
+      const spider = await open(TS);
+      move(spider, { "x.ts": X });
+      const reindex = vi.spyOn(spider, "reindexStaleFiles").mockImplementationOnce(async () => { spider.cancelIndexing(); return 0; });
+
+      await expect(spider.reviewMovedFiles()).rejects.toThrow("cancelled");
+      reindex.mockRestore();
+      await spider.reviewMovedFiles();
+      expect(answerOf(spider)).toContain("use.ts -> x.ts");
+    }, 60_000);
+
+    it("is not settled when a config changed and nothing applied it", async () => {
+      const spider = await open(MOD);
+      write({ "go.mod": GO["go.mod"] });
+
+      expect(await spider.isIndexSettled()).toBe(false);
+    }, 60_000);
+
+    it("leaves the files noted while the index is being built", async () => {
+      const spider = await open(TS);
+      move(spider, { "x.ts": X });
+      const build = spider.buildFullIndex();
+
+      expect(await spider.reviewMovedFiles()).toEqual({ reread: [], removed: [] });
+      expect(spider.hasMovedFiles).toBe(true);
+      await build;
+      await spider.reviewMovedFiles();
+      expect(answerOf(spider)).toContain("use.ts -> x.ts");
+    }, 60_000);
+  });
 });

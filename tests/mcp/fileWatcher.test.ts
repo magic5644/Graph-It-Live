@@ -85,6 +85,20 @@ describe('MCP file watcher', () => {
     }, { timeout: eventTimeout });
   }, testTimeout);
 
+  // #1037: the folder had no watcher while the rules ignored it.
+  it('follows a folder the ignore rules let in again, and its later edits', async () => {
+    const madePath = path.join(root, 'generated/made.ts');
+    const oldPath = normalizePath(path.join(root, 'src/old.ts'));
+    await fs.mkdir(path.dirname(madePath));
+    await fs.writeFile(madePath, "import '../src/old';");
+    const importers = async () => (await workerState.spider!.findReferencingFiles(oldPath)).map((ref) => path.basename(ref.path)).sort((a, b) => a.localeCompare(b));
+
+    await fs.writeFile(path.join(root, '.gitignore'), '');
+    await vi.waitFor(async () => expect(await importers()).toEqual(['app.ts', 'made.ts']), { timeout: eventTimeout });
+    await fs.writeFile(madePath, 'export const made = 1;');
+    await vi.waitFor(async () => expect(await importers()).toEqual(['app.ts']), { timeout: eventTimeout });
+  }, 2 * testTimeout);
+
   // #419: a tsconfig `paths` change moves no importer's mtime, so only its own event can re-resolve them.
   it('adds then removes the edge of an unchanged importer when a tsconfig alias is added then removed', async () => {
     const appPath = path.join(root, 'src/app.ts');

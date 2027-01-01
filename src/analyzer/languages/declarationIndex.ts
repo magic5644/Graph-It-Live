@@ -187,10 +187,10 @@ export class DeclarationIndex<W extends WorkspaceFact> {
 
   /**
    * The entries as a JSON payload for `.graph-it/cache/` (paths relative to the root), or null when the first scan has
-   * not run or nothing changed since `restore()`.
+   * not run or nothing changed since `restore()` (`always` gives it then too).
    */
-  serialize(): string | null {
-    if (!this.scanned || !this.dirty) return null;
+  serialize(always = false): string | null {
+    if (!this.scanned || !(this.dirty || always)) return null;
     const entries = [...this.entries.entries()]
       .sort(([a], [b]) => byCodeUnit(a, b))
       .map(([file, entry]) => [this.relativeEntryPath(file), entry]);
@@ -328,8 +328,9 @@ export class DeclarationIndex<W extends WorkspaceFact> {
   async affectedBy(file: string): Promise<string[]> {
     await this.ready();
     const normalized = normalizePath(file);
-    if (!this.accepts(normalized)) return [];
-    await this.refresh(normalized);
+    if (this.accepts(normalized)) await this.refresh(normalized);
+    // A file an ignore rule leaves out now: the scan removed it and noted who used it.
+    else if (!this.pending.has(normalized)) return [];
     const diff = this.pending.get(normalized);
     this.pending.delete(normalized);
     const everyone = this.untrusted || diff?.all === true;

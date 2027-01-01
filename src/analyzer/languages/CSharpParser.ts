@@ -341,8 +341,8 @@ export class CSharpParser implements ILanguageAnalyzer {
   }
 
   /** The declarations to persist, or null when the index was never built or is as restored (#886 A1). */
-  serializeDeclarations(): string | null {
-    return this.index?.serialize() ?? null;
+  serializeDeclarations(always = false): string | null {
+    return this.index?.serialize(always) ?? null;
   }
 
   /** Bumped when the declarations change: part of the unresolved-report cache key. */

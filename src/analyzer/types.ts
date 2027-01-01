@@ -313,6 +313,8 @@ export interface RecordedImport {
 /** What a full source listing tells beyond its files, to bring a saved index to the answers of a new one (#1037). */
 export interface WorkspaceListing {
   ignoredFiles: readonly string[];
+  /** Files known to have come or left: the events that named them may have updated the index already. */
+  moved?: readonly string[];
   /** Whether an existing source file is one the listing leaves out. */
   isExcluded(filePath: string): boolean;
   /** The files whose imports may have another answer since the `moved` files came or left. */

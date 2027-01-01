@@ -57,7 +57,7 @@ import type {
   McpWorkerMessage,
   McpWorkerResponse,
 } from "./types";
-import { setupFileWatcher, stopFileWatcher } from "./worker/fileWatcher";
+import { reviewMovedFiles, setupFileWatcher, stopFileWatcher } from "./worker/fileWatcher";
 import { invokeTool } from "./worker/invokeTool";
 
 // Configure all loggers in this thread to use StderrLogger
@@ -271,9 +271,11 @@ async function handleShutdown(): Promise<void> {
   // Stop file watcher
   await stopFileWatcher(); // ensure chokidar closes before exit
 
+  // A burst read by half is not saved: the index of the last run is brought up to date by the next one (#1037).
+  const settled = await workerState.spider?.isIndexSettled();
   // Cancel any pending operations
   workerState.spider?.cancelIndexing();
-  persistReverseIndex();
+  if (settled) persistReverseIndex();
 
   // Stop AstWorkerHost
   if (workerState.astWorkerHost) {
@@ -303,6 +305,10 @@ async function handleInvoke(
   params: unknown,
   signal: AbortSignal,
 ): Promise<void> {
+  // The host cancels a request that takes too long: the wait for the review ends with it.
+  if (workerState.warmupInfo.completed) {
+    await Promise.race([reviewMovedFiles(), new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
+  }
   await invokeTool(requestId, tool, params, postMessage, signal);
 }
 

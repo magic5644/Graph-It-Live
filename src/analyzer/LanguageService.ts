@@ -349,6 +349,21 @@ export class LanguageService {
     }
   }
 
+  /**
+   * Files came or left: no analyzer may answer from the list of files it made before. New ignore rules (`rulesChanged`)
+   * also reach the C# declarations, which the next use compares with the disk as a saved index does.
+   */
+  filesMoved(rulesChanged: boolean): void {
+    const prefix = `${this.rootDir ?? ""}\u0000`;
+    for (const key of LanguageService.javaParsers.keys()) if (key.startsWith(prefix)) LanguageService.javaParsers.delete(key);
+    if (!rulesChanged) return;
+    const csharp = [...LanguageService.csharpParsers].find(([key]) => key.startsWith(prefix))?.[1];
+    if (!csharp) return;
+    const declarations = csharp.serializeDeclarations(true);
+    LanguageService.releaseWorkspace(this.rootDir ?? "");
+    if (declarations !== null) this.restoreDeclarations(declarations);
+  }
+
   private static buildCacheKey(...parts: Array<string | undefined>): string {
     return parts.map((part) => part ?? "").join("\u0000");
   }

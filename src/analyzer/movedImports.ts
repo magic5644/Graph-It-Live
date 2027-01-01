@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { mapWithConcurrency } from '../shared/concurrency';
 import { normalizePath } from '../shared/path';
 import { Language, LanguageService } from './LanguageService';
 import type { RecordedImport } from './types';
 import type { PathResolver } from './utils/PathResolver';
+import { ReportReads } from './utils/ReportReads';
 import { resolveTargets } from './utils/resolveFileImports';
 
 /** Importing files resolved again at the same time. */
@@ -86,6 +88,8 @@ export async function importersToReadAgain(
   const scriptsMoved = byLanguage.has(Language.TypeScript);
   const bySource = new Map<string, RecordedImport[]>();
   for (const recorded of imports) {
+    // No file can answer a Node.js built-in, most of the imports without a target here: this runs before each query.
+    if (recorded.targetPath === null && recorded.specifier.startsWith('node:')) continue;
     const known = bySource.get(recorded.sourcePath);
     if (known) known.push(recorded);
     else bySource.set(recorded.sourcePath, [recorded]);
@@ -102,13 +106,23 @@ export async function importersToReadAgain(
     const found = targets.flatMap((target) => (target.path ? [normalizePath(target.path)] : []));
     return targetPath === null ? found.length > 0 : !found.includes(targetPath);
   };
+  // A file of an ignored folder is in no list of moved files: only its import, without a target until then, tells it.
+  const reads = new ReportReads();
+  const hasTargetNow = async ({ sourcePath, specifier, targetPath }: RecordedImport): Promise<boolean> => {
+    const analyzer = languageService.getAnalyzer(sourcePath);
+    const target = targetPath === null ? await analyzer.localTargetOf?.(sourcePath, specifier, reads) : null;
+    // Resolving loads a grammar: only for a target that is there, as a file, a folder (Rust) or without its extension (Python).
+    if (!target || ![target, `${target}.py`, target.slice(0, -path.extname(target).length || undefined)].some((file) => existsSync(file))) return false;
+    return (await resolveTargets(analyzer, sourcePath, specifier, (file) => resolver.isWithinWorkspace(file))).some((target) => target.path);
+  };
 
   const sources = [...bySource];
   const stale = await mapWithConcurrency(sources, RESOLVE_CONCURRENCY, async ([sourcePath, recorded]) => {
     const language = LanguageService.detectLanguage(sourcePath);
     if (language === Language.TypeScript) return (await Promise.all(recorded.map(resolvesElsewhere))).includes(true);
     const moves = byLanguage.get(language);
-    return moves !== undefined && recorded.some((entry) => mayNameMoved(entry, moves));
+    if (moves !== undefined && recorded.some((entry) => mayNameMoved(entry, moves))) return true;
+    return (await Promise.all(recorded.map(hasTargetNow))).includes(true);
   });
   return sources.flatMap(([sourcePath], index) => (stale[index] ? [sourcePath] : []));
 }

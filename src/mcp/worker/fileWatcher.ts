@@ -7,7 +7,8 @@ import {
     isProjectFamilyFile,
 } from "../../shared/constants";
 import { inDotnetSkippedDirectory } from "../../analyzer/utils/workspaceBoundary";
-import { createExclusionMatcher, createIgnoreMatcher, type IgnoreMatcher } from "../../analyzer/SourceFileFilters";
+import { isManifestName } from "../../analyzer/cache/configFingerprint";
+import { createExclusionMatcher, createIgnoreMatcher, IGNORE_FILES, type IgnoreMatcher } from "../../analyzer/SourceFileFilters";
 import { isAutoImportDeclaration } from "../../analyzer/callgraph/autoImports";
 import { getLogger } from "../../shared/logger";
 import { normalizePath } from "../../shared/path";
@@ -51,12 +52,15 @@ const CSPROJ_FILE = /\.csproj$/i;
 /** A Vue `<template src>` candidate: kept only when the index knows a `.vue` reading it. */
 const HTML_FILE = /\.html?$/i;
 
+/** The file whose event stands for a reload of the ignore rules: one for a burst of edits of both files. */
+const IGNORE_RULES_KEY = ".gitignore";
+
 /**
- * Source files, and the JSON configs their imports resolve through (#419): tsconfig / package.json and the
+ * Source files, the go.mod and Cargo.toml naming what they import (#1037), and the JSON configs their imports resolve through (#419): tsconfig / package.json and the
  * `extends` targets named otherwise (#431). Which JSON file counts is decided per event, as the set follows `extends`.
  */
 const isWatchedFile = (filePath: string): boolean =>
-  WATCHED_EXTENSIONS.some(ext => filePath.endsWith(ext)) || isProjectFamilyFile(filePath) || filePath.endsWith(".json") || HTML_FILE.test(filePath);
+  WATCHED_EXTENSIONS.some(ext => filePath.endsWith(ext)) || isProjectFamilyFile(filePath) || isManifestName(path.basename(filePath)) || filePath.endsWith(".json") || HTML_FILE.test(filePath);
 
 /**
  * Setup chokidar file watcher for automatic cache invalidation
@@ -79,17 +83,19 @@ export function setupFileWatcher(
     log.debug("Resolved rootDir short path:", workerState.config.rootDir, "→", watchRoot);
   }
 
-  const isIgnoredByRules = createIgnoreMatcher(watchRoot);
+  const isIgnoreFile = (filePath: string): boolean => IGNORE_FILES.includes(path.relative(watchRoot, filePath));
+  let isIgnoredByRules = createIgnoreMatcher(watchRoot);
   let pollingFallbackStarted = false;
-  const startWatching = (usePolling: boolean): void => {
+  const startWatching = (usePolling: boolean, afterRulesChange = false): void => {
     let initialScanComplete = false;
     let watcherActive = true;
     const watcher = watch(watchRoot, {
       // Generated auto-import declarations (`.nuxt/imports.d.ts`, often git-ignored) rebind call graph names: watched.
       ignored: (filePath, stats) => !isAutoImportDeclaration(path.relative(watchRoot, filePath)) && (
         path.relative(watchRoot, filePath).split(path.sep).some(part => IGNORED_DIRECTORIES.includes(part)) ||
-      isIgnoredByRules(path.relative(watchRoot, filePath), stats?.isDirectory() === true) ||
-      (stats?.isFile() === true && !isWatchedFile(filePath))),
+      // An ignored folder stays out; an ignored file is watched, since an import can name it (#1037).
+      (stats?.isDirectory() === true && isIgnoredByRules(path.relative(watchRoot, filePath), true)) ||
+      (stats?.isFile() === true && !isWatchedFile(filePath) && !isIgnoreFile(filePath))),
       persistent: true,
       ignoreInitial: false,
       usePolling,
@@ -100,21 +106,27 @@ export function setupFileWatcher(
       },
     });
     workerState.fileWatcher = watcher;
+    const replaceWatcher = (polling: boolean, rulesChanged: boolean): void => {
+      watcherActive = false;
+      void watcher.close().catch((closeError: Error) => {
+        log.error("Could not restart file watcher:", closeError.message);
+      });
+      if (workerState.fileWatcher === watcher) startWatching(polling, rulesChanged);
+    };
+    // Only a new watcher sees a folder the rules let in again.
+    const reloadIgnoreRules = (): void => {
+      isIgnoredByRules = createIgnoreMatcher(watchRoot);
+      noteIgnoreRulesChange();
+      replaceWatcher(usePolling, true);
+    };
 
-    watcher.on("change", (filePath: string) => {
-      if (!watcherActive || !initialScanComplete) return;
-      handleFileChange(postMessage, "change", filePath, watchRoot);
-    });
-
-    watcher.on("add", (filePath: string) => {
-      if (!watcherActive || !initialScanComplete) return;
-      handleFileChange(postMessage, "add", filePath, watchRoot);
-    });
-
-    watcher.on("unlink", (filePath: string) => {
-      if (!watcherActive || !initialScanComplete) return;
-      handleFileChange(postMessage, "unlink", filePath, watchRoot);
-    });
+    for (const event of ["change", "add", "unlink"] as const) {
+      watcher.on(event, (filePath: string) => {
+        if (!watcherActive || !initialScanComplete) return;
+        if (isIgnoreFile(filePath)) debounce(IGNORE_RULES_KEY, reloadIgnoreRules);
+        else handleFileChange(postMessage, event, filePath, watchRoot);
+      });
+    }
 
     watcher.on("addDir", (directory: string) => {
       if (!watcherActive || !initialScanComplete) return;
@@ -125,12 +137,8 @@ export function setupFileWatcher(
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code === "EMFILE" && !usePolling && !pollingFallbackStarted) {
         pollingFallbackStarted = true;
-        watcherActive = false;
         log.warn("Native file watcher exhausted file handles; retrying with polling");
-        void watcher.close().catch((closeError: Error) => {
-          log.error("Could not restart file watcher with polling:", closeError.message);
-        });
-        if (workerState.fileWatcher === watcher) startWatching(true);
+        replaceWatcher(true, afterRulesChange);
         return;
       }
       if (code === "EMFILE" && !usePolling && pollingFallbackStarted) return;
@@ -141,6 +149,10 @@ export function setupFileWatcher(
     watcher.on("ready", () => {
       initialScanComplete = true;
       log.debug("File watcher ready");
+      if (!afterRulesChange || !watcherActive) return;
+      // What moved while no watcher was listening is found by the listing of this review.
+      noteIgnoreRulesChange();
+      void reviewMovedFiles();
     });
   };
 
@@ -165,12 +177,17 @@ function scheduleDirectoryReconciliation(
   watchRoot: string,
   isIgnoredByRules: IgnoreMatcher,
 ): void {
-  const key = normalizePath(restoreConfiguredPath(directory, watchRoot));
-  const existingTimeout = workerState.pendingInvalidations.get(key);
-  if (existingTimeout) clearTimeout(existingTimeout);
+  debounce(normalizePath(restoreConfiguredPath(directory, watchRoot)), () => {
+    void reportNewDirectoryFiles(postMessage, directory, watchRoot, isIgnoredByRules).then(reviewAfterBurst);
+  });
+}
+
+/** Runs `handle` once the events of `key` stop. */
+function debounce(key: string, handle: () => void): void {
+  clearTimeout(workerState.pendingInvalidations.get(key));
   const timeout = setTimeout(() => {
     workerState.pendingInvalidations.delete(key);
-    void reportNewDirectoryFiles(postMessage, directory, watchRoot, isIgnoredByRules);
+    handle();
   }, FILE_CHANGE_DEBOUNCE_MS);
   workerState.pendingInvalidations.set(key, timeout);
 }
@@ -191,7 +208,7 @@ async function reportNewDirectoryFiles(
     for (const entry of entries) {
       const filePath = path.join(directory, entry.name);
       const relative = path.relative(watchRoot, filePath);
-      const ignored = relative.split(path.sep).some(part => IGNORED_DIRECTORIES.includes(part)) || isIgnoredByRules(relative, entry.isDirectory());
+      const ignored = relative.split(path.sep).some(part => IGNORED_DIRECTORIES.includes(part)) || (entry.isDirectory() && isIgnoredByRules(relative, true));
       if (ignored && !isAutoImportDeclaration(relative)) continue;
       if (entry.isDirectory()) {
         // eslint-disable-next-line no-await-in-loop -- depth-first and one directory at a time, like SourceFileCollector: `add` events go out as files are found, and a large new tree does not flood the libuv pool
@@ -240,19 +257,10 @@ function handleFileChange(
   if (isProjectFamilyFile(filePath) && inDotnetSkippedDirectory(path.relative(watchRoot, filePath))) return;
   filePath = restoreConfiguredPath(filePath, watchRoot);
   filePath = normalizePath(filePath);
-  // Clear any pending invalidation for this file
-  const existingTimeout = workerState.pendingInvalidations.get(filePath);
-  if (existingTimeout) {
-    clearTimeout(existingTimeout);
-  }
-
-  // Schedule a debounced invalidation
-  const timeout = setTimeout(() => {
-    workerState.pendingInvalidations.delete(filePath);
+  debounce(filePath, () => {
     performFileInvalidation(postMessage, event, filePath);
-  }, FILE_CHANGE_DEBOUNCE_MS);
-
-  workerState.pendingInvalidations.set(filePath, timeout);
+    reviewAfterBurst();
+  });
 }
 
 /**
@@ -292,15 +300,47 @@ function reanalyzeDependents(filePath: string, kind: "create" | "change" | "dele
   });
 }
 
-/**
- * Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
- * Except a file the full index leaves out (`.nuxt`, `.storybook`, a git-ignored `components.d.ts`): the watcher
- * sees more files than the index holds, and none of those is an importer.
- */
-function refreshFile(spider: NonNullable<typeof workerState.spider>, filePath: string): void {
+/** Solution, props, targets and shared-project files hold no code: only .csproj (read as C#) reaches the call graph. */
+const reachesCallGraph = (filePath: string): boolean => !isProjectFamilyFile(filePath) || CSPROJ_FILE.test(filePath);
+
+/** The root ignore files changed: the next review of the moved files reads the rules again. */
+function noteIgnoreRulesChange(): void {
   const rootDir = workerState.config?.rootDir;
-  if (rootDir && createExclusionMatcher(rootDir)(filePath)) spider.invalidateFile(filePath);
-  else void spider.reanalyzeFile(filePath);
+  if (rootDir) workerState.spider?.noteMovedFile(path.join(rootDir, IGNORE_FILES[0]));
+}
+
+/** One review for a burst: after its last event. A query that comes earlier does it. */
+function reviewAfterBurst(): void {
+  if (workerState.pendingInvalidations.size === 0 && workerState.spider?.hasMovedFiles) void reviewMovedFiles();
+}
+
+/**
+ * Follows the files that moved, before a query too: ignored folders and assets send no event (#1037). Never rejects:
+ * a failed review is logged, and the next query reviews again.
+ */
+export async function reviewMovedFiles(): Promise<void> {
+  try {
+    const review = await workerState.spider?.reviewMovedFiles();
+    if (!review || review.reread.length + review.removed.length === 0) return;
+    workerState.resolver?.clearCaches();
+    workerState.markCallGraphStale(review.reread.filter(reachesCallGraph));
+    for (const file of review.removed.filter(reachesCallGraph)) workerState.callGraphIndexer?.invalidateFile(file);
+    for (const file of [...review.reread, ...review.removed]) workerState.symbolReverseIndex?.removeDependenciesFromSource(file);
+  } catch (error) {
+    log.warn("Could not follow the files that moved; the next query tries again:", error instanceof Error ? error.message : String(error));
+  }
+}
+
+const DEPENDENTS_EVENT = { add: "create", change: "change", unlink: "delete" } as const;
+
+/**
+ * The call graph has its own database; Spider invalidation does not refresh it.
+ * Re-extract the file on the next graph query, even if its mtime did not move.
+ */
+function refreshCallGraph(event: "change" | "add" | "unlink", filePath: string): void {
+  if (!reachesCallGraph(filePath)) return;
+  workerState.markCallGraphStale([filePath]);
+  if (event === "unlink") workerState.callGraphIndexer?.invalidateFile(filePath);
 }
 
 /**
@@ -324,44 +364,26 @@ function performFileInvalidation(
   }
   // An external Vue template: its owners re-read it, whatever happened to it.
   for (const owner of workerState.spider.getExternalTemplateOwners(filePath)) performFileInvalidation(postMessage, "change", owner);
-  // Any other JSON or HTML file is no source: it only reached here to be checked against the `extends` targets
-  // or the external templates.
-  if (filePath.endsWith(".json") || HTML_FILE.test(filePath)) return;
+  // Any other JSON, HTML, go.mod or Cargo.toml file is no source: it only reached here to be checked against the
+  // resolver configs, the `extends` targets or the external templates.
+  if (filePath.endsWith(".json") || HTML_FILE.test(filePath) || isManifestName(path.basename(filePath))) return;
+  if (event !== "change") workerState.spider.noteMovedFile(filePath);
 
-  // The call graph has its own database; Spider invalidation does not refresh it.
-  // Re-extract the file on the next graph query, even if its mtime did not move.
-  // Solution, props, targets and shared-project files hold no code: only .csproj (read as C#) reaches it.
-  if (!isProjectFamilyFile(filePath) || CSPROJ_FILE.test(filePath)) {
-    workerState.markCallGraphStale([filePath]);
-    if (event === "unlink") {
-      workerState.callGraphIndexer?.invalidateFile(filePath);
-    }
-  }
+  // The watcher sees more files than the index holds (`.nuxt`, `.storybook`, a git-ignored `components.d.ts`): none
+  // of those is an importer.
+  const rootDir = workerState.config?.rootDir;
+  const isLeftOut = rootDir !== undefined && createExclusionMatcher(rootDir)(filePath);
+  // Only an auto-import declaration counts for the call graph then.
+  if (!isLeftOut || isAutoImportDeclaration(path.relative(rootDir, filePath))) refreshCallGraph(event, filePath);
 
-  switch (event) {
-    case "change":
-    case "add":
-      refreshFile(workerState.spider, filePath);
+  if (event === "unlink") workerState.spider.handleFileDeleted(filePath);
+  else if (isLeftOut) workerState.spider.invalidateFile(filePath);
+  // Not only invalidated: no query on another file puts this one back in the reverse index (#986). Never rejects.
+  else void workerState.spider.reanalyzeFile(filePath);
 
-      // Also invalidate symbol reverse index to prevent stale cache
-      if (workerState.symbolReverseIndex) {
-        workerState.symbolReverseIndex.removeDependenciesFromSource(filePath);
-      }
-
-      reanalyzeDependents(filePath, event === "add" ? "create" : "change");
-      break;
-
-    case "unlink":
-      // File was deleted
-      workerState.spider.handleFileDeleted(filePath);
-
-      // Remove file from symbol reverse index
-      if (workerState.symbolReverseIndex) {
-        workerState.symbolReverseIndex.removeDependenciesFromSource(filePath);
-      }
-      reanalyzeDependents(filePath, "delete");
-      break;
-  }
+  // Also invalidate symbol reverse index to prevent stale cache
+  workerState.symbolReverseIndex?.removeDependenciesFromSource(filePath);
+  reanalyzeDependents(filePath, DEPENDENTS_EVENT[event]);
 
   // Notify parent about cache invalidation (optional, for debugging)
   postMessage({
