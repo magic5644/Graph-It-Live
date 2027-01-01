@@ -7,6 +7,9 @@ import { isManifestName, manifestName } from "../cache/configFingerprint";
 import { normalizePath, type ImportResolution } from "../types";
 import { parseTsConfig, resolveExtendsTargets, type TsConfigJson } from "./tsconfig";
 
+/** `./x` and `../x`, not an alias such as `.config/x`. */
+export const isRelativePath = (modulePath: string): boolean => /^\.\.?(\/|$)/.test(modulePath);
+
 /**
  * Resolves module paths to absolute file paths
  * Handles:
@@ -248,7 +251,7 @@ export class PathResolver {
    * Try to resolve relative path with appropriate extensions
    */
   private async tryRelativePath(currentFilePath: string, modulePath: string): Promise<string | null> {
-    if (!this.isRelativePath(modulePath)) {
+    if (!isRelativePath(modulePath)) {
       return null;
     }
 
@@ -312,7 +315,7 @@ export class PathResolver {
     const modulePath = specifier.split("?", 1)[0];
     const isPythonPackage = this.isPythonFile(currentFilePath) && /^\.+$/.test(modulePath);
     const target =
-      (this.isRelativePath(modulePath) && !isPythonPackage ? path.resolve(path.dirname(currentFilePath), modulePath) : null) ??
+      (isRelativePath(modulePath) && !isPythonPackage ? path.resolve(path.dirname(currentFilePath), modulePath) : null) ??
       (this.isPythonFile(currentFilePath) && this.isPythonRelativeImport(modulePath)
         ? this.pythonRelativeTarget(currentFilePath, modulePath)
         : null) ??
@@ -409,7 +412,7 @@ export class PathResolver {
     modulePath: string,
   ): Promise<string | null> {
     // tsconfig "paths" may map any non-relative specifier (@/, ~/, src/, #app/)
-    if (this.isRelativePath(modulePath) || path.isAbsolute(modulePath)) {
+    if (isRelativePath(modulePath) || path.isAbsolute(modulePath)) {
       return null;
     }
 
@@ -680,10 +683,6 @@ export class PathResolver {
     } catch {
       return false;
     }
-  }
-
-  private isRelativePath(modulePath: string): boolean {
-    return /^\.\.?(\/|$)/.test(modulePath);
   }
 
   private async resolveRustModule(
