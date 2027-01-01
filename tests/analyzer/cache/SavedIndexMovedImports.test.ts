@@ -18,6 +18,9 @@ const TS = { "x/index.ts": X, "use.ts": 'import { x } from "./x";\nexport { x };
 const PY = { "pkg/__init__.py": "b = 1\n", "pkg/use.py": "from . import b\n" };
 const GO = { "go.mod": "module example.com/other\n", "main.go": 'package main\nimport "example.com/app/z/util"\n', "z/util/m.go": "package util\n" };
 const RUST = { "Cargo.toml": '[package]\nname = "app"\n', "src/main.rs": "mod a;\nmod b;\nfn main() {}\n", "src/a/mod.rs": "use crate::b::f;\n", "src/b.rs": "pub fn f() {}\n" };
+const MOD = { ...GO, "go.mod": "module example.com/app\n", "a/util/m.go": "package util\n" };
+const BIN = { "Cargo.toml": RUST["Cargo.toml"], "src/lib.rs": "pub mod b;\n", "src/b.rs": "pub fn f() {}\n", "src/bin/x.rs": "use app::b::f;\nfn main() { f(); }\n" };
+const BIG = "// pad\n".repeat(200_000);
 const GENERATED = { ".gitignore": "gen/\n", "use.ts": 'import { g } from "./gen/g";\nexport { g };\n' };
 const ASSET = { "use.ts": 'import d from "./data.json";\nexport { d };\n' };
 const NET = {
@@ -125,6 +128,46 @@ describe("a saved index after files moved", () => {
     expect(next.answer).toEqual(fresh.answer);
     expect(next.outcome).toMatchObject({ fromCache: true, filesAnalyzed: 0 });
     if (Object.keys(edit).length > 0) expect(fresh.answer).not.toEqual(before.answer);
+  }, 60_000);
+
+  it.each<Pick<Case, "name" | "files" | "edit">>([
+    { name: "a module is renamed", files: MOD, edit: { "go.mod": GO["go.mod"] } },
+    { name: "a module gets its name back", files: { ...MOD, "go.mod": GO["go.mod"] }, edit: { "go.mod": MOD["go.mod"] } },
+    { name: "a module file is deleted", files: MOD, edit: { "go.mod": null } },
+    { name: "a module file grows above the limit", files: MOD, edit: { "go.mod": BIG + MOD["go.mod"] } },
+    { name: "a nested module file appears", files: MOD, edit: { "z/go.mod": "module example.com/z\n", "z/use.go": 'package z\nimport "example.com/z/util"\n' } },
+    { name: "a crate is renamed", files: BIN, edit: { "Cargo.toml": '[package]\nname = "other"\n' } },
+    { name: "a crate gets its name back", files: { ...BIN, "Cargo.toml": '[package]\nname = "other"\n' }, edit: { "Cargo.toml": BIN["Cargo.toml"] } },
+    { name: "a crate names its library", files: BIN, edit: { "Cargo.toml": `${BIN["Cargo.toml"]}[lib]\nname = "other"\n` } },
+    { name: "a crate file is deleted", files: BIN, edit: { "Cargo.toml": null } },
+  ])("builds again when $name", async ({ files, edit }) => {
+    write(files);
+    const before = await index(await IndexCache.open(root));
+    write(edit);
+
+    const saved = await index(await IndexCache.open(root));
+    const next = await index(await IndexCache.open(root));
+    const fresh = await index(null);
+
+    expect(saved.outcome).toMatchObject({ fromCache: false });
+    expect(saved.answer).toEqual(fresh.answer);
+    expect(next.answer).toEqual(fresh.answer);
+    expect(next.outcome).toMatchObject({ fromCache: true, filesAnalyzed: 0 });
+    expect(fresh.answer).not.toEqual(before.answer);
+  }, 60_000);
+
+  it.each([
+    { name: "go.mod", files: MOD, edit: { "go.mod": `${MOD["go.mod"]}\ngo 1.22\n` }, read: 0 },
+    { name: "Cargo.toml", files: BIN, edit: { "Cargo.toml": `${BIN["Cargo.toml"]}version = "0.2.0"\n` }, read: 1 },
+  ])("keeps the index when $name changes and not its name", async ({ files, edit, read }) => {
+    write(files);
+    const before = await index(await IndexCache.open(root));
+    write(edit);
+
+    const saved = await index(await IndexCache.open(root));
+
+    expect(saved.outcome).toMatchObject({ fromCache: true, filesAnalyzed: read });
+    expect(saved.answer).toEqual(before.answer);
   }, 60_000);
 
   it("writes the index again when only the list of ignored files changed", async () => {

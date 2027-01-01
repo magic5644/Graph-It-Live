@@ -436,6 +436,21 @@ describe("PathResolver - readResolverInputs", () => {
     expect(await inputs("tsconfig.child.json")).toBe(await inputs("tsconfig.lib.json"));
   });
 
+  it("reads only the name from a go.mod and a Cargo.toml", async () => {
+    const { inputs } = workspace({
+      "go.mod": "// app\nmodule example.com/app\n\ngo 1.22\n",
+      "none/go.mod": "go 1.22\n",
+      "Cargo.toml": '[package]\nname = "my-app"\nversion = "0.1.0"\n',
+      "none/Cargo.toml": "[workspace]\n",
+    });
+    expect(await inputs("go.mod")).toBe("example.com/app");
+    expect(await inputs("Cargo.toml")).toBe("my_app");
+    expect(await inputs("none/go.mod")).toBeNull();
+    // A nameless Cargo.toml still marks the folder of a crate, a missing one does not.
+    expect(await inputs("none/Cargo.toml")).toBe("");
+    expect(await inputs("missing/Cargo.toml")).toBeNull();
+  });
+
   it("keeps the package.json fields resolution reads and ignores the others", async () => {
     const manifest = { name: "fx", main: "dist/index.js", imports: { "#app/*": { import: "./src/*" } }, dependencies: { lib: "file:../lib", react: "^19" } };
     const a = workspace({ "package.json": JSON.stringify(manifest) });

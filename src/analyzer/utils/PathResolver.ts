@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { PYTHON_EXTENSIONS, SUPPORTED_FILE_EXTENSIONS } from "../../shared/constants";
 import { firstNonNull, firstNonNullConcurrent } from "../../shared/concurrency";
 import { isPathWithinRootCanonical } from "../../shared/pathSecurity";
+import { isManifestName, manifestName } from "../cache/configFingerprint";
 import { normalizePath, type ImportResolution } from "../types";
 import { parseTsConfig, resolveExtendsTargets, type TsConfigJson } from "./tsconfig";
 
@@ -108,8 +109,10 @@ export class PathResolver {
   /**
    * What resolution reads from a tsconfig / package.json, with workspace-relative targets:
    * two equal values resolve every import alike (#430). Null when the file is missing.
+   * From a go.mod / Cargo.toml: the name of the module or the crate (#1037).
    */
   async readResolverInputs(configPath: string): Promise<string | null> {
+    if (isManifestName(path.basename(configPath))) return manifestName(configPath, this.workspaceRoot ?? path.dirname(configPath));
     let content: string;
     try {
       content = await fs.readFile(configPath, "utf-8");

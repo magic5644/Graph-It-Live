@@ -5,6 +5,7 @@ import { firstNonNull } from "../../shared/concurrency";
 import { normalizePath } from "../../shared/path";
 import { FileReader } from "../FileReader";
 import { Dependency, ILanguageAnalyzer, SpiderError } from "../types";
+import { readManifest } from "../utils/currentFile";
 import { extractFilePath } from "../utils/PathExtractor";
 import { rustGlobPrefixes } from "../utils/pyRsImports";
 import { ReportReads } from "../utils/ReportReads";
@@ -519,7 +520,7 @@ export class RustParser implements ILanguageAnalyzer {
   private async resolvePackagePath(fromFile: string, segments: string[]): Promise<string | null> {
     const crateDir = await this.crateDir(fromFile);
     if (!crateDir) return null;
-    const cargo = await fs.readFile(path.join(crateDir, "Cargo.toml"), "utf-8").catch(() => "");
+    const cargo = readManifest(path.join(crateDir, "Cargo.toml"), this.rootDir);
     return segments[0] === libraryName(cargo) ? this.resolveRelativeModule(fromFile, ["crate", ...segments.slice(1)].join("::")) : null;
   }
 
