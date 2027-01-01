@@ -116,6 +116,8 @@ export function setupFileWatcher(
     // Only a new watcher sees a folder the rules let in again. The one in place reports until then: an event that no
     // watcher reports is lost, and a config or a template has nothing else to bring it back.
     const reloadIgnoreRules = (): void => {
+      // The server stopped watching during the wait.
+      if (workerState.fileWatcher === null) return;
       isIgnoredByRules = createIgnoreMatcher(watchRoot);
       noteIgnoreRulesChange();
       if (isNewestReady) {
@@ -165,6 +167,8 @@ export function setupFileWatcher(
       noteIgnoreRulesChange();
       // Not at once: a write still in progress may be known to the old watcher only.
       debounce(HANDOVER_KEY, () => {
+        // The rules changed again: the watcher that starts now takes over when it is ready.
+        if (!isNewestReady) return;
         closeReplaced(workerState.outgoingFileWatcher);
         workerState.outgoingFileWatcher = null;
         reviewAfterBurst();
