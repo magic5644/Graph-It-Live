@@ -6,6 +6,7 @@ import { LanguageService } from "@/analyzer/LanguageService";
 import { Parser } from "@/analyzer/Parser";
 import { ReverseIndex } from "@/analyzer/ReverseIndex";
 import { Spider } from "@/analyzer/Spider";
+import { PathResolver } from "@/analyzer/utils/PathResolver";
 import { normalizePath } from "@/shared/path";
 
 /** C# incremental re-resolution (#886): after every event, the settled index equals a cold build. */
@@ -317,6 +318,40 @@ describe("Spider keeps the links of a file while it is read again", () => {
     } finally {
       await restored.dispose();
     }
+  });
+
+  it.each<[string, (file: string) => Promise<unknown>]>([
+    ["its event", (file) => spider.reanalyzeFile(file)],
+    ["a review of the moved files", (file) => { spider.noteMovedFile(file); return spider.reviewMovedFiles(); }],
+  ])("a new file that %s reads while the aliases change gets the new ones (#1037)", async (_reader, read) => {
+    const aliasTo = (name: string) => fs.writeFileSync(abs("tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@lib": [name] } } }));
+    aliasTo("./used.ts");
+    await spider.handleResolverConfigChange(abs("tsconfig.json"));
+    fs.writeFileSync(abs("late.ts"), 'import "@lib";\n');
+    // Its import is resolved with the old alias, and its links are not in the index yet.
+    const resolved = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const resolveImport = PathResolver.prototype.resolveImport;
+    vi.spyOn(PathResolver.prototype, "resolveImport").mockImplementation(async function (this: PathResolver, ...args) {
+      const target = await resolveImport.apply(this, args);
+      if (args[1] === "@lib") {
+        resolved.resolve();
+        await gate.promise;
+      }
+      return target;
+    });
+    const reading = read(abs("late.ts"));
+    await resolved.promise;
+
+    aliasTo("./other.ts");
+    const following = spider.handleResolverConfigChange(abs("tsconfig.json"));
+    // Without the wait for the reading, the config is followed by then.
+    await Promise.race([following, new Promise((done) => { setTimeout(done, 1_000); })]);
+    gate.resolve();
+    await Promise.all([reading, following]);
+
+    expect(await importers("used.ts")).toEqual(["app.ts"]);
+    expect(await importers("other.ts")).toEqual(["late.ts"]);
   });
 
   const FAILURES: Array<[string, () => void]> = [
