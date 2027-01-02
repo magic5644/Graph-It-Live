@@ -103,7 +103,7 @@ Read-only agents (Hugo, Sophie, Théo, Diego, the devils) keep Bash to run tests
 ## State, hooks and memory
 
 - `scripts/aidd-state.mjs`: item state, step order, evidence, loop bounds, gates (`.claude/rules/agent-workflow.md` § State and Resume).
-- `scripts/aidd-hook.mjs`, wired in `.claude/settings.json`: begins the step of a called agent, checks a merge, checks a written memory, lists open items at session start, keeps goal mode going at `Stop`.
+- `scripts/aidd-hook.mjs`, wired in `.claude/settings.json`: begins the step of a called agent, checks PR creation and merge, checks a written memory, lists open items at session start, keeps goal mode going at `Stop`.
 - `scripts/aidd-prepush.mjs` (`npm run aidd:prepush`): every check before a push. `scripts/aidd-signals.mjs` (`npm run aidd:signals`): on-demand tiers a diff calls for. `scripts/aidd-memory.mjs` (`npm run aidd:memory`): memory budgets and unread files.
 - Agent memory is local, shared knowledge is versioned in `.claude/knowledge/`: scopes, budgets and promotion in `.claude/rules/agent-workflow.md` § Agent Memory Scope.
 

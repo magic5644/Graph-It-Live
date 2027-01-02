@@ -25,7 +25,6 @@ site/**
 # Build info & generated metadata files
 tsconfig.tsbuildinfo
 *.tsbuildinfo
-meta.json
 metadata.json
 DEVELOPMENT.md
 CLAUDE.md

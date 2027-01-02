@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, complexityScope, newestMtimeMs, staleBuild, bidiLines, coverageFailures, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, effectiveSkips, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
+import { COVERAGE_MIN, addedLines, checkCoverage, checkTests, needsTests, vitestFailure, checkComplexity, complexityResult, complexityScope, newestMtimeMs, staleBuild, bidiLines, coverageByFile, coverageFailures, shortTempRootLines, gateThreshold, denylistTerms, e2eSuiteGlob, handPosixRootLines, layersResult, needsE2e, privateHits, newIssues, parseOptions, relatedTestsSuffice, effectiveSkips, windowsIllegalLines } from '../../scripts/aidd-prepush.mjs';
 
 describe('denylistTerms and privateHits', () => {
   it('reads one term per line, without comments or blank lines', () => {
@@ -84,6 +84,13 @@ describe('coverageFailures', () => {
     expect(coverageFailures({ '/repo/src/xok.ts': { lines: { pct: 100 } } }, ['src/ok.ts'])).toHaveLength(1);
   });
 
+  it('gives the coverage of each file, a file without a figure included', () => {
+    const noCode = { '/repo/src/a/types.ts': { lines: { pct: 'Unknown' } }, ...summary };
+    const files = ['src/a/ok.ts', 'src/a/low.ts', 'src/a/none.ts', 'src/a/types.ts', 'src/analyzer/IndexerWorker.ts'];
+    expect(coverageByFile(noCode, files)).toEqual({ 'src/a/ok.ts': COVERAGE_MIN, 'src/a/low.ts': 70.82, 'src/a/none.ts': null, 'src/a/types.ts': 'Unknown', 'src/analyzer/IndexerWorker.ts': 'not measured' });
+    expect(coverageFailures(noCode, ['src/a/types.ts'])).toEqual([]);
+  });
+
   it('skips a worker-thread entry file, whose coverage the test process cannot see, but still checks the others', () => {
     const worker = { '/repo/src/analyzer/ast/AstWorker.ts': { lines: { pct: 0 } }, ...summary };
     expect(coverageFailures(worker, ['src/analyzer/ast/AstWorker.ts', 'src/analyzer/IndexerWorker.ts', 'src/a/low.ts'])).toEqual(['src/a/low.ts: 70.82 % lines']);
@@ -109,6 +116,20 @@ describe('bidiLines', () => {
 
   it('is empty for a diff without one', () => {
     expect(bidiLines('+++ b/src/a.ts\n@@ -1,0 +1 @@\n+const plain = "abc";')).toEqual([]);
+  });
+});
+
+describe('shortTempRootLines', () => {
+  const call = (name: string, rest = '') => `root = fs.${name}(fs.mkdtempSync(path.join(os.tmpdir(), 'x-')));${rest}`;
+
+  it('names an added temp root that keeps its short Windows name', () => {
+    const diff = ['+++ b/tests/a.test.ts', '@@ -0,0 +1,4 @@', `+${call('realpathSync')}`, `+${call('realpathSync.native')}`, `+${call('realpathSync', ' // windows-ok')}`, `+${call('realpathSync').replaceAll('fs.', '')}`].join('\n');
+    expect(shortTempRootLines(diff)).toEqual(['tests/a.test.ts:1', 'tests/a.test.ts:4']);
+  });
+
+  it('ignores a removed line and an empty diff', () => {
+    expect(shortTempRootLines(`+++ b/t.ts\n@@ -1 +0,0 @@\n-${call('realpathSync')}`)).toEqual([]);
+    expect(shortTempRootLines('')).toEqual([]);
   });
 });
 
@@ -436,6 +457,13 @@ describe('local unit suite', () => {
     expect(vitest).toHaveBeenCalledWith(['related', 'src/a.ts'], ['src/a.ts']);
     expect(checkCoverage(['src/a.ts'], undefined, () => ({ error: 'boom' })).detail).toBe('related tests failed: boom');
     expect(checkCoverage(['scripts/x.mjs'], undefined, vitest).ok).toBe(true);
+  });
+
+  it('reports each touched file and names the lowest, when it passes and when it fails', () => {
+    const two = { '/repo/src/a.ts': { lines: { pct: 95 } }, '/repo/src/b.ts': { lines: { pct: 81.5 } } };
+    expect(checkCoverage(['src/a.ts', 'src/b.ts'], { summary: two })).toEqual({ ok: true, detail: `2 file(s) at ${COVERAGE_MIN} % lines or more, lowest src/b.ts 81.5 %`, files: { 'src/a.ts': 95, 'src/b.ts': 81.5 } });
+    expect(checkCoverage(['src/a.ts', 'src/c.ts'], { summary: two })).toEqual({ ok: false, detail: 'src/c.ts: no coverage (no test imports it)', files: { 'src/a.ts': 95, 'src/c.ts': null } });
+    expect(checkCoverage(['src/analyzer/IndexerWorker.ts'], { summary: two }).detail).toBe(`1 file(s) at ${COVERAGE_MIN} % lines or more`);
   });
 
   it('runs the touched test files when the suite is skipped', () => {

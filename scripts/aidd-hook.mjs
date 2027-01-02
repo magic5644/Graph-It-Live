@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Claude Code hooks (.claude/settings.json) that make AIDD work follow scripts/aidd-state.mjs, however it was started.
 //   agent   (PreToolUse Agent):      starts the step of the open item an AIDD agent works on; blocks one out of order.
+//   create  (PreToolUse Bash):       a pull request that changes src/ opens only for a branch an open item records.
 //   merge   (PreToolUse Bash):       a pull request merges with GATE-6 approved, or without an item when it is small.
 //   memory  (PostToolUse Edit|Write): an agent memory over its budget goes back to the agent that wrote it.
 //   session (SessionStart):          lists open items and over-budget memories.
@@ -59,7 +60,7 @@ export function checkAgent(input, agentsDir, repo = gitRepo) {
 /** The simple commands of a shell line, as word lists. Quoted text is one word, so text that names a command is not one. */
 export function shellCommands(line) {
   const quoted = [];
-  const bare = line.replaceAll('\0', '').replaceAll(/'[^']*'|"[^"]*"/g, (text) => `\0${quoted.push(text.slice(1, -1)) - 1}\0`);
+  const bare = line.replaceAll('\0', '').replaceAll('\\\n', ' ').replaceAll(/'[^']*'|"[^"]*"/g, (text) => `\0${quoted.push(text.slice(1, -1)) - 1}\0`);
   const restore = (word) => word.split('\0').map((part, at) => (at % 2 === 1 ? quoted[Number(part)] : part)).join('');
   return bare
     .split(/(?<!>)[;|&()\n]/) // ">&" is a redirection, not a separator
@@ -87,16 +88,49 @@ function mergeOf([program, group, action, ...rest]) {
   return api ? { pr: api[2], repo: api[1] === '{repo}' ? undefined : api[1] } : null;
 }
 
-/** The pull request a command line merges: { pr, repo, cwd } (pr '' = the current branch's), or null. */
-export function mergeTarget(line) {
+/** What one "gh pr create" opens: { head, repo } (head undefined = the current branch); null when it only prints its help. */
+function createOf([program, group, action, ...rest]) {
+  if (program !== 'gh' || group !== 'pr' || action !== 'create' || rest.includes('--help')) return null;
+  const valueOf = (...flags) => rest.find((word, at) => flags.includes(rest[at - 1])) ?? rest.find((word) => word.startsWith(`${flags[0]}=`))?.slice(flags[0].length + 1);
+  return { head: valueOf('--head', '-H')?.split(':').pop(), repo: valueOf('--repo', '-R')?.split('/').pop() };
+}
+
+/** What `match` finds in the commands of a line, with the folder a "cd" before it leads to; null without a match. */
+function findCommand(line, match) {
   let cwd;
   for (const all of shellCommands(line)) {
     const words = all.slice(all.findIndex((word) => !/^\w+=/.test(word))); // after VAR=value
     if (words[0] === 'cd') cwd = words[1];
-    const found = mergeOf(words);
+    const found = match(words);
     if (found) return { ...found, cwd };
   }
   return null;
+}
+
+/** The pull request a command line merges: { pr, repo, cwd } (pr '' = the current branch's), or null. */
+export const mergeTarget = (line) => findCommand(line, mergeOf);
+/** The pull request a command line opens: { head, repo, cwd }, or null. */
+export const createTarget = (line) => findCommand(line, createOf);
+
+const folderOf = (input, target) => path.resolve(input.cwd ?? process.cwd(), (target.cwd ?? '').replace(/^~(?=\/|$)/, homedir()));
+
+// An item lives in the ticket's own worktree, while this script may be the one of the main checkout.
+const openItemsOf = (branch, repo) => [...openStates().map((state) => ({ state })), ...repo.otherItems()].filter(({ state }) => !state.closed && state.artifacts?.branch === branch);
+
+/** No code without an approved plan, whatever the size: only an item proves it. Null when the change leaves src/ alone. */
+function sourceWithoutItem({ branch, files }, otherwise) {
+  const source = files.filter((file) => file.startsWith('src/')).length;
+  return source === 0 ? null : `No AIDD item records branch "${branch}", which changes ${source} file(s) of src/. Record it with "${STATE} done <id> branch --artifact branch=${branch}"${otherwise}`;
+}
+
+/** Before the CI runs, what checkMerge refuses after it. An unreadable branch only warns (main throws): checkMerge still runs. */
+export function checkCreate(input, { repoName, lookup, repo = gitRepo }) {
+  const target = createTarget(input.tool_input?.command ?? '');
+  if (!target || (target.repo && target.repo !== repoName)) return null; // another repository
+  const view = lookup(target.head, folderOf(input, target));
+  if (view.repo !== repoName) return null; // reached through "cd"
+  const reason = sourceWithoutItem(view, ', or ask the human to open the pull request.');
+  return reason && openItemsOf(view.branch, repo).length === 0 ? reason : null;
 }
 
 // Another ticket may have been merged since GATE-6.
@@ -117,16 +151,14 @@ export function checkMerge(input, { repoName, lookup, repo = gitRepo }) {
   if (isCloud()) return 'A cloud session never merges: the human reads the pull request and merges it.';
   let view;
   try {
-    view = lookup(target.pr, path.resolve(input.cwd ?? process.cwd(), (target.cwd ?? '').replace(/^~(?=\/|$)/, homedir())));
+    view = lookup(target.pr, folderOf(input, target));
   } catch (error) {
     return `Cannot read the pull request to merge (${error.message.split('\n')[0]}): check it with "gh pr view", then retry.`; // unchecked must not pass
   }
   if (view.repo && view.repo !== repoName) return null; // reached through "cd"
-  const { branch, files } = view;
   let items;
   try {
-    // The item lives in the ticket's own worktree, while this script may be the one of the main checkout.
-    items = [...openStates().map((state) => ({ state })), ...repo.otherItems()].filter(({ state }) => !state.closed && state.artifacts?.branch === branch);
+    items = openItemsOf(view.branch, repo);
   } catch (error) {
     return `Cannot read the AIDD items of every checkout: ${error.message}`;
   }
@@ -136,10 +168,7 @@ export function checkMerge(input, { repoName, lookup, repo = gitRepo }) {
     const reason = state.gates?.['GATE-6']?.decision === 'approve' ? checkUpToDate(state, repo) : `${state.id}: GATE-6 is not approved. Ask the human, then run "${STATE} gate ${state.id} GATE-6 approve".`;
     return reason && checkout ? `${reason} Run it in ${checkout}, where this item is recorded.` : reason;
   }
-  const source = files.filter((file) => file.startsWith('src/')).length;
-  // No code without an approved plan, whatever the size: only an item proves it.
-  if (source === 0) return null;
-  return `No AIDD item records branch "${branch}", which changes ${source} file(s) of src/. Record it with "${STATE} done <id> branch --artifact branch=${branch}" and pass GATE-6, or ask the human to merge it.`;
+  return sourceWithoutItem(view, ' and pass GATE-6, or ask the human to merge it.');
 }
 
 /** After a write to an agent memory: its problems, for the agent to fix now, while it knows what the bullets mean. */
@@ -203,16 +232,27 @@ function lookupPr(pr, cwd) {
   return { repo: new URL(view.url).pathname.split('/')[2], branch: view.headRefName, files: view.files.map((file) => file.path) };
 }
 
-export function main(mode, stdinText, { agentsDir, lookup = lookupPr, memory, repo } = {}) {
+/** The branch a pull request opens from, read offline: its commits since origin/main. */
+function localBranch(head, cwd) {
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', timeout: 15_000 }).trim(); // NOSONAR S4036: developer tool, trusted PATH
+  return {
+    repo: path.posix.basename(git('remote', 'get-url', 'origin'), '.git'),
+    branch: head ?? git('branch', '--show-current'),
+    files: git('diff', '--name-only', '--no-renames', `origin/main...${head ?? 'HEAD'}`).split('\n'),
+  };
+}
+
+export function main(mode, stdinText, { agentsDir, lookup, memory, repo } = {}) {
   const input = stdinText ? JSON.parse(stdinText) : {};
   if (mode === 'session') return { code: 0, out: sessionContext(memory) };
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
   let reason;
   if (mode === 'agent') reason = checkAgent(input, agentsDir ?? path.join(projectDir, '.claude', 'agents'), repo);
-  else if (mode === 'merge') reason = checkMerge(input, { repoName: 'Graph-It-Live', lookup, repo });
+  else if (mode === 'create') reason = checkCreate(input, { repoName: 'Graph-It-Live', lookup: lookup ?? localBranch, repo });
+  else if (mode === 'merge') reason = checkMerge(input, { repoName: 'Graph-It-Live', lookup: lookup ?? lookupPr, repo });
   else if (mode === 'memory') reason = checkMemoryWrite(input, memory);
   else if (mode === 'stop') reason = checkStop(input);
-  else return { code: 1, err: `Unknown hook mode "${mode}": use agent, merge, memory, session or stop.` };
+  else return { code: 1, err: `Unknown hook mode "${mode}": use agent, create, merge, memory, session or stop.` };
   return reason ? { code: 2, err: reason } : { code: 0 };
 }
 
