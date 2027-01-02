@@ -40,6 +40,8 @@ const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 // A test root turned posix by hand keeps an upper-case drive letter, unlike the normalizePath()'d paths the code stores:
 // the rows never match on Windows (912, 924). A leak check (".not." assertion) is exempt; "// windows-ok" marks another deliberate use.
 const HAND_POSIX_ROOT = /\b\w*(?:root|dir|tmp)\w*(?:\(\))?\.replaceAll\(\s*(["'])\\\\\1\s*,\s*(["'])\/\2\s*\)/i;
+// realpathSync keeps the short temp names of Windows (RUNNER~1), which a file watcher reports in full: only .native expands them.
+const SHORT_TEMP_ROOT = /\brealpathSync\(\s*(?:\w+\.)?mkdtempSync\(/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const SONAR_CONTROL = 'src/zzAiddSonarControl.ts';
 const SONAR_SCRATCH = /(?:^|\/)zzAiddSonar[^/]*$/;
@@ -121,13 +123,20 @@ export function newIssues(headIssues, headText, baseIssues, baseText) {
   });
 }
 
-/** Touched source files below the coverage floor, from a vitest json-summary. */
-export function coverageFailures(summary, files) {
-  return files.filter((file) => !WORKER_ENTRIES.includes(file)).flatMap((file) => {
+/** Line coverage of each touched source file, from a vitest json-summary: null when no test imports it. */
+export function coverageByFile(summary, files) {
+  return Object.fromEntries(files.map((file) => {
+    if (WORKER_ENTRIES.includes(file)) return [file, 'not measured'];
     const entry = Object.entries(summary).find(([key]) => key.replaceAll('\\', '/').endsWith(`/${file}`));
-    if (!entry) return [`${file}: no coverage (no test imports it)`];
-    const pct = entry[1].lines.pct;
-    return pct < COVERAGE_MIN ? [`${file}: ${pct} % lines`] : [];
+    return [file, entry ? entry[1].lines.pct : null];
+  }));
+}
+
+/** Touched source files below the coverage floor. */
+export function coverageFailures(summary, files) {
+  return Object.entries(coverageByFile(summary, files)).flatMap(([file, pct]) => {
+    if (pct === null) return [`${file}: no coverage (no test imports it)`];
+    return pct < COVERAGE_MIN ? [`${file}: ${pct} % lines`] : []; // a text ("not measured", "Unknown" for a file without code) is never below
   });
 }
 
@@ -258,8 +267,12 @@ export function checkCoverage(files, suite, vitest = runVitest) {
   const { error, summary } = suite?.summary ? suite : vitest(['related', ...related], sources);
   if (error) return { ok: false, detail: `related tests failed: ${error}` };
   if (sources.length === 0) return { ok: true, detail: 'touched tests pass, no touched source file' };
+  const byFile = coverageByFile(summary, sources);
   const failures = coverageFailures(summary, sources);
-  return { ok: failures.length === 0, detail: failures.length ? failures.join('; ') : `${sources.length} file(s) at ${COVERAGE_MIN} % lines or more` };
+  const [lowest] = Object.entries(byFile).filter(([, pct]) => typeof pct === 'number').sort((a, b) => a[1] - b[1]);
+  const lowestText = lowest ? `, lowest ${lowest[0]} ${lowest[1]} %` : '';
+  const passed = `${sources.length} file(s) at ${COVERAGE_MIN} % lines or more${lowestText}`;
+  return { ok: failures.length === 0, detail: failures.length ? failures.join('; ') : passed, files: byFile };
 }
 
 function sonarLanguage(file) {
@@ -403,16 +416,23 @@ function checkDuplication(files, base) {
   return duplicationResult(duplicatedBlocks(new Map([...scanned].map((file) => [file, read(file)])), changed), added);
 }
 
+/** Lines added in test files that create a temp root under its short Windows name. */
+export function shortTempRootLines(diffText) {
+  return addedLines(diffText).filter(({ text }) => SHORT_TEMP_ROOT.test(text) && !text.includes('windows-ok')).map(({ file, line }) => `${file}:${line}`);
+}
+
 function checkWindows(base) {
   // Against the working tree, so an --only run on a dirty tree sees uncommitted lines too.
   const diff = git('diff', '-U0', git('merge-base', base, 'HEAD'), '--', 'tests');
   const illegal = windowsIllegalLines(diff);
   const roots = handPosixRootLines(diff);
+  const short = shortTempRootLines(diff);
   const problems = [
     ...(illegal.length ? [`control character in a test file name (Windows refuses it; use U+202E or [x]): ${illegal.join(', ')}`] : []),
     ...(roots.length ? [`test root made posix by hand (drive-letter case differs on Windows; use normalizePath(), or mark // windows-ok): ${roots.join(', ')}`] : []),
+    ...(short.length ? [`temp root under its short Windows name (use realpathSync.native, or mark // windows-ok): ${short.join(', ')}`] : []),
   ];
-  return { ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'no Windows-illegal test file name or hand-made posix root' };
+  return { ok: problems.length === 0, detail: problems.length ? problems.join('; ') : 'no Windows-illegal test file name, hand-made posix root or short temp root' };
 }
 
 function checkBidi(base) {

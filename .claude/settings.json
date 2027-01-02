@@ -57,6 +57,12 @@
         "hooks": [
           {
             "type": "command",
+            "if": "Bash(*pr create*)",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" create",
+            "timeout": 20
+          },
+          {
+            "type": "command",
             "if": "Bash(*merge*)",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/aidd-hook.mjs\" merge",
             "timeout": 20

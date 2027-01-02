@@ -3,12 +3,13 @@
  * needs GATE-6 approved, a memory over budget goes back to its agent, session start lists what is open.
  */
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { STEP_AGENTS, checkStop, cli, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
+import { STEP_AGENTS, checkStop, cli, createTarget, main, mergeTarget } from '../../scripts/aidd-hook.mjs';
 import { PLAN_FIELDS, PREPUSH_CHECKS, WORKFLOWS, run } from '../../scripts/aidd-state.mjs';
 
 // The scripts read them, and so would the tests run by such a session.
@@ -123,6 +124,73 @@ describe('agent hook', () => {
     expect(Object.keys(STEP_AGENTS).filter((step) => !steps.has(step))).toEqual([]);
     const agents = readdirNames();
     expect(names.filter((name) => !agents.includes(name))).toEqual([]);
+  });
+});
+
+describe('create hook', () => {
+  const from = (branch: string, ...files: string[]) => ({ lookup: () => ({ repo: 'Graph-It-Live', branch, files }), repo });
+  const create = bash('git push -u origin fix/42-cache && gh pr create --fill');
+
+  it('finds the branch and the repository a command opens a pull request from', () => {
+    expect(createTarget('git push && gh pr create --fill')).toEqual({ head: undefined, repo: undefined, cwd: undefined });
+    expect(createTarget('cd "/a b" && GH_TOKEN=x gh pr create -H me:fix/x -R o/skills')).toEqual({ head: 'fix/x', repo: 'skills', cwd: '/a b' });
+    expect(createTarget('gh pr create --head=fix/x --repo=o/skills --title "a; b"')).toEqual({ head: 'fix/x', repo: 'skills', cwd: undefined });
+  });
+
+  it('reads the options after a line break, for a new pull request and for a merge', () => {
+    expect(createTarget('gh pr create \\\n  --head docs/x \\\n  --repo o/skills')).toEqual({ head: 'docs/x', repo: 'skills', cwd: undefined });
+    expect(createTarget('gh pr create \\\n  --help')).toBeNull();
+    expect(mergeTarget('gh pr merge \\\n  7 \\\n  --repo o/skills')).toMatchObject({ pr: '7', repo: 'skills' });
+  });
+
+  it('ignores a command that opens no pull request', () => {
+    for (const command of ['gh pr create --help', 'gh pr view 1', 'gh issue create', 'grep -rn "gh pr create" .claude', 'git commit -m "docs: gh pr create"', '']) expect(createTarget(command), command).toBeNull();
+    expect(main('create', '{}', from('fix/x', 'src/a.ts')).code).toBe(0);
+  });
+
+  it('blocks a source change no open item records, and lets a change outside src/ through', () => {
+    const blocked = main('create', create, from('fix/42-cache', 'README.md', 'src/a.ts'));
+    expect(blocked.code).toBe(2);
+    expect(blocked.err).toContain('branch "fix/42-cache", which changes 1 file(s)');
+    expect(blocked.err).toContain('ask the human to open the pull request');
+    expect(main('create', create, from('chore/x', 'scripts/a.mjs', 'tests/src/a.test.ts')).code).toBe(0);
+  });
+
+  it('lets a source change through before GATE-6 once an open item records the branch, in this worktree or another', () => {
+    state('start', '42', 'bugfix');
+    state('done', '42', 'diagnose');
+    expect(main('create', create, from('fix/42-cache', 'src/a.ts')).code).toBe(2);
+    state('done', '42', 'branch', '--artifact', 'branch=fix/42-cache');
+    expect(main('create', create, from('fix/42-cache', 'src/a.ts')).code).toBe(0);
+    expect(main('create', create, from('fix/other', 'src/a.ts')).code).toBe(2);
+    const elsewhere = (closed: boolean) => ({ ...from('fix/7', 'src/a.ts'), repo: { ...repo, otherItems: () => [{ state: { id: '7', closed, artifacts: { branch: 'fix/7' } }, checkout: '/w' }] } });
+    expect(main('create', create, elsewhere(false)).code).toBe(0);
+    expect(main('create', create, elsewhere(true)).code).toBe(2);
+  });
+
+  it('lets another repository through, and warns without blocking when the branch cannot be read', () => {
+    const offline = { lookup: () => { throw new Error('not a git repository'); }, repo };
+    expect(main('create', bash('gh pr create -R o/skills'), offline).code).toBe(0);
+    expect(main('create', create, { lookup: () => ({ repo: 'skills', branch: 'x', files: ['src/a.ts'] }), repo }).code).toBe(0);
+    expect(() => main('create', create, offline)).toThrow('not a git repository');
+  });
+
+  it('reads the branch and its commits from the folder of the command', () => {
+    const work = path.join(dir, 'work');
+    mkdirSync(path.join(work, 'src'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: work, stdio: 'pipe' });
+    git('init', '-q', '-b', 'main');
+    git('remote', 'add', 'origin', 'https://github.com/o/Graph-It-Live.git');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('checkout', '-q', '-b', 'fix/x');
+    const call = (command: string) => main('create', JSON.stringify({ cwd: dir, tool_input: { command } }), { repo });
+    expect(call('cd work && gh pr create').code).toBe(0);
+    writeFileSync(path.join(work, 'src', 'a.ts'), 'export {};');
+    git('add', '.');
+    git('commit', '-q', '-m', 'change');
+    expect(call('cd work && gh pr create').err).toContain('branch "fix/x", which changes 1 file(s)');
+    expect(call('cd work && gh pr create --head main').code).toBe(0);
   });
 });
 
@@ -247,13 +315,13 @@ describe('session hook and modes', () => {
 
   it('rejects an unknown mode and warns, never blocks, on malformed input', () => {
     expect(main('nope', '{}')).toEqual({ code: 1, err: expect.stringContaining('Unknown hook mode') });
-    for (const mode of ['agent', 'merge', 'memory', 'stop']) expect(cli([mode], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
+    for (const mode of ['agent', 'create', 'merge', 'memory', 'stop']) expect(cli([mode], () => '{bad')).toEqual({ code: 1, err: expect.stringContaining('aidd-hook:') });
     expect(cli(['session'], () => { throw new Error('stdin must not be read'); }).code).toBe(0);
   });
 
   it('is wired in .claude/settings.json for every mode', () => {
     const settings = readFileSync(path.join(process.cwd(), '.claude', 'settings.json'), 'utf8');
-    for (const mode of ['agent', 'merge', 'memory', 'session', 'stop']) expect(settings).toContain(`aidd-hook.mjs\\" ${mode}`);
+    for (const mode of ['agent', 'create', 'merge', 'memory', 'session', 'stop']) expect(settings).toContain(`aidd-hook.mjs\\" ${mode}`);
     expect(existsSync(path.join(process.cwd(), 'scripts', 'aidd-hook.mjs'))).toBe(true);
   });
 });
